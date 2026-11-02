@@ -490,6 +490,8 @@ namespace Microsoft.Build.Execution
 
             RegisteredTaskRecord newRecord = new(
                 info.TaskName,
+                info.DefaultPhase,
+                projectUsingTaskInXml.DefaultPhaseLocation,
                 info.LoadInfo,
                 info.TaskFactory,
                 info.TaskFactoryParameters,
@@ -838,6 +840,16 @@ namespace Microsoft.Build.Execution
             private string _registeredName;
 
             /// <summary>
+            /// The default phase specified by the using task declaration.
+            /// </summary>
+            private string _defaultPhase;
+
+            /// <summary>
+            /// Location of the default phase attribute, if one was specified.
+            /// </summary>
+            private ElementLocation _defaultPhaseLocation;
+
+            /// <summary>
             /// The assembly information about the task factory to be instantiated. For
             /// AssemblyTaskFactories this is the task assembly which should be loaded
             /// </summary>
@@ -937,6 +949,8 @@ namespace Microsoft.Build.Execution
             /// </summary>
             internal RegisteredTaskRecord(
                 string registeredName,
+                string defaultPhase,
+                ElementLocation defaultPhaseLocation,
                 AssemblyLoadInfo assemblyLoadInfo,
                 string taskFactory,
                 in TaskHostParameters taskFactoryParameters,
@@ -946,6 +960,8 @@ namespace Microsoft.Build.Execution
             {
                 ArgumentNullException.ThrowIfNull(assemblyLoadInfo, "AssemblyLoadInfo");
                 _registeredName = registeredName;
+                _defaultPhase = defaultPhase;
+                _defaultPhaseLocation = defaultPhaseLocation;
                 _taskFactoryAssemblyLoadInfo = assemblyLoadInfo;
                 _taskFactoryParameters = taskFactoryParameters;
                 _taskIdentity = new RegisteredTaskIdentity(registeredName, taskFactoryParameters);
@@ -1012,6 +1028,26 @@ namespace Microsoft.Build.Execution
                 [DebuggerStepThrough]
                 get
                 { return _registeredName; }
+            }
+
+            /// <summary>
+            /// Gets the default phase specified by the using task declaration.
+            /// </summary>
+            internal string DefaultPhase
+            {
+                [DebuggerStepThrough]
+                get
+                { return _defaultPhase; }
+            }
+
+            /// <summary>
+            /// Gets the location of the default phase attribute, if one was specified.
+            /// </summary>
+            internal ElementLocation DefaultPhaseLocation
+            {
+                [DebuggerStepThrough]
+                get
+                { return _defaultPhaseLocation; }
             }
 
             /// <summary>
@@ -1708,6 +1744,8 @@ namespace Microsoft.Build.Execution
             {
                 translator.Translate(ref _taskIdentity);
                 translator.Translate(ref _registeredName);
+                translator.Translate(ref _defaultPhase);
+                translator.Translate(ref _defaultPhaseLocation, ElementLocation.FactoryForDeserialization);
                 translator.Translate(ref _taskFactoryAssemblyLoadInfo, AssemblyLoadInfo.FactoryForTranslation);
                 translator.Translate(ref _taskFactory);
                 translator.Translate(ref _parameterGroupAndTaskBody);
