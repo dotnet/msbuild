@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
 using Shouldly;
 using Xunit;
@@ -214,5 +215,26 @@ public class XmakeAttributesTest
         XMakeAttributes.GetExplicitMSBuildArchitecture(XMakeAttributes.MSBuildArchitectureValues.any, XMakeAttributes.MSBuildRuntimeValues.clr4).ShouldBe(currentArchitecture);
         XMakeAttributes.GetExplicitMSBuildArchitecture(XMakeAttributes.MSBuildArchitectureValues.any, XMakeAttributes.MSBuildRuntimeValues.clr2).ShouldBe(currentArchitecture);
         XMakeAttributes.GetExplicitMSBuildArchitecture(XMakeAttributes.MSBuildArchitectureValues.any, runtime: null).ShouldBe(currentArchitecture);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MSBuildPhaseReservedAttributeRespectsChangeWave(bool waveEnabled)
+    {
+        try
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", waveEnabled ? null : ChangeWaves.Wave18_14.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            XMakeAttributes.IsSpecialTaskAttribute(XMakeAttributes.msbuildPhase).ShouldBe(waveEnabled);
+            XMakeAttributes.IsBadlyCasedSpecialTaskAttribute(XMakeAttributes.msbuildPhase).ShouldBeFalse();
+            XMakeAttributes.IsBadlyCasedSpecialTaskAttribute("msbuildphase").ShouldBe(waveEnabled);
+        }
+        finally
+        {
+            ChangeWaves.ResetStateForTests();
+        }
     }
 }

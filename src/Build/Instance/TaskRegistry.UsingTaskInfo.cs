@@ -109,6 +109,11 @@ internal sealed partial class TaskRegistry
         public readonly string TaskFactory;
 
         /// <summary>
+        ///  The evaluated default phase for invocations of the task.
+        /// </summary>
+        public readonly string DefaultPhase;
+
+        /// <summary>
         ///  The final assembly identity after path normalization and compatibility redirects.
         /// </summary>
         public readonly AssemblyLoadInfo LoadInfo;
@@ -132,6 +137,7 @@ internal sealed partial class TaskRegistry
         private UsingTaskInfo(
             string taskName,
             string taskFactory,
+            string defaultPhase,
             AssemblyLoadInfo loadInfo,
             TaskHostParameters taskFactoryParameters,
             RegisteredTaskRecord.ParameterGroupAndTaskElementRecord? inlineTaskRecord,
@@ -139,6 +145,7 @@ internal sealed partial class TaskRegistry
         {
             TaskName = taskName;
             TaskFactory = taskFactory;
+            DefaultPhase = defaultPhase;
             LoadInfo = loadInfo;
             TaskFactoryParameters = taskFactoryParameters;
             InlineTaskRecord = inlineTaskRecord;
@@ -175,6 +182,7 @@ internal sealed partial class TaskRegistry
 
             string taskName = processor.GetTaskName();
             string taskFactory = processor.GetTaskFactory();
+            string defaultPhase = processor.GetDefaultPhase();
             AssemblyLoadInfo loadInfo = processor.GetLoadInfo(taskFactory);
 
             RegisteredTaskRecord.ParameterGroupAndTaskElementRecord? inlineTaskRecord;
@@ -201,7 +209,7 @@ internal sealed partial class TaskRegistry
 
             bool overrideUsingTask = processor.GetOverrideTask();
 
-            return new(taskName, taskFactory, loadInfo, taskFactoryParameters, inlineTaskRecord, overrideUsingTask);
+            return new(taskName, taskFactory, defaultPhase, loadInfo, taskFactoryParameters, inlineTaskRecord, overrideUsingTask);
         }
 
         /// <summary>
@@ -336,6 +344,15 @@ internal sealed partial class TaskRegistry
 
                 return taskFactory;
             }
+
+            /// <summary>
+            ///  Expands the default phase for invocations of the task.
+            /// </summary>
+            /// <returns>
+            ///  The evaluated default phase, or an empty string when no default was specified.
+            /// </returns>
+            public string GetDefaultPhase()
+                => Expand(projectUsingTaskXml.DefaultPhase, projectUsingTaskXml.DefaultPhaseLocation);
 
             /// <summary>
             ///  Expands the requested task runtime.
