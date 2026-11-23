@@ -26,10 +26,10 @@ namespace Microsoft.Build.BackEnd
 
     /// <summary>
     /// Represents a unique key for identifying task host nodes.
-    /// Combines HandshakeOptions (which specify runtime/architecture configuration) with
+    /// Combines typed handshake configuration (which specifies runtime/architecture configuration) with
     /// the scheduled node ID to uniquely identify task hosts in multi-threaded mode.
     /// </summary>
-    /// <param name="HandshakeOptions">The handshake options specifying runtime and architecture configuration.</param>
+    /// <param name="HandshakeConfiguration">The typed configuration specifying the task host runtime and architecture.</param>
     /// <param name="NodeId">
     /// The scheduled node ID. In traditional multi-proc builds, this is -1 (meaning the task host
     /// is identified by HandshakeOptions alone). In multi-threaded mode, each in-proc node has
@@ -40,10 +40,13 @@ namespace Microsoft.Build.BackEnd
     /// </param>
     /// <param name="LaunchIdentity">The effective executable, arguments, and runtime host used to launch the task host.</param>
     internal readonly record struct TaskHostNodeKey(
-        HandshakeOptions HandshakeOptions,
+        TaskHostHandshakeConfiguration HandshakeConfiguration,
         int NodeId,
         bool ForwardConsoleOutput = false,
-        TaskHostLaunchIdentity? LaunchIdentity = null);
+        TaskHostLaunchIdentity? LaunchIdentity = null)
+    {
+        internal HandshakeOptions HandshakeOptions => HandshakeConfiguration.HandshakeOptions;
+    }
     /// <summary>
     /// The provider for out-of-proc nodes.  This manages the lifetime of external MSBuild.exe processes
     /// which act as child nodes for the build system.
@@ -964,7 +967,7 @@ namespace Microsoft.Build.BackEnd
             NodeLaunchData<TaskHostHandshake> nodeLaunchData = default;
             if (nodeKey == default)
             {
-                nodeLaunchData = ResolveNodeLaunchConfiguration(requestedNodeKey.HandshakeOptions, taskHostParameters);
+                nodeLaunchData = ResolveNodeLaunchConfiguration(requestedNodeKey.HandshakeConfiguration, taskHostParameters);
                 if (nodeLaunchData.MSBuildLocation is null)
                 {
                     return false;
@@ -1160,23 +1163,33 @@ namespace Microsoft.Build.BackEnd
             return nodeContexts.Count == 1;
         }
 
-        private NodeLaunchData<TaskHostHandshake> ResolveNodeLaunchConfiguration(HandshakeOptions hostContext, in TaskHostParameters taskHostParameters)
+        private NodeLaunchData<TaskHostHandshake> ResolveNodeLaunchConfiguration(
+            TaskHostHandshakeConfiguration handshakeConfiguration,
+            in TaskHostParameters taskHostParameters)
         {
-            if (Handshake.IsHandshakeOptionEnabled(hostContext, HandshakeOptions.NET))
+            if (handshakeConfiguration is NetTaskHostHandshakeConfiguration netConfiguration)
             {
-                return ResolveAppHostOrFallback(GetMSBuildPath(taskHostParameters), taskHostParameters.DotnetHostPath, hostContext, IsNodeReuseEnabled(hostContext));
+                return ResolveAppHostOrFallback(GetMSBuildPath(taskHostParameters), taskHostParameters.DotnetHostPath, netConfiguration);
             }
 
 #if FEATURE_NET35_TASKHOST
-            if (Handshake.IsHandshakeOptionEnabled(hostContext, HandshakeOptions.CLR2))
+            if (handshakeConfiguration is Clr2TaskHostHandshakeConfiguration clr2Configuration)
             {
-                string msbuildLocation = GetMSBuildExecutablePathForNonNETRuntimes(hostContext);
+                string msbuildLocation = GetMSBuildExecutablePathForNonNETRuntimes(clr2Configuration.HandshakeOptions);
                 string toolsDirectory = Path.GetDirectoryName(msbuildLocation) ?? string.Empty;
-                return new NodeLaunchData<TaskHostHandshake>(msbuildLocation, string.Empty, new Clr2TaskHostHandshake(GetTaskHostHandshakeOptions(hostContext), toolsDirectory));
+                return new NodeLaunchData<TaskHostHandshake>(msbuildLocation, string.Empty, clr2Configuration.CreateHandshake(toolsDirectory));
             }
 #endif
 
-            return new NodeLaunchData<TaskHostHandshake>(GetMSBuildExecutablePathForNonNETRuntimes(hostContext), BuildCommandLineArgs(IsNodeReuseEnabled(hostContext)), new FrameworkTaskHostHandshake(GetTaskHostHandshakeOptions(hostContext)));
+            if (handshakeConfiguration is not FrameworkTaskHostHandshakeConfiguration frameworkConfiguration)
+            {
+                return Assumed.Unreachable<NodeLaunchData<TaskHostHandshake>>("Unsupported task-host handshake configuration.");
+            }
+
+            return new NodeLaunchData<TaskHostHandshake>(
+                GetMSBuildExecutablePathForNonNETRuntimes(frameworkConfiguration.HandshakeOptions),
+                BuildCommandLineArgs(IsNodeReuseEnabled(frameworkConfiguration.HandshakeOptions)),
+                frameworkConfiguration.CreateHandshake());
         }
 
         private static TaskHostLaunchIdentity CreateLaunchIdentity(NodeLaunchData<TaskHostHandshake> launchData, string dotnetHostPath)
@@ -1208,16 +1221,15 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         /// <param name="msbuildAssemblyPath">Path to the MSBuild assembly/app host directory.</param>
         /// <param name="dotnetHostPath">Path to the dotnet executable.</param>
-        /// <param name="hostContext">The handshake options for the host context.</param>
-        /// <param name="nodeReuseEnabled">Whether node reuse is enabled.</param>
+        /// <param name="configuration">The typed configuration for the .NET task host.</param>
         /// <returns>The resolved node launch configuration.</returns>
         private NodeLaunchData<TaskHostHandshake> ResolveAppHostOrFallback(
             string msbuildAssemblyPath,
             string dotnetHostPath,
-            HandshakeOptions hostContext,
-            bool nodeReuseEnabled)
+            NetTaskHostHandshakeConfiguration configuration)
         {
-            string commandLineArgs = BuildCommandLineArgs(nodeReuseEnabled);
+            HandshakeOptions hostContext = configuration.HandshakeOptions;
+            string commandLineArgs = BuildCommandLineArgs(IsNodeReuseEnabled(hostContext));
             (string launchPath, bool useAppHost) = ResolveNetTaskHostLaunchPath(msbuildAssemblyPath);
 
             // The child task host (NodeEndpointOutOfProcTaskHost) computes its handshake
@@ -1234,9 +1246,9 @@ namespace Microsoft.Build.BackEnd
             // AppContext.BaseDirectory. By omitting toolsDirectory, both sides default to
             // BuildEnvironmentHelper which resolves symlinks consistently.
 #if RUNTIME_TYPE_NETCORE
-            NetTaskHostHandshake handshake = new(GetTaskHostHandshakeOptions(hostContext));
+            NetTaskHostHandshake handshake = configuration.CreateHandshake();
 #else
-            NetTaskHostHandshake handshake = new(GetTaskHostHandshakeOptions(hostContext), toolsDirectory: msbuildAssemblyPath);
+            NetTaskHostHandshake handshake = configuration.CreateHandshake(toolsDirectory: msbuildAssemblyPath);
 #endif
 
             if (useAppHost)
@@ -1270,9 +1282,6 @@ namespace Microsoft.Build.BackEnd
                 $"\"{launchPath}\" {commandLineArgs}",
                 handshake);
         }
-
-        private static TaskHostHandshakeOptions GetTaskHostHandshakeOptions(HandshakeOptions hostContext)
-            => (TaskHostHandshakeOptions)(hostContext & ~(HandshakeOptions.TaskHost | HandshakeOptions.NET | HandshakeOptions.CLR2));
 
         /// <summary>
         /// Resolves the .NET task host launch target for an SDK directory: the MSBuild app host
