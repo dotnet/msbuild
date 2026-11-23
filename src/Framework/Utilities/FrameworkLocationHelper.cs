@@ -773,6 +773,15 @@ namespace Microsoft.Build.Shared
 
 #if FEATURE_WIN32_REGISTRY
         /// <summary>
+        /// Performs the same check as <see cref="IsDotNetFrameworkV35AvailableForTaskHost"/>, but bypasses the
+        /// process-wide framework path cache so tests can observe COMPLUS overrides regardless of test order.
+        /// </summary>
+        internal static bool IsDotNetFrameworkV35AvailableForTaskHostUncached()
+            => GetDotNetFrameworkSpec(dotNetFrameworkVersion35).FindPathToDotNetFramework(DotNetFrameworkArchitecture.Current) is not null;
+#endif
+
+#if FEATURE_WIN32_REGISTRY
+        /// <summary>
         /// Check the registry key and value to see if the .net Framework is installed on the machine.
         /// </summary>
         /// <param name="registryEntryToCheckInstall">Registry path to look for the value</param>
@@ -1424,6 +1433,20 @@ namespace Microsoft.Build.Shared
                     return cachedPath;
                 }
 
+                string generatedPathToDotNetFramework = FindPathToDotNetFramework(architecture);
+                if (!string.IsNullOrEmpty(generatedPathToDotNetFramework))
+                {
+                    _pathsToDotNetFramework[architecture] = generatedPathToDotNetFramework;
+                }
+
+                return generatedPathToDotNetFramework;
+            }
+
+            /// <summary>
+            /// Finds the full path of .net framework for the given architecture without using the cache.
+            /// </summary>
+            public string FindPathToDotNetFramework(DotNetFrameworkArchitecture architecture)
+            {
 #if FEATURE_WIN32_REGISTRY
                 // Otherwise, check to see if we're even installed.  If not, return null -- no point in setting the static
                 // variables to null when that's what they are already.
@@ -1469,11 +1492,6 @@ namespace Microsoft.Build.Shared
                      !FileSystems.Default.FileExists(Path.Combine(generatedPathToDotNetFramework, "Microsoft.Build.dll"))))
                 {
                     return null;
-                }
-
-                if (!string.IsNullOrEmpty(generatedPathToDotNetFramework))
-                {
-                    _pathsToDotNetFramework[architecture] = generatedPathToDotNetFramework;
                 }
 
                 return generatedPathToDotNetFramework;

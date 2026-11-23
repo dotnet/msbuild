@@ -331,7 +331,8 @@ public sealed partial class ToolLocationHelper_Tests
         env.SetEnvironmentVariable("COMPLUS_INSTALLROOT", env.CreateFolder().Path);
         env.SetEnvironmentVariable("COMPLUS_VERSION", "v3.5");
 
-        FrameworkLocationHelper.IsDotNetFrameworkV35AvailableForTaskHost().ShouldBeFalse();
+        // The cached check can retain a real v3.5 path found by earlier tests in this process.
+        FrameworkLocationHelper.IsDotNetFrameworkV35AvailableForTaskHostUncached().ShouldBeFalse();
     }
 #endif
 
