@@ -190,7 +190,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
         private sealed class PartlyWorkingNodeLauncher(int workingNodeId, bool failWorkingNodeFirstAttempt = false) : INodeLauncher, IBuildComponent, INodePacketFactory, IDisposable
         {
             private readonly ConcurrentQueue<Process> _processes = new();
-            private ServerNodeEndpointOutOfProc _endpoint;
+            private NodeEndpointOutOfProc _endpoint;
             private int _failedProcessId;
             private int _transientFailedProcessId;
             private int _workingNodeAttempts;
@@ -221,9 +221,10 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 if (works)
                 {
                     _processes.Enqueue(process);
-                    _endpoint = new ServerNodeEndpointOutOfProc(
+                    _endpoint = new NodeEndpointOutOfProc(
                         NamedPipeUtil.GetPlatformSpecificPipeName(process.Id),
-                        NodeProviderOutOfProc.GetHandshake(enableNodeReuse: false, enableLowPriority: false));
+                        enableReuse: false,
+                        lowPriority: false);
                     _endpoint.Listen(this);
                 }
                 else
