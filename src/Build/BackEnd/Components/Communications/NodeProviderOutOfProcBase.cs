@@ -1479,11 +1479,9 @@ namespace Microsoft.Build.BackEnd
                                 NodePacketTypeExtensions.WriteVersion(writeStream, context._negotiatedPacketVersion);
                                 writeTranslator.NegotiatedPacketVersion = context._negotiatedPacketVersion;
                             }
-                            else if (_handshake?.IsClr2 != true)
+                            else if (NodePacketTypeExtensions.GetPacketVersionWithoutExtendedHeader(_handshake) is byte packetVersion)
                             {
-                                // CLR4 task hosts: set version to 0 to enable version-dependent fields.
-                                // CLR2 task hosts: leave as null (default) to skip version-dependent fields.
-                                writeTranslator.NegotiatedPacketVersion = 0;
+                                writeTranslator.NegotiatedPacketVersion = packetVersion;
                             }
 
                             // When the negotiated wire format supports it, send the (invariant) build process
