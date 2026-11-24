@@ -26,20 +26,36 @@ namespace Microsoft.Build.BackEnd
 
     /// <summary>
     /// Represents a unique key for identifying task host nodes.
-    /// Combines the handshake identity, scheduled node ID, console forwarding, and resolved launch identity.
+    /// Combines the typed task-host request, scheduled node ID, console forwarding, and resolved launch identity.
     /// The scheduled node ID is -1 in traditional multi-process builds.
     /// </summary>
     internal readonly record struct TaskHostNodeKey
     {
         internal TaskHostNodeKey(TaskHostRequest request, int nodeId, bool forwardConsoleOutput = false, TaskHostLaunchIdentity? launchIdentity = null)
         {
-            HandshakeOptions = request.HandshakeOptions;
+            Request = WithoutLaunchPaths(request);
             NodeId = nodeId;
             ForwardConsoleOutput = forwardConsoleOutput;
             LaunchIdentity = launchIdentity;
         }
 
-        internal HandshakeOptions HandshakeOptions { get; }
+        /// <summary>
+        /// Returns a copy of <paramref name="request"/> that keeps only its kind and wire options.
+        /// </summary>
+        /// <remarks>
+        /// Requested launch paths are inputs to path resolution, not part of node identity.
+        /// The resolved executable is tracked by <see cref="LaunchIdentity"/>, so retaining the
+        /// requested paths would make otherwise-equal keys differ and prevent task-host reuse.
+        /// </remarks>
+        private static TaskHostRequest WithoutLaunchPaths(TaskHostRequest request)
+            => request switch
+            {
+                NetTaskHostRequest netRequest => new NetTaskHostRequest(netRequest.Options),
+                FrameworkTaskHostRequest frameworkRequest => new FrameworkTaskHostRequest(frameworkRequest.Options),
+                Clr2TaskHostRequest clr2Request => new Clr2TaskHostRequest(clr2Request.Options),
+            };
+
+        internal TaskHostRequest Request { get; }
         internal int NodeId { get; }
         internal bool ForwardConsoleOutput { get; }
         internal TaskHostLaunchIdentity? LaunchIdentity { get; init; }
@@ -114,7 +130,7 @@ namespace Microsoft.Build.BackEnd
 
         /// <summary>
         /// A mapping of all the task host nodes managed by this provider.
-        /// The key is a TaskHostNodeKey combining HandshakeOptions and scheduled node ID.
+        /// The key is a TaskHostNodeKey combining the typed task-host request and scheduled node ID.
         /// </summary>
         private ConcurrentDictionary<TaskHostNodeKey, NodeContext> _nodeContexts;
 
@@ -257,27 +273,55 @@ namespace Microsoft.Build.BackEnd
         /// not establish ownership.
         /// </remarks>
         protected override bool DoesConnectionPersistAcrossBuilds(TaskHostHandshake handshake, byte negotiatedVersion)
-            => SupportsSidecarLifetime(handshake.HandshakeOptions, negotiatedVersion)
+            => SupportsSidecarLifetime(ExistsOnlyForCompatibility(handshake), negotiatedVersion)
                 && handshake.NodeReuse;
 
-        private static bool SupportsSidecarLifetime(HandshakeOptions handshakeOptions, byte negotiatedVersion)
+        private static bool SupportsSidecarLifetime(TaskHostRequest request, byte negotiatedVersion)
+            => SupportsSidecarLifetime(ExistsOnlyForCompatibility(request), negotiatedVersion);
+
+        private static bool SupportsSidecarLifetime(bool existsOnlyForCompatibility, byte negotiatedVersion)
             => ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_12)
                 && negotiatedVersion >= NodePacketTypeExtensions.TaskHostOwnershipMinVersion
-                && !ExistsOnlyForCompatibility(handshakeOptions);
+                && !existsOnlyForCompatibility;
 
         /// <summary>
-        /// Whether a task host with these options exists only because this process cannot run the
-        /// task itself, rather than to keep a task out of this process.
+        /// Determines whether the connected task host exists only because this process cannot run
+        /// the task itself, rather than to keep a task out of this process.
         /// </summary>
-        internal static bool ExistsOnlyForCompatibility(HandshakeOptions handshakeOptions)
+        /// <remarks>
+        /// Uses the shared compatibility policy also applied to requests before launching a host,
+        /// so pooling and launch decisions remain consistent.
+        /// </remarks>
+        private static bool ExistsOnlyForCompatibility(TaskHostHandshake handshake)
+            => ExistsOnlyForCompatibility(handshake.IsClr2, handshake.IsNet, handshake.Architecture);
+
+        /// <summary>
+        /// Determines whether the requested task host is needed only for runtime or architecture
+        /// compatibility with this process.
+        /// </summary>
+        /// <remarks>
+        /// The request and handshake are separate typed unions. This overload extracts their
+        /// common compatibility attributes and delegates to one policy implementation.
+        /// </remarks>
+        private static bool ExistsOnlyForCompatibility(TaskHostRequest request)
+            => ExistsOnlyForCompatibility(request.IsClr2, request.IsNet, request.Architecture);
+
+        /// <summary>
+        /// Applies the compatibility policy shared by task-host requests and handshakes.
+        /// </summary>
+        /// <remarks>
+        /// Keeping the runtime- and architecture-specific rules here prevents the request and
+        /// handshake overloads from diverging across platforms.
+        /// </remarks>
+        private static bool ExistsOnlyForCompatibility(bool isClr2, bool isNet, TaskHostArchitecture architecture)
         {
             // A different runtime. CLR2 always is. .NET only when this process is not itself .NET.
-            if (Handshake.IsHandshakeOptionEnabled(handshakeOptions, HandshakeOptions.CLR2))
+            if (isClr2)
             {
                 return true;
             }
 
-            if (Handshake.IsHandshakeOptionEnabled(handshakeOptions, HandshakeOptions.NET))
+            if (isNet)
             {
 #if NETFRAMEWORK
                 return true;
@@ -291,14 +335,12 @@ namespace Microsoft.Build.BackEnd
 
             // A different architecture. The handshake encodes only x64 and arm64, so no bit means
             // x86 -- which differs from this process unless this process is itself x86.
-            bool wantsX64 = Handshake.IsHandshakeOptionEnabled(handshakeOptions, HandshakeOptions.X64);
-            bool wantsArm64 = Handshake.IsHandshakeOptionEnabled(handshakeOptions, HandshakeOptions.Arm64);
-
-            string requestedArchitecture = wantsX64
-                ? XMakeAttributes.MSBuildArchitectureValues.x64
-                : wantsArm64
-                    ? XMakeAttributes.MSBuildArchitectureValues.arm64
-                    : XMakeAttributes.MSBuildArchitectureValues.x86;
+            string requestedArchitecture = architecture switch
+            {
+                TaskHostArchitecture.X64 => XMakeAttributes.MSBuildArchitectureValues.x64,
+                TaskHostArchitecture.Arm64 => XMakeAttributes.MSBuildArchitectureValues.arm64,
+                _ => XMakeAttributes.MSBuildArchitectureValues.x86,
+            };
 
             return !string.Equals(requestedArchitecture, XMakeAttributes.GetCurrentMSBuildArchitecture(), StringComparison.OrdinalIgnoreCase);
         }
@@ -334,7 +376,7 @@ namespace Microsoft.Build.BackEnd
                         continue;
                     }
 
-                    if (!enableReuse && SupportsSidecarLifetime(nodeKey.HandshakeOptions, context.NegotiatedPacketVersion))
+                    if (!enableReuse && SupportsSidecarLifetime(nodeKey.Request, context.NegotiatedPacketVersion))
                     {
                         RetireNode(context.NodeId);
                     }
@@ -693,12 +735,11 @@ namespace Microsoft.Build.BackEnd
         }
 
         /// <summary>
-        /// Given a TaskHostContext, returns the name of the executable we should be searching for.
+        /// Given a task-host request, returns the name of the executable we should be searching for.
         /// </summary>
-        internal static string GetTaskHostNameFromHostContext(HandshakeOptions hostContext)
+        internal static string GetTaskHostNameFromHostContext(TaskHostRequest request)
         {
-            Assumed.True(Handshake.IsHandshakeOptionEnabled(hostContext, HandshakeOptions.TaskHost));
-            if (Handshake.IsHandshakeOptionEnabled(hostContext, HandshakeOptions.CLR2))
+            if (request.IsClr2)
             {
                 return TaskHostNameForClr2TaskHost;
             }
@@ -720,18 +761,15 @@ namespace Microsoft.Build.BackEnd
         }
 
         /// <summary>
-        /// Given a TaskHostContext, returns the appropriate runtime host and MSBuild assembly locations
-        /// based on the handshake options.
+        /// Given a task-host request, returns the appropriate MSBuild executable path for non-.NET runtimes.
         /// </summary>
-        /// <param name="hostContext">The handshake options specifying the desired task host configuration (architecture, CLR version, runtime).</param>
+        /// <param name="request">The desired task-host runtime and architecture.</param>
         /// <returns>
         /// The full path to MSBuild.exe.
         /// </returns>
-        internal static string GetMSBuildExecutablePathForNonNETRuntimes(HandshakeOptions hostContext)
+        internal static string GetMSBuildExecutablePathForNonNETRuntimes(TaskHostRequest request)
         {
-            Assumed.True(Handshake.IsHandshakeOptionEnabled(hostContext, HandshakeOptions.TaskHost));
-
-            var toolName = GetTaskHostNameFromHostContext(hostContext);
+            var toolName = GetTaskHostNameFromHostContext(request);
 
             // Snapshot to locals so concurrent callers never read a null static
             // that another thread hasn't written yet. Redundant computation is
@@ -757,9 +795,9 @@ namespace Microsoft.Build.BackEnd
                 s_baseTaskHostPathArm64 = basePathArm64;
             }
 
-            bool isX64 = Handshake.IsHandshakeOptionEnabled(hostContext, HandshakeOptions.X64);
-            bool isArm64 = Handshake.IsHandshakeOptionEnabled(hostContext, HandshakeOptions.Arm64);
-            bool isCLR2 = Handshake.IsHandshakeOptionEnabled(hostContext, HandshakeOptions.CLR2);
+            bool isX64 = request.Architecture == TaskHostArchitecture.X64;
+            bool isArm64 = request.Architecture == TaskHostArchitecture.Arm64;
+            bool isCLR2 = request.IsClr2;
 
             if (isCLR2)
             {
@@ -791,11 +829,9 @@ namespace Microsoft.Build.BackEnd
         /// - RuntimeHostPath: The path to the dotnet executable that will host the .NET runtime
         /// - MSBuildPath: The path to MSBuild.dll/MSBuild app host.
         /// </returns>
-        internal static (string RuntimeHostPath, string MSBuildPath) GetMSBuildLocationForNETRuntime(HandshakeOptions hostContext, TaskHostParameters taskHostParameters)
+        internal static (string RuntimeHostPath, string MSBuildPath) GetMSBuildLocationForNETRuntime(NetTaskHostRequest request)
         {
-            Assumed.True(Handshake.IsHandshakeOptionEnabled(hostContext, HandshakeOptions.TaskHost));
-
-            return (taskHostParameters.DotnetHostPath, GetMSBuildPath(taskHostParameters.MSBuildAssemblyPath));
+            return (request.LaunchPaths.DotnetHostPath, GetMSBuildPath(request.LaunchPaths.MSBuildAssemblyPath));
         }
 
         private static string GetMSBuildPath(string msBuildAssemblyPath)
@@ -1142,7 +1178,8 @@ namespace Microsoft.Build.BackEnd
             ArgumentNullException.ThrowIfNull(factory);
             Assumed.False(_nodeContexts.ContainsKey(nodeKey), "We should not already have a node for this context!  Did we forget to call DisconnectFromHost somewhere?");
 
-            HandshakeOptions hostContext = nodeKey.HandshakeOptions;
+            TaskHostRequest request = nodeKey.Request;
+            HandshakeOptions hostContext = request.HandshakeOptions;
 
             // Generate a unique node ID for communication purposes using atomic increment.
             int communicationNodeId = Interlocked.Increment(ref _nextNodeId);
@@ -1173,7 +1210,7 @@ namespace Microsoft.Build.BackEnd
 #if FEATURE_NET35_TASKHOST
             if (request is Clr2TaskHostRequest clr2Request)
             {
-                string msbuildLocation = GetMSBuildExecutablePathForNonNETRuntimes(clr2Request.HandshakeOptions);
+                string msbuildLocation = GetMSBuildExecutablePathForNonNETRuntimes(clr2Request);
                 string toolsDirectory = Path.GetDirectoryName(msbuildLocation) ?? string.Empty;
                 return NodeLaunchData.ForClr2TaskHost(clr2Request, msbuildLocation, toolsDirectory);
             }
@@ -1186,7 +1223,7 @@ namespace Microsoft.Build.BackEnd
 
             return NodeLaunchData.ForFrameworkTaskHost(
                 frameworkRequest,
-                GetMSBuildExecutablePathForNonNETRuntimes(frameworkRequest.HandshakeOptions),
+                GetMSBuildExecutablePathForNonNETRuntimes(frameworkRequest),
                 ComponentHost.BuildParameters.LowPriority);
         }
 
