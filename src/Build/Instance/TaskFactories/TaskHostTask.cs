@@ -1,4 +1,4 @@
-// Licensed to the .NET Foundation under one or more agreements.
+﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
@@ -920,23 +920,28 @@ namespace Microsoft.Build.BackEnd
         {
             string taskHostLocation = null;
 
-            if (requiredRequest is NetTaskHostRequest netRequest)
+            switch (requiredRequest)
             {
-                (_, string msbuildPath) = NodeProviderOutOfProcTaskHost.GetMSBuildLocationForNETRuntime(netRequest);
-                if (msbuildPath != null)
-                {
-                    (taskHostLocation, _) = NodeProviderOutOfProcTaskHost.ResolveNetTaskHostLaunchPath(msbuildPath);
-                }
-            }
-            else
-            {
-                taskHostLocation = NodeProviderOutOfProcTaskHost.GetMSBuildExecutablePathForNonNETRuntimes(requiredRequest);
+                case NetTaskHostRequest netRequest:
+                    (_, string msbuildPath) = NodeProviderOutOfProcTaskHost.GetMSBuildLocationForNETRuntime(netRequest);
+                    if (msbuildPath != null)
+                    {
+                        (taskHostLocation, _) = NodeProviderOutOfProcTaskHost.ResolveNetTaskHostLaunchPath(msbuildPath);
+                    }
+
+                    break;
+                case FrameworkTaskHostRequest frameworkRequest:
+                    taskHostLocation = NodeProviderOutOfProcTaskHost.GetMSBuildExecutablePathForNonNETRuntimes(frameworkRequest);
+                    break;
+                case Clr2TaskHostRequest clr2Request:
+                    taskHostLocation = NodeProviderOutOfProcTaskHost.GetMSBuildExecutablePathForNonNETRuntimes(clr2Request);
+                    break;
             }
 
             string msbuildLocation = taskHostLocation ??
                 // We don't know the path -- probably we're trying to get a 64-bit assembly on a
                 // 32-bit machine.  At least give them the exe name to look for, though ...
-                (requiredRequest.IsClr2
+                (requiredRequest is Clr2TaskHostRequest
                 ? "MSBuildTaskHost.exe"
                 : NodeProviderOutOfProcTaskHost.GetTaskHostNameFromHostContext(requiredRequest));
 
