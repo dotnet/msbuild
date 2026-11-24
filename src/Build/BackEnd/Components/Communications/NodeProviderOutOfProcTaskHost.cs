@@ -1237,28 +1237,30 @@ namespace Microsoft.Build.BackEnd
 
         private NodeLaunchData<TaskHostHandshake> ResolveNodeLaunchConfiguration(TaskHostRequest request)
         {
-            if (request is NetTaskHostRequest netRequest)
+            return request switch
             {
-                return ResolveAppHostOrFallback(netRequest);
-            }
+                NetTaskHostRequest netRequest => ResolveAppHostOrFallback(netRequest),
+                FrameworkTaskHostRequest frameworkRequest => ResolveFrameworkTaskHostLaunchConfiguration(frameworkRequest),
+                Clr2TaskHostRequest clr2Request => ResolveClr2TaskHostLaunchConfiguration(clr2Request),
+            };
+        }
 
-#if FEATURE_NET35_TASKHOST
-            if (request is Clr2TaskHostRequest clr2Request)
-            {
-                string msbuildLocation = GetMSBuildExecutablePathForNonNETRuntimes(clr2Request);
-                string toolsDirectory = Path.GetDirectoryName(msbuildLocation) ?? string.Empty;
-                return NodeLaunchData.ForClr2TaskHost(clr2Request, msbuildLocation, toolsDirectory);
-            }
-#endif
-
-            if (request is not FrameworkTaskHostRequest frameworkRequest)
-            {
-                return Assumed.Unreachable<NodeLaunchData<TaskHostHandshake>>("Unsupported task-host request.");
-            }
-
+        private NodeLaunchData<TaskHostHandshake> ResolveFrameworkTaskHostLaunchConfiguration(FrameworkTaskHostRequest request)
+        {
             return NodeLaunchData.ForFrameworkTaskHost(
-                frameworkRequest,
-                GetMSBuildExecutablePathForNonNETRuntimes(frameworkRequest));
+                request,
+                GetMSBuildExecutablePathForNonNETRuntimes(request));
+        }
+
+        private NodeLaunchData<TaskHostHandshake> ResolveClr2TaskHostLaunchConfiguration(Clr2TaskHostRequest request)
+        {
+#if FEATURE_NET35_TASKHOST
+            string msbuildLocation = GetMSBuildExecutablePathForNonNETRuntimes(request);
+            string toolsDirectory = Path.GetDirectoryName(msbuildLocation) ?? string.Empty;
+            return NodeLaunchData.ForClr2TaskHost(request, msbuildLocation, toolsDirectory);
+#else
+            return Assumed.Unreachable<NodeLaunchData<TaskHostHandshake>>("CLR2 task hosts are not supported in this build.");
+#endif
         }
 
         private static TaskHostLaunchIdentity CreateLaunchIdentity(NodeLaunchData<TaskHostHandshake> launchData, string dotnetHostPath)
