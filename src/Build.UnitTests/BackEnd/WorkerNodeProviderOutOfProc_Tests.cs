@@ -22,13 +22,13 @@ using Xunit;
 namespace Microsoft.Build.UnitTests.BackEnd
 {
     /// <summary>
-    /// Tests for NodeProviderOutOfProc.
+    /// Tests for WorkerNodeProviderOutOfProc.
     /// </summary>
-    public class NodeProviderOutOfProc_Tests
+    public class WorkerNodeProviderOutOfProc_Tests
     {
         private readonly ITestOutputHelper _output;
 
-        public NodeProviderOutOfProc_Tests(ITestOutputHelper output)
+        public WorkerNodeProviderOutOfProc_Tests(ITestOutputHelper output)
         {
             _output = output;
         }
@@ -150,7 +150,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
 #endif
             new LoggingNodeConfiguration());
 
-        private sealed class QuickNodeProviderOutOfProc : NodeProviderOutOfProc
+        private sealed class QuickNodeProviderOutOfProc : WorkerNodeProviderOutOfProc
         {
             public const int Retries = 2;
 
