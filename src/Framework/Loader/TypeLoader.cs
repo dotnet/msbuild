@@ -309,7 +309,7 @@ internal class TypeLoader
 
 #if NET
     // .NET cannot load the Framework GAC, but metadata inspection of out-of-process tasks
-    // may need their CLR2 dependencies, such as Microsoft.Build.Utilities.v3.5.
+    // may need their Framework dependencies, such as Microsoft.Build.Utilities.v3.5.
     private sealed class LegacyGacMetadataResolver(MetadataAssemblyResolver primary) : MetadataAssemblyResolver
     {
         public override Assembly Resolve(MetadataLoadContext context, AssemblyName assemblyName)
@@ -320,12 +320,16 @@ internal class TypeLoader
                 return assembly;
             }
 
-            string path = GetClr2GacAssemblyPath(assemblyName);
+            string path = GetClr2GacAssemblyPath(assemblyName) ?? GetClr4GacAssemblyPath(assemblyName);
             return path is null ? null : context.LoadFromAssemblyPath(path);
         }
     }
 
-    internal static string GetClr2GacAssemblyPath(AssemblyName assemblyName)
+    internal static string GetClr2GacAssemblyPath(AssemblyName assemblyName) => GetGacAssemblyPath(assemblyName, false);
+
+    internal static string GetClr4GacAssemblyPath(AssemblyName assemblyName) => GetGacAssemblyPath(assemblyName, true);
+
+    private static string GetGacAssemblyPath(AssemblyName assemblyName, bool clr4)
     {
         if (!OperatingSystem.IsWindows()
             || string.IsNullOrEmpty(assemblyName.Name)
@@ -343,8 +347,9 @@ internal class TypeLoader
             return null;
         }
 
-        string identityDirectory = $"{assemblyName.Version}_{culture}_{Convert.ToHexString(token).ToLowerInvariant()}";
-        string gacRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "assembly");
+        string identityDirectory = $"{(clr4 ? "v4.0_" : string.Empty)}{assemblyName.Version}_{culture}_{Convert.ToHexString(token).ToLowerInvariant()}";
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string gacRoot = clr4 ? Path.Combine(windows, "Microsoft.NET", "assembly") : Path.Combine(windows, "assembly");
         string[] caches = ["GAC_MSIL", "GAC_32", "GAC_64", "GAC"];
         foreach (string cache in caches)
         {

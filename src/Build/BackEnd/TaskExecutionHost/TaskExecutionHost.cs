@@ -1434,7 +1434,12 @@ namespace Microsoft.Build.BackEnd
                         || isSupportedTypedTaskItem;
                     bool requiresConversionCapableHost = false;
                     Type hostConversionType = null;
-                    if (TaskInstance is TaskHostTask { IsNetTaskHost: true }
+                    if (TaskInstance is TaskHostTask taskHost
+                        && (taskHost.IsNetTaskHost
+#if NET
+                            || taskHost.IsFrameworkTaskHost
+#endif
+                        )
                         && isHostConversionCandidate)
                     {
                         bool isEnumArray = IsEnumArray(parameterType);

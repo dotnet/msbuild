@@ -267,16 +267,28 @@ namespace Microsoft.Build.BackEnd
 #if NET
                 bool requiresClr2 = string.Equals(taskFactoryIdentityParameters.Runtime, XMakeAttributes.MSBuildRuntimeValues.clr2, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(taskIdentityParameters.Runtime, XMakeAttributes.MSBuildRuntimeValues.clr2, StringComparison.OrdinalIgnoreCase);
-                if (requiresClr2)
+                bool requiresClr4 = string.Equals(taskFactoryIdentityParameters.Runtime, XMakeAttributes.MSBuildRuntimeValues.clr4, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(taskIdentityParameters.Runtime, XMakeAttributes.MSBuildRuntimeValues.clr4, StringComparison.OrdinalIgnoreCase);
+                if (requiresClr2 || requiresClr4)
                 {
                     taskHostParamsMatchCurrentProc = false;
                 }
 
-                if (loadInfo.AssemblyName is not null
-                    && requiresClr2
-                    && TypeLoader.GetClr2GacAssemblyPath(new AssemblyName(loadInfo.AssemblyName)) is { } gacPath)
+                if (loadInfo.AssemblyName is not null && (requiresClr2 || requiresClr4))
                 {
-                    loadInfo = AssemblyLoadInfo.Create(null, gacPath);
+                    AssemblyName requestedName = new(loadInfo.AssemblyName);
+                    string gacPath = requiresClr2
+                        ? TypeLoader.GetClr2GacAssemblyPath(requestedName)
+                        : TypeLoader.GetClr4GacAssemblyPath(requestedName);
+                    if (gacPath is not null)
+                    {
+                        loadInfo = AssemblyLoadInfo.Create(null, gacPath);
+                    }
+                    else if (requiresClr4)
+                    {
+                        // Loading by name in this process could select the SDK's .NET assembly instead.
+                        throw new FileNotFoundException(null, loadInfo.AssemblyName);
+                    }
                 }
 #endif
                 string assemblyName = loadInfo.AssemblyName ?? Path.GetFileName(loadInfo.AssemblyFile);

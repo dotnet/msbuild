@@ -854,9 +854,10 @@ namespace Microsoft.Build.Execution
             private TaskFactoryWrapper _taskFactoryWrapperInstance;
 
 #if NET
-            // A CLR2 invocation may require metadata-only loading from the legacy GAC.
+            // Framework invocations may require metadata-only loading from their respective GACs.
             // Keep it separate so later invocations can still load the task in the current process.
             private TaskFactoryWrapper _clr2TaskFactoryWrapperInstance;
+            private TaskFactoryWrapper _clr4TaskFactoryWrapperInstance;
 #endif
 
             /// <summary>
@@ -1424,6 +1425,11 @@ namespace Microsoft.Build.Execution
                     && string.Equals(taskIdentityParameters.Runtime, XMakeAttributes.MSBuildRuntimeValues.clr2, StringComparison.OrdinalIgnoreCase))
                 {
                     return ref _clr2TaskFactoryWrapperInstance;
+                }
+                if (IsBuiltInTaskFactory
+                    && string.Equals(taskIdentityParameters.Runtime, XMakeAttributes.MSBuildRuntimeValues.clr4, StringComparison.OrdinalIgnoreCase))
+                {
+                    return ref _clr4TaskFactoryWrapperInstance;
                 }
 #endif
                 return ref _taskFactoryWrapperInstance;

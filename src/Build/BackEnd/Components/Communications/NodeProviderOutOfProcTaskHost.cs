@@ -59,6 +59,10 @@ namespace Microsoft.Build.BackEnd
         private static NodeProviderOutOfProcTaskHost s_processWideInstance;
         private readonly bool _processWide;
 
+#if RUNTIME_TYPE_NETCORE
+        private readonly VisualStudioInstanceCache _visualStudioInstances = new(VisualStudioLocationHelper.GetInstances);
+#endif
+
         /// <summary>
         /// Store the path for MSBuild / MSBuildTaskHost so that we don't have to keep recalculating it.
         /// </summary>
@@ -314,7 +318,7 @@ namespace Microsoft.Build.BackEnd
 #if RUNTIME_TYPE_NETCORE
             // Query Visual Studio installations again for the next build, so that installing or removing one takes effect
             // in a process that serves several builds.
-            s_visualStudioInstances = null;
+            _visualStudioInstances.Clear();
 #endif
 
             if (_nodeContexts is null)
@@ -939,6 +943,15 @@ namespace Microsoft.Build.BackEnd
             visualStudioResolution = VisualStudioTaskHostResolution.NotApplicable.Instance;
             TaskHostNodeKey nodeKey = default;
 
+#if RUNTIME_TYPE_NETCORE
+            // Packet version alone does not establish conversion support in Framework task hosts.
+            if (requiresParameterConversion && !Handshake.IsHandshakeOptionEnabled(requestedNodeKey.HandshakeOptions, HandshakeOptions.NET))
+            {
+                parameterConversionUnsupported = true;
+                return false;
+            }
+#endif
+
             if (taskHostParameters.MSBuildAssemblyPath is null && taskHostParameters.DotnetHostPath is null)
             {
                 KeyValuePair<TaskHostNodeKey, NodeContext>? reusableConnection = null;
@@ -1046,6 +1059,20 @@ namespace Microsoft.Build.BackEnd
                     }
                 }
 
+#if RUNTIME_TYPE_NETCORE
+                if (NativeMethodsShared.IsWindows
+                    && !Handshake.IsHandshakeOptionEnabled(nodeKey.HandshakeOptions, HandshakeOptions.NET)
+                    && !Handshake.IsHandshakeOptionEnabled(nodeKey.HandshakeOptions, HandshakeOptions.CLR2))
+                {
+                    // This setting belongs to the selected host, not to the parent build environment.
+                    Assumed.NotNullOrEmpty(context.TaskHostExecutablePath);
+                    Dictionary<string, string> hostEnvironment = new(configuration.BuildProcessEnvironment, StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["MSBUILD_EXE_PATH"] = context.TaskHostExecutablePath,
+                    };
+                    configuration.SetResolvedBuildProcessEnvironment(hostEnvironment);
+                }
+#endif
                 context.SendData(configuration);
                 connection = context;
                 return true;
@@ -1160,7 +1187,11 @@ namespace Microsoft.Build.BackEnd
             int communicationNodeId = Interlocked.Increment(ref _nextNodeId);
 
             // Create callbacks that capture the TaskHostNodeKey
-            void OnNodeContextCreated(NodeContext context) => NodeContextCreated(context, nodeKey);
+            void OnNodeContextCreated(NodeContext context)
+            {
+                context.TaskHostExecutablePath = nodeLaunchData.MSBuildLocation;
+                NodeContextCreated(context, nodeKey);
+            }
 
             CommunicationsUtilities.Trace($"For a host context of {hostContext}, spawning executable from {nodeLaunchData.MSBuildLocation}.");
 
@@ -1212,7 +1243,9 @@ namespace Microsoft.Build.BackEnd
             HandshakeOptions hostContext,
             out VisualStudioTaskHostResolution visualStudioResolution)
         {
-            visualStudioResolution = ResolveVisualStudioTaskHost(hostContext);
+            visualStudioResolution = NativeMethodsShared.IsWindows
+                ? ResolveVisualStudioTaskHost(hostContext, _visualStudioInstances.GetInstances)
+                : VisualStudioTaskHostResolution.NotApplicable.Instance;
             if (visualStudioResolution is not VisualStudioTaskHostResolution.Found found)
             {
                 CommunicationsUtilities.Trace($"For a host context of {hostContext}, no single Visual Studio installation was found.");
@@ -1298,10 +1331,27 @@ namespace Microsoft.Build.BackEnd
 #if RUNTIME_TYPE_NETCORE
         private static readonly int s_currentVisualStudioMajorVersion = Version.Parse(MSBuildConstants.CurrentVisualStudioVersion).Major;
 
-        /// <summary>
-        /// Visual Studio installations reported by the Visual Studio setup API, queried at most once per build.
-        /// </summary>
-        private static IList<VisualStudioInstance> s_visualStudioInstances;
+        internal sealed class VisualStudioInstanceCache(Func<IList<VisualStudioInstance>> query)
+        {
+            private readonly LockType _lock = new();
+            private IList<VisualStudioInstance> _instances;
+
+            internal IList<VisualStudioInstance> GetInstances()
+            {
+                lock (_lock)
+                {
+                    return _instances ??= query();
+                }
+            }
+
+            internal void Clear()
+            {
+                lock (_lock)
+                {
+                    _instances = null;
+                }
+            }
+        }
 
         /// <summary>
         /// Locates a task host in a Visual Studio installation to run tasks that require the .NET Framework.
@@ -1311,7 +1361,7 @@ namespace Microsoft.Build.BackEnd
         /// <param name="hostContext">The handshake options of the requested task host.</param>
         internal static VisualStudioTaskHostResolution ResolveVisualStudioTaskHost(HandshakeOptions hostContext)
             => NativeMethodsShared.IsWindows
-                ? ResolveVisualStudioTaskHost(hostContext, GetVisualStudioInstances)
+                ? ResolveVisualStudioTaskHost(hostContext, VisualStudioLocationHelper.GetInstances)
                 : VisualStudioTaskHostResolution.NotApplicable.Instance;
 
         /// <summary>
@@ -1366,9 +1416,6 @@ namespace Microsoft.Build.BackEnd
 
             return builder.ToString();
         }
-
-        private static IList<VisualStudioInstance> GetVisualStudioInstances()
-            => s_visualStudioInstances ??= VisualStudioLocationHelper.GetInstances();
 
         /// <summary>
         /// .NET Framework task hosts are served by Visual Studio; .NET task hosts use the SDK.

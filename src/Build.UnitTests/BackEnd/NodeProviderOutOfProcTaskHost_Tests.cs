@@ -2,8 +2,12 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Build.BackEnd;
+using Microsoft.Build.Evaluation;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
@@ -163,6 +167,71 @@ namespace Microsoft.Build.UnitTests.BackEnd
         }
 
 #if RUNTIME_TYPE_NETCORE
+        [Fact]
+        public void VisualStudioDiscoveryCacheIsSynchronizedAndRefreshesAfterClear()
+        {
+            int calls = 0;
+            NodeProviderOutOfProcTaskHost.VisualStudioInstanceCache cache = new(() =>
+            {
+                Interlocked.Increment(ref calls);
+                return new List<VisualStudioInstance>();
+            });
+
+            Parallel.For(0, 100, _ => cache.GetInstances());
+            calls.ShouldBe(1);
+            cache.Clear();
+            Parallel.For(0, 100, _ => cache.GetInstances());
+            calls.ShouldBe(2);
+        }
+
+        [Fact]
+        public void VisualStudioDiscoveryInvalidationWaitsForAnInFlightQuery()
+        {
+            using ManualResetEventSlim started = new();
+            using ManualResetEventSlim finish = new();
+            int calls = 0;
+            NodeProviderOutOfProcTaskHost.VisualStudioInstanceCache cache = new(() =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    started.Set();
+                    finish.Wait();
+                }
+
+                return new List<VisualStudioInstance>();
+            });
+
+            Task query = Task.Run(() => cache.GetInstances());
+            try
+            {
+                started.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+                Task invalidate = Task.Run(cache.Clear);
+                finish.Set();
+                Task.WaitAll(query, invalidate);
+                cache.GetInstances();
+                calls.ShouldBe(2);
+            }
+            finally
+            {
+                finish.Set();
+            }
+        }
+
+#if FEATURE_NET35_TASKHOST
+        [Theory]
+        [InlineData(true, true, true)]
+        [InlineData(true, false, false)]
+        [InlineData(false, false, true)]
+        public void TaskHostAvailabilityRequiresClr2WhenRequested(bool clr2, bool installed, bool expected)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            string executable = env.CreateFile("taskhost.exe", "").Path;
+            HandshakeOptions options = HandshakeOptions.TaskHost | (clr2 ? HandshakeOptions.CLR2 : HandshakeOptions.None);
+            IntrinsicFunctions.IsTaskHostAvailable(executable, options, () => installed).ShouldBe(expected);
+            IntrinsicFunctions.IsTaskHostAvailable(executable + ".missing", options, () => installed).ShouldBeFalse();
+        }
+#endif
+
         [WindowsOnlyTheory]
         [InlineData((int)HandshakeOptions.None, "")]
         [InlineData((int)HandshakeOptions.X64, "amd64")]

@@ -1021,6 +1021,8 @@ namespace Microsoft.Build.BackEnd
 
             internal Process Process { get { return _process; } }
 
+            internal string TaskHostExecutablePath { get; set; }
+
             /// <summary>
             /// An array used to store the header byte for each packet when read.
             /// </summary>
