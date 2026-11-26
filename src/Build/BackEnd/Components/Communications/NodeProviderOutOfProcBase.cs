@@ -54,6 +54,11 @@ namespace Microsoft.Build.BackEnd
         protected int TimeoutForNewNodeCreation { get; init; } = 30000;
 
         /// <summary>
+        /// Controls parallel node creation.
+        /// </summary>
+        protected ParallelOptions NodeCreationParallelOptions { get; init; } = new();
+
+        /// <summary>
         /// The amount of time to wait for an out-of-proc node to exit.
         /// </summary>
         private const int TimeoutForWaitForExit = 30000;
@@ -233,7 +238,7 @@ namespace Microsoft.Build.BackEnd
         /// <param name="createNode">Callback when a node is created.</param>
         /// <param name="terminateNode">Callback when a node terminates.</param>
         /// <param name="numberOfNodesToCreate">Number of nodes to create.</param>
-        /// <param name="lastConnectionFailure">A description of the last failed attempt to connect to a new node, or null if no attempt failed.</param>
+        /// <param name="lastConnectionFailure">A description of the last failed attempt for a node that exhausted its retries, or null if every node connected.</param>
         protected IList<NodeContext> GetNodes(
             NodeLaunchData nodeLaunchData,
             int nextNodeId,
@@ -322,7 +327,7 @@ namespace Microsoft.Build.BackEnd
             ConcurrentQueue<Exception> exceptions = new();
             string lastFailure = null;
             int currentProcessId = EnvironmentUtilities.CurrentProcessId;
-            Parallel.For(nextNodeId, nextNodeId + numberOfNodesToCreate, (nodeId) =>
+            Parallel.For(nextNodeId, nextNodeId + numberOfNodesToCreate, NodeCreationParallelOptions, (nodeId) =>
             {
                 try
                 {
@@ -433,6 +438,7 @@ namespace Microsoft.Build.BackEnd
                 // host process running somewhere which is also trying to create nodes right now. It might
                 // find our newly created node and connect to it before we get a chance.
                 int retries = NodeCreationRetries;
+                string nodeFailure = null;
                 while (retries-- > 0)
                 {
 #if FEATURE_NET35_TASKHOST
@@ -495,19 +501,20 @@ namespace Microsoft.Build.BackEnd
                         }
 
                         CommunicationsUtilities.Trace($"Could not connect to node with PID {msbuildProcess.Id}; it has exited with exit code {exitCode?.ToString(CultureInfo.InvariantCulture) ?? "unknown"}. This can indicate a crash at startup");
-                        lastFailure = exitCode is null
+                        nodeFailure = exitCode is null
                             ? ResourceUtilities.FormatResourceStringIgnoreCodeAndKeyword("NodeConnectionFailed", msbuildProcess.Id, pipeName, errorMessage)
                             : ResourceUtilities.FormatResourceStringIgnoreCodeAndKeyword("NodeConnectionFailedProcessExited", msbuildProcess.Id, pipeName, errorMessage, exitCode.Value);
                     }
                     else
                     {
                         CommunicationsUtilities.Trace($"Could not connect to node with PID {msbuildProcess.Id}; it is still running. This can occur when two multiprocess builds run in parallel and the other one 'stole' this node");
-                        lastFailure = ResourceUtilities.FormatResourceStringIgnoreCodeAndKeyword("NodeConnectionFailed", msbuildProcess.Id, pipeName, errorMessage);
+                        nodeFailure = ResourceUtilities.FormatResourceStringIgnoreCodeAndKeyword("NodeConnectionFailed", msbuildProcess.Id, pipeName, errorMessage);
                     }
 
                     msbuildProcess.Dispose();
                 }
 
+                Interlocked.Exchange(ref lastFailure, nodeFailure);
                 return false;
             }
 
