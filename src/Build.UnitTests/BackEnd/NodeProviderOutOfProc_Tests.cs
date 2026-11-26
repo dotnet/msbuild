@@ -6,6 +6,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Exceptions;
@@ -70,17 +71,13 @@ namespace Microsoft.Build.UnitTests.BackEnd
             error.Code.ShouldBe("MSB4218");
             error.Message.ShouldContain("-maxCpuCount:1");
 
-            // The connection error text comes from the OS, so check the text around it.
             string reason = ResourceUtilities.FormatResourceStringIgnoreCodeAndKeyword(
                 "NodeConnectionFailedProcessExited",
                 launcher.LastProcessId,
                 NamedPipeUtil.GetPlatformSpecificPipeName(launcher.LastProcessId),
-                "\0",
+                new TimeoutException().Message.TrimEnd(),
                 ExitingNodeLauncher.ExitCode);
-            foreach (string part in reason.Split('\0'))
-            {
-                error.Message.ShouldContain(part);
-            }
+            error.Message.ShouldContain(reason);
         }
 
         /// <summary>
@@ -110,6 +107,29 @@ namespace Microsoft.Build.UnitTests.BackEnd
             log.ShouldContain(line => line != null && line.Contains(failedPipeName));
         }
 
+        [Fact]
+        public void CreateNodes_WhenAnotherNodeSucceedsAfterRetry_LogsFailureOfNodeThatExhaustedRetries()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            using PartlyWorkingNodeLauncher launcher = new(workingNodeId: 3, failWorkingNodeFirstAttempt: true);
+            ConcurrentQueue<string> log = new();
+            TestComponentHost host = new(
+                new BuildParameters { MaxNodeCount = 2, EnableNodeReuse = false },
+                new MockLoggingService(log.Enqueue),
+                launcher);
+            QuickNodeProviderOutOfProc provider = new(retries: 2, timeout: 3000, maxParallelism: 1);
+            provider.InitializeComponent(host);
+
+            IList<NodeInfo> nodes = provider.CreateNodes(nextNodeId: 2, launcher, CreateNodeConfiguration, numberOfNodesToCreate: 2);
+
+            nodes.ShouldHaveSingleItem().NodeId.ShouldBe(3);
+            launcher.LaunchedNodeIds.ToArray().ShouldBe([2, 2, 3, 3]);
+            string failedPipeName = NamedPipeUtil.GetPlatformSpecificPipeName(launcher.FailedProcessId);
+            string transientPipeName = NamedPipeUtil.GetPlatformSpecificPipeName(launcher.TransientFailedProcessId);
+            log.ShouldContain(line => line != null && line.Contains(failedPipeName));
+            log.ShouldNotContain(line => line != null && line.Contains(transientPipeName));
+        }
+
         private static NodeConfiguration CreateNodeConfiguration(NodeInfo nodeInfo) => new(
             nodeInfo.NodeId,
             new BuildParameters(),
@@ -123,10 +143,11 @@ namespace Microsoft.Build.UnitTests.BackEnd
         {
             public const int Retries = 2;
 
-            public QuickNodeProviderOutOfProc(int retries = Retries, int timeout = 100)
+            public QuickNodeProviderOutOfProc(int retries = Retries, int timeout = 100, int maxParallelism = -1)
             {
                 NodeCreationRetries = retries;
                 TimeoutForNewNodeCreation = timeout;
+                NodeCreationParallelOptions = new ParallelOptions { MaxDegreeOfParallelism = maxParallelism };
             }
         }
 
@@ -156,17 +177,25 @@ namespace Microsoft.Build.UnitTests.BackEnd
         /// For other node ids, starts a process that exits at once, so the connection fails.
         /// Also acts as a packet factory that ignores all packets.
         /// </summary>
-        private sealed class PartlyWorkingNodeLauncher(int workingNodeId) : INodeLauncher, IBuildComponent, INodePacketFactory, IDisposable
+        private sealed class PartlyWorkingNodeLauncher(int workingNodeId, bool failWorkingNodeFirstAttempt = false) : INodeLauncher, IBuildComponent, INodePacketFactory, IDisposable
         {
             private readonly ConcurrentQueue<Process> _processes = new();
             private ServerNodeEndpointOutOfProc _endpoint;
             private int _failedProcessId;
+            private int _transientFailedProcessId;
+            private int _workingNodeAttempts;
 
             public int FailedProcessId => Volatile.Read(ref _failedProcessId);
 
+            public int TransientFailedProcessId => Volatile.Read(ref _transientFailedProcessId);
+
+            public ConcurrentQueue<int> LaunchedNodeIds { get; } = new();
+
             public Process Start(NodeLaunchData launchData, int nodeId)
             {
-                bool works = nodeId == workingNodeId;
+                LaunchedNodeIds.Enqueue(nodeId);
+                bool isWorkingNode = nodeId == workingNodeId;
+                bool works = isWorkingNode && (!failWorkingNodeFirstAttempt || Interlocked.Increment(ref _workingNodeAttempts) > 1);
                 ProcessStartInfo startInfo = (NativeMethodsShared.IsWindows, works) switch
                 {
                     (true, true) => new ProcessStartInfo("cmd.exe", "/c ping -n 60 127.0.0.1 > nul"),
@@ -190,7 +219,14 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 else
                 {
                     process.WaitForExit();
-                    Volatile.Write(ref _failedProcessId, process.Id);
+                    if (isWorkingNode)
+                    {
+                        Volatile.Write(ref _transientFailedProcessId, process.Id);
+                    }
+                    else
+                    {
+                        Volatile.Write(ref _failedProcessId, process.Id);
+                    }
                 }
 
                 return process;
