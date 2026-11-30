@@ -466,7 +466,7 @@ internal partial class Expander<P, I>
                                 && IsFileOrDirectoryPathArgument(_methodMethodName, n))
                             || (_receiverType == typeof(System.IO.Path)
                                 && IsSystemIOPathPathArgument(_methodMethodName, n)
-                                && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14)))
+                                && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)))
                         {
                             AbsolutePath? resolved = FileUtilities.MakeFullPathFromThreadWorkingDirectory((string)args[n]);
                             if (resolved.HasValue)

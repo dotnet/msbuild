@@ -344,7 +344,7 @@ namespace Microsoft.Build.Evaluation
         public static string MakeRelative(string basePath, string path)
         {
             // Resolve "basePath" against the thread working directory. 
-            string resolvedBasePath = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14)
+            string resolvedBasePath = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)
                 ? ResolveAgainstThreadWorkingDirectory(basePath)
                 : basePath;
             // A relative "path" is considered being relative to basePath, not the thread working directory.

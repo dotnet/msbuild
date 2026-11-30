@@ -35,7 +35,7 @@ namespace Microsoft.Build.Evaluation.Expander
         internal static void LogFunctionCall(Type receiverType, string methodName, string fileName, object? objectInstance, object[] args)
         {
             // In -mt mode the process current directory is shared (and may be the sentinel directory), so use the project's thread working directory.
-            string currentDirectory = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14)
+            string currentDirectory = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)
                 ? FileUtilities.CurrentThreadWorkingDirectory ?? Directory.GetCurrentDirectory()
                 : Directory.GetCurrentDirectory();
             var logFile = Path.Combine(currentDirectory, fileName);
@@ -112,7 +112,7 @@ namespace Microsoft.Build.Evaluation.Expander
             {
                 if (ParseArgs.TryGetArg(args, out string? arg0) && arg0 != null)
                 {
-                    if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14))
+                    if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
                     {
                         returnVal = Path.GetFullPath(FileUtilities.MakeFullPathFromThreadWorkingDirectory(arg0)?.Value ?? arg0);
                     }

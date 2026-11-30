@@ -6025,7 +6025,7 @@ $(
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
             string drive = Path.GetPathRoot(correctDir.Path).Substring(0, 2);
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_14.ToString());
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
 
             ChangeWaves.ResetStateForTests();
             try
