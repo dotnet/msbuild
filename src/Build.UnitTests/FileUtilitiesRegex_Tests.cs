@@ -141,16 +141,25 @@ namespace Microsoft.Build.Engine.UnitTests
         }
 
         [WindowsOnlyTheory]
-        [InlineData("C:", true)]
-        [InlineData("C:app.trustinfo", true)]
-        [InlineData("C:\\app.trustinfo", false)]
-        [InlineData("C:/app.trustinfo", false)]
-        [InlineData("app.trustinfo", false)]
-        [InlineData("", false)]
-        public void DetectDriveRelativePaths(string path, bool expected)
+        [InlineData("C:", true, "C:")]
+        [InlineData("C:app.trustinfo", true, "C:app.trustinfo")]
+        [InlineData("C:\\app.trustinfo", false, "C:\\app.trustinfo")]
+        [InlineData("C:/app.trustinfo", false, "C:/app.trustinfo")]
+        [InlineData("app.trustinfo", false, "app.trustinfo")]
+        [InlineData("", false, "")]
+#if NETFRAMEWORK
+        [InlineData(" C:app.trustinfo", true, "C:app.trustinfo")]
+        [InlineData("  C:app.trustinfo", true, "C:app.trustinfo")]
+        [InlineData(" C:\\app.trustinfo", false, "C:\\app.trustinfo")]
+#else
+        [InlineData(" C:app.trustinfo", false, " C:app.trustinfo")]
+        [InlineData("  C:app.trustinfo", false, "  C:app.trustinfo")]
+        [InlineData(" C:\\app.trustinfo", false, " C:\\app.trustinfo")]
+#endif
+        public void DetectDriveRelativePaths(string path, bool expected, string expectedPath)
         {
             FileUtilitiesRegex.TryGetDriveRelativePath(path, out string driveRelativePath).ShouldBe(expected);
-            driveRelativePath.ShouldBe(path);
+            driveRelativePath.ShouldBe(expectedPath);
         }
 
         [Fact]

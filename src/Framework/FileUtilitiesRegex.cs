@@ -83,16 +83,7 @@ namespace Microsoft.Build.Shared
         {
             driveRelativePath = path;
 #if NETFRAMEWORK
-            int start = 0;
-            while (start < path.Length && path[start] == ' ')
-            {
-                start++;
-            }
-
-            if (start > 0)
-            {
-                driveRelativePath = path.Substring(start);
-            }
+            driveRelativePath = driveRelativePath.TrimStart(' ');
 #endif
             return StartsWithDrivePattern(driveRelativePath) &&
                 (driveRelativePath.Length == 2 ||

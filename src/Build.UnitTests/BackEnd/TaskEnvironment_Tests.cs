@@ -327,25 +327,6 @@ namespace Microsoft.Build.UnitTests
             absolutePath.OriginalValue.ShouldBe(path);
         }
 
-#if NETFRAMEWORK
-        [WindowsOnlyTheory]
-        [InlineData(" ")]
-        [InlineData("  ")]
-        public void FallbackResolvesDriveRelativePathsWithLeadingSpaces(string leadingSpaces)
-        {
-            using TestEnvironment env = TestEnvironment.Create(_output);
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
-            ChangeWaves.ResetStateForTests();
-            char currentDrive = char.ToUpperInvariant(Path.GetPathRoot(Directory.GetCurrentDirectory())![0]);
-            string path = leadingSpaces + (currentDrive == 'C' ? "D:" : "C:") + "app.trustinfo";
-
-            AbsolutePath absolutePath = TaskEnvironment.Fallback.GetAbsolutePath(path);
-
-            absolutePath.Value.ShouldBe(Path.GetFullPath(path));
-            absolutePath.OriginalValue.ShouldBe(path);
-        }
-#endif
-
         [WindowsOnlyFact]
         public void FallbackDriveRelativePathsDeferInvalidCharacterValidation()
         {

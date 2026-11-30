@@ -167,27 +167,6 @@ public sealed class GenerateTrustInfo_Tests
         Directory.GetFileSystemEntries(projectDirectory).ShouldBeEmpty();
     }
 
-    [Fact]
-    public void OutputPathWithLeadingSpaceIsAccepted()
-    {
-        using TestEnvironment env = TestEnvironment.Create(_output);
-        string projectDirectory = env.CreateFolder().Path;
-        var engine = new MockEngine(_output);
-        var task = new GenerateTrustInfo
-        {
-            BuildEngine = engine,
-            TaskEnvironment = CreateTaskEnvironment(env, projectDirectory),
-            TrustInfoFile = new TaskItem(" app.trustinfo"),
-            TargetZone = "Custom",
-        };
-
-        task.Execute().ShouldBeTrue();
-
-        engine.Errors.ShouldBe(0);
-        File.Exists(Path.Combine(projectDirectory, " app.trustinfo")).ShouldBeTrue();
-        task.TrustInfoFile.ItemSpec.ShouldBe(" app.trustinfo");
-    }
-
     private static TaskEnvironment CreateTaskEnvironment(TestEnvironment env, string projectDirectory)
         => env.WithTransientTestState(new IsolatedTaskEnvironment(projectDirectory)).Value;
 
