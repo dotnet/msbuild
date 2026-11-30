@@ -28,7 +28,7 @@ Two gates are intended to constrain what can be called:
 
 1. **Static calls** are limited to a curated allowlist of types/members
    (plus the MSBuild intrinsics).
-2. **Instance calls** use the `PropertyFunctionReceiver` allowlist when Change Wave 18.14 or the trimming feature switch is enabled.
+2. **Instance calls** use the `PropertyFunctionReceiver` allowlist when Change Wave 18.15 or the trimming feature switch is enabled.
    The legacy configuration permits any public instance member except `GetType`.
 
 The legacy second gate is effectively unbounded. Because each chained call rebinds against
@@ -124,7 +124,7 @@ A static call `[Type]::Method(...)` is checked twice:
 
 ### 3.2 Legacy instance call gating is effectively unbounded
 
-In the **unrestricted** configuration (untrimmed, with Change Wave 18.14 disabled), `IsInstanceMethodAvailable`
+In the **unrestricted** configuration (untrimmed, with Change Wave 18.15 disabled), `IsInstanceMethodAvailable`
 ([Expander.cs#L4853](../../src/Build/Evaluation/Expander.cs#L4853)) reduces to a single denial:
 
 ```csharp
@@ -133,7 +133,7 @@ return !string.Equals("GetType", methodName, StringComparison.OrdinalIgnoreCase)
 
 so every other public instance method/property/field on the runtime receiver type is callable.
 That unbounded surface is exactly what the **now-implemented** receiver restriction bounds: when
-`RestrictPropertyFunctionReceivers` or Change Wave 18.14 is on, this gate
+`RestrictPropertyFunctionReceivers` or Change Wave 18.15 is on, this gate
 instead consults the `PropertyFunctionReceiver` allowlist (§10). The reachability analysis in §4-§8
 describes the unrestricted surface; §10 is what closes it.
 
@@ -322,7 +322,7 @@ The **now-implemented** constraining mode (§10) does exactly this: it hooks `Is
 member deny-list - a small, statically known set the trimmer can root, rather than the
 open BCL closure. Because dir-walk idioms such as
 `$([System.IO.Directory]::GetParent($(X)).Parent.FullName)` are common in real
-builds, the allowlist preserves this read-only navigation. Change Wave 18.14 enables the restriction
+builds, the allowlist preserves this read-only navigation. Change Wave 18.15 enables the restriction
 under the JIT, with a temporary compatibility opt-out. The independent `RestrictPropertyFunctionReceivers`
 feature switch is **forced on under trimming**. It folds to a constant and removes the unbounded branch,
 regardless of the change wave. The full trim-safe design is in §10.
@@ -363,7 +363,7 @@ bounded by a wave-enabled / trim-forced receiver-type restriction.
 What shipped:
 
 - A receiver allowlist, [`PropertyFunctionReceiver`](../../src/Build/Evaluation/PropertyFunctionReceiver.cs),
-  enabled by Change Wave 18.14 or the `RestrictPropertyFunctionReceivers` feature switch in
+  enabled by Change Wave 18.15 or the `RestrictPropertyFunctionReceivers` feature switch in
   [`FeatureSwitches`](../../src/Framework/FeatureSwitches.cs). The wide property-function gates now read
   `FeatureSwitches.EnableAllPropertyFunctions` (a `[FeatureGuard]` switch) instead of the old `Traits`
   environment read, so the trimmer can substitute a constant and remove the unbounded branch.
@@ -383,8 +383,8 @@ trimmer keeps, so it could not satisfy "no runtime re-enablement under trimming"
 `[FeatureSwitchDefinition]` is substituted to a constant and its dead branch removed. ChangeWaves are
 time-boxed opt-*outs*; this is a permanent trim boundary that must be non-disableable under trimming.
 
-**Behavior:** Change Wave 18.14 enables the receiver allowlist in untrimmed hosts.
-Set `MSBUILDDISABLEFEATURESFROMVERSION=18.14` to temporarily restore the legacy instance surface.
+**Behavior:** Change Wave 18.15 enables the receiver allowlist in untrimmed hosts.
+Set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to temporarily restore the legacy instance surface.
 The `Microsoft.Build.RestrictPropertyFunctionReceivers` AppContext switch remains independent.
 Setting it to `true` enforces the restriction even with the wave disabled.
 Setting it to `false` does not disable the wave.

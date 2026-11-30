@@ -37,9 +37,9 @@ Change wave checks around features will be removed in the release that accompani
 
 ### 18.15
 - [Untar extracts symbolic and hard link entries instead of skipping them.](https://github.com/dotnet/msbuild/pull/15747) Links that resolve outside the destination directory are rejected with MSB4340. The `Include` and `Exclude` filters ignore the leading `./` that archives created from `.` add to every entry name, and a single pattern is normalized like a list of patterns, so patterns that contain `/` also match on Windows. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to skip link entries and keep the previous filter matching.
+- [Chained property functions enforce the instance receiver allowlist.](https://github.com/dotnet/msbuild/pull/15628) File and directory metadata remain available, but instance methods such as `Delete`, `OpenWrite`, and `GetFiles` are rejected with MSB4185. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to restore legacy behavior in untrimmed hosts. This opt-out does not override `Microsoft.Build.RestrictPropertyFunctionReceivers=true` or the restriction in trimmed hosts.
 
 ### 18.14
-- [Chained property functions enforce the instance receiver allowlist.](https://github.com/dotnet/msbuild/pull/15628) File and directory metadata remain available, but instance methods such as `Delete`, `OpenWrite`, and `GetFiles` are rejected with MSB4185. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.14` to restore legacy behavior in untrimmed hosts. This opt-out does not override `Microsoft.Build.RestrictPropertyFunctionReceivers=true` or the restriction in trimmed hosts.
 - [AssignTargetPath recognizes forward slashes in relative path specifiers and correctly handles relative paths outside the root folder cone on Windows.](https://github.com/dotnet/msbuild/pull/15267)
 - [AddToWin32Manifest preserves the generated manifest's timestamp when its contents are unchanged, allowing CoreCompile to skip unchanged builds with PreferNativeArm64 enabled.](https://github.com/dotnet/msbuild/issues/15417) Set `MSBUILDDISABLEFEATURESFROMVERSION=18.14` to retain unconditional manifest writes.
 

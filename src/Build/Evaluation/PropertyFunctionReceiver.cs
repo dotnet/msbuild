@@ -14,7 +14,7 @@ namespace Microsoft.Build.Evaluation;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Used when Change Wave 18.14 or the <c>RestrictPropertyFunctionReceivers</c> feature switch is enabled.
+/// Used when Change Wave 18.15 or the <c>RestrictPropertyFunctionReceivers</c> feature switch is enabled.
 /// It limits dotting to a curated, bounded set of receiver types so the members reachable by
 /// reflection are predictable and statically known, which keeps the property-function path trim compatible.
 /// </para>
