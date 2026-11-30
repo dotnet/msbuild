@@ -23,10 +23,6 @@ public class PropertyFunctionExpansionBenchmark
     private const string InstanceReplaceExpression = "$(Text.Replace('-', '_'))";
     private const string InstanceWithPropertyArgumentExpression = "$(Text.Replace('$(Prefix)', 'value-'))";
     private const string ChainedInstanceMethods = "$(Text.Substring(7).ToUpperInvariant())";
-    private const string FileInfoNameExpression = "$([System.IO.FileInfo]::new('$(SamplePath)').Name)";
-    private const string DirectoryInfoNameExpression = "$([System.IO.Directory]::GetParent('$(SamplePath)').Name)";
-    private const string RegexGroupExpression = "$([System.Text.RegularExpressions.Regex]::Match('b', '(b)').Groups[1].Value)";
-    private const string SparseRegexGroupExpression = "$([System.Text.RegularExpressions.Regex]::Match('b', '(?<10>b)').Groups[10].Value)";
     private const string NestedFunctions = "$([System.String]::Concat($([System.String]::Concat('prefix', '-')), 'suffix'))";
     private const string IntrinsicFunction = "$([MSBuild]::ValueOrDefault('$(Undefined)', 'fallback'))";
     private const string IntrinsicAddExpression = "$([MSBuild]::Add(40, 2))";
@@ -41,7 +37,6 @@ public class PropertyFunctionExpansionBenchmark
         builder.AddProperty("Prefix", "prefix-");
         builder.AddProperty("Suffix", "suffix");
         builder.AddProperty("OutputPath", @"bin\Release\net11.0");
-        builder.AddProperty("SamplePath", Path.Combine(Environment.CurrentDirectory, "input.txt"));
         _fixture = builder.Build();
     }
 
@@ -84,22 +79,6 @@ public class PropertyFunctionExpansionBenchmark
     [Benchmark]
     public string ChainedInstance()
         => Expand(ChainedInstanceMethods);
-
-    [Benchmark]
-    public string FileInfoName()
-        => Expand(FileInfoNameExpression);
-
-    [Benchmark]
-    public string DirectoryInfoName()
-        => Expand(DirectoryInfoNameExpression);
-
-    [Benchmark]
-    public string RegexGroup()
-        => Expand(RegexGroupExpression);
-
-    [Benchmark]
-    public string SparseRegexGroup()
-        => Expand(SparseRegexGroupExpression);
 
     [Benchmark]
     public string Nested()
