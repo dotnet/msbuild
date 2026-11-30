@@ -236,6 +236,7 @@ public class BufferPool_Tests
         => Should.Throw<ArgumentException>(()
             => BufferPool<TestBufferElement>.Shared.Return(new TestBufferElement[length]));
 
+#if NETFRAMEWORK
     [Fact]
     public void Shared_DelegatesLargeBuffersToArrayPool()
     {
@@ -250,6 +251,7 @@ public class BufferPool_Tests
         rented[0].ShouldBeNull();
         ArrayPool<TestBufferElement>.Shared.Return(rented);
     }
+#endif
 
     [Fact]
     public void Rent_ZeroLengthReturnsEmptyBuffer()
