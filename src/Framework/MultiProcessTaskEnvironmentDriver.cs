@@ -57,6 +57,12 @@ namespace Microsoft.Build.Framework
         }
 
         /// <inheritdoc/>
+        public AbsolutePath GetTempPath()
+        {
+            return GetAbsolutePath(Path.GetTempPath());
+        }
+
+        /// <inheritdoc/>
         public string? GetEnvironmentVariable(string name)
         {
             return Environment.GetEnvironmentVariable(name);

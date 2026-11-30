@@ -18,6 +18,7 @@ namespace MSBuild.Bootstrap.Utils.Tasks
     public sealed class InstallDotNetCoreTask : ToolTask
     {
         private const string ScriptName = "dotnet-install";
+        private const int MaxScriptDownloadAttempts = 3;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="InstallDotNetCoreTask"/> class.
@@ -54,6 +55,8 @@ namespace MSBuild.Bootstrap.Utils.Tasks
         /// </summary>
         public string DotNetInstallBaseUrl { get; set; } = "https://dot.net/v1/";
 
+        internal HttpMessageHandler HttpMessageHandler { get; set; } = null!;
+
         private bool IsWindows => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
         protected override string ToolName => IsWindows ? "powershell.exe" : "/bin/bash";
@@ -78,8 +81,6 @@ namespace MSBuild.Bootstrap.Utils.Tasks
                 AsyncTasks.Task.Run(() => DownloadScriptAsync(executionSettings.ScriptName, executionSettings.ScriptsFullPath)).GetAwaiter().GetResult();
             }
 
-            MakeScriptExecutable(executionSettings.ScriptsFullPath);
-
             return RunScript(executionSettings);
         }
 
@@ -96,38 +97,62 @@ namespace MSBuild.Bootstrap.Utils.Tasks
         /// <param name="scriptPath">The path where the script will be saved.</param>
         private async AsyncTasks.Task DownloadScriptAsync(string scriptName, string scriptPath)
         {
-            using (HttpClient client = new HttpClient())
+            string scriptContent = await DownloadScriptContentAsync(scriptName).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(scriptContent))
             {
-                HttpResponseMessage response = await client.GetAsync($"{DotNetInstallBaseUrl}{scriptName}").ConfigureAwait(false);
-                if (response.IsSuccessStatusCode)
+                File.WriteAllText(scriptPath, scriptContent);
+            }
+        }
+
+        private async AsyncTasks.Task<string> DownloadScriptContentAsync(string scriptName)
+        {
+            string scriptUrl = $"{DotNetInstallBaseUrl}{scriptName}";
+
+#pragma warning disable CA2000 // Dispose objects before losing scope because HttpClientHandler is disposed by HttpClient.Dispose()
+            using (HttpClient client = new HttpClient(HttpMessageHandler ?? new HttpClientHandler(), disposeHandler: true))
+#pragma warning restore CA2000
+            {
+                using (HttpResponseMessage response = await GetScriptDownloadResponseAsync(client, scriptUrl).ConfigureAwait(false))
                 {
-                    string scriptContent = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    if (!string.IsNullOrEmpty(scriptContent))
+                    if (response == null)
                     {
-                        File.WriteAllText(scriptPath, scriptContent);
+                        return null!;
                     }
-                }
-                else
-                {
+
+                    if (response.IsSuccessStatusCode)
+                    {
+                        return await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    }
+
                     Log.LogError($"Install-scripts download from {DotNetInstallBaseUrl} error. Status code: {response.StatusCode}.");
+                    return null!;
                 }
             }
         }
 
-        /// <summary>
-        /// Makes the installation script executable on non-Windows platforms.
-        /// </summary>
-        /// <param name="scriptPath">The path of the script to make executable.</param>
-        private void MakeScriptExecutable(string scriptPath)
+        private async AsyncTasks.Task<HttpResponseMessage> GetScriptDownloadResponseAsync(HttpClient client, string scriptUrl)
         {
-            if (!IsWindows)
+            for (int attempt = 1; attempt <= MaxScriptDownloadAttempts; attempt++)
             {
-                int exitCode = ExecuteTool("/bin/chmod", string.Empty, $"+x \"{scriptPath}\"");
-                if (exitCode != 0)
+                try
                 {
-                    Log.LogError($"Install-scripts can not be made executable due to the errors reported above.");
+                    return await client.GetAsync(scriptUrl).ConfigureAwait(false);
+                }
+                catch (HttpRequestException e)
+                {
+                    if (attempt < MaxScriptDownloadAttempts)
+                    {
+                        Log.LogMessage(MessageImportance.Low, $"Install-scripts download from {scriptUrl} failed. Retrying attempt {attempt + 1} of {MaxScriptDownloadAttempts}. {e.Message}");
+                        continue;
+                    }
+
+                    Log.LogError($"Install-scripts download from {scriptUrl} failed after {attempt} {(attempt == 1 ? "attempt" : "attempts")}. {e.Message}");
+                    Log.LogMessage(MessageImportance.Low, e.ToString());
+                    return null!;
                 }
             }
+
+            return null!;
         }
 
         /// <summary>

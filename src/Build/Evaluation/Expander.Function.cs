@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 #if !FEATURE_MSIOREDIST
@@ -13,6 +14,7 @@ using System.Reflection;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Evaluation.Expander;
 using Microsoft.Build.Framework;
+using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.FileSystem;
 using Microsoft.NET.StringTools;
@@ -327,7 +329,7 @@ internal partial class Expander<P, I>
 
         /// <summary>
         /// Determines whether the argument at <paramref name="argIndex"/> for a System.IO.File
-        /// or System.IO.Directory method is a file/directory path that should be resolved
+        /// or System.IO.Directory method, or a FileInfo/DirectoryInfo constructor, is a file/directory path that should be resolved
         /// against the thread-local working directory.
         /// </summary>
         private static bool IsFileOrDirectoryPathArgument(string methodName, int argIndex)
@@ -366,6 +368,8 @@ internal partial class Expander<P, I>
             Justification = "_bindingFlags is masked to AllowedBindingFlags at construction, so it never carries BindingFlags.NonPublic; GetMethods(_bindingFlags) therefore binds only public methods of the property-function allowlist receiver, whose public members are preserved for trimming.")]
         internal object Execute(object objectInstance, IPropertyProvider<P> properties, ExpanderOptions options, IElementLocation elementLocation)
         {
+            Debug.Assert((options & ExpanderOptions.ExpandProperties) != 0, $"{ExpanderOptions.ExpandProperties} must be set.");
+
             object functionResult = String.Empty;
             object[] args = null;
 
@@ -401,13 +405,15 @@ internal partial class Expander<P, I>
                     }
                 }
 
+                bool isFileSystemInfoConstructor = objectInstance is null && IsFileSystemInfoConstructor(_receiverType, _methodMethodName);
+
                 // We have a methodinfo match, need to plug in the arguments
                 args = new object[_arguments.Length];
 
                 // Assemble our arguments ready for passing to our method
                 for (int n = 0; n < _arguments.Length; n++)
                 {
-                    object argument = PropertyExpander.ExpandPropertiesLeaveTypedAndEscaped(
+                    object argument = PropertyExpander.ExpandFunctionArgumentProperties(
                         _arguments[n],
                         properties,
                         options,
@@ -423,7 +429,7 @@ internal partial class Expander<P, I>
                         // Directory and Path to Microsoft.IO.* in this file, but _receiverType
                         // from AvailableStaticMethods is always System.IO.*.
                         if (_receiverType == typeof(System.IO.File) || _receiverType == typeof(System.IO.Directory)
-                            || _receiverType == typeof(System.IO.Path))
+                            || _receiverType == typeof(System.IO.Path) || isFileSystemInfoConstructor)
                         {
                             argumentValue = FileUtilities.FixFilePath(argumentValue);
                         }
@@ -437,7 +443,8 @@ internal partial class Expander<P, I>
                         // MakeFullPathFromThreadWorkingDirectory returns null — this is a no-op.
                         // This must happen AFTER UnescapeAll so that the working directory path
                         // (a real filesystem path) is not corrupted by MSBuild unescape processing.
-                        if ((_receiverType == typeof(System.IO.File) || _receiverType == typeof(System.IO.Directory))
+                        if ((_receiverType == typeof(System.IO.File) || _receiverType == typeof(System.IO.Directory)
+                                || isFileSystemInfoConstructor)
                             && IsFileOrDirectoryPathArgument(_methodMethodName, n))
                         {
                             AbsolutePath? resolved = FileUtilities.MakeFullPathFromThreadWorkingDirectory((string)args[n]);
@@ -913,7 +920,7 @@ internal partial class Expander<P, I>
                 argumentStartIndex++;
 
                 // Scan for the matching closing bracket, skipping any nested ones
-                int argumentsEndIndex = ScanForClosingParenthesis(expressionFunctionAsSpan, argumentStartIndex, out _, out _);
+                int argumentsEndIndex = ScanForClosingParenthesis(expressionFunctionAsSpan, argumentStartIndex);
 
                 if (argumentsEndIndex == -1)
                 {
@@ -1072,17 +1079,13 @@ internal partial class Expander<P, I>
                     {
                         parameters += "null";
                     }
+                    else if (arg is string argString)
+                    {
+                        parameters += argString.Length == 0 ? "''" : argString;
+                    }
                     else
                     {
-                        string argString = arg.ToString();
-                        if (arg is string && argString.Length == 0)
-                        {
-                            parameters += "''";
-                        }
-                        else
-                        {
-                            parameters += arg.ToString();
-                        }
+                        parameters += Convert.ToString(arg, CultureInfo.InvariantCulture);
                     }
 
                     parameters += ", ";
@@ -1150,6 +1153,15 @@ internal partial class Expander<P, I>
 
             return AvailableStaticMethods.GetTypeInformationFromTypeCache(receiverType.FullName, methodName) != null;
         }
+
+        /// <summary>
+        /// Returns <see langword="true"/> for <c>[System.IO.FileInfo]::new(...)</c> and
+        /// <c>[System.IO.DirectoryInfo]::new(...)</c>, whose path argument is resolved like
+        /// <c>System.IO.File</c> and <c>System.IO.Directory</c> path arguments.
+        /// </summary>
+        private static bool IsFileSystemInfoConstructor(Type receiverType, string methodName)
+            => (receiverType == typeof(System.IO.FileInfo) || receiverType == typeof(System.IO.DirectoryInfo))
+                && string.Equals("new", methodName, StringComparison.OrdinalIgnoreCase);
 
         private static bool IsInstanceMethodAvailable(Type receiverType, string methodName)
         {
