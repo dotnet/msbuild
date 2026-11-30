@@ -27,11 +27,9 @@ namespace Microsoft.Build.UnitTests.Evaluation;
 /// an AppContext switch, once set, cannot be returned to the "unset" state in process. The new
 /// restriction switch intentionally has no environment variable.
 /// </remarks>
-public class PropertyFunctionReceiverRestriction_Tests
+public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
 {
-    private readonly ITestOutputHelper _output;
-
-    public PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output) => _output = output;
+    private readonly ITestOutputHelper _output = output;
 
     private const string RestrictSwitch = "Microsoft.Build.RestrictPropertyFunctionReceivers";
     private const string RestrictEnvVar = "MSBUILDRESTRICTPROPERTYFUNCTIONS";
