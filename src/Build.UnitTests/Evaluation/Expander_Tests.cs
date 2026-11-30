@@ -5952,6 +5952,37 @@ $(
             result.ShouldBe(Path.Combine(correctDir.Path, "obj"));
         }
 
+        [Fact]
+        public void PathGetFullPath_EmptyPath_Throws()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+
+            var expected = Should.Throw<ArgumentException>(() => Path.GetFullPath(string.Empty));
+            var actual = Should.Throw<InvalidProjectFileException>(() => ExpandWithThreadWorkingDirectory(env,
+                "$([System.IO.Path]::GetFullPath('$(UndefinedProperty)'))", correctDir.Path, wrongDir.Path));
+
+            actual.BaseMessage.ShouldContain(expected.Message.Replace("\r\n", " "));
+        }
+
+        [Fact]
+        public void PathGetFullPath_EmptyPath_ReturnsThreadWorkingDirectoryWhenWaveDisabled()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                "$([System.IO.Path]::GetFullPath('$(UndefinedProperty)'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.GetFullPath(correctDir.Path));
+        }
+
 #if NET
         [Fact]
         public void PathGetRelativePath_RelativeBasePath_ResolvesFromThreadWorkingDirectory()
