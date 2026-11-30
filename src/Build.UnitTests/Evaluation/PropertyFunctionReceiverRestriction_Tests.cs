@@ -72,7 +72,7 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
 
     private static void DisableReceiverRestrictionWave(TestEnvironment env)
     {
-        env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_14.ToString());
+        env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
         ChangeWaves.ResetStateForTests();
     }
 
@@ -115,13 +115,17 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void WaveOptOut_PreservesLegacyCalls_UnlessExplicitlyRestricted(bool explicitlyRestricted)
+    [InlineData("18.14", false)]
+    [InlineData("18.15", false)]
+    [InlineData("18.15", true)]
+    public void WaveOptOut_PreservesLegacyCalls_UnlessExplicitlyRestricted(string disabledFromVersion, bool explicitlyRestricted)
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
         (string folder, string file) = CreateFolderWithFile(env);
-        DisableReceiverRestrictionWave(env);
+        env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabledFromVersion);
+        ChangeWaves.ResetStateForTests();
+        ChangeWaves.DisabledWave.ToString().ShouldBe(disabledFromVersion);
+        ChangeWaves.ConversionState.ShouldBe(ChangeWaveConversionState.Valid);
 
         using (SetSwitch(RestrictSwitch, explicitlyRestricted))
         {
@@ -297,13 +301,38 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
         }
     }
 
-    [Fact]
-    public void Restricted_GetType_IsBlocked()
+    [Theory]
+    [InlineData("GetType")]
+    [InlineData("gEtTyPe")]
+    public void Restricted_GetType_IsBlocked(string methodName)
     {
         using (SetSwitch(RestrictSwitch, true))
         {
-            Assert.Throws<InvalidProjectFileException>(() =>
-                Evaluate("$(S.GetType())", ("S", "HelloWorld")));
+            Should.Throw<InvalidProjectFileException>(() =>
+                Evaluate($"$(S.{methodName}())", ("S", "HelloWorld")));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FileInfo_GetType_RequiresEnableAll(bool enableAll)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        (_, string file) = CreateFolderWithFile(env);
+        using (SetSwitch(RestrictSwitch, true))
+        using (SetSwitch("Microsoft.Build.EnableAllPropertyFunctions", enableAll))
+        {
+            const string expression = "$([System.IO.FileInfo]::new($(File)).GetType().Name)";
+            if (enableAll)
+            {
+                Evaluate(expression, ("File", file)).ShouldBe("FileInfo");
+            }
+            else
+            {
+                Should.Throw<InvalidProjectFileException>(() => Evaluate(expression, ("File", file)))
+                    .ErrorCode.ShouldBe("MSB4185");
+            }
         }
     }
 

@@ -1166,6 +1166,15 @@ internal partial class Expander<P, I>
 
         private static bool IsInstanceMethodAvailable(Type receiverType, string methodName)
         {
+            bool alwaysExcluded = PropertyFunctionReceiver.IsAlwaysExcluded(methodName);
+
+            // Members permitted by the restricted policy are also permitted in the unrestricted mode.
+            if (!alwaysExcluded
+                && (receiverType == typeof(string) || PropertyFunctionReceiver.IsAllowed(receiverType, methodName)))
+            {
+                return true;
+            }
+
             // The escape hatch opens everything (this preserves the historical behavior, including
             // allowing GetType). The feature switch also preserves the legacy
             // MSBUILDENABLEALLPROPERTYFUNCTIONS environment-variable behavior in untrimmed builds; under
@@ -1177,7 +1186,7 @@ internal partial class Expander<P, I>
 
             // GetType is excluded outside the escape hatch: it returns an open-ended Type that would
             // make the reachable member surface unpredictable.
-            if (PropertyFunctionReceiver.IsAlwaysExcluded(methodName))
+            if (alwaysExcluded)
             {
                 return false;
             }
@@ -1185,13 +1194,8 @@ internal partial class Expander<P, I>
             // The wave provides a temporary compatibility opt-out for untrimmed hosts. The feature
             // switch remains independently sufficient: trimming substitutes true and removes the
             // unrestricted branch even when the wave is disabled at runtime.
-            if (FeatureSwitches.RestrictPropertyFunctionReceivers
-                || ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14))
-            {
-                return PropertyFunctionReceiver.IsAllowed(receiverType, methodName);
-            }
-
-            return true;
+            return !FeatureSwitches.RestrictPropertyFunctionReceivers
+                && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15);
         }
 
         /// <summary>
