@@ -399,3 +399,17 @@ The existing `MSBUILDENABLEALLPROPERTYFUNCTIONS=1` escape hatch still bypasses b
 when the corresponding AppContext switch is unset.
 These allowlists are not a security sandbox: allowed types retain their existing instance surfaces,
 and static functions and MSBuild intrinsics keep their existing permissions.
+
+**Non-public subtypes:** the runtime can return a non-public subtype of an allowed type.
+For example, `Regex.Match` returns the internal `MatchSparse` type when a pattern uses sparse group numbers.
+The engine binds such a value through the closest allowed public base type, but only when both types come from the same assembly.
+A non-public subtype from a different assembly keeps its runtime type, so the policy rejects it.
+
+**Audit the permitted surface:** `PropertyFunctionReceiverSurface_Tests` generates the public instance surface of each receiver type.
+It marks each member as permitted (`+`) or rejected (`-`) by the policy and compares the result with a Verify snapshot.
+The snapshots are in `src/Build.UnitTests/Snapshots`, with one file for .NET and one file for .NET Framework.
+When a runtime update or a policy change alters the surface, the test fails and Verify writes a `.received.txt` file.
+To accept the change, review the diff and rename the received file to `.verified.txt`.
+To deny a new member, change `PropertyFunctionReceiver` and regenerate the snapshot.
+A second test makes sure that every receiver type in the policy has a `DynamicDependency` root in `AvailableStaticMethods`.
+The .NET Framework snapshot depends on the installed .NET Framework version.

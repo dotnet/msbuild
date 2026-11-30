@@ -285,7 +285,7 @@ internal partial class Expander<P, I>
 
                 var methodStartIndex = indexerEndIndex + 1;
 
-                functionBuilder.SetReceiverType(propertyValue.GetType());
+                functionBuilder.SetReceiverType(PropertyFunctionReceiver.GetBindingType(propertyValue.GetType()));
 
                 ConstructIndexerFunction(expressionFunction, elementLocation, propertyValue, methodStartIndex, indexerEndIndex, ref functionBuilder);
             }
@@ -316,7 +316,8 @@ internal partial class Expander<P, I>
 
                 // If we are recursively acting on a type that has been already produced then pass that type inwards (e.g. we are interpreting a function call chain)
                 // Otherwise, the receiver of the function is a string
-                var receiverType = propertyValue?.GetType() ?? typeof(string);
+                // Non-public framework subtypes bind through their permitted public base type.
+                var receiverType = propertyValue is null ? typeof(string) : PropertyFunctionReceiver.GetBindingType(propertyValue.GetType());
 
                 functionBuilder.Receiver = functionReceiver;
                 functionBuilder.SetReceiverType(receiverType);
@@ -1176,7 +1177,7 @@ internal partial class Expander<P, I>
 
             // GetType is excluded outside the escape hatch: it returns an open-ended Type that would
             // make the reachable member surface unpredictable.
-            if (string.Equals("GetType", methodName, StringComparison.OrdinalIgnoreCase))
+            if (PropertyFunctionReceiver.IsAlwaysExcluded(methodName))
             {
                 return false;
             }

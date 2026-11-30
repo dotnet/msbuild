@@ -157,6 +157,7 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
     [Theory]
     [InlineData("$([System.Text.RegularExpressions.Regex]::Match('abc', '(b)').Groups[1].Value)", "b")]
     [InlineData("$([System.Text.RegularExpressions.Regex]::Matches('abc', '(b)')[0].Groups[1].Captures[0].Value)", "b")]
+    [InlineData("$([System.Text.RegularExpressions.Regex]::Match('b', '(?<10>b)').Groups[10].Value)", "b")]
     [InlineData("$([System.Runtime.InteropServices.OSPlatform]::Windows.ToString())", "WINDOWS")]
     public void Restricted_ExistingRegexAndPlatformChains_RemainAvailable(string expression, string expected)
     {
@@ -165,6 +166,28 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
             Evaluate(expression).ShouldBe(expected);
         }
     }
+
+    [Fact]
+    public void Default_SparseRegexMatch_BindsThroughPublicMatchContract()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+
+        // Sparse group numbers make Regex.Match return the internal MatchSparse subtype.
+        Type sparseMatchType = System.Text.RegularExpressions.Regex.Match("b", "(?<10>b)").GetType();
+        sparseMatchType.IsVisible.ShouldBeFalse();
+        PropertyFunctionReceiver.GetBindingType(sparseMatchType).ShouldBe(typeof(System.Text.RegularExpressions.Match));
+
+        Evaluate("$([System.Text.RegularExpressions.Regex]::Match('b', '(?<10>b)').Groups[10].Value)").ShouldBe("b");
+    }
+
+    [Fact]
+    public void NonPublicSubtypeFromAnotherAssembly_KeepsItsRuntimeType()
+    {
+        PropertyFunctionReceiver.GetBindingType(typeof(TestCulture)).ShouldBe(typeof(TestCulture));
+        PropertyFunctionReceiver.IsAllowed(typeof(TestCulture), nameof(System.Globalization.CultureInfo.Name)).ShouldBeFalse();
+    }
+
+    private sealed class TestCulture() : System.Globalization.CultureInfo(string.Empty);
 
     // ---- Restricted: side-effect-free receivers remain callable ----
 
