@@ -97,6 +97,8 @@ public sealed class PropertyFunctionAotTests
     {
         Assert.AreEqual("b", EvaluateToValue(
             "$([System.Text.RegularExpressions.Regex]::Matches('abc', '(b)')[0].Groups[1].Captures[0].Value)"));
+        Assert.AreEqual("b", EvaluateToValue(
+            "$([System.Text.RegularExpressions.Regex]::Match('b', '(?<10>b)').Groups[10].Value)"));
         Assert.AreEqual("WINDOWS", EvaluateToValue(
             "$([System.Runtime.InteropServices.OSPlatform]::Windows.ToString())"));
 
