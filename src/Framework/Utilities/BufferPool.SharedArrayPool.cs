@@ -39,7 +39,9 @@ internal static partial class BufferPool<T>
         [ThreadStatic]
         private static CachedArray[]? t_cachedArrays;
 
-        private readonly ArrayPool<T> _sharedPool = Shared;
+        public static readonly SharedArrayPool Instance = new();
+
+        private readonly ArrayPool<T> _sharedPool = ArrayPool<T>.Shared;
 
         public override T[] Rent(int minimumLength)
         {

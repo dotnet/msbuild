@@ -27,7 +27,7 @@ internal static partial class BufferPool<T>
     ///  A <see cref="ArrayPool{T}"/> instance.
     /// </returns>
 #if NETFRAMEWORK
-    public static ArrayPool<T> Shared => field ??= new SharedArrayPool();
+    public static ArrayPool<T> Shared => SharedArrayPool.Instance;
 #else
     public static ArrayPool<T> Shared => ArrayPool<T>.Shared;
 #endif
