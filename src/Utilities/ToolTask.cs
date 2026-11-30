@@ -658,10 +658,10 @@ namespace Microsoft.Build.Utilities
             ProcessStartInfo startInfo = TaskEnvironment.GetProcessStartInfo();
 
             // WorkingDirectory is not used to locate the executable, so resolve a relative tool path against the
-            // task environment rather than the process current directory. Bare file names are left for the PATH search.
-            startInfo.FileName = !string.IsNullOrEmpty(pathToTool) && Path.GetFileName(pathToTool).Length != pathToTool.Length
-                ? TaskEnvironment.GetAbsolutePath(pathToTool)
-                : pathToTool;
+            // task environment rather than the process current directory.
+            // A bare file name means "search PATH"; absolutizing it would restrict the lookup to the project directory.
+            bool isOnlyFileName = string.IsNullOrEmpty(pathToTool) || Path.GetFileName(pathToTool).Length == pathToTool.Length;
+            startInfo.FileName = isOnlyFileName ? pathToTool : TaskEnvironment.GetAbsolutePath(pathToTool);
             startInfo.Arguments = commandLine;
             startInfo.CreateNoWindow = true;
             startInfo.UseShellExecute = false;
