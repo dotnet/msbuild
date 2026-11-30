@@ -37,6 +37,8 @@ internal static class PropertyFunctionReceiver
     /// (string and decimal operations, date math, globalization, regex results).
     /// </para>
     /// </remarks>
+    // OSPlatform and the regex collections preserve existing ToString and match-indexing chains.
+    // The collections expose no public methods to modify them; CopyTo writes to its destination array.
     private static readonly FrozenSet<Type> s_allowedReceivers = new[]
     {
         typeof(string), typeof(decimal),
