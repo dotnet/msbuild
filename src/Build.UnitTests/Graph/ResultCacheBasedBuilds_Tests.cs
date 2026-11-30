@@ -733,6 +733,95 @@ namespace Microsoft.Build.Graph.UnitTests
             _logger.ErrorCount.ShouldBe(0);
         }
 
+        [Fact]
+        public void ReusedBuildManagerResetsCachesWhenUsingInputCachesWithResetCachesFalse()
+        {
+            string projectFile = CreateProjectFileWithBuildTargetAndItems(_env, 1).Path;
+            TransientTestFolder cacheDir = _env.CreateFolder(createFolder: true);
+            string cache1 = Path.Combine(cacheDir.Path, "cache1");
+            string cache2 = Path.Combine(cacheDir.Path, "cache2");
+
+            using var buildManager = new BuildManager();
+
+            // Build 1: populates CurrentCache with an explicitly loaded configuration for projectFile ("1") and writes cache1.
+            BuildResult build1Result = BuildOnManager(
+                buildManager,
+                projectFile,
+                new BuildParameters
+                {
+                    ResetCaches = false,
+                    OutputResultsCacheFile = cache1,
+                    Loggers = [_logger]
+                });
+            build1Result.ShouldHaveSucceeded();
+            build1Result.ResultsByTarget["Build"].Items.Select(i => i.ItemSpec).ShouldBe(["1"]);
+
+            // Build 2: ResetCaches = false with non-empty InputResultsCacheFiles must still reset CurrentCache
+            // before attaching the override (otherwise CurrentCache retains Build 1's explicitly loaded config and overlaps _override).
+            BuildResult build2Result = BuildOnManager(
+                buildManager,
+                projectFile,
+                new BuildParameters
+                {
+                    ResetCaches = false,
+                    InputResultsCacheFiles = [cache1],
+                    Loggers = [_logger]
+                });
+            build2Result.ShouldHaveSucceeded();
+            build2Result.ResultsByTarget["Build"].Items.Select(i => i.ItemSpec).ShouldBe(["1"]);
+
+            // Edit project on disk to return "2" and run a normal build with ResetCaches = false to populate CurrentCache again.
+            File.WriteAllText(projectFile, """
+                <Project>
+                  <ItemGroup>
+                    <i Include="2" />
+                  </ItemGroup>
+                  <Target Name="Build" Returns="@(i)" />
+                </Project>
+                """);
+
+            BuildResult build3Result = BuildOnManager(
+                buildManager,
+                projectFile,
+                new BuildParameters
+                {
+                    ResetCaches = false,
+                    Loggers = [_logger]
+                });
+            build3Result.ShouldHaveSucceeded();
+            build3Result.ResultsByTarget["Build"].Items.Select(i => i.ItemSpec).ShouldBe(["2"]);
+
+            // Edit project on disk to return "3".
+            File.WriteAllText(projectFile, """
+                <Project>
+                  <ItemGroup>
+                    <i Include="3" />
+                  </ItemGroup>
+                  <Target Name="Build" Returns="@(i)" />
+                </Project>
+                """);
+
+            // Build 4: ResetCaches = false with empty InputResultsCacheFiles ([]) must still reset CurrentCache via usesInputCaches
+            // instead of returning Build 3's cached "2" result.
+            BuildResult build4Result = BuildOnManager(
+                buildManager,
+                projectFile,
+                new BuildParameters
+                {
+                    ResetCaches = false,
+                    InputResultsCacheFiles = [],
+                    OutputResultsCacheFile = cache2,
+                    Loggers = [_logger]
+                });
+            build4Result.ShouldHaveSucceeded();
+            build4Result.ResultsByTarget["Build"].Items.Select(i => i.ItemSpec).ShouldBe(["3"]);
+
+            var deserialized2 = CacheSerialization.DeserializeCaches(cache2);
+            deserialized2.exception.ShouldBeNull();
+            deserialized2.ResultsCache.Single().ResultsByTarget["Build"].Items.Select(i => i.ItemSpec).ShouldBe(["3"]);
+            _logger.ErrorCount.ShouldBe(0);
+        }
+
         private static BuildResult BuildOnManager(BuildManager buildManager, string projectFile, BuildParameters parameters)
         {
             var requestData = new BuildRequestData(
