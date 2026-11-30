@@ -85,7 +85,7 @@ internal ref struct PooledBuffer<T>(ArrayPool<T> owner, T[] array, int length, i
 
         _array = null;
 
-        if (TypeInfo<T>.IsReferenceOrContainsReferences())
+        if (_clearLength > 0 && TypeInfo<T>.IsReferenceOrContainsReferences())
         {
             System.Array.Clear(array, 0, _clearLength);
         }
