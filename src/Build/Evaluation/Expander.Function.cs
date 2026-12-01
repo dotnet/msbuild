@@ -285,7 +285,7 @@ internal partial class Expander<P, I>
 
                 var methodStartIndex = indexerEndIndex + 1;
 
-                functionBuilder.SetReceiverType(PropertyFunctionReceiver.GetBindingType(propertyValue.GetType()));
+                functionBuilder.SetReceiverType(GetReceiverBindingType(propertyValue.GetType()));
 
                 ConstructIndexerFunction(expressionFunction, elementLocation, propertyValue, methodStartIndex, indexerEndIndex, ref functionBuilder);
             }
@@ -316,8 +316,7 @@ internal partial class Expander<P, I>
 
                 // If we are recursively acting on a type that has been already produced then pass that type inwards (e.g. we are interpreting a function call chain)
                 // Otherwise, the receiver of the function is a string
-                // Non-public framework subtypes bind through their permitted public base type.
-                var receiverType = propertyValue is null ? typeof(string) : PropertyFunctionReceiver.GetBindingType(propertyValue.GetType());
+                var receiverType = propertyValue is null ? typeof(string) : GetReceiverBindingType(propertyValue.GetType());
 
                 functionBuilder.Receiver = functionReceiver;
                 functionBuilder.SetReceiverType(receiverType);
@@ -1197,6 +1196,17 @@ internal partial class Expander<P, I>
             return !FeatureSwitches.RestrictPropertyFunctionReceivers
                 && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15);
         }
+
+        /// <summary>
+        /// Returns the type to bind a chained receiver against. A non-public receiver type is mapped
+        /// only while the receiver restriction is active, so unrestricted modes keep the runtime type.
+        /// </summary>
+        private static Type GetReceiverBindingType(Type runtimeType)
+            => runtimeType.IsVisible
+                || FeatureSwitches.EnableAllPropertyFunctions
+                || (!FeatureSwitches.RestrictPropertyFunctionReceivers && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+                    ? runtimeType
+                    : PropertyFunctionReceiver.GetBindingType(runtimeType);
 
         /// <summary>
         /// Finds a public method on the receiver type by name (case-insensitive) and exact

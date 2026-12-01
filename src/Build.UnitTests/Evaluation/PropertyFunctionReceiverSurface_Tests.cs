@@ -75,18 +75,18 @@ public class PropertyFunctionReceiverSurface_Tests
         builder.AppendLine("# A property line applies to access by property name. Accessor methods such as set_X are listed separately.");
         builder.AppendLine("# Primitive, enum, and array receivers are permitted by rule and are not listed.");
 
-        Dictionary<Type, List<Type>> boundSubtypes = FindBoundNonPublicSubtypes();
+        Dictionary<Type, List<(Type Subtype, bool Bound)>> nonPublicSubtypes = FindNonPublicSubtypes();
 
         foreach (Type type in PolicyTypes().OrderBy(type => type.FullName, StringComparer.Ordinal))
         {
             builder.AppendLine();
             builder.Append("## ").AppendLine(FormatType(type));
 
-            if (boundSubtypes.TryGetValue(type, out List<Type>? subtypes))
+            if (nonPublicSubtypes.TryGetValue(type, out List<(Type Subtype, bool Bound)>? subtypes))
             {
-                foreach (Type subtype in subtypes.OrderBy(subtype => subtype.FullName, StringComparer.Ordinal))
+                foreach ((Type subtype, bool bound) in subtypes.OrderBy(entry => entry.Subtype.FullName, StringComparer.Ordinal))
                 {
-                    builder.Append("bound non-public subtype: ").AppendLine(subtype.FullName);
+                    builder.Append(bound ? "bound" : "rejected").Append(" non-public subtype: ").AppendLine(subtype.FullName);
                 }
             }
 
@@ -137,15 +137,18 @@ public class PropertyFunctionReceiverSurface_Tests
     }
 
     /// <summary>
-    /// Finds the non-public framework subtypes that the binder maps to a permitted public receiver type.
+    /// Finds the non-public framework subtypes of each policy type, and whether the restricted binder maps
+    /// each subtype to the policy type (bound) or keeps the runtime type, which the policy rejects.
     /// </summary>
     /// <remarks>
     /// Reference assemblies do not contain these types, so the list comes from the runtime implementation.
+    /// A new subtype in a runtime update changes the snapshot, so a reviewer can decide whether to bind it.
     /// </remarks>
-    private static Dictionary<Type, List<Type>> FindBoundNonPublicSubtypes()
+    private static Dictionary<Type, List<(Type Subtype, bool Bound)>> FindNonPublicSubtypes()
     {
-        var result = new Dictionary<Type, List<Type>>();
-        foreach (Assembly assembly in PolicyTypes().Select(type => type.Assembly).Distinct())
+        HashSet<Type> policyTypes = [.. PolicyTypes()];
+        var result = new Dictionary<Type, List<(Type Subtype, bool Bound)>>();
+        foreach (Assembly assembly in policyTypes.Select(type => type.Assembly).Distinct())
         {
             foreach (Type candidate in GetLoadableTypes(assembly))
             {
@@ -154,16 +157,23 @@ public class PropertyFunctionReceiverSurface_Tests
                     continue;
                 }
 
-                Type bindingType = PropertyFunctionReceiver.GetBindingType(candidate);
-                if (bindingType != candidate)
+                Type? policyType = candidate.BaseType;
+                while (policyType is not null && !policyTypes.Contains(policyType))
                 {
-                    if (!result.TryGetValue(bindingType, out List<Type>? subtypes))
-                    {
-                        result[bindingType] = subtypes = [];
-                    }
-
-                    subtypes.Add(candidate);
+                    policyType = policyType.BaseType;
                 }
+
+                if (policyType is null)
+                {
+                    continue;
+                }
+
+                if (!result.TryGetValue(policyType, out List<(Type Subtype, bool Bound)>? subtypes))
+                {
+                    result[policyType] = subtypes = [];
+                }
+
+                subtypes.Add((candidate, PropertyFunctionReceiver.GetBindingType(candidate) == policyType));
             }
         }
 

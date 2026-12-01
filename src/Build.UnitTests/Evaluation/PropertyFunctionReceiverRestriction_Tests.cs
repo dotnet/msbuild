@@ -185,7 +185,16 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void NonPublicSubtypeFromAnotherAssembly_KeepsItsRuntimeType()
+    public void WaveDisabled_SparseRegexMatch_RemainsAvailable()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        DisableReceiverRestrictionWave(env);
+
+        Evaluate("$([System.Text.RegularExpressions.Regex]::Match('b', '(?<10>b)').Groups[10].Value)").ShouldBe("b");
+    }
+
+    [Fact]
+    public void NonPublicSubtypeOfOtherAllowedType_KeepsItsRuntimeType()
     {
         PropertyFunctionReceiver.GetBindingType(typeof(TestCulture)).ShouldBe(typeof(TestCulture));
         PropertyFunctionReceiver.IsAllowed(typeof(TestCulture), nameof(System.Globalization.CultureInfo.Name)).ShouldBeFalse();

@@ -400,10 +400,11 @@ when the corresponding AppContext switch is unset.
 These allowlists are not a security sandbox: allowed types retain their existing instance surfaces,
 and static functions and MSBuild intrinsics keep their existing permissions.
 
-**Non-public subtypes:** the runtime can return a non-public subtype of an allowed type.
-For example, `Regex.Match` returns the internal `MatchSparse` type when a pattern uses sparse group numbers.
-The engine binds such a value through the closest allowed public base type, but only when both types come from the same assembly.
-A non-public subtype from a different assembly keeps its runtime type, so the policy rejects it.
+**Non-public subtypes:** `Regex.Match` returns the internal `MatchSparse` type when a pattern uses sparse group numbers.
+Under the receiver restriction, the engine binds only `MatchSparse` through the public `Match` type.
+Other non-public types, including other `Match` subtypes, keep their runtime type, so the policy rejects them.
+When the restriction is not active, the engine binds every receiver through its runtime type, as before.
+The snapshots list each non-public subtype of a receiver type as bound or rejected, so a runtime change is visible in review.
 
 **Audit the permitted surface:** `PropertyFunctionReceiverSurface_Tests` generates the public instance surface of each receiver type.
 It marks each member as permitted (`+`) or rejected (`-`) by the policy and compares the result with a Verify snapshot.

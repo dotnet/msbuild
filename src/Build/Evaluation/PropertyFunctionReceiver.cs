@@ -91,37 +91,28 @@ internal static class PropertyFunctionReceiver
         => string.Equals("GetType", methodName, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Returns the type to bind instance members against for a receiver of runtime type <paramref name="runtimeType"/>.
+    /// Returns the type to bind instance members against under the restricted mode for a receiver of
+    /// runtime type <paramref name="runtimeType"/>.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The framework can return a non-public subtype of a permitted public type. For example,
     /// <c>Regex.Match</c> returns the internal <c>MatchSparse</c> type for a pattern with sparse group numbers.
-    /// This method maps such a subtype to its permitted public base type, so the policy and the binder use the
-    /// public contract. Virtual dispatch still runs the subtype implementation.
+    /// This method maps only that type to <see cref="Match"/>, so the policy and the binder use the public contract.
+    /// Virtual dispatch still runs the <c>MatchSparse</c> implementation.
     /// </para>
     /// <para>
-    /// Only a non-public subtype from the same assembly as the permitted base type is mapped. A subtype from a
-    /// different assembly keeps its own type, and the policy rejects it.
+    /// All other types keep their runtime type. A new non-public subtype appears as rejected in the
+    /// receiver surface snapshots, so a reviewer can decide whether to bind it.
     /// </para>
     /// </remarks>
     internal static Type GetBindingType(Type runtimeType)
-    {
-        if (runtimeType == typeof(string) || runtimeType.IsVisible)
-        {
-            return runtimeType;
-        }
+        => !runtimeType.IsVisible
+            && runtimeType.Assembly == typeof(Match).Assembly
+            && string.Equals(runtimeType.FullName, MatchSparseTypeName, StringComparison.Ordinal)
+                ? typeof(Match)
+                : runtimeType;
 
-        for (Type? baseType = runtimeType.BaseType; baseType is not null; baseType = baseType.BaseType)
-        {
-            if (s_allowedReceivers.Contains(baseType))
-            {
-                return baseType.Assembly == runtimeType.Assembly ? baseType : runtimeType;
-            }
-        }
-
-        return runtimeType;
-    }
+    private const string MatchSparseTypeName = "System.Text.RegularExpressions.MatchSparse";
 
     /// <summary>
     /// Returns <see langword="true"/> if an instance member named <paramref name="methodName"/> may
