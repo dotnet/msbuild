@@ -1,7 +1,6 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System;
 using System.IO;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.Framework;
@@ -77,26 +76,14 @@ namespace Microsoft.Build.UnitTests.BackEnd
             appHost.EnvironmentOverrides!["DOTNET_ROOT"].ShouldBe(dotnetRoot);
             dll.MSBuildLocation.ShouldBe(dotnetPath);
             dll.CommandLineArgs.ShouldBe($"\"{dllPath}\" {taskHostArguments}");
+#if FEATURE_NET35_TASKHOST
             clr2.ExpectedNodeMode.ShouldBeNull();
             clr2.CommandLineArgs.ShouldBeEmpty();
+#else
+            clr2.ExpectedNodeMode.ShouldBe(NodeMode.OutOfProcTaskHostNode);
+            clr2.CommandLineArgs.ShouldBe($"/nologo /nodemode:2 /nodereuse:False /low:False /parentpacketversion:{NodePacketTypeExtensions.PacketVersion} ");
+#endif
             clr2.Handshake.HandshakeOptions.HasFlag(HandshakeOptions.NodeReuse).ShouldBeFalse();
-        }
-
-        [Fact]
-        public void ExternalFrameworkLaunch_UsesResolvedInstallationForHandshakeAndEnvironment()
-        {
-            FrameworkTaskHostRequest request = new(TaskHostHandshakeOptions.None);
-            Version fileVersion = new(18, 1, 2, 3);
-            NodeLaunchData<TaskHostHandshake> launch = NodeLaunchData.ForExternalFrameworkTaskHost(
-                request, "external-msbuild", "external-tools", fileVersion);
-
-            launch.EnvironmentOverrides!["MSBUILD_EXE_PATH"].ShouldBe("external-msbuild");
-            int expectedSalt = CommunicationsUtilities.GetHashCode(
-                (Environment.GetEnvironmentVariable("MSBUILDNODEHANDSHAKESALT") ?? string.Empty) + "external-tools");
-            launch.Handshake.RetrieveHandshakeComponents().Salt.ShouldBe(CommunicationsUtilities.AvoidEndOfHandshakeSignal(expectedSalt));
-            launch.Handshake.RetrieveHandshakeComponents().FileVersionMajor.ShouldBe(18);
-            launch.Handshake.RetrieveHandshakeComponents().FileVersionPrivate.ShouldBe(3);
-            launch.ExpectedNodeMode.ShouldBe(NodeMode.OutOfProcTaskHostNode);
         }
 
         [Fact]

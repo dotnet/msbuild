@@ -3,6 +3,7 @@
 
 using System;
 using System.IO;
+using System.Reflection;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
@@ -162,10 +163,11 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         }
 
         [Fact]
-        public void TaskHostRequests_CreateTypedHandshakesWithResolvedInstallationIdentity()
+        public void TaskHostRequests_CreateTypedHandshakesWithExpectedInstallationIdentity()
         {
             string toolsDirectory = Path.Combine(Path.GetTempPath(), "resolved-task-host");
-            Version fileVersion = new(18, 1, 2, 3);
+            string currentToolsDirectory = BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot;
+            Version fileVersion = new(typeof(IBuildEngine).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()!.Version);
             NetTaskHostRequest netRequest = CommunicationsUtilities.GetNetTaskHostRequest(nodeReuse: true);
             FrameworkTaskHostRequest frameworkRequest = CommunicationsUtilities.GetFrameworkTaskHostRequest(
                 XMakeAttributes.MSBuildArchitectureValues.x64, nodeReuse: true);
@@ -173,22 +175,22 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
                 XMakeAttributes.MSBuildArchitectureValues.x64);
 
             NetTaskHostHandshake net = netRequest.CreateHandshake(toolsDirectory);
-            FrameworkTaskHostHandshake framework = frameworkRequest.CreateHandshake(toolsDirectory, fileVersion);
-            Clr2TaskHostHandshake clr2 = clr2Request.CreateHandshake(toolsDirectory, fileVersion);
+            FrameworkTaskHostHandshake framework = frameworkRequest.CreateHandshake();
+            Clr2TaskHostHandshake clr2 = clr2Request.CreateHandshake(toolsDirectory);
 
             net.HandshakeOptions.ShouldBe(netRequest.HandshakeOptions);
             framework.HandshakeOptions.ShouldBe(frameworkRequest.HandshakeOptions);
             clr2.HandshakeOptions.ShouldBe(clr2Request.HandshakeOptions);
             net.HandshakeOptions.HasFlag(HandshakeOptions.X64).ShouldBeFalse();
             clr2.HandshakeOptions.HasFlag(HandshakeOptions.NodeReuse).ShouldBeFalse();
-            int expectedSalt = CommunicationsUtilities.GetHashCode(
-                (Environment.GetEnvironmentVariable("MSBUILDNODEHANDSHAKESALT") ?? string.Empty) + toolsDirectory);
-            AssertIdentity(net.RetrieveHandshakeComponents(), new Version(99, 99, 99, 99));
-            AssertIdentity(framework.RetrieveHandshakeComponents(), fileVersion);
-            AssertIdentity(clr2.RetrieveHandshakeComponents(), fileVersion);
+            AssertIdentity(net.RetrieveHandshakeComponents(), toolsDirectory, new Version(99, 99, 99, 99));
+            AssertIdentity(framework.RetrieveHandshakeComponents(), currentToolsDirectory, fileVersion);
+            AssertIdentity(clr2.RetrieveHandshakeComponents(), toolsDirectory, fileVersion);
 
-            void AssertIdentity(HandshakeComponents components, Version version)
+            void AssertIdentity(HandshakeComponents components, string directory, Version version)
             {
+                int expectedSalt = CommunicationsUtilities.GetHashCode(
+                    (Environment.GetEnvironmentVariable("MSBUILDNODEHANDSHAKESALT") ?? string.Empty) + directory);
                 components.Salt.ShouldBe(CommunicationsUtilities.AvoidEndOfHandshakeSignal(expectedSalt));
                 components.FileVersionMajor.ShouldBe(version.Major);
                 components.FileVersionMinor.ShouldBe(version.Minor);
