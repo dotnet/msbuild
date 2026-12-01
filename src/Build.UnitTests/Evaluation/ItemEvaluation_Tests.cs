@@ -162,6 +162,26 @@ namespace Microsoft.Build.UnitTests.Evaluation
         }
 
         [Fact]
+        public void UpdateWithLargeLiteralItemReferenceMatchesItems()
+        {
+            string[] includes = Enumerable.Range(0, 32).Select(i => $"item{i}.cs").ToArray();
+            string includeList = string.Join(";", includes);
+            var content = $@"
+                <source Include='{includeList}' />
+                <target Include='{includeList}' />
+                <target Update='@(source)'>
+                    <matched>true</matched>
+                </target>";
+
+            IList<ProjectItem> items = ObjectModelHelpers.GetItemsFromFragment(content, allItems: true);
+
+            ObjectModelHelpers.AssertItems(
+                includes,
+                items.Where(i => i.ItemType == "target").ToList(),
+                Enumerable.Repeat(new Dictionary<string, string> { ["matched"] = "true" }, includes.Length).ToArray());
+        }
+
+        [Fact]
         public void UpdateShouldPreserveIntermediaryReferences()
         {
             var content = @"

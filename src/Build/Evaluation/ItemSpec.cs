@@ -41,6 +41,9 @@ namespace Microsoft.Build.Evaluation
             private IMSBuildGlob _msbuildGlob;
 
             private List<ReferencedItem> _referencedItems;
+            private HashSet<string> _literalReferencedItemValues;
+            private bool _checkedLiteralReferencedItemValues;
+            private long _referencedItemComparisons;
             public ExpressionShredder.ItemExpressionCapture Capture { get; }
 
             public List<ReferencedItem> ReferencedItems
@@ -85,7 +88,41 @@ namespace Microsoft.Build.Evaluation
 
             public override bool IsMatch(string itemToMatch)
             {
-                return ReferencedItems.Any(v => v.ItemAsValueFragment.IsMatch(itemToMatch));
+                var referencedItems = ReferencedItems;
+
+                // Defer indexing until matching has already scanned at least one list's worth of entries.
+                if (referencedItems.Count >= 16
+                    && !_checkedLiteralReferencedItemValues
+                    && _referencedItemComparisons >= referencedItems.Count)
+                {
+                    CacheLiteralReferencedItemValuesIfPossible();
+                }
+
+                if (_literalReferencedItemValues is not null)
+                {
+                    string normalizedItem = FileUtilities.NormalizePathForComparisonNoThrow(
+                        itemToMatch,
+                        referencedItems[0].ItemAsValueFragment.ProjectDirectory);
+                    return _literalReferencedItemValues.Contains(normalizedItem);
+                }
+
+                if (referencedItems.Count >= 16
+                    && !_checkedLiteralReferencedItemValues)
+                {
+                    for (int i = 0; i < referencedItems.Count; i++)
+                    {
+                        if (referencedItems[i].ItemAsValueFragment.IsMatch(itemToMatch))
+                        {
+                            _referencedItemComparisons += i + 1L;
+                            return true;
+                        }
+                    }
+
+                    _referencedItemComparisons += referencedItems.Count;
+                    return false;
+                }
+
+                return referencedItems.Any(v => v.ItemAsValueFragment.IsMatch(itemToMatch));
             }
 
             public override IEnumerable<string> GetReferencedItems()
@@ -116,6 +153,9 @@ namespace Microsoft.Build.Evaluation
                 if (_referencedItems == null || _expander != _containingItemSpec.Expander)
                 {
                     _expander = _containingItemSpec.Expander;
+                    _literalReferencedItemValues = null;
+                    _checkedLiteralReferencedItemValues = false;
+                    _referencedItemComparisons = 0;
 
                     _expander.ExpandExpressionCapture(
                         Capture,
@@ -131,6 +171,28 @@ namespace Microsoft.Build.Evaluation
                 }
 
                 return false;
+            }
+
+            private void CacheLiteralReferencedItemValuesIfPossible()
+            {
+                _checkedLiteralReferencedItemValues = true;
+                string projectDirectory = _referencedItems[0].ItemAsValueFragment.ProjectDirectory;
+                var values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var referencedItem in _referencedItems)
+                {
+                    ValueFragment valueFragment = referencedItem.ItemAsValueFragment;
+                    if (!string.Equals(valueFragment.ProjectDirectory, projectDirectory, StringComparison.Ordinal)
+                        || EngineFileUtilities.FilespecHasWildcards(valueFragment.TextFragment))
+                    {
+                        return;
+                    }
+
+                    string value = EscapingUtilities.UnescapeAll(valueFragment.TextFragment);
+                    values.Add(FileUtilities.NormalizePathForComparisonNoThrow(value, projectDirectory));
+                }
+
+                _literalReferencedItemValues = values;
             }
         }
 

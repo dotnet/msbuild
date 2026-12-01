@@ -3,6 +3,7 @@
 
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Microsoft.Build.Collections;
 using Microsoft.Build.Engine.UnitTests;
 using Microsoft.Build.Execution;
@@ -76,6 +77,63 @@ namespace Microsoft.Build.UnitTests.OM.Evaluation
             Assert.True(itemSpecGlob.IsMatch("car"));
             Assert.True(itemSpecGlob.IsMatch("d"));
             Assert.True(itemSpecGlob.IsMatch("e"));
+        }
+
+        [Fact]
+        public void LargeLiteralItemReferencesUseEquivalentPathMatching()
+        {
+            string[] items = Enumerable.Range(0, 32).Select(i => $"item{i}.cs").ToArray();
+            var itemSpec = CreateItemSpecFrom("@(foo)", CreateExpander(new Dictionary<string, string[]> { { "foo", items } }));
+            var fragment = itemSpec.Fragments[0];
+
+            fragment.IsMatch("missing.cs").ShouldBeFalse();
+            fragment.IsMatch("ITEM17.CS").ShouldBeTrue();
+            fragment.IsMatch("missing.cs").ShouldBeFalse();
+        }
+
+        [Fact]
+        public void LargeLiteralItemReferencesRefreshWhenExpanderChanges()
+        {
+            string[] originalItems = Enumerable.Range(0, 32).Select(i => $"original{i}.cs").ToArray();
+            string[] replacementItems = Enumerable.Range(0, 32).Select(i => $"replacement{i}.cs").ToArray();
+            var itemSpec = CreateItemSpecFrom("@(foo)", CreateExpander(new Dictionary<string, string[]> { { "foo", originalItems } }));
+            var fragment = itemSpec.Fragments[0];
+
+            fragment.IsMatch("missing.cs").ShouldBeFalse();
+            fragment.IsMatch("original17.cs").ShouldBeTrue();
+
+            itemSpec.Expander = CreateExpander(new Dictionary<string, string[]> { { "foo", replacementItems } });
+
+            fragment.IsMatch("original17.cs").ShouldBeFalse();
+            fragment.IsMatch("replacement17.cs").ShouldBeTrue();
+        }
+
+        [Fact]
+        public void LargeLiteralItemReferenceLookupAgreesWithIndividualMatches()
+        {
+            string[] items = Enumerable.Range(0, 28).Select(i => $"item{i}.cs")
+                .Concat(new[] { Path.Combine("folder", "..", "target.cs"), "item0.cs", "a%2Ab.cs", "a%3Fb.cs" })
+                .ToArray();
+            var itemSpec = CreateItemSpecFrom("@(foo)", CreateExpander(new Dictionary<string, string[]> { { "foo", items } }));
+            var fragment = itemSpec.Fragments[0];
+
+            fragment.IsMatch("missing.cs").ShouldBeFalse();
+            foreach (string candidate in new[] { "TARGET.CS", Path.Combine("folder", "..", "target.cs"), "a*b.cs", "a?b.cs", "item0.cs", "missing.cs" })
+            {
+                fragment.IsMatch(candidate).ShouldBe(fragment.MatchCount(candidate) > 0);
+            }
+        }
+
+        [Fact]
+        public void LargeWildcardItemReferencesRetainGlobMatching()
+        {
+            string[] items = Enumerable.Range(0, 31).Select(i => $"item{i}.cs").Append("generated*.cs").ToArray();
+            var itemSpec = CreateItemSpecFrom("@(foo)", CreateExpander(new Dictionary<string, string[]> { { "foo", items } }));
+            var fragment = itemSpec.Fragments[0];
+
+            fragment.IsMatch("missing.cs").ShouldBeFalse();
+            fragment.IsMatch("generated1.cs").ShouldBeTrue();
+            fragment.IsMatch("missing.cs").ShouldBeFalse();
         }
 
         private ProjectInstanceItemSpec CreateItemSpecFrom(string itemSpec, ProjectInstanceExpander expander, IElementLocation location = null)
