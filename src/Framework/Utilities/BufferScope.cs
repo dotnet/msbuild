@@ -10,6 +10,19 @@ namespace Microsoft.Build.Utilities;
 ///  Allows renting a buffer from <see cref="BufferPool{T}.Shared"/> with a using statement. Can be used directly as if it
 ///  were a <see cref="Span{T}"/>.
 /// </summary>
+/// <typeparam name="T">The type of elements in the buffer.</typeparam>
+/// <remarks>
+///  <para>
+///   Use for short-lived buffers that can start on the stack, such as
+///   <c>using BufferScope&lt;char&gt; buffer = new(stackalloc char[64]);</c>. The buffer can grow and rents an array
+///   from <see cref="BufferPool{T}.Shared"/> only when the initial buffer is too small.
+///  </para>
+///  <para>
+///   For a fixed-size rental that always comes from a pool, or when the rented array itself is needed, use the
+///   <c>Rent</c> or <c>RentSpan</c> extension methods on <see cref="System.Buffers.ArrayPool{T}"/>, which return a
+///   <see cref="PooledBuffer{T}"/>.
+///  </para>
+/// </remarks>
 internal ref struct BufferScope<T>
 {
     private T[]? _array;

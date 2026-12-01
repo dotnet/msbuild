@@ -15,7 +15,17 @@ namespace Microsoft.Build.Utilities;
 /// <param name="length">The length of <see cref="Span"/>.</param>
 /// <param name="clearLength">The number of leading elements to clear before returning the array.</param>
 /// <remarks>
-///  Use directly in a <see langword="using"/> statement. Do not copy this scope or use its array or span after disposal.
+///  <para>
+///   Returned by the <c>Rent</c> and <c>RentSpan</c> extension methods on <see cref="ArrayPool{T}"/>. Use for
+///   fixed-size rentals from a specific pool, when the rented array itself is needed, or when the buffer cannot start
+///   on the stack.
+///  </para>
+///  <para>
+///   For short-lived buffers that can start on the stack or need to grow, use <see cref="BufferScope{T}"/>.
+///  </para>
+///  <para>
+///   Use directly in a <see langword="using"/> statement. Do not copy this scope or use its array or span after disposal.
+///  </para>
 /// </remarks>
 internal ref struct PooledBuffer<T>(ArrayPool<T> owner, T[] array, int length, int clearLength)
 {
