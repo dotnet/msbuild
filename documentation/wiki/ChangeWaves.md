@@ -36,7 +36,7 @@ Change wave checks around features will be removed in the release that accompani
 ## Current Rotation of Change Waves
 
 ### 18.15
-- [Chained property functions enforce the instance receiver allowlist.](https://github.com/dotnet/msbuild/pull/15628) File and directory metadata remain available, but instance methods such as `Delete`, `OpenWrite`, and `GetFiles` are rejected with MSB4185. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to restore legacy behavior in untrimmed hosts. This opt-out does not override `Microsoft.Build.RestrictPropertyFunctionReceivers=true` or the restriction in trimmed hosts.
+- [Chained property functions enforce the instance receiver allowlist.](https://github.com/dotnet/msbuild/pull/15628) File and directory metadata remain available, but instance methods such as `Delete`, `OpenWrite`, and `GetFiles` are rejected with MSB4185.
 
 ### 18.14
 - [AssignTargetPath recognizes forward slashes in relative path specifiers and correctly handles relative paths outside the root folder cone on Windows.](https://github.com/dotnet/msbuild/pull/15267)
