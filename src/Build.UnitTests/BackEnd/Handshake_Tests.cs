@@ -232,12 +232,12 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             SetChangeWave(ChangeWaves.LowestWave.ToString(), env);
 
             const string taskHostDirectory = @"C:\external-msbuild";
-            Version taskHostVersion = new(18, 1, 2, 3);
             Version localVersion = new(typeof(IBuildEngine).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()!.Version);
             using Process process = Process.GetCurrentProcess();
             int sessionId = NativeMethods.IsWindows ? process.SessionId : 0;
             string toolsDirectory = BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot;
             int taskSalt = CommunicationsUtilities.GetHashCode("typed-handshake-test" + taskHostDirectory);
+            int currentTaskSalt = CommunicationsUtilities.GetHashCode("typed-handshake-test" + toolsDirectory);
             int nodeSalt = CommunicationsUtilities.GetHashCode("typed-handshake-test" + toolsDirectory + ChangeWaves.DisabledWave);
             WorkerNodeHandshake workerHandshake = CommunicationsUtilities.GetWorkerNodeHandshake(nodeReuse: true, lowPriority: true);
             HandshakeOptions workerOptions = workerHandshake.HandshakeOptions;
@@ -247,10 +247,10 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             TaskHostHandshakeOptions x64Options = new(TaskHostArchitecture.X64);
             TaskHostHandshake netHost = new NetTaskHostHandshake(x64Options, taskHostDirectory);
             await VerifyConnection(netHost, HandshakeOptions.TaskHost | HandshakeOptions.NET | HandshakeOptions.X64, taskSalt, new Version(99, 99, 99, 99), sessionId);
-            await VerifyConnection(new FrameworkTaskHostHandshake(x64Options, taskHostDirectory, taskHostVersion),
-                HandshakeOptions.TaskHost | HandshakeOptions.X64, taskSalt, taskHostVersion, sessionId);
-            await VerifyConnection(new Clr2TaskHostHandshake(x64Options, taskHostDirectory, taskHostVersion),
-                HandshakeOptions.TaskHost | HandshakeOptions.CLR2 | HandshakeOptions.X64, taskSalt, taskHostVersion, sessionId);
+            await VerifyConnection(new FrameworkTaskHostHandshake(x64Options),
+                HandshakeOptions.TaskHost | HandshakeOptions.X64, currentTaskSalt, localVersion, sessionId);
+            await VerifyConnection(new Clr2TaskHostHandshake(x64Options, taskHostDirectory),
+                HandshakeOptions.TaskHost | HandshakeOptions.CLR2 | HandshakeOptions.X64, taskSalt, localVersion, sessionId);
 
             async Task VerifyConnection<THandshake>(THandshake handshake, HandshakeOptions options, int salt, Version version, int expectedSessionId)
                 where THandshake : INodeHandshake
@@ -520,46 +520,5 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
                 server.ReadByte().ShouldNotBe(-1);
             }
         }
-
-#if !NETFRAMEWORK
-        /// <summary>
-        /// A .NET Framework (CLR4) task host launched from .NET MSBuild comes from a Visual Studio installation,
-        /// so the handshake has to use that installation's tools directory and file version, not this process's.
-        /// </summary>
-        [Fact]
-        public void Clr4TaskHostHandshakeUsesExplicitToolsDirectoryAndFileVersion()
-        {
-            TaskHostHandshakeOptions options = new(TaskHostArchitecture.X64);
-            const string toolsDirectory = @"C:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Current\Bin";
-
-            FrameworkTaskHostHandshake handshake = new(options, toolsDirectory, new Version(18, 1, 2, 3));
-            HandshakeComponents components = handshake.RetrieveHandshakeComponents();
-
-            components.FileVersionMajor.ShouldBe(18);
-            components.FileVersionMinor.ShouldBe(1);
-            components.FileVersionBuild.ShouldBe(2);
-            components.FileVersionPrivate.ShouldBe(3);
-
-            new FrameworkTaskHostHandshake(options, toolsDirectory, new Version(18, 1, 2, 3)).GetKey().ShouldBe(handshake.GetKey());
-            new FrameworkTaskHostHandshake(options, toolsDirectory + "2", new Version(18, 1, 2, 3)).RetrieveHandshakeComponents().Salt.ShouldNotBe(components.Salt);
-            new FrameworkTaskHostHandshake(options).RetrieveHandshakeComponents().Salt.ShouldNotBe(components.Salt);
-        }
-
-        [Fact]
-        public void Clr2TaskHostHandshakeUsesExecutableDirectoryAndFileVersion()
-        {
-            TaskHostHandshakeOptions options = new(TaskHostArchitecture.X64);
-            const string directory = @"C:\Visual Studio\MSBuild\Current\Bin\amd64";
-            Version version = new(18, 1, 2, 3);
-
-            HandshakeComponents components = new Clr2TaskHostHandshake(options, directory, version).RetrieveHandshakeComponents();
-            components.FileVersionMajor.ShouldBe(18);
-            components.FileVersionMinor.ShouldBe(1);
-            components.FileVersionBuild.ShouldBe(2);
-            components.FileVersionPrivate.ShouldBe(3);
-            new Clr2TaskHostHandshake(options, directory + "2", version).RetrieveHandshakeComponents().Salt.ShouldNotBe(components.Salt);
-            new Clr2TaskHostHandshake(options, directory, new Version(18, 1, 2, 4)).RetrieveHandshakeComponents().FileVersionPrivate.ShouldNotBe(components.FileVersionPrivate);
-        }
-#endif
     }
 }

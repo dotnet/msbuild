@@ -1254,13 +1254,13 @@ namespace Microsoft.Build.BackEnd
 
         private NodeLaunchData<TaskHostHandshake> ResolveClr2TaskHostLaunchConfiguration(Clr2TaskHostRequest request)
         {
-#if FEATURE_NET35_TASKHOST
             string msbuildLocation = GetMSBuildExecutablePathForNonNETRuntimes(request);
+#if FEATURE_NET35_TASKHOST
             string toolsDirectory = Path.GetDirectoryName(msbuildLocation) ?? string.Empty;
-            return NodeLaunchData.ForClr2TaskHost(request, msbuildLocation, toolsDirectory);
 #else
-            return Assumed.Unreachable<NodeLaunchData<TaskHostHandshake>>("CLR2 task hosts are not supported in this build.");
+            string toolsDirectory = BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot;
 #endif
+            return NodeLaunchData.ForClr2TaskHost(request, msbuildLocation, toolsDirectory);
         }
 
         private static TaskHostLaunchIdentity CreateLaunchIdentity(NodeLaunchData<TaskHostHandshake> launchData, string dotnetHostPath)

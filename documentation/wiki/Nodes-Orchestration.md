@@ -42,8 +42,8 @@ The internal C# 15 `Handshake` union contains five protocol types:
 | `WorkerNodeHandshake` | Current tools directory and Framework assembly file version | Includes the Windows session and resolved change wave. |
 | `ServerNodeHandshake` | Current tools directory and Framework assembly file version | Uses session zero. Its key omits the session, and its first-byte check remains disabled. RAR uses this same protocol. |
 | `NetTaskHostHandshake` | SDK tools directory and version sentinel `99` | Includes the Windows session but excludes change waves. Preserves the existing architecture and drive-letter tolerance. |
-| `FrameworkTaskHostHandshake` | Current installation, or explicit host tools directory and file version | Includes the Windows session but excludes change waves. Supports CLR4 hosts from another Visual Studio installation. |
-| `Clr2TaskHostHandshake` | Task-host executable directory and file version | Includes the Windows session but excludes change waves. Matches the standalone CLR2 host protocol. |
+| `FrameworkTaskHostHandshake` | Current tools directory and Framework assembly file version | Includes the Windows session but excludes change waves. |
+| `Clr2TaskHostHandshake` | Task-host executable directory and Framework assembly file version | Includes the Windows session but excludes change waves. Matches the standalone CLR2 host protocol. |
 
 `TaskHostHandshake` is a separate union that contains only the three task-host types.
 Task-host request options cannot name a different runtime or node kind.
@@ -54,7 +54,7 @@ Worker, server, RAR, and child task-host factories return the required handshake
 Parent task-host factories return runtime-specific request structs.
 Each request carries the launch paths and returns its concrete handshake type.
 
-CLR4 and CLR2 requests accept the resolved host tools directory and file version when they create the handshake.
+CLR2 requests use the task-host executable directory when they create the handshake.
 `GetTaskHostRequest` selects a request through a closed union when the requested runtime is determined at run time.
 The provider derives `TaskHostNodeKey` from the request and matches the request before it selects a launch path.
 The key uses the handshake flags and resolved launch identity to preserve pooling behavior.
@@ -75,7 +75,8 @@ The standalone CLR2 endpoint constructs only its own `Clr2TaskHostHandshake`.
 `NodeProviderOutOfProcBase<THandshake>` accepts only `NodeLaunchData<THandshake>`.
 Worker providers require `WorkerNodeHandshake`, and task-host providers require `TaskHostHandshake`.
 Launch recipes create the matching handshake, node mode, and command-line arguments from the same request.
-The CLR2 recipe keeps its legacy empty command line and does not specify a node mode.
+When legacy CLR2 task-host support is enabled, its recipe keeps the empty command line and does not specify a node mode.
+Other builds retain the existing fallback command line and node mode.
 `NodeConnection<THandshake>` also requires the selected handshake type when it connects to a pipe.
 A successful connection carries its stream and negotiated packet version together.
 A failed connection carries its status and diagnostic instead of a stream.
