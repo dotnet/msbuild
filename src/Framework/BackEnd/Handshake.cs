@@ -140,13 +140,12 @@ internal union TaskHostHandshake(
     public bool IsNetTaskHostSaltMatch(int receivedSalt) => Protocol.IsNetTaskHostSaltMatch(receivedSalt);
 
     /// <summary>
-    /// .NET and .NET Framework task hosts run as <see cref="NodeMode.OutOfProcTaskHostNode"/>.
-    /// The CLR2 task host is a separate executable that has no node modes.
+    /// Gets the expected mode from the selected task-host protocol.
     /// </summary>
     public NodeMode? ExpectedNodeMode => this switch
     {
         NetTaskHostHandshake or FrameworkTaskHostHandshake => NodeMode.OutOfProcTaskHostNode,
-        Clr2TaskHostHandshake => null,
+        Clr2TaskHostHandshake clr2 => clr2.ExpectedNodeMode,
     };
     public bool LowPriority => Options.LowPriority;
 
@@ -248,7 +247,7 @@ internal sealed class NetTaskHostHandshake : NodeHandshake, ILaunchableNodeHands
     public NodeMode? ExpectedNodeMode => NodeMode.OutOfProcTaskHostNode;
     public bool LowPriority => Options.LowPriority;
 
-    private protected override HandshakeComponents CreateComponents(int options, int salt, int sessionId, Version? fileVersion) => new(
+    private protected override HandshakeComponents CreateComponents(int options, int salt, int sessionId) => new(
         options,
         salt,
         Handshake.NetTaskHostHandshakeVersion,
@@ -270,12 +269,6 @@ internal sealed class FrameworkTaskHostHandshake : NodeHandshake, ILaunchableNod
         Options = options;
     }
 
-    internal FrameworkTaskHostHandshake(TaskHostHandshakeOptions options, string toolsDirectory, Version fileVersion)
-        : base(options.ToWireOptions() | HandshakeOptions.TaskHost, includeSessionId: true, toolsDirectory, fileVersion)
-    {
-        Options = options;
-    }
-
     public NodeMode? ExpectedNodeMode => NodeMode.OutOfProcTaskHostNode;
     public bool LowPriority => Options.LowPriority;
 }
@@ -286,13 +279,18 @@ internal sealed class Clr2TaskHostHandshake : NodeHandshake, ILaunchableNodeHand
 
     internal TaskHostHandshakeOptions Options { get; }
 
-    internal Clr2TaskHostHandshake(TaskHostHandshakeOptions options, string toolsDirectory, Version? fileVersion = null)
-        : base(options.ToWireOptions() | HandshakeOptions.TaskHost | HandshakeOptions.CLR2, includeSessionId: true, toolsDirectory, fileVersion)
+    internal Clr2TaskHostHandshake(TaskHostHandshakeOptions options, string toolsDirectory)
+        : base(options.ToWireOptions() | HandshakeOptions.TaskHost | HandshakeOptions.CLR2, includeSessionId: true, toolsDirectory)
     {
         Options = options;
     }
 
-    public NodeMode? ExpectedNodeMode => null;
+    public NodeMode? ExpectedNodeMode =>
+#if FEATURE_NET35_TASKHOST
+        null;
+#else
+        NodeMode.OutOfProcTaskHostNode;
+#endif
     public bool LowPriority => Options.LowPriority;
 }
 
@@ -322,7 +320,7 @@ internal abstract class NodeHandshake : INodeHandshake
     public HandshakeOptions HandshakeOptions { get; }
     public bool NodeReuse => (HandshakeOptions & global::Microsoft.Build.Internal.HandshakeOptions.NodeReuse) != 0;
 
-    private protected NodeHandshake(HandshakeOptions nodeType, bool includeSessionId, string? toolsDirectory, Version? fileVersion = null)
+    private protected NodeHandshake(HandshakeOptions nodeType, bool includeSessionId, string? toolsDirectory)
     {
         HandshakeOptions = nodeType;
 
@@ -371,7 +369,7 @@ internal abstract class NodeHandshake : INodeHandshake
             sessionId = currentProcess.SessionId;
         }
 
-        _handshakeComponents = CreateComponents(options, salt, sessionId, fileVersion);
+        _handshakeComponents = CreateComponents(options, salt, sessionId);
     }
 
     /// <summary>
@@ -444,12 +442,12 @@ internal abstract class NodeHandshake : INodeHandshake
         return true;
     }
 
-    private protected virtual HandshakeComponents CreateComponents(int options, int salt, int sessionId, Version? fileVersion)
+    private protected virtual HandshakeComponents CreateComponents(int options, int salt, int sessionId)
     {
         // Read the file version from the assembly's AssemblyFileVersionAttribute rather than from the file on
         // disk: Assembly.Location is empty in a single-file/Native AOT host (and the on-disk read carries an
         // IL3000), while the attribute carries the same value and is preserved under trimming.
-        fileVersion ??= new Version(
+        var fileVersion = new Version(
             Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyFileVersionAttribute>()!.Version);
 
         return new(

@@ -1,7 +1,6 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
@@ -89,33 +88,14 @@ namespace Microsoft.Build.BackEnd
                 handshake);
         }
 
-        internal static NodeLaunchData<TaskHostHandshake> ForExternalFrameworkTaskHost(
-            FrameworkTaskHostRequest request,
-            string msBuildLocation,
-            string toolsDirectory,
-            Version fileVersion)
-        {
-            TaskHostHandshake handshake = request.CreateHandshake(toolsDirectory, fileVersion);
-
-            return new(
-                msBuildLocation,
-                GetTaskHostCommandLineArgs(handshake),
-                handshake,
-                new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["MSBUILD_EXE_PATH"] = msBuildLocation,
-                });
-        }
-
         internal static NodeLaunchData<TaskHostHandshake> ForClr2TaskHost(
             Clr2TaskHostRequest request,
             string msBuildLocation,
-            string toolsDirectory,
-            Version? fileVersion = null)
-            => new(
-                msBuildLocation,
-                string.Empty,
-                request.CreateHandshake(toolsDirectory, fileVersion));
+            string toolsDirectory)
+        {
+            TaskHostHandshake handshake = request.CreateHandshake(toolsDirectory);
+            return new(msBuildLocation, GetTaskHostCommandLineArgs(handshake), handshake);
+        }
 
         private static string GetWorkerCommandLineArgs(WorkerNodeHandshake handshake)
             => $"/noautoresponse /nologo {GetNodeModeCommandLineArgument(handshake)} /nodeReuse:{handshake.NodeReuse.ToString().ToLowerInvariant()} /low:{handshake.LowPriority.ToString().ToLowerInvariant()}";
@@ -123,9 +103,15 @@ namespace Microsoft.Build.BackEnd
         private static string GetTaskHostCommandLineArgs(TaskHostHandshake handshake)
             => handshake switch
             {
-                NetTaskHostHandshake or FrameworkTaskHostHandshake =>
+                NetTaskHostHandshake or FrameworkTaskHostHandshake
+#if !FEATURE_NET35_TASKHOST
+                    or Clr2TaskHostHandshake
+#endif
+                    =>
                     $"/nologo {GetNodeModeCommandLineArgument(handshake)} /nodereuse:{handshake.NodeReuse} /low:{handshake.LowPriority} /parentpacketversion:{NodePacketTypeExtensions.PacketVersion} ",
+#if FEATURE_NET35_TASKHOST
                 Clr2TaskHostHandshake => string.Empty,
+#endif
             };
 
         private static string GetNodeModeCommandLineArgument(ILaunchableNodeHandshake handshake)

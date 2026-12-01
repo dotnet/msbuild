@@ -1,8 +1,6 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System;
-
 namespace Microsoft.Build.Internal;
 
 /// <summary>
@@ -74,13 +72,11 @@ internal readonly record struct FrameworkTaskHostRequest(TaskHostHandshakeOption
     internal HandshakeOptions HandshakeOptions => Options.ToWireOptions() | HandshakeOptions.TaskHost;
 
     internal FrameworkTaskHostHandshake CreateHandshake() => new(Options);
-
-    internal FrameworkTaskHostHandshake CreateHandshake(string toolsDirectory, Version fileVersion) => new(Options, toolsDirectory, fileVersion);
 }
 
 internal readonly record struct Clr2TaskHostRequest(TaskHostHandshakeOptions Options, TaskHostLaunchPaths LaunchPaths = default)
 {
     internal HandshakeOptions HandshakeOptions => Options.ToWireOptions() | HandshakeOptions.TaskHost | HandshakeOptions.CLR2;
 
-    internal Clr2TaskHostHandshake CreateHandshake(string toolsDirectory, Version? fileVersion = null) => new(Options, toolsDirectory, fileVersion);
+    internal Clr2TaskHostHandshake CreateHandshake(string toolsDirectory) => new(Options, toolsDirectory);
 }
