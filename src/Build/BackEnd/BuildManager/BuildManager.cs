@@ -3497,6 +3497,10 @@ namespace Microsoft.Build.Execution
             ILoggingService loggingService = LoggingService.CreateLoggingService(loggerMode,
                 1 /*This logging service is used for the build manager and the inproc node, therefore it should have the first nodeId*/);
 
+            // BuildCheckManagerProvider is scoped to a single build, matching LoggingService.
+            // Reset any leftover instance (e.g. from a prior replay or failed BeginBuild) before LoggingService initializes and captures its router.
+            _componentFactories.ShutdownComponent(BuildComponentType.BuildCheckManagerProvider);
+
             ((IBuildComponent)loggingService).InitializeComponent(this);
             _componentFactories.ReplaceFactory(BuildComponentType.LoggingService, loggingService as IBuildComponent);
 
@@ -3731,6 +3735,10 @@ namespace Microsoft.Build.Execution
                 // Even if an exception is thrown, we want to make sure we null out the logging service so that
                 // we don't try to shut it down again in some other cleanup code.
                 _componentFactories.ReplaceFactory(BuildComponentType.LoggingService, (IBuildComponent?)null);
+
+                // Shut down BuildCheckManagerProvider after LoggingService so loggers (including BuildCheckConnectorLogger)
+                // finish before per-build BuildCheck state is released.
+                _componentFactories.ShutdownComponent(BuildComponentType.BuildCheckManagerProvider);
             }
         }
 

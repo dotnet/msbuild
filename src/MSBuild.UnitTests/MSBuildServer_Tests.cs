@@ -756,6 +756,54 @@ namespace Microsoft.Build.Engine.UnitTests
             output.ShouldContain($@":MSBuildStartupDirectory:{Environment.CurrentDirectory}:");
         }
 
+        [Fact]
+        public void BuildCheckWarningsAppearAcrossReusedServerBuilds()
+        {
+            _env.SetEnvironmentVariable("MSBUILDNODEHANDSHAKESALT", Guid.NewGuid().ToString("N"));
+            _env.SetEnvironmentVariable("MSBUILDUSESERVER", "1");
+            _env.SetEnvironmentVariable("MSBUILDDISABLENODEREUSE", null);
+
+            TransientTestFile project = _env.CreateFile(
+                "BuildCheckServerReuse.proj",
+                $"""
+                <Project DefaultTargets="Build">
+                    <UsingTask TaskName="ProcessIdTask" AssemblyFile="{Assembly.GetExecutingAssembly().Location}" />
+                    <ItemGroup>
+                        <None Include="input.txt" CopyToOutputDirectory="Always" />
+                    </ItemGroup>
+                    <Target Name="Build">
+                        <ProcessIdTask>
+                            <Output PropertyName="PID" TaskParameter="Pid" />
+                        </ProcessIdTask>
+                        <Message Text="Server ID is $(PID)" Importance="High" />
+                    </Target>
+                </Project>
+                """);
+
+            // First build without -check warms up the server (mirrors dotnet restore before dotnet build -check).
+            string build1Output = RunnerUtilities.ExecMSBuild(BuildEnvironmentHelper.Instance.CurrentMSBuildExePath, $"\"{project.Path}\"", out bool build1Success, false, _output);
+            build1Success.ShouldBeTrue(build1Output);
+            int serverPid = ParseNumber(build1Output, "Server ID is ");
+            _env.WithTransientProcess(serverPid);
+            serverPid.ShouldNotBe(ParseNumber(build1Output, "Process ID is "), "The build should run on MSBuild Server.");
+            build1Output.ShouldNotContain("BC0106");
+
+            // Second and third builds with -check reuse the same server and must both report BC0106.
+            for (int i = 0; i < 2; i++)
+            {
+                string checkOutput = RunnerUtilities.ExecMSBuild(BuildEnvironmentHelper.Instance.CurrentMSBuildExePath, $"\"{project.Path}\" -check", out bool checkSuccess, false, _output);
+                checkSuccess.ShouldBeTrue(checkOutput);
+                int reusedServerPid = ParseNumber(checkOutput, "Server ID is ");
+                if (reusedServerPid != serverPid)
+                {
+                    _env.WithTransientProcess(reusedServerPid);
+                }
+
+                reusedServerPid.ShouldBe(serverPid, "Subsequent builds should reuse the same MSBuild Server process.");
+                checkOutput.ShouldContain("warning BC0106");
+            }
+        }
+
 #if NET
         [ActiveIssue("https://github.com/dotnet/msbuild/issues/15108", TestPlatforms.Windows)]
         [Fact]
