@@ -33,11 +33,11 @@ internal static partial class DirectoryChangeTime
     /// </summary>
     /// <param name="path">The folder.</param>
     /// <param name="stamp">The folder's stamp, when <see cref="DirectoryStampStatus.Available"/>.</param>
-    /// <param name="unsupportedFileSystem">Whether the folder is on a filesystem that is never trusted, so the caller can stop
-    /// asking about it.</param>
-    internal static DirectoryStampStatus Read(string path, out DirectoryChangeStamp stamp, out bool unsupportedFileSystem)
+    /// <param name="unsupportedFileSystem">The kind of filesystem when the folder is on one that is never trusted, so the
+    /// caller can stop asking about it; otherwise <see langword="null"/>.</param>
+    internal static DirectoryStampStatus Read(string path, out DirectoryChangeStamp stamp, out DirectoryCacheCounter? unsupportedFileSystem)
     {
-        unsupportedFileSystem = false;
+        unsupportedFileSystem = null;
 #if NET
         if (s_unavailable)
         {
@@ -172,10 +172,10 @@ internal static partial class DirectoryChangeTime
     [LibraryImport("libc", EntryPoint = "statfs", SetLastError = true)]
     private static unsafe partial int Statfs(byte* path, void* result);
 
-    private static unsafe DirectoryStampStatus ReadLinux(string path, out DirectoryChangeStamp stamp, out bool unsupportedFileSystem)
+    private static unsafe DirectoryStampStatus ReadLinux(string path, out DirectoryChangeStamp stamp, out DirectoryCacheCounter? unsupportedFileSystem)
     {
         stamp = default;
-        unsupportedFileSystem = false;
+        unsupportedFileSystem = null;
         int length = Encoding.UTF8.GetByteCount(path);
         using BufferScope<byte> nativePath = new(stackalloc byte[512], checked(length + 1));
         Encoding.UTF8.GetBytes(path.AsSpan(), nativePath.AsSpan());
@@ -195,7 +195,7 @@ internal static partial class DirectoryChangeTime
             uint type = unchecked((uint)MemoryMarshal.Read<nint>(fileSystem));
             if (!SupportedFileSystems.IsSupportedOnLinux(type))
             {
-                unsupportedFileSystem = true;
+                unsupportedFileSystem = SupportedFileSystems.ClassifyUnsupportedOnLinux(type);
                 return DirectoryStampStatus.Unavailable;
             }
 
@@ -293,10 +293,10 @@ internal static partial class DirectoryChangeTime
     [LibraryImport("libSystem.B.dylib", EntryPoint = "statfs", SetLastError = true)]
     private static unsafe partial int StatfsMacOSArm64(byte* path, void* result);
 
-    private static unsafe DirectoryStampStatus ReadMacOS(string path, out DirectoryChangeStamp stamp, out bool unsupportedFileSystem)
+    private static unsafe DirectoryStampStatus ReadMacOS(string path, out DirectoryChangeStamp stamp, out DirectoryCacheCounter? unsupportedFileSystem)
     {
         stamp = default;
-        unsupportedFileSystem = false;
+        unsupportedFileSystem = null;
 
         // The layouts above are those of x64 and Arm64.
         Architecture architecture = RuntimeInformation.ProcessArchitecture;
@@ -325,7 +325,7 @@ internal static partial class DirectoryChangeTime
             uint flags = MemoryMarshal.Read<uint>(fileSystem.Slice(MacOSMountFlagsOffset));
             if (terminator < 0 || !SupportedFileSystems.IsSupportedOnMacOS(name.Slice(0, terminator), flags))
             {
-                unsupportedFileSystem = true;
+                unsupportedFileSystem = SupportedFileSystems.ClassifyUnsupportedOnMacOS(terminator < 0 ? name : name.Slice(0, terminator), flags);
                 return DirectoryStampStatus.Unavailable;
             }
 

@@ -291,20 +291,21 @@ namespace Microsoft.Build.Shared
             FileSystemEntity type, string path)
         {
             // The stamp is read before listing and again after, so a listing that changed while it was read is never stored.
-            bool canStore = cache.TryReadStamp(path, out DirectoryChangeStamp before) && cache.CanStore(before, DateTime.UtcNow);
+            bool hasStamp = cache.TryReadStamp(path, out DirectoryChangeStamp before);
+            bool tooRecent = hasStamp && !cache.CanStore(before, DateTime.UtcNow);
             IReadOnlyList<string> entries = enumerate(type, path, out bool listed);
-            if (canStore
+            DirectoryCacheCounter outcome = !hasStamp ? DirectoryCacheCounter.ListingNotStoredNoStamp
+                : tooRecent ? DirectoryCacheCounter.ListingNotStoredTooRecent
                 // A failed or denied listing returns no entries, which must not be reused as an empty directory.
-                && listed
+                : !listed ? DirectoryCacheCounter.ListingNotStoredEnumerationFailed
                 // Unix lists a symbolic link as a file or folder according to its target, which the directory's stamp doesn't cover.
-                && (NativeMethods.IsWindows || !cache.ContainsSymbolicLink(path, before))
-                && cache.TryReadStampAfterEnumeration(path, out DirectoryChangeStamp after)
-                && before == after)
-            {
-                return cache.Store(path, type, entries, before);
-            }
+                : !NativeMethods.IsWindows && cache.ContainsSymbolicLink(path, before) ? DirectoryCacheCounter.ListingNotStoredSymbolicLink
+                : !cache.TryReadStampAfterEnumeration(path, out DirectoryChangeStamp after) || before != after
+                    ? DirectoryCacheCounter.ListingNotStoredChangedDuringEnumeration
+                : DirectoryCacheCounter.ListingStores;
 
-            return entries;
+            cache.Statistics.Record(outcome, path);
+            return outcome == DirectoryCacheCounter.ListingStores ? cache.Store(path, type, entries, before) : entries;
         }
 
         /// <summary>
@@ -1115,7 +1116,7 @@ namespace Microsoft.Build.Shared
                 if (linkTarget is not null && IsSubdirectoryOf(recursionState.BaseDirectory, linkTarget.FullName, FileUtilities.PathComparison))
                 {
                     // The skip depends on where the link points, which no directory stamp covers.
-                    collector?.Reject();
+                    collector?.Reject(DirectoryCacheCounter.GlobNotStoredSkippedDirectory);
                     return;
                 }
             }
@@ -1910,6 +1911,10 @@ namespace Microsoft.Build.Shared
                                 (_) =>
                                 {
                                     bool share = CanShareGlob(projectDirectoryUnescaped, filespecUnescaped);
+                                    if (!share && _globResultCache is not null)
+                                    {
+                                        _globResultCache.Statistics.Record(DirectoryCacheCounter.GlobNotShareable, enumerationKey);
+                                    }
                                     if (share && _globResultCache is not null
                                         && _globResultCache.TryGet(enumerationKey, _validateDirectorySnapshot, _directoryExists, out string[] sharedFiles))
                                     {
@@ -2069,7 +2074,7 @@ namespace Microsoft.Build.Shared
             // GetLongPathName.
             if (collector is not null && HasShortNamePart(filespecUnescaped))
             {
-                collector.Reject();
+                collector.Reject(DirectoryCacheCounter.GlobNotStoredUnsupportedPath);
             }
 
             // The projectDirectory is not null only if we are running the evaluation from
@@ -2961,7 +2966,7 @@ namespace Microsoft.Build.Shared
                 if (ShouldSkipRecursiveDirectory(state.BaseDirectory))
                 {
                     // The skip depends on where a link points, which no directory stamp covers.
-                    collector?.Reject();
+                    collector?.Reject(DirectoryCacheCounter.GlobNotStoredSkippedDirectory);
                     return ([], trackedAction, trackedExcludeFileSpec, null);
                 }
 
@@ -3010,7 +3015,7 @@ namespace Microsoft.Build.Shared
                 if (ShouldSkipRecursiveDirectory(directory))
                 {
                     // The skip depends on where a link points, which no directory stamp covers.
-                    collector?.Reject();
+                    collector?.Reject(DirectoryCacheCounter.GlobNotStoredSkippedDirectory);
                     return;
                 }
 

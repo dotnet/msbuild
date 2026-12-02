@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections.Generic;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Framework;
@@ -66,6 +67,8 @@ internal class TelemetryCollectorProvider : IBuildComponent
             _data.AddTask(key, cumulativeExecutionTime, executionsCount, totalMemoryConsumed, taskFactoryName, taskHostRuntime);
         }
 
+        public void AddDirectoryCacheCounters(IReadOnlyList<long> counters) => _data.AddDirectoryCacheCounters(counters);
+
         public void FinalizeProcessing(LoggingContext loggingContext)
         {
             if (_data.IsEmpty)
@@ -95,6 +98,8 @@ internal class TelemetryCollectorProvider : IBuildComponent
         public void AddInputOutputTarget(bool upToDate) { }
 
         public void AddTask(TaskOrTargetTelemetryKey key, TimeSpan cumulativeExecutionTime, int executionsCount, long? totalMemoryConsumed, string? taskFactoryName, string? taskHostRuntime) { }
+
+        public void AddDirectoryCacheCounters(IReadOnlyList<long> counters) { }
 
         public void FinalizeProcessing(LoggingContext loggingContext) { }
     }

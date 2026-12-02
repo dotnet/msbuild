@@ -24,18 +24,25 @@ internal sealed class BuildInsights
     /// </summary>
     public BuildIncrementalityInfo? Incrementality { get; }
 
+    /// <summary>
+    /// Whether and how the shared directory cache was used.
+    /// </summary>
+    public DirectoryCacheInfo? DirectoryCache { get; }
+
     public BuildInsights(
         List<TaskDetailInfo> tasks,
         List<TargetDetailInfo> targets,
         TargetsSummaryInfo targetsSummary,
         TasksSummaryInfo tasksSummary,
-        BuildIncrementalityInfo? incrementality = null)
+        BuildIncrementalityInfo? incrementality = null,
+        DirectoryCacheInfo? directoryCache = null)
     {
         Tasks = tasks;
         Targets = targets;
         TargetsSummary = targetsSummary;
         TasksSummary = tasksSummary;
         Incrementality = incrementality;
+        DirectoryCache = directoryCache;
     }
 
     internal record TasksSummaryInfo(TaskCategoryStats? Microsoft, TaskCategoryStats? Custom);
@@ -107,4 +114,15 @@ internal sealed class BuildInsights
         double IncrementalityRatio,
         int UpToDateInputOutputTargetsCount,
         int ExecutedInputOutputTargetsCount);
+
+    /// <summary>
+    /// Whether and how the shared directory cache was used in the build.
+    /// </summary>
+    /// <param name="Status">
+    /// <c>DisabledByChangeWave</c>, <c>NotUsed</c> (no build evaluation used it), <c>NotUsedCallerContext</c> (evaluations used a caller's
+    /// evaluation context), <c>Unavailable</c> (no directory could be cached), <c>PartiallyAvailable</c> or <c>Active</c>.
+    /// </param>
+    /// <param name="PrimaryUnavailableReason">The most frequent reason a directory could not be cached, or null when none.</param>
+    /// <param name="Counters">Nonzero outcome counters, keyed by <c>DirectoryCacheCounter</c> name.</param>
+    internal record DirectoryCacheInfo(string Status, string? PrimaryUnavailableReason, Dictionary<string, long> Counters);
 }

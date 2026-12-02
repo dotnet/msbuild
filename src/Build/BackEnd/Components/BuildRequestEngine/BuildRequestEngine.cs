@@ -322,6 +322,12 @@ namespace Microsoft.Build.BackEnd
                     IBuildCheckManagerProvider buildCheckProvider = (_componentHost.GetComponent(BuildComponentType.BuildCheckManagerProvider) as IBuildCheckManagerProvider);
                     var buildCheckManager = buildCheckProvider!.Instance;
                     buildCheckManager.FinalizeProcessing(_nodeLoggingContext);
+                    // Snapshot the directory cache outcomes even without telemetry, so each build reports only its own.
+                    if (_componentHost.BuildParameters.DirectoryListingCache?.Statistics.TakeSnapshot() is long[] directoryCacheCounters)
+                    {
+                        DirectoryCacheStatistics.Report(directoryCacheCounters);
+                        _nodeLoggingContext.TelemetryCollector?.AddDirectoryCacheCounters(directoryCacheCounters);
+                    }
                     // Flush and send the per-BuildRequestEngine telemetry data if any was collected.
                     _nodeLoggingContext.TelemetryCollector?.FinalizeProcessing(_nodeLoggingContext);
                     // Clears the instance so that next call (on node reuse) to 'GetComponent' leads to reinitialization.

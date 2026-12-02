@@ -43,6 +43,10 @@ No other state of the process changes these answers. A stamp identifies the fold
 - Paths are normalized before they're stamped, so a `..` after a symbolic link names the same folder that enumeration lists.
 - Listings that contain a symbolic link aren't stored, because the link is listed as a file or a directory according to its target, which the folder's stamp doesn't cover.
 
+## Telemetry and diagnostics
+
+Each node counts cache hits, misses with their reasons, and why directories couldn't be cached. Builds report the totals in the `DirectoryCache` build telemetry property; see [VS telemetry data](../VS-Telemetry-Data.md#5-shared-directory-cache-telemetry). The opt-in `DirectoryCache` EventSource keyword writes each decision; see [MSBuild EventSource tracing](event-source.md).
+
 ## Testing on real filesystems
 
 Native tests run against a real volume. `MSBUILD_DIRECTORY_CACHE_TEST_<FS>_ROOT` names an existing folder on the filesystem `<FS>`: `NTFS`, `REFS`, `EXT2`, `EXT3`, `EXT4`, `XFS`, `BTRFS`, `TMPFS`, `APFS` or `HFS`. Without it, the NTFS, ext4 and APFS tests use the temporary folder when it is on that filesystem, as it is on the Windows, Linux and macOS CI agents, so CI runs them by default. Tests for the other filesystems are skipped without it.

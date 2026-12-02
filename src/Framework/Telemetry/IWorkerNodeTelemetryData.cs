@@ -51,6 +51,11 @@ internal interface IWorkerNodeTelemetryData
     /// Gets the number of target instances with Inputs and Outputs that ran.
     /// </summary>
     int ExecutedInputOutputTargetsCount { get; }
+
+    /// <summary>
+    /// Gets the shared directory cache outcomes, indexed by <c>DirectoryCacheCounter</c>, or <see langword="null"/> when none were reported.
+    /// </summary>
+    IReadOnlyList<long>? DirectoryCacheCounters { get; }
 }
 
 /// <summary>
