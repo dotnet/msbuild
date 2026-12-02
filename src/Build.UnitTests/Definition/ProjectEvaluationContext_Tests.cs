@@ -12,6 +12,7 @@ using Microsoft.Build.Definition;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Evaluation.Context;
 using Microsoft.Build.Execution;
+using Microsoft.Build.FileSystem;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared.FileSystem;
 using Microsoft.Build.Unittest;
@@ -126,6 +127,99 @@ namespace Microsoft.Build.UnitTests.Definition
                     }.OrderBy(kvp => kvp.Key));
 
             fileSystem.FileOrDirectoryExistsCalls.ShouldBe(2);
+        }
+
+        [Fact]
+        public void PassedInFileSystemShouldAnswerFilePropertyFunctions()
+        {
+            string virtualFile = Path.Combine(_env.DefaultTestDirectory.Path, "virtual.file");
+            string virtualDirectory = Path.Combine(_env.DefaultTestDirectory.Path, "virtualDirectory");
+
+            Project project = EvaluateWithFileSystem(
+                $"""
+                <Project>
+                  <PropertyGroup>
+                    <FileExists>$([System.IO.File]::Exists('{virtualFile}'))</FileExists>
+                    <MSBuildFileExists>$([MSBuild]::FileExists('{virtualFile}'))</MSBuildFileExists>
+                    <DirectoryExists>$([System.IO.Directory]::Exists('{virtualDirectory}'))</DirectoryExists>
+                    <MSBuildDirectoryExists>$([MSBuild]::DirectoryExists('{virtualDirectory}'))</MSBuildDirectoryExists>
+                    <Text>$([System.IO.File]::ReadAllText('{virtualFile}'))</Text>
+                    <ByteCount>$([System.IO.File]::ReadAllBytes('{virtualFile}').Length)</ByteCount>
+                  </PropertyGroup>
+                </Project>
+                """,
+                new VirtualFileSystem(virtualFile, virtualDirectory));
+
+            project.GetPropertyValue("FileExists").ShouldBe("True");
+            project.GetPropertyValue("MSBuildFileExists").ShouldBe("True");
+            project.GetPropertyValue("DirectoryExists").ShouldBe("True");
+            project.GetPropertyValue("MSBuildDirectoryExists").ShouldBe("True");
+            project.GetPropertyValue("Text").ShouldBe(VirtualFileSystem.Content);
+            project.GetPropertyValue("ByteCount").ShouldBe(VirtualFileSystem.Content.Length.ToString());
+        }
+
+        [Fact]
+        public void FilePropertyFunctionsBypassPassedInFileSystemWhenChangeWaveIsDisabled()
+        {
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            string virtualFile = Path.Combine(_env.DefaultTestDirectory.Path, "virtual.file");
+            string virtualDirectory = Path.Combine(_env.DefaultTestDirectory.Path, "virtualDirectory");
+
+            Project project = EvaluateWithFileSystem(
+                $"""
+                <Project>
+                  <PropertyGroup>
+                    <FileExists>$([System.IO.File]::Exists('{virtualFile}'))</FileExists>
+                    <MSBuildDirectoryExists>$([MSBuild]::DirectoryExists('{virtualDirectory}'))</MSBuildDirectoryExists>
+                  </PropertyGroup>
+                </Project>
+                """,
+                new VirtualFileSystem(virtualFile, virtualDirectory));
+
+            project.GetPropertyValue("FileExists").ShouldBe("False");
+            project.GetPropertyValue("MSBuildDirectoryExists").ShouldBe("False");
+        }
+
+        private Project EvaluateWithFileSystem(string projectContents, MSBuildFileSystemBase fileSystem)
+            => Project.FromFile(
+                _env.CreateFile("1.proj", projectContents).Path,
+                new ProjectOptions
+                {
+                    ProjectCollection = _env.CreateProjectCollection().Collection,
+                    EvaluationContext = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared, fileSystem),
+                });
+
+        /// <summary>
+        /// A file system in which one file and one directory exist that are not on disk.
+        /// </summary>
+        private sealed class VirtualFileSystem : MSBuildFileSystemBase
+        {
+            internal const string Content = "virtual content";
+
+            private readonly string _file;
+            private readonly string _directory;
+
+            public VirtualFileSystem(string file, string directory)
+            {
+                _file = file;
+                _directory = directory;
+            }
+
+            public override bool FileExists(string path) => IsFile(path) || base.FileExists(path);
+
+            public override bool DirectoryExists(string path) => IsDirectory(path) || base.DirectoryExists(path);
+
+            public override bool FileOrDirectoryExists(string path) => IsFile(path) || IsDirectory(path) || base.FileOrDirectoryExists(path);
+
+            public override string ReadFileAllText(string path) => IsFile(path) ? Content : base.ReadFileAllText(path);
+
+            public override byte[] ReadFileAllBytes(string path) => IsFile(path) ? System.Text.Encoding.UTF8.GetBytes(Content) : base.ReadFileAllBytes(path);
+
+            private bool IsFile(string path) => string.Equals(path, _file, StringComparison.OrdinalIgnoreCase);
+
+            private bool IsDirectory(string path) => string.Equals(path, _directory, StringComparison.OrdinalIgnoreCase);
         }
 
         [Theory]

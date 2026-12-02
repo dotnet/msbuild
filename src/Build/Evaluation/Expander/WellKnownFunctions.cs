@@ -749,7 +749,7 @@ namespace Microsoft.Build.Evaluation.Expander
             {
                 if (ParseArgs.TryGetArg(args, out string? arg0))
                 {
-                    returnVal = IntrinsicFunctions.FileExists(arg0);
+                    returnVal = IntrinsicFunctions.FileExists(arg0, EvaluationFileSystemOrNull(fileSystem));
                     return true;
                 }
             }
@@ -757,12 +757,91 @@ namespace Microsoft.Build.Evaluation.Expander
             {
                 if (ParseArgs.TryGetArg(args, out string? arg0))
                 {
-                    returnVal = IntrinsicFunctions.DirectoryExists(arg0);
+                    returnVal = IntrinsicFunctions.DirectoryExists(arg0, EvaluationFileSystemOrNull(fileSystem));
                     return true;
                 }
             }
             return false;
         }
+
+        /// <summary>
+        /// Executes the <see cref="File"/> functions that have an <see cref="IFileSystem"/> equivalent through
+        /// <paramref name="fileSystem"/>, so that a file system passed to an evaluation context observes and answers them.
+        /// Returns false for any other function, overload or argument, which then binds to <see cref="File"/> as before.
+        /// </summary>
+        private static bool TryExecuteFileFunction(string methodName, out object? returnVal, IFileSystem fileSystem, object[] args)
+        {
+            returnVal = null;
+
+            if (EvaluationFileSystemOrNull(fileSystem) is null || !ParseArgs.TryGetArg(args, out string? path) || string.IsNullOrEmpty(path))
+            {
+                return false;
+            }
+
+            if (string.Equals(methodName, nameof(File.Exists), StringComparison.OrdinalIgnoreCase))
+            {
+                // File.Exists returns false instead of throwing for an invalid or inaccessible path.
+                try
+                {
+                    returnVal = fileSystem.FileExists(path);
+                }
+                catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
+                {
+                    returnVal = false;
+                }
+
+                return true;
+            }
+            else if (string.Equals(methodName, nameof(File.ReadAllText), StringComparison.OrdinalIgnoreCase))
+            {
+                returnVal = fileSystem.ReadFileAllText(path);
+                return true;
+            }
+            else if (string.Equals(methodName, nameof(File.ReadAllBytes), StringComparison.OrdinalIgnoreCase))
+            {
+                returnVal = fileSystem.ReadFileAllBytes(path);
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// As <see cref="TryExecuteFileFunction"/>, for <see cref="Directory"/> functions.
+        /// </summary>
+        private static bool TryExecuteDirectoryFunction(string methodName, out object? returnVal, IFileSystem fileSystem, object[] args)
+        {
+            returnVal = null;
+
+            if (EvaluationFileSystemOrNull(fileSystem) is null || args.Length == 0 || args[0] is not string path || path.Length == 0)
+            {
+                return false;
+            }
+
+            if (string.Equals(methodName, nameof(Directory.Exists), StringComparison.OrdinalIgnoreCase) && args.Length == 1)
+            {
+                // Directory.Exists returns false instead of throwing for an invalid or inaccessible path.
+                try
+                {
+                    returnVal = fileSystem.DirectoryExists(path);
+                }
+                catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
+                {
+                    returnVal = false;
+                }
+
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Returns the file system that file property functions should use, or null when change wave 18.15 is
+        /// disabled and they should use the machine's file system directly, as they did before.
+        /// </summary>
+        private static IFileSystem? EvaluationFileSystemOrNull(IFileSystem fileSystem)
+            => ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15) ? fileSystem : null;
 
         /// <summary>
         /// Shortcut to avoid calling into binding if we recognize some most common functions.
@@ -849,6 +928,14 @@ namespace Microsoft.Build.Evaluation.Expander
                 else if (receiverType == typeof(IntrinsicFunctions))
                 {
                     return TryExecuteIntrinsicFunction(methodName, out returnVal, fileSystem, args);
+                }
+                else if (receiverType == typeof(File))
+                {
+                    return TryExecuteFileFunction(methodName, out returnVal, fileSystem, args);
+                }
+                else if (receiverType == typeof(Directory))
+                {
+                    return TryExecuteDirectoryFunction(methodName, out returnVal, fileSystem, args);
                 }
                 else if (receiverType == typeof(Path))
                 {

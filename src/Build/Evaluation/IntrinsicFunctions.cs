@@ -534,7 +534,12 @@ namespace Microsoft.Build.Evaluation
         /// <returns></returns>
         public static bool FileExists(string path)
         {
-            return FileUtilities.FileExistsNoThrow(FixSeparatorsAndResolveAgainstThreadWorkingDirectory(path));
+            return FileExists(path, fileSystem: null);
+        }
+
+        internal static bool FileExists(string path, IFileSystem fileSystem)
+        {
+            return FileUtilities.FileExistsNoThrow(FixSeparatorsAndResolveAgainstThreadWorkingDirectory(path), fileSystem);
         }
 
         /// <summary>
@@ -544,7 +549,12 @@ namespace Microsoft.Build.Evaluation
         /// <returns></returns>
         public static bool DirectoryExists(string path)
         {
-            return FileUtilities.DirectoryExistsNoThrow(FixSeparatorsAndResolveAgainstThreadWorkingDirectory(path));
+            return DirectoryExists(path, fileSystem: null);
+        }
+
+        internal static bool DirectoryExists(string path, IFileSystem fileSystem)
+        {
+            return FileUtilities.DirectoryExistsNoThrow(FixSeparatorsAndResolveAgainstThreadWorkingDirectory(path), fileSystem);
         }
 
         /// <summary>
