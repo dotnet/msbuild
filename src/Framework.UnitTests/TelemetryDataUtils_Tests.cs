@@ -89,6 +89,11 @@ public class TelemetryDataUtils_Tests
             (DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemOverlay, 4)), enabled: true);
         unavailable.Status.ShouldBe("Unavailable");
         unavailable.PrimaryUnavailableReason.ShouldBe("StampUnavailableUnsupportedFileSystemOverlay");
+
+        TelemetryDataUtils.GetDirectoryCacheInfo(Counters(
+            (DirectoryCacheCounter.EvaluationsUsingCache, 2),
+            (DirectoryCacheCounter.MissingPathNotRecordedUnsupportedPath, 3)), enabled: true)
+            .Status.ShouldBe("NotUsed", "No directory stamp was read, so nothing could be cached.");
     }
 
     [Fact]

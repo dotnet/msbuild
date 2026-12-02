@@ -102,6 +102,20 @@ public sealed class DirectoryCacheStatistics_Tests(ITestOutputHelper output)
         Count(DirectoryCacheCounter.MissingPathNotRecordedExists).ShouldBe(1);
     }
 
+    [WindowsOnlyFact]
+    public void MissingPathsInDirectoriesThatCannotBeCachedRecordTheReason()
+    {
+        var cache = new DirectoryListingCache();
+        const string unc = @"\\server\share\missing.txt";
+
+        cache.TryRecordMissingPath(unc, FileSystems.Default).ShouldBeFalse();
+        cache.Statistics.Peek(DirectoryCacheCounter.StampUnavailableNoDriveLetter).ShouldBe(1);
+        cache.Statistics.Peek(DirectoryCacheCounter.MissingPathNotRecordedUnsupportedPath).ShouldBe(0);
+
+        cache.TryRecordMissingPath(unc, FileSystems.Default, count: false).ShouldBeFalse();
+        cache.Statistics.Peek(DirectoryCacheCounter.StampUnavailableNoDriveLetter).ShouldBe(1, "Qualifying a dependency doesn't count the probe again.");
+    }
+
     [Fact]
     public void GlobsOverAMissingDirectoryCountEachExistenceProbeOnce()
     {

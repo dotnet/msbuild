@@ -456,9 +456,10 @@ internal sealed class DirectoryListingCache
 
     private DirectoryCacheCounter RecordMissingPath(string path, IFileSystem fileSystem)
     {
-        if (!TryNormalizeProbePath(path, out string fullPath))
+        if (!TryNormalizeProbePath(path, out string fullPath, out DirectoryCacheCounter? blocker))
         {
-            return DirectoryCacheCounter.MissingPathNotRecordedUnsupportedPath;
+            // A blocked path reports why it can't be cached, as reading its stamp would.
+            return blocker ?? DirectoryCacheCounter.MissingPathNotRecordedUnsupportedPath;
         }
 
         try
@@ -552,9 +553,16 @@ internal sealed class DirectoryListingCache
     /// Brings an existence probe's path to the full form missing paths are recorded under.
     /// </summary>
     /// <returns><see langword="false"/> for a path that can't be recorded.</returns>
-    private bool TryNormalizeProbePath(string path, out string fullPath)
+    private bool TryNormalizeProbePath(string path, out string fullPath) => TryNormalizeProbePath(path, out fullPath, out _);
+
+    /// <inheritdoc cref="TryNormalizeProbePath(string, out string)"/>
+    /// <param name="path">The probed path.</param>
+    /// <param name="fullPath">The full form of <paramref name="path"/>.</param>
+    /// <param name="blocker">Why stamps of the path can't be read, when that is why it can't be recorded.</param>
+    private bool TryNormalizeProbePath(string path, out string fullPath, out DirectoryCacheCounter? blocker)
     {
         fullPath = string.Empty;
+        blocker = null;
         try
         {
             fullPath = Path.GetFullPath(path);
@@ -562,8 +570,13 @@ internal sealed class DirectoryListingCache
             // A short 8.3 name ("~") is another spelling of a folder, and an alternate stream (a ":" after the drive's "C:\")
             // isn't an entry of a folder; neither is covered by a folder's stamp.
             const int DriveRootLength = 3;
-            return !(NativeMethods.IsWindows && (fullPath.IndexOf('~') >= 0 || fullPath.IndexOf(':', DriveRootLength) >= 0))
-                && CanAttemptSharing(fullPath);
+            if (NativeMethods.IsWindows && (fullPath.IndexOf('~') >= 0 || fullPath.IndexOf(':', DriveRootLength) >= 0))
+            {
+                return false;
+            }
+
+            blocker = GetBlocker(fullPath);
+            return blocker is null;
         }
         catch (Exception ex) when (ExceptionHandling.IsIoRelatedException(ex))
         {

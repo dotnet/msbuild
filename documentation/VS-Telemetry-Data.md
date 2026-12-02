@@ -160,7 +160,7 @@ Reports whether build evaluations used the shared directory cache (change wave 1
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `Status` | string | `DisabledByChangeWave`, `NotUsed` (no build evaluation used the cache), `NotUsedCallerContext` (evaluations used an `EvaluationContext` supplied by the caller), `Unavailable` (no directory could be cached), `PartiallyAvailable` or `Active` |
+| `Status` | string | `DisabledByChangeWave`, `NotUsed` (no build evaluation used the cache, or none read a directory stamp through it), `NotUsedCallerContext` (evaluations used an `EvaluationContext` supplied by the caller), `Unavailable` (no directory could be cached), `PartiallyAvailable` or `Active` |
 | `PrimaryUnavailableReason` | string | The most frequent `StampUnavailable*` counter, or null when every directory could be cached |
 | `Counters` | object | Nonzero counters by name, summed over all nodes of the build |
 
@@ -174,7 +174,7 @@ Each node counts its own outcomes and sends the counts for the build with its ta
 | `GlobHits`, `GlobMissesNotCached`, `GlobMissesChanged`, `GlobMissesUnavailable`, `GlobNotShareable` | Shared glob result lookups, and globs whose root cannot be shared |
 | `GlobStores`, `GlobNotStored*` | Whether a glob result was stored, and why not: a listing that wasn't cached, an unrecorded missing path, an unsupported path, a skipped or cyclic directory, conflicting dependencies, a failed glob, a dependency that changed, or no dependencies |
 | `MissingPathHits`, `MissingPathMissesChanged`, `MissingPathMissesUnavailable` | Existence probes answered from a recorded missing path, or not |
-| `MissingPathRecords`, `MissingPathNotRecorded*` | Whether a missing path was recorded, and why not: unsupported path, stamp too recent, no ancestor stamp, the path exists, or the capacity limit |
+| `MissingPathRecords`, `MissingPathNotRecorded*` | Whether a missing path was recorded, and why not: unsupported path, stamp too recent, no ancestor stamp, the path exists, or the capacity limit. A path on a directory that can't be cached, such as a UNC path, counts its `StampUnavailable*` reason instead |
 | `StampEvaluationReuse`, `StampVerifiedReuse`, `StampReads`, `StampMissing` | Directory stamps reused within an evaluation, reused from an earlier verified native read (Windows), read natively, or for a directory that doesn't exist |
 | `StampUnavailableNoDriveLetter`, `StampUnavailableNotFixedDrive` | The directory has no drive letter (UNC or device path), or is on a removable, network or `subst` drive |
 | `StampUnavailableUnsupportedFileSystem`, `…Network`, `…Plan9`, `…Overlay`, `…Fuse`, `…Fat` | The filesystem isn't admitted. Windows admits NTFS and ReFS; Linux ext2/3/4, XFS, Btrfs and tmpfs; macOS local APFS and HFS+. The suffix identifies network filesystems (NFS, SMB/CIFS, Ceph, AFS; on macOS also AFP, WebDAV and any non-local volume), 9P (WSL drvfs), OverlayFS (containers), FUSE and FAT/exFAT |
