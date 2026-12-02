@@ -117,16 +117,6 @@ internal abstract class NodeEndpointOutOfProcBase : INodeEndpoint
     private BinaryWriter _binaryWriter;
 
     /// <summary>
-    /// Initial capacity of the packet body read buffer.
-    /// </summary>
-    private const int InitialReadBufferSize = 128 * 1024; // 128 KB
-
-    /// <summary>
-    /// Upper bound on the packet body read buffer retained between packets.
-    /// </summary>
-    private const int MaxRetainedReadBufferSize = 2 * 1024 * 1024; // 2 MB
-
-    /// <summary>
     /// Represents the version of the parent packet associated with the node instantiation.
     /// </summary>
     private byte _parentPacketVersion;
@@ -766,7 +756,7 @@ internal abstract class NodeEndpointOutOfProcBase : INodeEndpoint
                                 {
                                     // Buffer the whole body before deserializing so InterningBinaryReader takes its
                                     // MemoryStream fast-path and we don't issue a pipe read per primitive.
-                                    readBufferMemoryStream ??= new MemoryStream(InitialReadBufferSize);
+                                    readBufferMemoryStream ??= new MemoryStream(PacketBufferRetention.InitialBufferSize);
                                     readBufferMemoryStream.SetLength(packetLength);
                                     readBufferMemoryStream.Position = 0;
                                     byte[] packetData = readBufferMemoryStream.GetBuffer();
@@ -832,10 +822,10 @@ internal abstract class NodeEndpointOutOfProcBase : INodeEndpoint
                                 break;
                             }
 
-                            if (preBufferPacketBody && readBufferMemoryStream.Capacity > MaxRetainedReadBufferSize)
+                            if (preBufferPacketBody && readBufferMemoryStream.Capacity > PacketBufferRetention.MaxRetainedBufferSize)
                             {
                                 readBufferMemoryStream.Dispose();
-                                readBufferMemoryStream = new MemoryStream(InitialReadBufferSize);
+                                readBufferMemoryStream = new MemoryStream(PacketBufferRetention.InitialBufferSize);
                             }
 
 #if NET451_OR_GREATER
@@ -936,6 +926,9 @@ internal abstract class NodeEndpointOutOfProcBase : INodeEndpoint
 
                             // Never retain a batch across a wait, including the termination path.
                             FlushLogPacketBatch();
+
+                            // Trim only when the queue is empty, so a burst of large packets reuses one buffer.
+                            PacketBufferRetention.TrimIfOversized(_packetStream);
                         }
                         catch (Exception e)
                         {
