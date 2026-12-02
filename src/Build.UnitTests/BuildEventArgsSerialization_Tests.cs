@@ -1280,6 +1280,88 @@ namespace Microsoft.Build.UnitTests
         }
 
         [Fact]
+        public void TaskParameterMetadataReferenceCacheBoundsRetentionAndPreservesSerializedBytes()
+        {
+            int capacity = BuildEventArgsWriter.MetadataReferenceCacheSetCount * 2;
+            int distinctCount = capacity + 64;
+            var optimizedItems = new ITaskItem[distinctCount * 2];
+            var fallbackItems = new ITaskItem[distinctCount * 2];
+
+            for (int i = 0; i < distinctCount; i++)
+            {
+                string value = $"value{i}";
+                ImmutableDictionary<string, string> backingMetadata = ImmutableDictionaryExtensions.EmptyMetadata.Add("Metadata", value);
+                var item = new UtilitiesTaskItem($"ItemSpec{i}");
+                ((IMetadataContainer)item).ImportMetadata(backingMetadata);
+                var fallback = new FallbackTaskItem($"ItemSpec{i}", "Metadata", value);
+
+                optimizedItems[i] = item;
+                fallbackItems[i] = fallback;
+                optimizedItems[(distinctCount * 2) - 1 - i] = item;
+                fallbackItems[(distinctCount * 2) - 1 - i] = fallback;
+            }
+
+            var optimized = SerializeWithHits(optimizedItems);
+            byte[] fallbackBytes = SerializeWithHits(fallbackItems).Bytes;
+
+            optimized.Bytes.ShouldBe(fallbackBytes);
+#if DEBUG
+            optimized.Hits.ShouldBeInRange(1, capacity);
+#endif
+
+            ImmutableDictionary<string, string>.Builder oversizedCountBuilder = ImmutableDictionaryExtensions.EmptyMetadata.ToBuilder();
+            for (int i = 0; i <= BuildEventArgsWriter.MaxCachedMetadataCount; i++)
+            {
+                oversizedCountBuilder.Add($"K{i}", "v");
+            }
+
+            ImmutableDictionary<string, string> oversizedCountMetadata = oversizedCountBuilder.ToImmutable();
+            var oversizedCountItem = new UtilitiesTaskItem("OversizedCount");
+            ((IMetadataContainer)oversizedCountItem).ImportMetadata(oversizedCountMetadata);
+            var oversizedCountFallback = new FallbackTaskItem("OversizedCount", oversizedCountMetadata.ToDictionary(kvp => kvp.Key, kvp => kvp.Value));
+
+            ImmutableDictionary<string, string> oversizedLengthMetadata = ImmutableDictionaryExtensions.EmptyMetadata
+                .Add("K", new string('x', BuildEventArgsWriter.MaxCachedMetadataLength));
+            var oversizedLengthItem = new UtilitiesTaskItem("OversizedLength");
+            ((IMetadataContainer)oversizedLengthItem).ImportMetadata(oversizedLengthMetadata);
+            var oversizedLengthFallback = new FallbackTaskItem("OversizedLength", "K", oversizedLengthMetadata["K"]);
+
+            var oversized = SerializeWithHits([oversizedCountItem, oversizedCountItem, oversizedLengthItem, oversizedLengthItem]);
+            byte[] oversizedFallbackBytes = SerializeWithHits(
+                [oversizedCountFallback, oversizedCountFallback, oversizedLengthFallback, oversizedLengthFallback]).Bytes;
+
+            oversized.Bytes.ShouldBe(oversizedFallbackBytes);
+#if DEBUG
+            oversized.Hits.ShouldBe(0);
+#endif
+
+            static (byte[] Bytes, int Hits) SerializeWithHits(ITaskItem[] items)
+            {
+                var args = new TaskParameterEventArgs(
+                    TaskParameterMessageKind.TaskOutput,
+                    "ParameterName",
+                    "PropertyName",
+                    "ItemName",
+                    items,
+                    logItemMetadata: true,
+                    DateTime.MinValue);
+                using var stream = new MemoryStream();
+                int hits = 0;
+                using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
+                {
+                    var eventWriter = new BuildEventArgsWriter(writer);
+                    eventWriter.Write(args);
+#if DEBUG
+                    hits = eventWriter.MetadataReferenceCacheHits;
+#endif
+                    eventWriter.Write(args);
+                }
+
+                return (stream.ToArray(), hits);
+            }
+        }
+
+        [Fact]
         public void TaskParameterTaskItemDataDirectPathPreservesSerializedBytes()
         {
             var metadata = new Dictionary<string, string>
