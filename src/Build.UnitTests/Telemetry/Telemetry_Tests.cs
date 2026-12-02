@@ -13,6 +13,7 @@ using Microsoft.Build.Evaluation;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Framework.Telemetry;
+using Microsoft.Build.Graph;
 using Microsoft.Build.Logging;
 using Microsoft.Build.Shared;
 using Microsoft.Build.TelemetryInfra;
@@ -368,6 +369,44 @@ namespace Microsoft.Build.Engine.UnitTests
             var directoryCache = properties[nameof(BuildInsights.DirectoryCache)].ShouldBeOfType<DirectoryCacheInfo>();
             directoryCache.Status.ShouldBeOneOf("Active", "PartiallyAvailable", "Unavailable");
             directoryCache.Counters[nameof(DirectoryCacheCounter.EvaluationsUsingCache)].ShouldBe(1);
+        }
+
+        [Fact]
+        public void WorkerNodeTelemetryCollection_ReportsBuildManagerEvaluationsWithoutAnInProcNode()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFile project = env.CreateFile("project.proj", """
+                <Project>
+                  <ItemGroup>
+                    <Source Include="**/*.cs" />
+                  </ItemGroup>
+                  <Target Name="Build" />
+                </Project>
+                """);
+            WorkerNodeTelemetryData? workerNodeTelemetryData = null;
+            void CaptureTelemetry(WorkerNodeTelemetryData data) => workerNodeTelemetryData = data;
+            InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted += CaptureTelemetry;
+            try
+            {
+                using var buildManager = new BuildManager();
+                var parameters = new BuildParameters
+                {
+                    IsTelemetryEnabled = true,
+                    DisableInProcNode = true,
+                    EnableNodeReuse = false,
+                    Loggers = [new MockLogger(_output)],
+                };
+                buildManager.Build(parameters, new GraphBuildRequestData(project.Path, new Dictionary<string, string>(), ["Build"], null))
+                    .OverallResult.ShouldBe(BuildResultCode.Success);
+            }
+            finally
+            {
+                InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted -= CaptureTelemetry;
+            }
+
+            // The build manager evaluates the project for the graph, and the worker node evaluates it again to build it.
+            IReadOnlyList<long> counters = workerNodeTelemetryData.ShouldNotBeNull().DirectoryCacheCounters.ShouldNotBeNull();
+            counters[(int)DirectoryCacheCounter.EvaluationsUsingCache].ShouldBe(2);
         }
 
         [Fact]

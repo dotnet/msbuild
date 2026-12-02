@@ -1395,6 +1395,9 @@ namespace Microsoft.Build.Execution
                             _overallBuildSuccess = false;
                         }
 
+                        // Graph builds evaluate projects here; without an in-proc node, no build request engine reports those outcomes.
+                        ReportDirectoryCacheCounters(loggingService);
+
                         loggingService.LogBuildFinished(_overallBuildSuccess);
 
                         if (_buildTelemetry != null)
@@ -1495,6 +1498,29 @@ namespace Microsoft.Build.Execution
                 {
                     LogErrorAndShutdown(errorMessage);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Reports directory cache outcomes counted by this build manager's own evaluations.
+        /// </summary>
+        /// <remarks>
+        /// A snapshot returns only outcomes not yet reported, so counts the in-proc node already sent are not repeated.
+        /// It is taken even without telemetry, so the next build doesn't report this build's outcomes.
+        /// </remarks>
+        private void ReportDirectoryCacheCounters(ILoggingService loggingService)
+        {
+            if (_directoryListingCache?.Statistics.TakeSnapshot() is not long[] counters)
+            {
+                return;
+            }
+
+            DirectoryCacheStatistics.Report(counters);
+            if (_telemetryConsumingLogger is not null)
+            {
+                WorkerNodeTelemetryData data = new();
+                data.AddDirectoryCacheCounters(counters);
+                loggingService.LogBuildEvent(new WorkerNodeTelemetryEventArgs(data) { BuildEventContext = BuildEventContext.Invalid });
             }
         }
 
