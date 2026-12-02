@@ -37,6 +37,7 @@ Change wave checks around features will be removed in the release that accompani
 
 ### 18.15
 - [Untar extracts symbolic and hard link entries instead of skipping them.](https://github.com/dotnet/msbuild/pull/15747) Links that resolve outside the destination directory are rejected with MSB4340. The `Include` and `Exclude` filters ignore the leading `./` that archives created from `.` add to every entry name, and a single pattern is normalized like a list of patterns, so patterns that contain `/` also match on Windows. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to skip link entries and keep the previous filter matching.
+- [The `->Exists()` item function uses the evaluation context's file system during evaluation, so a file system passed to `EvaluationContext.Create` observes and answers its existence checks, and shared evaluation contexts cache them like `Exists()` conditions.](https://github.com/dotnet/msbuild/pull/15759)
 
 ### 18.14
 - [AssignTargetPath recognizes forward slashes in relative path specifiers and correctly handles relative paths outside the root folder cone on Windows.](https://github.com/dotnet/msbuild/pull/15267)
