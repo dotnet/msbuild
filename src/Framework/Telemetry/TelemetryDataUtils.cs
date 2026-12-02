@@ -111,6 +111,10 @@ namespace Microsoft.Build.Framework.Telemetry
             {
                 status = nonzero.ContainsKey(nameof(DirectoryCacheCounter.EvaluationsWithCallerContext)) ? "NotUsedCallerContext" : "NotUsed";
             }
+            else if (available == 0 && unavailable == 0)
+            {
+                status = "NotUsed";
+            }
             else
             {
                 status = unavailable == 0 ? "Active" : available == 0 ? "Unavailable" : "PartiallyAvailable";
