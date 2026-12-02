@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.Build.Execution;
+using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
 using Microsoft.Build.UnitTests;
 using Shouldly;
@@ -28,6 +29,7 @@ namespace Microsoft.Build.Graph.UnitTests
     public class ProjectReferenceTargetsProtocolTests : IDisposable
     {
         private readonly TestEnvironment _env;
+        private readonly ITestOutputHelper _output;
 
         /// <summary>
         /// Microsoft.Common.CrossTargeting.targets unconditionally imports $(NuGetRestoreTargets),
@@ -40,6 +42,7 @@ namespace Microsoft.Build.Graph.UnitTests
 
         public ProjectReferenceTargetsProtocolTests(ITestOutputHelper output)
         {
+            _output = output;
             _env = TestEnvironment.Create(output);
             _emptyNuGetTargets = _env.CreateFile("NuGet.targets", "<Project/>");
         }
@@ -95,6 +98,145 @@ namespace Microsoft.Build.Graph.UnitTests
             <Import Project="$(MSBuildToolsPath)\Microsoft.Common.targets" Condition="'$(IsCrossTargetingBuild)' != 'true'" />
             <Import Project="$(MSBuildToolsPath)\Microsoft.Managed.After.targets" />
             """;
+
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        [InlineData(false, false)]
+        public void IsolatedGraphBuildRemovesRuntimePropertiesForRidAgnosticReferences(bool enabled, bool outOfProc)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", enabled ? null : ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            var folder = env.CreateFolder(createFolder: true);
+            folder.CreateFile("lib.proj", $"""
+                <Project>
+                  {CommonImports}
+                  <PropertyGroup>
+                    <TargetFramework>net11.0</TargetFramework>
+                    <BuildDependsOn>RecordBuild</BuildDependsOn>
+                  </PropertyGroup>
+                  <Target Name="RecordBuild">
+                    <Message Text="LIB_BUILD RID=$(RuntimeIdentifier) SC=$(SelfContained)" Importance="high" />
+                  </Target>
+                </Project>
+                """);
+            string app = folder.CreateFile("app.proj", $"""
+                <Project>
+                  {CommonImports}
+                  <PropertyGroup>
+                    <BuildingProject>true</BuildingProject>
+                    <TargetFrameworkMoniker />
+                    <BuildDependsOn>ResolveProjectReferences</BuildDependsOn>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <ProjectReference Include="lib.proj" />
+                  </ItemGroup>
+                </Project>
+                """).Path;
+
+            using var session = new Helpers.BuildManagerSession(env, new BuildParameters
+            {
+                DefaultToolsVersion = "Current",
+                ProjectIsolationMode = ProjectIsolationMode.True,
+                DisableInProcNode = outOfProc
+            });
+            GraphBuildResult result = session.BuildGraphSubmission(new GraphBuildRequestData(
+                new ProjectGraphEntryPoint(app, new Dictionary<string, string>
+                {
+                    ["RuntimeIdentifier"] = "win-x64",
+                    ["SelfContained"] = "true"
+                }), ["Build"]));
+
+            if (enabled)
+            {
+                result.OverallResult.ShouldBe(BuildResultCode.Success);
+                session.Logger.AssertNoErrors();
+                session.Logger.BuildMessageEvents.Count(message => message.Message == "LIB_BUILD RID= SC=").ShouldBe(1);
+                result.ResultsByNode.Count.ShouldBe(2);
+            }
+            else
+            {
+                result.OverallResult.ShouldBe(BuildResultCode.Failure);
+                session.Logger.Errors.ShouldContain(error => error.Message.StartsWith("MSB4252:", StringComparison.Ordinal));
+            }
+        }
+
+        [Theory]
+        [InlineData("", "", false, true)]
+        [InlineData("", "SkipGetTargetFrameworkProperties=\"true\"", false, false)]
+        [InlineData("", "SkipGetTargetFrameworkProperties=\"0\"", false, true)]
+        [InlineData("", "SetTargetFramework=\"TargetFramework=net8.0\"", false, false)]
+        [InlineData("<IsRidAgnostic>false</IsRidAgnostic>", "", false, false)]
+        [InlineData("<RuntimeIdentifiers>win-x64</RuntimeIdentifiers>", "", false, false)]
+        [InlineData("", "", true, true)]
+        [InlineData("<IsRidAgnostic Condition=\"'$(TargetFramework)' == 'net9.0'\">false</IsRidAgnostic>", "", true, false)]
+        public void RidAgnosticReferencePredictionRespectsMetadataAndInnerBuilds(string properties, string metadata, bool multitargeting, bool removesRuntimeProperties)
+        {
+            var folder = _env.CreateFolder(createFolder: true);
+            string lib = folder.CreateFile("lib.proj", $"""
+                <Project>
+                  {(multitargeting ? MultitargetingManagedImports : CommonImports)}
+                  <PropertyGroup>{properties}</PropertyGroup>
+                </Project>
+                """).Path;
+            string app = folder.CreateFile("app.proj", $"""
+                <Project>
+                  {CommonImports}
+                  <ItemGroup><ProjectReference Include="lib.proj" {metadata} /></ItemGroup>
+                </Project>
+                """).Path;
+
+            var globals = new Dictionary<string, string>
+            {
+                ["RuntimeIdentifier"] = "win-x64",
+                ["SelfContained"] = "true",
+                ["NuGetRestoreTargets"] = _emptyNuGetTargets.Path
+            };
+            var collection = _env.CreateProjectCollection();
+            ProjectGraph graph = new(new ProjectGraphOptions
+            {
+                EntryPoints = [new ProjectGraphEntryPoint(app, globals)],
+                ProjectCollection = collection.Collection,
+                PredictRidAgnosticReferences = true
+            });
+
+            foreach (ProjectGraphNode node in graph.ProjectNodes.Where(node => node.ProjectInstance.FullPath == lib))
+            {
+                node.ProjectInstance.GlobalProperties.ContainsKey("RuntimeIdentifier").ShouldBe(!removesRuntimeProperties);
+                node.ProjectInstance.GlobalProperties.ContainsKey("SelfContained").ShouldBe(!removesRuntimeProperties);
+            }
+
+            graph.EntryPointNodes.Single().ProjectInstance.GlobalProperties["RuntimeIdentifier"].ShouldBe("win-x64");
+            graph.ProjectNodes.Count.ShouldBe(multitargeting ? 4 : 2);
+
+            ProjectGraph publicGraph = new(app, globals, collection.Collection);
+            publicGraph.ProjectNodes.All(node => node.ProjectInstance.GlobalProperties.ContainsKey("RuntimeIdentifier")).ShouldBeTrue();
+        }
+
+        [Fact]
+        public void RidAgnosticReferencePredictionPreservesMultipleEntryPoints()
+        {
+            var folder = _env.CreateFolder(createFolder: true);
+            string lib = folder.CreateFile("lib.proj", $"<Project>{CommonImports}</Project>").Path;
+            string app = folder.CreateFile("app.proj", $"""
+                <Project>
+                  {CommonImports}
+                  <ItemGroup><ProjectReference Include="lib.proj" /></ItemGroup>
+                </Project>
+                """).Path;
+            var globals = new Dictionary<string, string> { ["RuntimeIdentifier"] = "win-x64" };
+            ProjectGraph graph = new(new ProjectGraphOptions
+            {
+                EntryPoints = [new ProjectGraphEntryPoint(app, globals), new ProjectGraphEntryPoint(lib, globals)],
+                ProjectCollection = _env.CreateProjectCollection().Collection,
+                PredictRidAgnosticReferences = true
+            });
+
+            graph.ProjectNodes.Count.ShouldBe(2);
+            graph.ProjectNodes.All(node => node.ProjectInstance.GlobalProperties["RuntimeIdentifier"] == "win-x64").ShouldBeTrue();
+        }
 
         /// <summary>
         /// A non-managed project type (importing Common targets only, not Managed.After.targets) should

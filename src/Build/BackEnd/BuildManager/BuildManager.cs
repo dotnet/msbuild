@@ -2456,10 +2456,13 @@ namespace Microsoft.Build.Execution
             {
                 // Graph workers inherit the host evaluation directory before request environments exist.
                 using EvaluationDirectoryScope evaluationDirectory = new(_multiThreadedStrictModeScope?.BuildEntryDirectory);
-                projectGraph = new ProjectGraph(
-                    submission.BuildRequestData.ProjectGraphEntryPoints,
-                    ProjectCollection.GlobalProjectCollection,
-                    (path, properties, collection) =>
+                projectGraph = new ProjectGraph(new ProjectGraphOptions
+                {
+                    EntryPoints = submission.BuildRequestData.ProjectGraphEntryPoints!,
+                    PredictRidAgnosticReferences = _buildParameters!.ProjectIsolationMode == ProjectIsolationMode.True
+                        && submission.BuildRequestData.TargetNames.All(target => target.Equals("Build", StringComparison.OrdinalIgnoreCase))
+                        && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15),
+                    ProjectInstanceFactoryFunc = (path, properties, collection) =>
                     {
                         ProjectLoadSettings projectLoadSettings = _buildParameters!.ProjectLoadSettings;
                         if (submission.BuildRequestData.Flags.HasFlag(BuildRequestDataFlags.IgnoreMissingEmptyAndInvalidImports))
@@ -2489,7 +2492,8 @@ namespace Microsoft.Build.Execution
                             SdkResolverService,
                             submission.SubmissionId,
                             projectLoadSettings);
-                    });
+                    }
+                });
             }
 
             LogMessage(

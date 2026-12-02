@@ -73,12 +73,13 @@ namespace Microsoft.Build.Graph
             public bool SkipIfNonexistent { get; }
         }
 
-        public IEnumerable<ReferenceInfo> GetReferences(ProjectGraphNode projectGraphNode, ProjectCollection projectCollection, ProjectGraph.ProjectInstanceFactoryFunc projectInstanceFactory, ProjectGraphMode graphMode)
+        public IEnumerable<ReferenceInfo> GetReferences(ProjectGraphNode projectGraphNode, ProjectCollection projectCollection, ProjectGraph.ProjectInstanceFactoryFunc projectInstanceFactory, ProjectGraphMode graphMode, bool predictRidAgnosticReferences)
         {
             IEnumerable<ProjectItemInstance> projectReferenceItems;
             IEnumerable<GlobalPropertiesModifier> globalPropertiesModifiers = null;
 
             ProjectInstance requesterInstance = projectGraphNode.ProjectInstance;
+            bool? usesCommonReferenceProtocol = null;
 
             switch (projectGraphNode.ProjectType)
             {
@@ -195,6 +196,32 @@ namespace Microsoft.Build.Graph
                     }
                 }
 
+                if (predictRidAgnosticReferences
+                    && projectGraphNode.ProjectType != ProjectType.OuterBuild
+                    && !enableDynamicPlatformResolution
+                    && (referenceGlobalProperties.Contains("RuntimeIdentifier") || referenceGlobalProperties.Contains("SelfContained"))
+                    && (usesCommonReferenceProtocol ??= UsesCommonReferenceProtocol(requesterInstance))
+                    && !projectReferenceItem.GetMetadataValue("SkipGetTargetFrameworkProperties").Equals("true", StringComparison.OrdinalIgnoreCase)
+                    && (!string.IsNullOrEmpty(projectReferenceItem.GetMetadataValue("SkipGetTargetFrameworkProperties"))
+                        || (!projectReferenceItem.GetMetadataValue("Extension").Equals(".vcxproj", StringComparison.OrdinalIgnoreCase)
+                            && !projectReferenceItem.GetMetadataValue("Extension").Equals(".nativeproj", StringComparison.OrdinalIgnoreCase)))
+                    && string.IsNullOrEmpty(projectReferenceItem.GetMetadataValue(SetTargetFrameworkMetadataName)))
+                {
+                    // Discovery and RID-agnostic reference builds both remove these properties.
+                    // Copy first: the original dictionary may be shared with the requester.
+                    var ridlessProperties = new PropertyDictionary<ProjectPropertyInstance>(referenceGlobalProperties);
+                    ridlessProperties.Remove("RuntimeIdentifier");
+                    ridlessProperties.Remove("SelfContained");
+
+                    ProjectInstance discovery = projectInstanceFactory(projectReferenceFullPath, ridlessProperties.ToDictionary(), projectCollection);
+                    if (discovery is not null
+                        && discovery.Targets.ContainsKey("GetTargetFrameworks")
+                        && IsRidAgnostic(discovery, projectCollection, projectInstanceFactory))
+                    {
+                        referenceGlobalProperties = ridlessProperties;
+                    }
+                }
+
                 var referenceConfig = new ConfigurationMetadata(projectReferenceFullPath, referenceGlobalProperties);
 
                 // When in Full graph mode, enumerate all target frameworks regardless of SetTargetFramework
@@ -247,6 +274,59 @@ namespace Microsoft.Build.Graph
                     properties[propertyName] = propertyInstance;
                 }
             }
+        }
+
+        private static bool UsesCommonReferenceProtocol(ProjectInstance project)
+        {
+            if (!project.Targets.TryGetValue("Build", out ProjectTargetInstance build)
+                || !project.Targets.TryGetValue("_GetProjectReferenceTargetFrameworkProperties", out ProjectTargetInstance discovery)
+                || !build.Location.File.Equals(discovery.Location.File, StringComparison.OrdinalIgnoreCase)
+                || project.DefaultTargets.Count != 1
+                || !project.DefaultTargets[0].Equals("Build", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            foreach (ProjectItemInstance target in project.GetItems(ItemTypeNames.ProjectReferenceTargets))
+            {
+                if (target.EvaluatedInclude.Equals("Build", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (string referenceTarget in ExpressionShredder.SplitSemiColonSeparatedList(target.GetMetadataValue("Targets")))
+                    {
+                        if (referenceTarget.Equals("GetTargetFrameworks", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsRidAgnostic(ProjectInstance project, ProjectCollection collection, ProjectGraph.ProjectInstanceFactoryFunc factory)
+        {
+            if (GetProjectType(project) == ProjectType.OuterBuild)
+            {
+                // Nearest-framework selection happens at execution time. Only collapse the RID
+                // dimension when every possible inner build agrees.
+                foreach (ProjectItemInstance innerBuild in ConstructInnerBuildReferences(project))
+                {
+                    var properties = GetGlobalPropertiesForItem(innerBuild, project.GlobalPropertiesDictionary, false, null);
+                    ProjectInstance inner = factory(project.FullPath, properties.ToDictionary(), collection);
+                    if (inner is null || !IsRidAgnostic(inner, collection, factory))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            string isRidAgnostic = project.GetPropertyValue("IsRidAgnostic");
+            return string.IsNullOrEmpty(isRidAgnostic)
+                ? string.IsNullOrEmpty(project.GetPropertyValue("RuntimeIdentifier")) && string.IsNullOrEmpty(project.GetPropertyValue("RuntimeIdentifiers"))
+                : !isRidAgnostic.Equals("false", StringComparison.OrdinalIgnoreCase);
         }
 
         internal static string GetInnerBuildPropertyValue(ProjectInstance project)
