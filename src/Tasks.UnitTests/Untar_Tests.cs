@@ -504,6 +504,30 @@ namespace Microsoft.Build.Tasks.UnitTests
             new FileInfo(Path.Combine(destination.Path, "y")).LinkTarget.ShouldBe(".");
         }
 
+        [RequiresSymbolicLinksFact]
+        public void RevalidatesSymbolicLinksFromEarlierArchives()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            // Each archive is harmless on its own: "x" only escapes once the second archive turns "y" into a link to ".",
+            // and the third archive would then write through "x".
+            string firstTarFilePath = CreateTarWithEntries(testEnvironment, CreateLinkEntry(TarEntryType.SymbolicLink, "x", "y/.."));
+            string secondTarFilePath = CreateTarWithEntries(testEnvironment, CreateLinkEntry(TarEntryType.SymbolicLink, "y", "."));
+            string thirdTarFilePath = CreateTarWithEntries(testEnvironment, CreateFileEntry("x/escaped.txt", "content"));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            Untar untar = CreateUntar(firstTarFilePath, destination);
+            untar.SourceFiles = [new TaskItem(firstTarFilePath), new TaskItem(secondTarFilePath), new TaskItem(thirdTarFilePath)];
+
+            untar.Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4340", customMessage: _mockEngine.Log);
+            File.Exists(Path.Combine(Path.GetDirectoryName(destination.Path)!, "escaped.txt")).ShouldBeFalse();
+            new DirectoryInfo(Path.Combine(destination.Path, "x")).LinkTarget.ShouldBeNull();
+            File.ReadAllText(Path.Combine(destination.Path, "x", "escaped.txt")).ShouldBe("content");
+        }
+
         [Fact]
         public void RetainsPreviousBehaviorWhenChangeWaveIsDisabled()
         {

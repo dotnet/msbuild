@@ -57,6 +57,13 @@ namespace Microsoft.Build.Tasks
         private const int MaxSymbolicLinkHops = 40;
 
         /// <summary>
+        /// The symbolic links that this task has extracted so far, across all <see cref="SourceFiles"/>. A link extracted
+        /// from a later archive can change where an earlier link resolves, so all of them are validated again whenever new
+        /// links are extracted.
+        /// </summary>
+        private readonly List<(string EntryName, string LinkName, FileInfo DestinationPath)> _extractedSymbolicLinks = [];
+
+        /// <summary>
         /// Gets or sets a <see cref="ITaskItem"/> with a destination folder path to untar the files to.
         /// </summary>
         /// <remarks>
@@ -488,9 +495,10 @@ namespace Microsoft.Build.Tasks
         /// <remarks>
         /// A link is only created when both its own location and the location it points to physically resolve inside the
         /// destination directory, taking into account links created earlier. Because a later link can change where an
-        /// earlier one resolves (for example, by replacing a directory in its target path with a link to "."), every created
-        /// link is validated again once all of them exist, and any link that now escapes the destination is removed.
-        /// Links that existed in the destination before extraction are trusted, like the destination directory itself.
+        /// earlier one resolves (for example, by replacing a directory in its target path with a link to "."), every link
+        /// extracted by this task, including from earlier archives, is validated again once the archive's links exist, and
+        /// any link that now escapes the destination is removed before the next archive is extracted.
+        /// Links that existed in the destination before the task ran are trusted, like the destination directory itself.
         /// </remarks>
         /// <param name="symbolicLinks">The symbolic link entries of the archive, in archive order.</param>
         /// <param name="destinationDirectory">The directory the archive is extracted to.</param>
@@ -503,8 +511,6 @@ namespace Microsoft.Build.Tasks
             int remainingLinkHops = MaxSymbolicLinkHops;
             string physicalDestinationDirectory = ResolvePhysicalPath(destinationRoot, destinationDirectory.FullName.AsSpan(destinationRoot.Length), ref remainingLinkHops)
                 ?? destinationDirectory.FullName;
-
-            List<(string EntryName, string LinkName, FileInfo DestinationPath)> createdLinks = [];
 
             foreach ((string entryName, string linkName, FileInfo destinationPath) in symbolicLinks)
             {
@@ -539,7 +545,7 @@ namespace Microsoft.Build.Tasks
                 if (SkipUnchangedFiles && string.Equals(destinationPath.LinkTarget, linkTarget, StringComparison.Ordinal))
                 {
                     Log.LogMessageFromResources(MessageImportance.Low, "Untar.DidNotUntarLinkBecauseOfLinkMatch", entryName, destinationPath.FullName, nameof(SkipUnchangedFiles), "true");
-                    createdLinks.Add((entryName, linkName, destinationPath));
+                    _extractedSymbolicLinks.Add((entryName, linkName, destinationPath));
                     continue;
                 }
 
@@ -568,7 +574,7 @@ namespace Microsoft.Build.Tasks
                         File.CreateSymbolicLink(destinationPath.FullName, linkTarget);
                     }
 
-                    createdLinks.Add((entryName, linkName, destinationPath));
+                    _extractedSymbolicLinks.Add((entryName, linkName, destinationPath));
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
                 {
@@ -576,23 +582,36 @@ namespace Microsoft.Build.Tasks
                 }
             }
 
-            foreach ((string entryName, string linkName, FileInfo destinationPath) in createdLinks)
+            // Links extracted from earlier archives are validated again too, because the links extracted from this archive
+            // can change where they resolve.
+            _extractedSymbolicLinks.RemoveAll(link => RemoveIfOutsideDestination(link.EntryName, link.LinkName, link.DestinationPath, physicalDestinationDirectory, fullDestinationDirectoryPath));
+        }
+
+        /// <summary>
+        /// Removes an extracted symbolic link, logging an error, if it no longer physically resolves inside the destination
+        /// directory.
+        /// </summary>
+        /// <returns><see langword="true"/> if the link was removed or could not be validated; otherwise <see langword="false"/>.</returns>
+        private bool RemoveIfOutsideDestination(string entryName, string linkName, FileInfo destinationPath, string physicalDestinationDirectory, AbsolutePath fullDestinationDirectoryPath)
+        {
+            try
             {
-                try
+                int remainingLinkHops = MaxSymbolicLinkHops;
+                string? resolvedLink = ResolvePhysicalPath(physicalDestinationDirectory, destinationPath.FullName.AsSpan(fullDestinationDirectoryPath.Value.Length), ref remainingLinkHops);
+                if (resolvedLink is not null && IsSameOrNestedPath(physicalDestinationDirectory, resolvedLink))
                 {
-                    int remainingHops = MaxSymbolicLinkHops;
-                    string? resolvedLink = ResolvePhysicalPath(physicalDestinationDirectory, destinationPath.FullName.AsSpan(fullDestinationDirectoryPath.Value.Length), ref remainingHops);
-                    if (resolvedLink is null || !IsSameOrNestedPath(physicalDestinationDirectory, resolvedLink))
-                    {
-                        Log.LogErrorWithCodeFromResources("Untar.ErrorLinkTargetOutsideDestination", entryName, resolvedLink ?? linkName, fullDestinationDirectoryPath.Value);
-                        DeleteFileOrLink(destinationPath);
-                    }
+                    return false;
                 }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
-                    Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, e.Message);
-                }
+
+                Log.LogErrorWithCodeFromResources("Untar.ErrorLinkTargetOutsideDestination", entryName, resolvedLink ?? linkName, fullDestinationDirectoryPath.Value);
+                DeleteFileOrLink(destinationPath);
             }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, e.Message);
+            }
+
+            return true;
         }
 
         /// <summary>
