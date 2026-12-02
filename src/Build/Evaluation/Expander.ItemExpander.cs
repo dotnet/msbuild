@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 #if !NET
 using System.Text;
 #endif
@@ -667,11 +668,20 @@ internal partial class Expander<P, I>
         }
 
         /// <summary>
+        /// Expands all item vectors embedded in the given expression into a single string, with the normal writer.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static string ExpandItemVectorsIntoString(Expander<P, I> expander, string expression, IItemProvider<I> items, ExpanderOptions options, IElementLocation elementLocation)
+            => ExpandItemVectorsIntoString(expander, expression, items, options, elementLocation, default(DefaultExpansionWriter));
+
+        /// <summary>
         /// Expands all item vectors embedded in the given expression into a single string.
         /// If the expression is empty, returns empty string.
         /// If ExpanderOptions.BreakOnNotEmpty was passed, expression was going to be non-empty, and it broke out early, returns null. Otherwise the result can be trusted.
+        /// The <paramref name="writer"/> writes the text between item expressions and each item expression.
         /// </summary>
-        internal static string ExpandItemVectorsIntoString(Expander<P, I> expander, string expression, IItemProvider<I> items, ExpanderOptions options, IElementLocation elementLocation)
+        internal static string ExpandItemVectorsIntoString<TWriter>(Expander<P, I> expander, string expression, IItemProvider<I> items, ExpanderOptions options, IElementLocation elementLocation, TWriter writer)
+            where TWriter : struct, IExpansionWriter
         {
             if ((options & ExpanderOptions.ExpandItems) == 0 || expression.Length == 0)
             {
@@ -682,7 +692,7 @@ internal partial class Expander<P, I>
 
             if (!ExpressionShredder.TryGetNextItemVectorExpression(expression, out ExpressionShredder.ItemExpressionCapture currentItem))
             {
-                return expression;
+                return writer.ExpandExpression(expression);
             }
 
             using SpanBasedStringBuilder builder = Strings.GetSpanBasedStringBuilder();
@@ -700,10 +710,10 @@ internal partial class Expander<P, I>
                         return null;
                     }
 
-                    builder.Append(expression, lastStringIndex, currentItem.Index - lastStringIndex);
+                    writer.WriteExpression(builder, expression, lastStringIndex, length: currentItem.Index - lastStringIndex);
                 }
 
-                bool brokeEarlyNonEmpty = ExpandExpressionCaptureIntoStringBuilder(expander, currentItem, items, elementLocation, builder, options);
+                bool brokeEarlyNonEmpty = writer.WriteItemExpression(builder, expander, expression, currentItem, items, options, elementLocation);
 
                 if (brokeEarlyNonEmpty)
                 {
@@ -714,7 +724,7 @@ internal partial class Expander<P, I>
             }
             while (ExpressionShredder.TryGetNextItemVectorExpression(expression, lastStringIndex, out currentItem));
 
-            builder.Append(expression, lastStringIndex, expression.Length - lastStringIndex);
+            writer.WriteExpression(builder, expression, lastStringIndex, length: expression.Length - lastStringIndex);
 
             return builder.ToString();
         }
@@ -723,7 +733,7 @@ internal partial class Expander<P, I>
         /// Expand the match provided into a string, and append that to the provided InternableString.
         /// Returns true if ExpanderOptions.BreakOnNotEmpty was passed, expression was going to be non-empty, and so it broke out early.
         /// </summary>
-        private static bool ExpandExpressionCaptureIntoStringBuilder(
+        internal static bool ExpandExpressionCaptureIntoStringBuilder(
             Expander<P, I> expander,
             ExpressionShredder.ItemExpressionCapture capture,
             IItemProvider<I> evaluatedItems,

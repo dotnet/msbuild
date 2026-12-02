@@ -47,8 +47,21 @@ namespace Microsoft.Build.BackEnd
         /// <param name="lookup">The lookup use for evaluation and as a destination for these properties.</param>
         internal override void ExecuteTask(Lookup lookup)
         {
+            ComputePhaseState computePhaseState = lookup.ComputePhaseState;
+
             foreach (ProjectPropertyGroupTaskPropertyInstance property in _taskInstance.Properties)
             {
+                if (computePhaseState is not null)
+                {
+                    computePhaseState.CurrentLocation = property.Location;
+
+                    if (ComputePhaseState.IsComputePhase(property.MSBuildPhase, property.Location))
+                    {
+                        CaptureComputeProperty(property, lookup, computePhaseState);
+                        continue;
+                    }
+                }
+
                 List<ItemBucket> buckets = null;
 
                 try
@@ -118,6 +131,52 @@ namespace Microsoft.Build.BackEnd
                             bucket.Expander.PropertiesUseTracker.ResetPropertyReadContext(pop: false);
                         }
                     }
+                }
+            }
+
+            if (computePhaseState is not null)
+            {
+                computePhaseState.CurrentLocation = null;
+            }
+        }
+
+        /// <summary>
+        /// Precompute: runs precompute-phase expansion on a property marked MSBuildPhase="Compute" and records it as a compute step instead of running it.
+        /// The property becomes compute-phase at its first compute write.
+        /// </summary>
+        private void CaptureComputeProperty(ProjectPropertyGroupTaskPropertyInstance property, Lookup lookup, ComputePhaseState computePhaseState)
+        {
+            ProjectErrorUtilities.VerifyThrowInvalidProject(
+                !ReservedPropertyNames.IsReservedProperty(property.Name),
+                property.Location,
+                "CannotModifyReservedProperty",
+                property.Name);
+
+            List<string> parameterValues = new List<string>();
+            GetBatchableValuesFromProperty(parameterValues, property);
+            List<ItemBucket> buckets = ComputeCapture.PrepareBuckets(parameterValues, lookup, null, property.Location, LoggingContext, out bool expandMetadata);
+            ComputeNode node = computePhaseState.GetOrCreateCurrentNode(Project.FullPath);
+
+            try
+            {
+                foreach (ItemBucket bucket in buckets)
+                {
+                    ComputeStepCapture capture = new ComputeStepCapture(computePhaseState, node);
+                    PrecomputePhaseContext context = new PrecomputePhaseContext(computePhaseState, capture, Project, expandMetadata);
+
+                    string condition = ComputeCapture.Expand(property.Condition, bucket, context, property.ConditionLocation, isCondition: true);
+
+                    string value = ComputeCapture.Expand(property.Value, bucket, context, property.Location);
+                    ComputeCapture.MarkPropertyWritten(property.Name, lookup, node, Project);
+
+                    capture.Commit(ComputeStepKind.Property, new ProjectPropertyGroupTaskPropertyInstance(property.Name, value, condition, string.Empty, property.Location, property.ConditionLocation, msbuildPhaseLocation: null));
+                }
+            }
+            finally
+            {
+                foreach (ItemBucket bucket in buckets)
+                {
+                    bucket.LeaveScope();
                 }
             }
         }

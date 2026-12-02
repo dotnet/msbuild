@@ -451,6 +451,36 @@
         <note>{StrBegin="MSB4006: "}UE: This message is shown when the build engine detects a target referenced in a circular manner -- a project cannot
     request a target to build itself (perhaps via a chain of other targets).</note>
       </trans-unit>
+      <trans-unit id="ComputePhaseDynamicName">
+        <source>MSBPC0005: The expression "{0}" uses a compute-phase value where a property, item, or metadata name is expected. Names must be known during precompute.</source>
+        <target state="new">MSBPC0005: The expression "{0}" uses a compute-phase value where a property, item, or metadata name is expected. Names must be known during precompute.</target>
+        <note>{StrBegin="MSBPC0005: "}</note>
+      </trans-unit>
+      <trans-unit id="ComputePhaseItemReference">
+        <source>MSBPC0003: The item type "{0}" is produced during the compute phase and cannot be read by precompute work. Mark the operation that reads it with MSBuildPhase="Compute".</source>
+        <target state="new">MSBPC0003: The item type "{0}" is produced during the compute phase and cannot be read by precompute work. Mark the operation that reads it with MSBuildPhase="Compute".</target>
+        <note>{StrBegin="MSBPC0003: "}Do not localize MSBuildPhase="Compute".</note>
+      </trans-unit>
+      <trans-unit id="ComputePhaseMixedBatching">
+        <source>MSBPC0006: The compute operation batches over the precompute item types "{0}" and the compute-phase item types "{1}". Batching over both phases is not supported.</source>
+        <target state="new">MSBPC0006: The compute operation batches over the precompute item types "{0}" and the compute-phase item types "{1}". Batching over both phases is not supported.</target>
+        <note>{StrBegin="MSBPC0006: "}{0} and {1} are semicolon-separated item type lists.</note>
+      </trans-unit>
+      <trans-unit id="ComputePhasePropertyReference">
+        <source>MSBPC0002: The property "{0}" is produced during the compute phase and cannot be read by precompute work. Mark the operation that reads it with MSBuildPhase="Compute".</source>
+        <target state="new">MSBPC0002: The property "{0}" is produced during the compute phase and cannot be read by precompute work. Mark the operation that reads it with MSBuildPhase="Compute".</target>
+        <note>{StrBegin="MSBPC0002: "}Do not localize MSBuildPhase="Compute".</note>
+      </trans-unit>
+      <trans-unit id="ComputePhaseTargetBatching">
+        <source>MSBPC0007: The target "{0}" batches over the compute-phase item type "{1}". Target batches are determined during precompute, so a target cannot batch over compute-phase items. Batch the tasks or operations inside the target instead.</source>
+        <target state="new">MSBPC0007: The target "{0}" batches over the compute-phase item type "{1}". Target batches are determined during precompute, so a target cannot batch over compute-phase items. Batch the tasks or operations inside the target instead.</target>
+        <note>{StrBegin="MSBPC0007: "}{0} is a target name. {1} is an item type.</note>
+      </trans-unit>
+      <trans-unit id="ComputePhaseWrite">
+        <source>MSBPC0004: "{0}" is produced during the compute phase and cannot be written by precompute work. Mark the operation that writes it with MSBuildPhase="Compute".</source>
+        <target state="new">MSBPC0004: "{0}" is produced during the compute phase and cannot be written by precompute work. Mark the operation that writes it with MSBuildPhase="Compute".</target>
+        <note>{StrBegin="MSBPC0004: "}{0} is a property name or item type. Do not localize MSBuildPhase="Compute".</note>
+      </trans-unit>
       <trans-unit id="CoordinatorFailedToConnect">
         <source>Failed to connect to the build coordinator. The build will proceed without node coordination.</source>
         <target state="translated">Не удалось подключиться к координатору сборки. Сборка будет выполняться без координации узлов.</target>
@@ -631,6 +661,11 @@
         <source>MSB4234: Invalid binary logger event filter: "{0}". Specify Exclude= once per logger, followed by comma-separated event kind names. Empty, numeric, unknown, auxiliary, and protected lifecycle kinds are not allowed. Exclude ProjectEvaluationStarted and ProjectEvaluationFinished together, or neither.</source>
         <target state="translated">MSB4234: недопустимый фильтр событий средства ведения двоичного журнала: "{0}". Укажите Exclude= один раз для каждого средства ведения журнала, а затем через запятую перечислите имена видов событий. Пустые, числовые, неизвестные, вспомогательные и защищенные виды жизненного цикла не допускаются. Исключите ProjectEvaluationStarted и ProjectEvaluationFinished одновременно либо не исключайте ни один из них.</target>
         <note>{StrBegin="MSB4234: "}Do not localize Exclude= or the event kind names.</note>
+      </trans-unit>
+      <trans-unit id="InvalidPhaseAttributeValue">
+        <source>MSBPC0001: The value "{0}" of the "MSBuildPhase" attribute is not valid. Valid values are "Precompute" and "Compute".</source>
+        <target state="new">MSBPC0001: The value "{0}" of the "MSBuildPhase" attribute is not valid. Valid values are "Precompute" and "Compute".</target>
+        <note>{StrBegin="MSBPC0001: "}Do not localize "MSBuildPhase", "Precompute", or "Compute".</note>
       </trans-unit>
       <trans-unit id="InvalidVersionFormat">
         <source>Version string was not in a correct format.</source>

@@ -1389,6 +1389,34 @@
     <value>MSB4290: Multi-threaded strict mode could not restore the sentinel directory "{0}" and the process current directory: {1} Ensure the engine-owned directory can be created and accessed, or set MSBUILDDISABLEFEATURESFROMVERSION=18.12 before starting the process to temporarily disable strict checks.</value>
     <comment>{StrBegin="MSB4290: "}{0} is the sentinel directory. {1} is the recovery failure message. Do not localize "MSBUILDDISABLEFEATURESFROMVERSION=18.12".</comment>
   </data>
+  <data name="InvalidPhaseAttributeValue" xml:space="preserve">
+    <value>MSBPC0001: The value "{0}" of the "MSBuildPhase" attribute is not valid. Valid values are "Precompute" and "Compute".</value>
+    <comment>{StrBegin="MSBPC0001: "}Do not localize "MSBuildPhase", "Precompute", or "Compute".</comment>
+  </data>
+  <data name="ComputePhasePropertyReference" xml:space="preserve">
+    <value>MSBPC0002: The property "{0}" is produced during the compute phase and cannot be read by precompute work. Mark the operation that reads it with MSBuildPhase="Compute".</value>
+    <comment>{StrBegin="MSBPC0002: "}Do not localize MSBuildPhase="Compute".</comment>
+  </data>
+  <data name="ComputePhaseItemReference" xml:space="preserve">
+    <value>MSBPC0003: The item type "{0}" is produced during the compute phase and cannot be read by precompute work. Mark the operation that reads it with MSBuildPhase="Compute".</value>
+    <comment>{StrBegin="MSBPC0003: "}Do not localize MSBuildPhase="Compute".</comment>
+  </data>
+  <data name="ComputePhaseWrite" xml:space="preserve">
+    <value>MSBPC0004: "{0}" is produced during the compute phase and cannot be written by precompute work. Mark the operation that writes it with MSBuildPhase="Compute".</value>
+    <comment>{StrBegin="MSBPC0004: "}{0} is a property name or item type. Do not localize MSBuildPhase="Compute".</comment>
+  </data>
+  <data name="ComputePhaseDynamicName" xml:space="preserve">
+    <value>MSBPC0005: The expression "{0}" uses a compute-phase value where a property, item, or metadata name is expected. Names must be known during precompute.</value>
+    <comment>{StrBegin="MSBPC0005: "}</comment>
+  </data>
+  <data name="ComputePhaseMixedBatching" xml:space="preserve">
+    <value>MSBPC0006: The compute operation batches over the precompute item types "{0}" and the compute-phase item types "{1}". Batching over both phases is not supported.</value>
+    <comment>{StrBegin="MSBPC0006: "}{0} and {1} are semicolon-separated item type lists.</comment>
+  </data>
+  <data name="ComputePhaseTargetBatching" xml:space="preserve">
+    <value>MSBPC0007: The target "{0}" batches over the compute-phase item type "{1}". Target batches are determined during precompute, so a target cannot batch over compute-phase items. Batch the tasks or operations inside the target instead.</value>
+    <comment>{StrBegin="MSBPC0007: "}{0} is a target name. {1} is an item type.</comment>
+  </data>
   <data name="CouldNotLoadSdkResolver" xml:space="preserve">
     <value>MSB4237: The SDK resolver type "{0}" failed to load. {1}</value>
     <comment>{StrBegin="MSB4237: "}</comment>

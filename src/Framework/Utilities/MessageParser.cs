@@ -16,7 +16,7 @@ internal static class MessageParser
 {
     /// <summary>
     ///  Attempts to extract an MSBuild code prefixed to <paramref name="text"/>. MSBuild codes match
-    ///  <c>^\s*(?&lt;CODE&gt;MSB[0-9][0-9][0-9][0-9]):\s*(?&lt;MESSAGE&gt;.*)$</c>.
+    ///  <c>^\s*(?&lt;CODE&gt;MSB(PC)?[0-9][0-9][0-9][0-9]):\s*(?&lt;MESSAGE&gt;.*)$</c>.
     /// </summary>
     /// <param name="text">The text to parse.</param>
     /// <param name="code">[out] The extracted code, or <see langword="null"/> if none was found.</param>
@@ -47,7 +47,7 @@ internal static class MessageParser
 
     /// <summary>
     ///  Attempts to extract an MSBuild code prefixed to <paramref name="text"/>. MSBuild codes match
-    ///  <c>^\s*(?&lt;CODE&gt;MSB[0-9][0-9][0-9][0-9]):</c>.
+    ///  <c>^\s*(?&lt;CODE&gt;MSB(PC)?[0-9][0-9][0-9][0-9]):</c>.
     /// </summary>
     /// <param name="text">The text to parse.</param>
     /// <param name="code">[out] The extracted code, or <see langword="null"/> if none was found.</param>
@@ -68,7 +68,7 @@ internal static class MessageParser
 
     /// <summary>
     ///  Attempts to strip an MSBuild code prefixed to <paramref name="text"/>, returning the remaining
-    ///  message. MSBuild codes match <c>^\s*(?&lt;CODE&gt;MSB[0-9][0-9][0-9][0-9]):\s*(?&lt;MESSAGE&gt;.*)$</c>.
+    ///  message. MSBuild codes match <c>^\s*(?&lt;CODE&gt;MSB(PC)?[0-9][0-9][0-9][0-9]):\s*(?&lt;MESSAGE&gt;.*)$</c>.
     /// </summary>
     /// <param name="text">The text to parse.</param>
     /// <param name="message">
@@ -222,20 +222,25 @@ internal static class MessageParser
 
         public bool TryConsumeMSBuildCode()
         {
-            if (_text.Length < _position + 8 ||
+            // Precompute codes have the prefix "MSBPC".
+            int digits = _text.Length > _position + 4 && _text[_position + 3] is 'P' && _text[_position + 4] is 'C'
+                ? _position + 5
+                : _position + 3;
+
+            if (_text.Length < digits + 5 ||
                 _text[_position] is not 'M' ||
                 _text[_position + 1] is not 'S' ||
                 _text[_position + 2] is not 'B' ||
-                !char.IsAsciiDigit(_text[_position + 3]) ||
-                !char.IsAsciiDigit(_text[_position + 4]) ||
-                !char.IsAsciiDigit(_text[_position + 5]) ||
-                !char.IsAsciiDigit(_text[_position + 6]) ||
-                _text[_position + 7] is not ':')
+                !char.IsAsciiDigit(_text[digits]) ||
+                !char.IsAsciiDigit(_text[digits + 1]) ||
+                !char.IsAsciiDigit(_text[digits + 2]) ||
+                !char.IsAsciiDigit(_text[digits + 3]) ||
+                _text[digits + 4] is not ':')
             {
                 return false;
             }
 
-            _position += 7; // Stop on the ':'; the caller steps past it.
+            _position = digits + 4; // Stop on the ':'; the caller steps past it.
 
             return true;
         }

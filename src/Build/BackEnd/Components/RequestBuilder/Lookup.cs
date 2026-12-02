@@ -92,6 +92,11 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private Dictionary<ProjectItemInstance, ProjectItemInstance> _cloneTable;
 
+        /// <summary>
+        /// Compute-phase names and captured compute nodes. Non-null only during precompute.
+        /// </summary>
+        private ComputePhaseState _computePhaseState;
+
         #endregion
 
         #region Constructors
@@ -120,11 +125,21 @@ namespace Microsoft.Build.BackEnd
             // Clones need to share an (item)clone table; the batching engine asks for items from the lookup,
             // then populates buckets with them, which have clone lookups.
             _cloneTable = that._cloneTable;
+            _computePhaseState = that._computePhaseState;
         }
 
         #endregion
 
         #region Properties
+
+        /// <summary>
+        /// Compute-phase state, shared with clones. Non-null only during precompute.
+        /// </summary>
+        internal ComputePhaseState ComputePhaseState
+        {
+            get => _computePhaseState;
+            set => _computePhaseState = value;
+        }
 
         // Convenience private properties
         // "Primary" is the "top" or "innermost" scope
@@ -414,6 +429,8 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         public ProjectPropertyInstance GetProperty(string name, int startIndex, int length)
         {
+            _computePhaseState?.VerifyCanReadProperty(name, startIndex, length);
+
             // Walk down the tables and stop when the first
             // property with this name is found
             Scope scope = _lookupScopes;
@@ -462,6 +479,8 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         public ICollection<ProjectItemInstance> GetItems(string itemType)
         {
+            _computePhaseState?.VerifyCanReadItemType(itemType);
+
             // The visible items consist of the adds (accumulated as we go down)
             // plus the first set of regular items we encounter
             // minus any removes
@@ -719,6 +738,8 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         internal void SetProperty(ProjectPropertyInstance property)
         {
+            _computePhaseState?.VerifyCanWriteProperty(property.Name);
+
             // Setting in outer scope could be easily implemented, but our code does not do it at present
             MustNotBeOuterScope();
 
@@ -732,6 +753,8 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         internal void AddNewItemsOfItemType(string itemType, ICollection<ProjectItemInstance> group, bool doNotAddDuplicates = false, Action<IList> logFunction = null)
         {
+            _computePhaseState?.VerifyCanWriteItemType(itemType);
+
             // Adding to outer scope could be easily implemented, but our code does not do it at present
             MustNotBeOuterScope();
 
@@ -789,6 +812,8 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         internal void AddNewItem(ProjectItemInstance item)
         {
+            _computePhaseState?.VerifyCanWriteItemType(item.ItemType);
+
             // Adding to outer scope could be easily implemented, but our code does not do it at present
             MustNotBeOuterScope();
 
@@ -815,6 +840,8 @@ namespace Microsoft.Build.BackEnd
         /// <param name="capacityHint">The expected maximum number of items that will be added.</param>
         internal NewItemAppender BeginAddNewItems(string itemType, int capacityHint)
         {
+            _computePhaseState?.VerifyCanWriteItemType(itemType);
+
             // Adding to outer scope could be easily implemented, but our code does not do it at present
             MustNotBeOuterScope();
 
@@ -888,6 +915,8 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         internal void RemoveItems(string itemType, ICollection<ProjectItemInstance> items)
         {
+            _computePhaseState?.VerifyCanWriteItemType(itemType);
+
             // Removing from outer scope could be easily implemented, but our code does not do it at present
             MustNotBeOuterScope();
 
@@ -913,6 +942,8 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         internal void ModifyItems(string itemType, ICollection<ProjectItemInstance> group, MetadataModifications metadataChanges)
         {
+            _computePhaseState?.VerifyCanWriteItemType(itemType);
+
             // Modifying in outer scope could be easily implemented, but our code does not do it at present
             MustNotBeOuterScope();
 

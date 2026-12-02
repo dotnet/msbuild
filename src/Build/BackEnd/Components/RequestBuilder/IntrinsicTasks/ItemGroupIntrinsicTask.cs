@@ -52,9 +52,21 @@ namespace Microsoft.Build.BackEnd
         /// <param name="lookup">The lookup used for evaluation and as a destination for these items.</param>
         internal override void ExecuteTask(Lookup lookup)
         {
+            ComputePhaseState computePhaseState = lookup.ComputePhaseState;
             List<string> parameterValues = null;
             foreach (ProjectItemGroupTaskItemInstance child in _taskInstance.Items)
             {
+                if (computePhaseState is not null)
+                {
+                    computePhaseState.CurrentLocation = child.Location;
+
+                    if (ComputePhaseState.IsComputePhase(child.MSBuildPhase, child.Location))
+                    {
+                        CaptureComputeItem(child, lookup, computePhaseState);
+                        continue;
+                    }
+                }
+
                 List<ItemBucket> buckets = null;
 
                 try
@@ -142,6 +154,81 @@ namespace Microsoft.Build.BackEnd
                         }
                     }
                     parameterValues.Clear();
+                }
+            }
+
+            if (computePhaseState is not null)
+            {
+                computePhaseState.CurrentLocation = null;
+            }
+        }
+
+        /// <summary>
+        /// Precompute: runs precompute-phase expansion on an item operation marked MSBuildPhase="Compute" and records it as a compute step instead of
+        /// running it. Compute-phase expansion runs it with this class unchanged. The item type becomes compute-phase at its first compute write.
+        /// </summary>
+        private void CaptureComputeItem(ProjectItemGroupTaskItemInstance child, Lookup lookup, ComputePhaseState computePhaseState)
+        {
+            List<string> parameterValues = new List<string>();
+            GetBatchableValuesFromBuildItemGroupChild(parameterValues, child);
+            List<ItemBucket> buckets = ComputeCapture.PrepareBuckets(parameterValues, lookup, child.ItemType, _taskInstance.Location, LoggingContext, out bool expandMetadata);
+            ComputeNode node = computePhaseState.GetOrCreateCurrentNode(Project.FullPath);
+
+            try
+            {
+                foreach (ItemBucket bucket in buckets)
+                {
+                    ComputeStepCapture capture = new ComputeStepCapture(computePhaseState, node);
+                    PrecomputePhaseContext context = new PrecomputePhaseContext(computePhaseState, capture, Project, expandMetadata);
+
+                    string condition = ComputeCapture.Expand(child.Condition, bucket, context, child.ConditionLocation, isCondition: true);
+
+                    List<ProjectItemGroupTaskMetadataInstance> metadata = new List<ProjectItemGroupTaskMetadataInstance>(child.Metadata.Count);
+                    foreach (ProjectItemGroupTaskMetadataInstance metadataInstance in child.Metadata)
+                    {
+                        string metadataCondition = ComputeCapture.Expand(metadataInstance.Condition, bucket, context, metadataInstance.ConditionLocation, isCondition: true);
+                        metadata.Add(new ProjectItemGroupTaskMetadataInstance(
+                            metadataInstance.Name,
+                            ComputeCapture.Expand(metadataInstance.Value, bucket, context, metadataInstance.Location),
+                            metadataCondition,
+                            metadataInstance.Location,
+                            metadataInstance.ConditionLocation));
+                    }
+
+                    ProjectItemGroupTaskItemInstance step = new ProjectItemGroupTaskItemInstance(
+                        child.ItemType,
+                        ComputeCapture.Expand(child.Include, bucket, context, child.IncludeLocation),
+                        ComputeCapture.Expand(child.Exclude, bucket, context, child.ExcludeLocation),
+                        ComputeCapture.Expand(child.Remove, bucket, context, child.RemoveLocation),
+                        ComputeCapture.Expand(child.MatchOnMetadata, bucket, context, child.MatchOnMetadataLocation),
+                        child.MatchOnMetadataOptions,
+                        ComputeCapture.Expand(child.KeepMetadata, bucket, context, child.KeepMetadataLocation),
+                        ComputeCapture.Expand(child.RemoveMetadata, bucket, context, child.RemoveMetadataLocation),
+                        ComputeCapture.Expand(child.KeepDuplicates, bucket, context, child.KeepDuplicatesLocation, isCondition: true),
+                        condition,
+                        string.Empty,
+                        child.Location,
+                        child.IncludeLocation,
+                        child.ExcludeLocation,
+                        child.RemoveLocation,
+                        child.MatchOnMetadataLocation,
+                        child.MatchOnMetadataOptionsLocation,
+                        child.KeepMetadataLocation,
+                        child.RemoveMetadataLocation,
+                        child.KeepDuplicatesLocation,
+                        child.ConditionLocation,
+                        msbuildPhaseLocation: null,
+                        metadata);
+
+                    ComputeCapture.MarkItemTypeWritten(child.ItemType, lookup, node);
+                    capture.Commit(ComputeStepKind.Item, step);
+                }
+            }
+            finally
+            {
+                foreach (ItemBucket bucket in buckets)
+                {
+                    bucket.LeaveScope();
                 }
             }
         }
