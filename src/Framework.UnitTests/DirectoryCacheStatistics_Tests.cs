@@ -117,6 +117,30 @@ public sealed class DirectoryCacheStatistics_Tests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void RetentionOutcomesAreCounted()
+    {
+        DirectoryChangeStamp stamp = new(1, 2, 3, 1);
+        DirectoryStampStatus Read(string directory, out DirectoryChangeStamp current)
+        {
+            current = stamp;
+            return DirectoryStampStatus.Available;
+        }
+
+        var cache = new DirectoryListingCache(Read, maximumCachedBytes: 1024);
+        cache.BeginBuild();
+        cache.TryAddGlobResult("glob", new GlobResultCache.Entry([new string('a', 1024)], [])).ShouldBeFalse();
+        cache.Statistics.Peek(DirectoryCacheCounter.GlobNotStoredCapacity).ShouldBe(1);
+
+        cache.Store("idle", FileMatcher.FileSystemEntity.Files, ["a.cs"], stamp);
+        for (int build = 0; build <= DirectoryListingCache.MaximumIdleBuilds; build++)
+        {
+            cache.BeginBuild();
+        }
+
+        cache.Statistics.Peek(DirectoryCacheCounter.IdleEntriesDropped).ShouldBe(1);
+    }
+
+    [Fact]
     public void GlobsOverAMissingDirectoryCountEachExistenceProbeOnce()
     {
         using TestEnvironment env = TestEnvironment.Create(_output);

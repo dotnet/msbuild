@@ -78,6 +78,10 @@ internal enum DirectoryCacheCounter
 
     ListingNotStoredSymbolicLink,
 
+    ListingNotStoredCapacity,
+    GlobNotStoredCapacity,
+    IdleEntriesDropped,
+
     Count,
 }
 
