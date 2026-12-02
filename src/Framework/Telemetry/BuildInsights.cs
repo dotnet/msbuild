@@ -120,7 +120,8 @@ internal sealed class BuildInsights
     /// </summary>
     /// <param name="Status">
     /// <c>DisabledByChangeWave</c>, <c>NotUsed</c> (no build evaluation used it), <c>NotUsedCallerContext</c> (evaluations used a caller's
-    /// evaluation context), <c>Unavailable</c> (no directory could be cached), <c>PartiallyAvailable</c> or <c>Active</c>.
+    /// evaluation context), or how many directory stamps could be read: <c>Unavailable</c> (none), <c>PartiallyAvailable</c>
+    /// (some) or <c>Active</c> (all).
     /// </param>
     /// <param name="PrimaryUnavailableReason">The most frequent reason a directory could not be cached, or null when none.</param>
     /// <param name="Counters">Nonzero outcome counters, keyed by <c>DirectoryCacheCounter</c> name.</param>

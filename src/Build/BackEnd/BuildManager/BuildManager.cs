@@ -1429,6 +1429,13 @@ namespace Microsoft.Build.Execution
                             // The Enforcement would lead to build crash - but let's have the check for completeness sake.
                             _buildTelemetry.SACEnabled = sacState == NativeMethodsShared.SAC_State.Evaluation || sacState == NativeMethodsShared.SAC_State.Enforcement;
 
+                            if (_telemetryConsumingLogger is not null)
+                            {
+                                _buildTelemetry.DirectoryCache = TelemetryDataUtils.GetDirectoryCacheInfo(
+                                    _telemetryConsumingLogger.WorkerNodeTelemetryData.DirectoryCacheCounters,
+                                    ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_13));
+                            }
+
                             loggingService.LogTelemetry(buildEventContext: null, _buildTelemetry.EventName, _buildTelemetry.GetProperties());
 
                             // Emit per-task execution details as a separate "build/tasks/details" event.
