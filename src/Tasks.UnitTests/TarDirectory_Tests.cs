@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Formats.Tar;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Threading;
 using Microsoft.Build.Utilities;
 using Microsoft.Build.UnitTests;
@@ -483,6 +484,109 @@ namespace Microsoft.Build.Tasks.UnitTests
             tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
 
             return File.ReadAllBytes(tarFilePath);
+        }
+
+        [Theory]
+        [InlineData("2001", "2001", null, null, 2001, 2001, "", "")]
+        [InlineData(null, null, "root", "root", 0, 0, "root", "root")]
+        [InlineData("1000", null, "builder", null, 1000, 0, "builder", "")]
+        public void RecordsSpecifiedOwnershipOnEveryEntry(string? ownerId, string? groupId, string? ownerName, string? groupName, int expectedUid, int expectedGid, string expectedUserName, string expectedGroupName)
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            TransientTestFile file = testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+            TransientTestFolder subFolder = testEnvironment.CreateFolder(Path.Combine(sourceFolder.Path, "sub"));
+            testEnvironment.CreateFile(subFolder, "nested.txt", "nested");
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                OwnerId = ownerId,
+                GroupId = groupId,
+                OwnerName = ownerName,
+                GroupName = groupName,
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            List<PosixTarEntry> entries = [];
+            using (FileStream stream = new FileStream(tarFilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (TarReader reader = new TarReader(stream))
+            {
+                for (TarEntry? entry = reader.GetNextEntry(); entry is not null; entry = reader.GetNextEntry())
+                {
+                    entries.Add(entry.ShouldBeAssignableTo<PosixTarEntry>()!);
+                }
+            }
+
+            entries.Select(entry => entry.Name).ShouldBe(["file.txt", "sub/", "sub/nested.txt"]);
+            entries.ShouldAllBe(entry => entry.Uid == expectedUid && entry.Gid == expectedGid && entry.UserName == expectedUserName && entry.GroupName == expectedGroupName);
+
+            // Overriding the ownership must not stamp the entries like DeterministicTimestamp does.
+            entries[0].ModificationTime.ShouldBe(new DateTimeOffset(File.GetLastWriteTimeUtc(file.Path)), TimeSpan.FromSeconds(1));
+        }
+
+        [Theory]
+        [InlineData(nameof(TarDirectory.OwnerId), "-1")]
+        [InlineData(nameof(TarDirectory.OwnerId), "root")]
+        [InlineData(nameof(TarDirectory.GroupId), "99999999999")]
+        public void InvalidOwnershipIdLogsError(string parameterName, string value)
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                OwnerId = parameterName == nameof(TarDirectory.OwnerId) ? value : null,
+                GroupId = parameterName == nameof(TarDirectory.GroupId) ? value : null,
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4328", customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldContain(parameterName, customMessage: _mockEngine.Log);
+            File.Exists(tarFilePath).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void OwnershipNamesAreNotSupportedWithV7Format()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                Format = nameof(TarEntryFormat.V7),
+                GroupName = "root",
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4329", customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldContain(nameof(TarDirectory.GroupName), customMessage: _mockEngine.Log);
+            File.Exists(tarFilePath).ShouldBeFalse();
         }
 
         private static List<DateTimeOffset> GetTarEntryModificationTimes(string tarFilePath)

@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Formats.Tar;
 using System.IO;
@@ -42,6 +43,18 @@ namespace Microsoft.Build.Tasks
         /// Stores the exclude patterns after parsing.
         /// </summary>
         private string[] _excludePatterns = [];
+
+        /// <summary>
+        /// Indicates whether the <see cref="ChangeWaves.Wave18_15"/> behavior is enabled: symbolic and hard link entries are
+        /// extracted, and a leading "./" is ignored when matching entry names against <see cref="Include"/> and <see cref="Exclude"/>.
+        /// </summary>
+        private bool _wave18_15Enabled;
+
+        /// <summary>
+        /// The maximum number of symbolic links followed while resolving a single path, matching the common Unix limit.
+        /// Exceeding it indicates a link cycle.
+        /// </summary>
+        private const int MaxSymbolicLinkHops = 40;
 
         /// <summary>
         /// Gets or sets a <see cref="ITaskItem"/> with a destination folder path to untar the files to.
@@ -101,6 +114,8 @@ namespace Microsoft.Build.Tasks
         /// <inheritdoc cref="Task.Execute"/>
         public override bool Execute()
         {
+            _wave18_15Enabled = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15);
+
             if (!TryCreateDestinationDirectory(out DirectoryInfo? destinationDirectory))
             {
                 return false;
@@ -275,6 +290,8 @@ namespace Microsoft.Build.Tasks
         {
             AbsolutePath fullDestinationDirectoryPath = TaskEnvironment.GetAbsolutePath(FileUtilities.EnsureTrailingSlash(destinationDirectory.FullName)).GetCanonicalForm();
 
+            List<(string EntryName, string LinkName, FileInfo DestinationPath)>? symbolicLinks = null;
+
             for (TarEntry? tarEntry = reader.GetNextEntry(); tarEntry is not null && !_cancellationTokenSource.IsCancellationRequested; tarEntry = reader.GetNextEntry())
             {
                 string entryName = tarEntry.Name;
@@ -313,6 +330,20 @@ namespace Microsoft.Build.Tasks
                         Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotCreateDestinationDirectory", destinationPath.FullName, e.Message);
                     }
 
+                    continue;
+                }
+
+                if (_wave18_15Enabled && tarEntry.EntryType is TarEntryType.HardLink)
+                {
+                    ExtractHardLink(entryName, tarEntry.LinkName, destinationPath, destinationDirectory, fullDestinationDirectoryPath);
+                    continue;
+                }
+
+                if (_wave18_15Enabled && tarEntry.EntryType is TarEntryType.SymbolicLink)
+                {
+                    // Create symbolic links only after every other entry has been extracted so that no entry of this
+                    // archive can be written through a link that the archive itself created.
+                    (symbolicLinks ??= []).Add((entryName, tarEntry.LinkName, destinationPath));
                     continue;
                 }
 
@@ -378,6 +409,379 @@ namespace Microsoft.Build.Tasks
                     Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, e.Message);
                 }
             }
+
+            if (symbolicLinks is not null)
+            {
+                CreateSymbolicLinks(symbolicLinks, destinationDirectory, fullDestinationDirectoryPath);
+            }
+        }
+
+        /// <summary>
+        /// Extracts a hard link entry by linking its destination to the previously extracted file it refers to.
+        /// </summary>
+        /// <param name="entryName">The name of the entry in the tar archive.</param>
+        /// <param name="linkName">The link's target, relative to the root of the archive.</param>
+        /// <param name="destinationPath">The destination of the link.</param>
+        /// <param name="destinationDirectory">The directory the archive is extracted to.</param>
+        /// <param name="fullDestinationDirectoryPath">The canonical full path of <paramref name="destinationDirectory"/>, with a trailing separator.</param>
+        private void ExtractHardLink(string entryName, string linkName, FileInfo destinationPath, DirectoryInfo destinationDirectory, AbsolutePath fullDestinationDirectoryPath)
+        {
+            AbsolutePath fullTargetPath = TaskEnvironment.GetAbsolutePath(Path.Combine(destinationDirectory.FullName, linkName)).GetCanonicalForm();
+
+            if (!fullTargetPath.Value.StartsWith(fullDestinationDirectoryPath, FileUtilities.PathComparison))
+            {
+                Log.LogErrorWithCodeFromResources("Untar.ErrorLinkTargetOutsideDestination", entryName, fullTargetPath.Value, fullDestinationDirectoryPath.Value);
+                return;
+            }
+
+            FileInfo targetPath = new(fullTargetPath);
+
+            // A file is trivially a hard link to itself.
+            if (string.Equals(targetPath.FullName, destinationPath.FullName, FileUtilities.PathComparison))
+            {
+                return;
+            }
+
+            // Hard link entries carry no content, so the file they refer to must already have been extracted.
+            if (!targetPath.Exists || targetPath.LinkTarget is not null)
+            {
+                string reason = Log.FormatResourceString("Untar.HardLinkTargetNotFound", targetPath.FullName);
+                Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, reason);
+                return;
+            }
+
+            if (SkipUnchangedFiles
+                && destinationPath.Exists
+                && destinationPath.LinkTarget is null
+                && destinationPath.Length == targetPath.Length
+                && destinationPath.LastWriteTimeUtc == targetPath.LastWriteTimeUtc)
+            {
+                Log.LogMessageFromResources(MessageImportance.Low, "Untar.DidNotUntarBecauseOfFileMatch", entryName, destinationPath.FullName, nameof(SkipUnchangedFiles), "true");
+                return;
+            }
+
+            if (FailIfNotIncremental)
+            {
+                Log.LogErrorWithCodeFromResources("Untar.ErrorFailIfNotIncremental", entryName, destinationPath.FullName);
+                return;
+            }
+
+            if (!TryPrepareLinkDestination(entryName, destinationPath))
+            {
+                return;
+            }
+
+            try
+            {
+                Log.LogMessageFromResources(MessageImportance.Normal, "Untar.FileComment", entryName, destinationPath.FullName);
+                File.CreateHardLink(destinationPath.FullName, targetPath.FullName);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, e.Message);
+            }
+        }
+
+        /// <summary>
+        /// Creates the symbolic link entries of an archive after all of its other entries have been extracted.
+        /// </summary>
+        /// <remarks>
+        /// A link is only created when both its own location and the location it points to physically resolve inside the
+        /// destination directory, taking into account links created earlier. Because a later link can change where an
+        /// earlier one resolves (for example, by replacing a directory in its target path with a link to "."), every created
+        /// link is validated again once all of them exist, and any link that now escapes the destination is removed.
+        /// Links that existed in the destination before extraction are trusted, like the destination directory itself.
+        /// </remarks>
+        /// <param name="symbolicLinks">The symbolic link entries of the archive, in archive order.</param>
+        /// <param name="destinationDirectory">The directory the archive is extracted to.</param>
+        /// <param name="fullDestinationDirectoryPath">The canonical full path of <paramref name="destinationDirectory"/>, with a trailing separator.</param>
+        private void CreateSymbolicLinks(List<(string EntryName, string LinkName, FileInfo DestinationPath)> symbolicLinks, DirectoryInfo destinationDirectory, AbsolutePath fullDestinationDirectoryPath)
+        {
+            // The destination directory and its ancestors are trusted, but they may themselves involve links (for example,
+            // /tmp is a link on macOS), so compare against their physical location.
+            string destinationRoot = Path.GetPathRoot(destinationDirectory.FullName)!;
+            int remainingLinkHops = MaxSymbolicLinkHops;
+            string physicalDestinationDirectory = ResolvePhysicalPath(destinationRoot, destinationDirectory.FullName.AsSpan(destinationRoot.Length), ref remainingLinkHops)
+                ?? destinationDirectory.FullName;
+
+            List<(string EntryName, string LinkName, FileInfo DestinationPath)> createdLinks = [];
+
+            foreach ((string entryName, string linkName, FileInfo destinationPath) in symbolicLinks)
+            {
+                // Stop creating links when cancelled, but still revalidate the links created so far below.
+                if (_cancellationTokenSource.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                // Link names in archives use '/' as the separator, which Windows doesn't resolve in symbolic link targets.
+                string linkTarget = Path.DirectorySeparatorChar == '/' ? linkName : linkName.Replace('/', Path.DirectorySeparatorChar);
+
+                bool isTargetInside;
+                string? resolvedTarget;
+                try
+                {
+                    isTargetInside = TryResolveSymbolicLinkTarget(destinationPath, linkTarget, physicalDestinationDirectory, fullDestinationDirectoryPath, out resolvedTarget);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, e.Message);
+                    continue;
+                }
+
+                if (!isTargetInside)
+                {
+                    Log.LogErrorWithCodeFromResources("Untar.ErrorLinkTargetOutsideDestination", entryName, resolvedTarget ?? linkName, fullDestinationDirectoryPath.Value);
+                    continue;
+                }
+
+                destinationPath.Refresh();
+                if (SkipUnchangedFiles && string.Equals(destinationPath.LinkTarget, linkTarget, StringComparison.Ordinal))
+                {
+                    Log.LogMessageFromResources(MessageImportance.Low, "Untar.DidNotUntarLinkBecauseOfLinkMatch", entryName, destinationPath.FullName, nameof(SkipUnchangedFiles), "true");
+                    createdLinks.Add((entryName, linkName, destinationPath));
+                    continue;
+                }
+
+                if (FailIfNotIncremental)
+                {
+                    Log.LogErrorWithCodeFromResources("Untar.ErrorFailIfNotIncremental", entryName, destinationPath.FullName);
+                    continue;
+                }
+
+                if (!TryPrepareLinkDestination(entryName, destinationPath))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    Log.LogMessageFromResources(MessageImportance.Normal, "Untar.FileComment", entryName, destinationPath.FullName);
+
+                    // Windows distinguishes links to directories from links to files.
+                    if (Directory.Exists(resolvedTarget))
+                    {
+                        Directory.CreateSymbolicLink(destinationPath.FullName, linkTarget);
+                    }
+                    else
+                    {
+                        File.CreateSymbolicLink(destinationPath.FullName, linkTarget);
+                    }
+
+                    createdLinks.Add((entryName, linkName, destinationPath));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, e.Message);
+                }
+            }
+
+            foreach ((string entryName, string linkName, FileInfo destinationPath) in createdLinks)
+            {
+                try
+                {
+                    int remainingHops = MaxSymbolicLinkHops;
+                    string? resolvedLink = ResolvePhysicalPath(physicalDestinationDirectory, destinationPath.FullName.AsSpan(fullDestinationDirectoryPath.Value.Length), ref remainingHops);
+                    if (resolvedLink is null || !IsSameOrNestedPath(physicalDestinationDirectory, resolvedLink))
+                    {
+                        Log.LogErrorWithCodeFromResources("Untar.ErrorLinkTargetOutsideDestination", entryName, resolvedLink ?? linkName, fullDestinationDirectoryPath.Value);
+                        DeleteFileOrLink(destinationPath);
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, e.Message);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Resolves the physical location that a symbolic link would point to and checks that both the link and its target
+        /// are inside the destination directory.
+        /// </summary>
+        /// <param name="destinationPath">The location of the link.</param>
+        /// <param name="linkTarget">The link's target, using the platform's directory separator.</param>
+        /// <param name="physicalDestinationDirectory">The physical path of the destination directory.</param>
+        /// <param name="fullDestinationDirectoryPath">The canonical full path of the destination directory, with a trailing separator.</param>
+        /// <param name="resolvedTarget">The physical path the link would point to, if it could be resolved.</param>
+        /// <returns><see langword="true"/> if the link and its target are inside the destination directory; otherwise <see langword="false"/>.</returns>
+        private static bool TryResolveSymbolicLinkTarget(FileInfo destinationPath, string linkTarget, string physicalDestinationDirectory, AbsolutePath fullDestinationDirectoryPath, [NotNullWhen(true)] out string? resolvedTarget)
+        {
+            resolvedTarget = null;
+
+            // Reject targets such as "\Windows" or "C:Windows" on Windows: they are rooted, but which drive or directory they
+            // resolve against is only decided when the link is accessed.
+            if (Path.IsPathRooted(linkTarget) && !Path.IsPathFullyQualified(linkTarget))
+            {
+                return false;
+            }
+
+            int remainingLinkHops = MaxSymbolicLinkHops;
+
+            // The link's location was already lexically checked against the destination, but a link created earlier may
+            // redirect one of its parent directories.
+            string? physicalLinkDirectory = ResolvePhysicalPath(physicalDestinationDirectory, destinationPath.DirectoryName.AsSpan(fullDestinationDirectoryPath.Value.Length - 1), ref remainingLinkHops);
+            if (physicalLinkDirectory is null || !IsSameOrNestedPath(physicalDestinationDirectory, physicalLinkDirectory))
+            {
+                return false;
+            }
+
+            if (Path.IsPathFullyQualified(linkTarget))
+            {
+                string root = Path.GetPathRoot(linkTarget)!;
+                resolvedTarget = ResolvePhysicalPath(root, linkTarget.AsSpan(root.Length), ref remainingLinkHops);
+            }
+            else
+            {
+                resolvedTarget = ResolvePhysicalPath(physicalLinkDirectory, linkTarget, ref remainingLinkHops);
+            }
+
+            return resolvedTarget is not null && IsSameOrNestedPath(physicalDestinationDirectory, resolvedTarget);
+        }
+
+        /// <summary>
+        /// Resolves a path to the physical location the operating system would access, following symbolic links and junctions
+        /// in every component. Unlike <see cref="Path.GetFullPath(string)"/>, ".." segments are applied to the physical
+        /// location reached so far, which is how the operating system resolves them.
+        /// </summary>
+        /// <param name="physicalBasePath">The physical path that <paramref name="relativePath"/> is relative to.</param>
+        /// <param name="relativePath">The path to resolve, relative to <paramref name="physicalBasePath"/>.</param>
+        /// <param name="remainingLinkHops">The number of links that may still be followed; used to detect link cycles.</param>
+        /// <returns>The resolved physical path, or <see langword="null"/> if too many links had to be followed.</returns>
+        private static string? ResolvePhysicalPath(string physicalBasePath, ReadOnlySpan<char> relativePath, ref int remainingLinkHops)
+        {
+            string current = physicalBasePath;
+
+            foreach (Range range in relativePath.SplitAny(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            {
+                ReadOnlySpan<char> component = relativePath[range];
+
+                if (component.IsEmpty || component is ".")
+                {
+                    continue;
+                }
+
+                if (component is "..")
+                {
+                    current = Path.GetDirectoryName(current) ?? current;
+                    continue;
+                }
+
+                current = Path.Join(current, component);
+
+                // LinkTarget doesn't follow the link, so this also detects links whose target doesn't exist.
+                string? linkTarget = new FileInfo(current).LinkTarget;
+                if (linkTarget is null)
+                {
+                    continue;
+                }
+
+                if (--remainingLinkHops < 0)
+                {
+                    return null;
+                }
+
+                string? resolvedLink;
+                if (Path.IsPathFullyQualified(linkTarget))
+                {
+                    string root = Path.GetPathRoot(linkTarget)!;
+                    resolvedLink = ResolvePhysicalPath(root, linkTarget.AsSpan(root.Length), ref remainingLinkHops);
+                }
+                else
+                {
+                    resolvedLink = ResolvePhysicalPath(Path.GetDirectoryName(current)!, linkTarget, ref remainingLinkHops);
+                }
+
+                if (resolvedLink is null)
+                {
+                    return null;
+                }
+
+                current = resolvedLink;
+            }
+
+            return current;
+        }
+
+        /// <summary>
+        /// Determines whether <paramref name="path"/> is <paramref name="directory"/> or is nested inside it.
+        /// </summary>
+        private static bool IsSameOrNestedPath(string directory, string path)
+        {
+            ReadOnlySpan<char> directorySpan = directory.AsSpan().TrimEnd(Path.DirectorySeparatorChar);
+            ReadOnlySpan<char> pathSpan = path.AsSpan().TrimEnd(Path.DirectorySeparatorChar);
+
+            return pathSpan.StartsWith(directorySpan, FileUtilities.PathComparison)
+                && (pathSpan.Length == directorySpan.Length || pathSpan[directorySpan.Length] == Path.DirectorySeparatorChar);
+        }
+
+        /// <summary>
+        /// Creates the parent directory of a link and removes any file or link that already exists at its location.
+        /// </summary>
+        /// <returns><see langword="true"/> if the link can be created; otherwise <see langword="false"/> after logging an error.</returns>
+        private bool TryPrepareLinkDestination(string entryName, FileInfo destinationPath)
+        {
+            try
+            {
+                destinationPath.Directory?.Create();
+            }
+            catch (Exception e)
+            {
+                Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotCreateDestinationDirectory", destinationPath.DirectoryName, e.Message);
+                return false;
+            }
+
+            if (OverwriteReadOnlyFiles && destinationPath.Exists && destinationPath.LinkTarget is null && destinationPath.IsReadOnly)
+            {
+                try
+                {
+                    destinationPath.IsReadOnly = false;
+                }
+                catch (Exception e)
+                {
+                    string lockedFileMessage = LockCheck.GetLockedFileMessage(destinationPath.FullName);
+                    Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotMakeFileWriteable", entryName, destinationPath.FullName, e.Message, lockedFileMessage);
+                    return false;
+                }
+            }
+
+            try
+            {
+                DeleteFileOrLink(destinationPath);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, e.Message);
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Deletes the file or link at <paramref name="path"/>, if any. A link is removed without affecting its target, and a
+        /// directory that isn't a link is left in place so that creating the new entry over it fails.
+        /// </summary>
+        private static void DeleteFileOrLink(FileInfo path)
+        {
+            path.Refresh();
+
+            if (path.LinkTarget is not null)
+            {
+                // Windows removes links to directories as directories; everywhere else they are removed like files.
+                if (OperatingSystem.IsWindows() && (path.Attributes & FileAttributes.Directory) != 0)
+                {
+                    Directory.Delete(path.FullName);
+                }
+                else
+                {
+                    File.Delete(path.FullName);
+                }
+            }
+            else if (path.Exists)
+            {
+                File.Delete(path.FullName);
+            }
         }
 
         /// <summary>
@@ -387,19 +791,55 @@ namespace Microsoft.Build.Tasks
         /// <returns><code>true</code> if the entry should be skipped, otherwise <code>false</code>.</returns>
         private bool ShouldSkipEntry(string entryName)
         {
+            if (_includePatterns.Length == 0 && _excludePatterns.Length == 0)
+            {
+                return false;
+            }
+
+            string normalizedEntryName = FileMatcher.Normalize(_wave18_15Enabled ? StripCurrentDirectoryPrefix(entryName) : entryName);
+
+            // The "./" entry that archives created from "." start with names the destination directory itself.
+            if (normalizedEntryName.Length == 0)
+            {
+                return _includePatterns.Length > 0;
+            }
+
             bool result = false;
 
             if (_includePatterns.Length > 0)
             {
-                result = _includePatterns.All(pattern => !GlobPattern.MatchesName(FileMatcher.Normalize(entryName).AsSpan(), pattern));
+                result = _includePatterns.All(pattern => !GlobPattern.MatchesName(normalizedEntryName.AsSpan(), pattern));
             }
 
             if (_excludePatterns.Length > 0)
             {
-                result |= _excludePatterns.Any(pattern => GlobPattern.MatchesName(FileMatcher.Normalize(entryName).AsSpan(), pattern));
+                result |= _excludePatterns.Any(pattern => GlobPattern.MatchesName(normalizedEntryName.AsSpan(), pattern));
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Removes any leading "./" segments, which archives created from "." (for example, with <c>tar -czf archive.tar.gz .</c>)
+        /// prefix every entry name with, so that patterns can be written relative to the root of the archive.
+        /// </summary>
+        private static string StripCurrentDirectoryPrefix(string path)
+        {
+            int start = 0;
+
+            while (path.Length - start >= 2 && path[start] == '.' && IsDirectorySeparator(path[start + 1]))
+            {
+                start += 2;
+
+                while (start < path.Length && IsDirectorySeparator(path[start]))
+                {
+                    start++;
+                }
+            }
+
+            return start == 0 ? path : path.Substring(start);
+
+            static bool IsDirectorySeparator(char c) => c == '/' || c == Path.DirectorySeparatorChar;
         }
 
         /// <summary>
@@ -412,6 +852,7 @@ namespace Microsoft.Build.Tasks
         {
             return SkipUnchangedFiles
                    && fileInfo.Exists
+                   && (!_wave18_15Enabled || fileInfo.LinkTarget is null)
                    && tarEntry.ModificationTime.UtcDateTime == fileInfo.LastWriteTimeUtc
                    && tarEntry.Length == fileInfo.Length;
         }
@@ -438,9 +879,21 @@ namespace Microsoft.Build.Tasks
                 }
                 else
                 {
-                    patterns = pattern.Contains(';')
-                                   ? pattern.Split([';'], StringSplitOptions.RemoveEmptyEntries).Select(FileMatcher.Normalize).ToArray()
-                                   : [pattern];
+                    if (_wave18_15Enabled)
+                    {
+                        // Normalize every pattern like the entry names they are matched against, including when only a
+                        // single pattern is specified.
+                        patterns = pattern.Split([';'], StringSplitOptions.RemoveEmptyEntries)
+                                          .Select(p => FileMatcher.Normalize(StripCurrentDirectoryPrefix(p)))
+                                          .Where(p => p.Length > 0)
+                                          .ToArray();
+                    }
+                    else
+                    {
+                        patterns = pattern.Contains(';')
+                                       ? pattern.Split([';'], StringSplitOptions.RemoveEmptyEntries).Select(FileMatcher.Normalize).ToArray()
+                                       : [pattern];
+                    }
                 }
             }
         }

@@ -2621,6 +2621,16 @@
         <target state="translated">MSB4326: o valor de Formato "{0}" não é válido. Especifique "Pax", "Ustar", "V7" ou "Gnu".</target>
         <note>{StrBegin="MSB4326: "}</note>
       </trans-unit>
+      <trans-unit id="TarDirectory.InvalidOwnershipId">
+        <source>MSB4328: The {0} value "{1}" is not valid. Specify a non-negative integer.</source>
+        <target state="new">MSB4328: The {0} value "{1}" is not valid. Specify a non-negative integer.</target>
+        <note>{StrBegin="MSB4328: "}{0} is the name of the parameter ("OwnerId" or "GroupId"), which should not be translated. {1} is the specified value.</note>
+      </trans-unit>
+      <trans-unit id="TarDirectory.OwnershipNameNotSupportedByFormat">
+        <source>MSB4329: The {0} parameter is not supported when Format is "V7" because V7 tar archives don't store user or group names. Remove the {0} parameter or specify a different Format.</source>
+        <target state="new">MSB4329: The {0} parameter is not supported when Format is "V7" because V7 tar archives don't store user or group names. Remove the {0} parameter or specify a different Format.</target>
+        <note>{StrBegin="MSB4329: "}{0} is the name of the parameter ("OwnerName" or "GroupName"), which should not be translated. "Format" and "V7" should not be translated.</note>
+      </trans-unit>
       <trans-unit id="TaskRequiresFrameworkFailure">
         <source>MSB4803: The task "{0}" is not supported on the .NET Core version of MSBuild. Please use the .NET Framework version of MSBuild. See https://aka.ms/msbuild/MSB4803 for further details.</source>
         <target state="translated">MSB4803: a tarefa "{0}" não é compatível com a versão do .NET Core do MSBuild. Use a versão do .NET Framework do MSBuild. Confira https://aka.ms/msbuild/MSB4803 para obter mais detalhes.</target>
@@ -2741,6 +2751,11 @@
         <target state="translated">O arquivo "{0}" não foi extraído do arquivo tar porque não correspondeu ao filtro de inclusão ou porque correspondeu ao filtro de exclusão.</target>
         <note />
       </trans-unit>
+      <trans-unit id="Untar.DidNotUntarLinkBecauseOfLinkMatch">
+        <source>Did not untar link "{0}" to "{1}" because the "{2}" parameter was set to "{3}" in the project and the existing link has the same target.</source>
+        <target state="new">Did not untar link "{0}" to "{1}" because the "{2}" parameter was set to "{3}" in the project and the existing link has the same target.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="Untar.ErrorCouldNotCreateDestinationDirectory">
         <source>MSB4331: Failed to untar to directory "{0}" because it could not be created.  {1}</source>
         <target state="translated">MSB4331: falha ao extrair o arquivo tar para o diretório "{0}" porque ele não pôde ser criado.  {1}</target>
@@ -2771,6 +2786,11 @@
         <target state="translated">MSB4332: falha ao extrair o arquivo tar "{0}" porque o arquivo não existe ou está inacessível.</target>
         <note>{StrBegin="MSB4332: "}</note>
       </trans-unit>
+      <trans-unit id="Untar.ErrorLinkTargetOutsideDestination">
+        <source>MSB4340: Failed to untar link "{0}" because its target "{1}" is outside the destination directory "{2}". Links can only point to files and directories inside the destination directory.</source>
+        <target state="new">MSB4340: Failed to untar link "{0}" because its target "{1}" is outside the destination directory "{2}". Links can only point to files and directories inside the destination directory.</target>
+        <note>{StrBegin="MSB4340: "}{0} is the name of the link entry in the archive. {1} is the path the link points to. {2} is the destination directory.</note>
+      </trans-unit>
       <trans-unit id="Untar.ErrorParsingPatternInvalidPath">
         <source>MSB4337: Failed to parse pattern "{0}" because it contains an invalid path character.</source>
         <target state="translated">MSB4337: falha ao analisar o padrão "{0}" porque ele contém um caractere de caminho inválido.</target>
@@ -2790,6 +2810,11 @@
         <source>Untarring file "{0}" to "{1}".</source>
         <target state="translated">Extraindo o arquivo tar "{0}" para "{1}".</target>
         <note />
+      </trans-unit>
+      <trans-unit id="Untar.HardLinkTargetNotFound">
+        <source>The hard link target "{0}" does not exist. Hard links can only refer to files that are extracted before them, so make sure the target isn't excluded by the Include or Exclude parameters.</source>
+        <target state="new">The hard link target "{0}" does not exist. Hard links can only refer to files that are extracted before them, so make sure the target isn't excluded by the Include or Exclude parameters.</target>
+        <note>{0} is the path of the file that the hard link refers to. "Include" and "Exclude" are parameter names and should not be translated.</note>
       </trans-unit>
       <trans-unit id="Unzip.DidNotUnzipBecauseOfFileMatch">
         <source>Did not unzip from file "{0}" to file "{1}" because the "{2}" parameter was set to "{3}" in the project and the files' sizes and timestamps match.</source>
