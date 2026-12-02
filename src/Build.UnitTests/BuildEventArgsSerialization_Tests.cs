@@ -1428,6 +1428,61 @@ namespace Microsoft.Build.UnitTests
         }
 
         [Fact]
+        public void BinaryLoggerShutdownClearsMetadataReferenceCache()
+        {
+            ImmutableDictionary<string, string> metadata = ImmutableDictionaryExtensions.EmptyMetadata.Add("Metadata", "value");
+            var item = new UtilitiesTaskItem("ItemSpec1");
+            ((IMetadataContainer)item).ImportMetadata(metadata);
+            var args = new TaskParameterEventArgs(
+                TaskParameterMessageKind.TaskOutput,
+                "ParameterName",
+                "PropertyName",
+                "ItemName",
+                new ITaskItem[] { item },
+                logItemMetadata: true,
+                DateTime.MinValue);
+
+            var dispatcher = new EventArgsDispatcher();
+            var logger = new BinaryLogger { Parameters = "LogFile=shutdown-cache.binlog;ProjectImports=None;OmitInitialInfo" };
+            using var stream = new MemoryStream();
+            logger.Initialize(dispatcher, stream);
+            try
+            {
+                dispatcher.Dispatch(args);
+
+                var writer = (BuildEventArgsWriter)typeof(BinaryLogger)
+                    .GetField("eventArgsWriter", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(logger);
+                var cache = (Array)typeof(BuildEventArgsWriter)
+                    .GetField("metadataReferenceCache", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(writer);
+                Type setType = cache.GetType().GetElementType();
+                FieldInfo metadata0Field = setType.GetField("metadata0", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo metadata1Field = setType.GetField("metadata1", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo recordId0Field = setType.GetField("recordId0", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo recordId1Field = setType.GetField("recordId1", BindingFlags.Instance | BindingFlags.NonPublic);
+
+                int slot = RuntimeHelpers.GetHashCode(metadata) & (BuildEventArgsWriter.MetadataReferenceCacheSetCount - 1);
+                object populatedSet = cache.GetValue(slot);
+                ReferenceEquals(metadata0Field.GetValue(populatedSet), metadata).ShouldBeTrue();
+
+                logger.Shutdown();
+
+                foreach (object set in cache)
+                {
+                    metadata0Field.GetValue(set).ShouldBeNull();
+                    metadata1Field.GetValue(set).ShouldBeNull();
+                    ((int)recordId0Field.GetValue(set)).ShouldBe(0);
+                    ((int)recordId1Field.GetValue(set)).ShouldBe(0);
+                }
+            }
+            finally
+            {
+                logger.Shutdown();
+            }
+        }
+
+        [Fact]
         public void TaskParameterTaskItemDataDirectPathPreservesSerializedBytes()
         {
             var metadata = new Dictionary<string, string>

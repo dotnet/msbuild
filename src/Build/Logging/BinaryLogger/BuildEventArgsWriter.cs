@@ -173,6 +173,11 @@ namespace Microsoft.Build.Logging
         }
 
         /// <summary>
+        /// Clears cached metadata dictionary references so a writer retained after shutdown does not root them.
+        /// </summary>
+        internal void ClearMetadataReferenceCache() => Array.Clear(metadataReferenceCache, 0, metadataReferenceCache.Length);
+
+        /// <summary>
         /// Write a provided instance of BuildEventArgs to the BinaryWriter
         /// </summary>
         public void Write(BuildEventArgs e, BinaryLogRecordKind? originalRecordKind = null)
