@@ -160,7 +160,7 @@ Reports whether build evaluations used the shared directory cache (change wave 1
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `Status` | string | `DisabledByChangeWave`, `NotUsed` (no build evaluation used the cache, or none read a directory stamp through it), `NotUsedCallerContext` (evaluations used an `EvaluationContext` supplied by the caller), `Unavailable` (no directory could be cached), `PartiallyAvailable` or `Active` |
+| `Status` | string | `DisabledByChangeWave`, `NotUsed` (no build evaluation used the cache, or none read a directory stamp through it), `NotUsedCallerContext` (evaluations used an `EvaluationContext` supplied by the caller), or how many directory stamps could be read: `Unavailable` (none), `PartiallyAvailable` (some) or `Active` (all). Whether listings, globs and missing paths were then stored is in the `*Stores` and `*NotStored*` counters |
 | `PrimaryUnavailableReason` | string | The most frequent `StampUnavailable*` counter, or null when every directory could be cached |
 | `Counters` | object | Nonzero counters by name, summed over all nodes of the build |
 
@@ -184,6 +184,8 @@ Each node counts its own outcomes and sends the counts for the build with its ta
 | `IdleEntriesDropped` | Listings, glob results and missing paths dropped when a build started because the last 3 builds didn't use them |
 
 The property contains counts and fixed names only, no paths. For per-decision details, enable the `DirectoryCache` EventSource keyword; see [MSBuild EventSource tracing](specs/event-source.md). Setting `MSBUILDFLUSHNODESTELEMETRYINTOCONSOLE=1` also prints the build's counters with the other node telemetry.
+
+The CLI and SDK receive only string properties, so the `build` event carries the same summary as `DirectoryCacheStatus`, `DirectoryCachePrimaryUnavailableReason` and `DirectoryCacheCounters` (`Name=Value` pairs separated by commas).
 ---
 
 ## Privacy Considerations

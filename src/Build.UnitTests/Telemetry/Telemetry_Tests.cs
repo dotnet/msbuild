@@ -339,6 +339,7 @@ namespace Microsoft.Build.Engine.UnitTests
             WorkerNodeTelemetryData? workerNodeTelemetryData = null;
             void CaptureTelemetry(WorkerNodeTelemetryData data) => workerNodeTelemetryData = data;
             InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted += CaptureTelemetry;
+            MockLogger logger = new(_output);
             try
             {
                 var testProject = """
@@ -352,7 +353,7 @@ namespace Microsoft.Build.Engine.UnitTests
 
                 Helpers.BuildProjectContentUsingBuildManager(
                     testProject,
-                    new MockLogger(_output),
+                    logger,
                     new BuildParameters { IsTelemetryEnabled = true }).OverallResult.ShouldBe(BuildResultCode.Success);
             }
             finally
@@ -369,6 +370,11 @@ namespace Microsoft.Build.Engine.UnitTests
             var directoryCache = properties[nameof(BuildInsights.DirectoryCache)].ShouldBeOfType<DirectoryCacheInfo>();
             directoryCache.Status.ShouldBeOneOf("Active", "PartiallyAvailable", "Unavailable");
             directoryCache.Counters[nameof(DirectoryCacheCounter.EvaluationsUsingCache)].ShouldBe(1);
+
+            // The CLI and SDK receive only the string properties of the "build" event.
+            var build = logger.TelemetryEvents.Where(e => e.EventName == "build").ShouldHaveSingleItem().Properties;
+            build["DirectoryCacheStatus"].ShouldBe(directoryCache.Status);
+            build["DirectoryCacheCounters"].ShouldNotBeNull().Split(',').ShouldContain($"{nameof(DirectoryCacheCounter.EvaluationsUsingCache)}=1");
         }
 
         [Fact]
