@@ -10,6 +10,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Serialization;
 using System.Text;
 using FluentAssertions;
@@ -1282,33 +1283,57 @@ namespace Microsoft.Build.UnitTests
         [Fact]
         public void TaskParameterMetadataReferenceCacheBoundsRetentionAndPreservesSerializedBytes()
         {
+            const int setMask = BuildEventArgsWriter.MetadataReferenceCacheSetCount - 1;
+
+            // 1. True 2-way LRU behavior within a single persistent set (A, B, A, C, A, B -> hits: 0, 0, 1, 1, 2, 2).
+            var (lruA, lruB, lruC) = FindCollidingTriple();
+
+            var itemA = CreateUtilitiesTaskItem("ItemA", lruA);
+            var itemB = CreateUtilitiesTaskItem("ItemB", lruB);
+            var itemC = CreateUtilitiesTaskItem("ItemC", lruC);
+            var fallbackA = new FallbackTaskItem("ItemA", "Metadata", lruA["Metadata"]);
+            var fallbackB = new FallbackTaskItem("ItemB", "Metadata", lruB["Metadata"]);
+            var fallbackC = new FallbackTaskItem("ItemC", "Metadata", lruC["Metadata"]);
+
+            var lruOptimized = SerializeEvents([[itemA], [itemB], [itemA], [itemC], [itemA], [itemB]]);
+            byte[] lruFallbackBytes = SerializeEvents([[fallbackA], [fallbackB], [fallbackA], [fallbackC], [fallbackA], [fallbackB]]).Bytes;
+
+            lruOptimized.Bytes.ShouldBe(lruFallbackBytes);
+#if DEBUG
+            lruOptimized.Hits.ShouldBe([0, 0, 1, 1, 2, 2]);
+#endif
+
+            // 2. Bounded capacity & eviction across separate events.
             int capacity = BuildEventArgsWriter.MetadataReferenceCacheSetCount * 2;
             int distinctCount = capacity + 64;
-            var optimizedItems = new ITaskItem[distinctCount * 2];
-            var fallbackItems = new ITaskItem[distinctCount * 2];
+            var forwardOptimized = new ITaskItem[distinctCount];
+            var reverseOptimized = new ITaskItem[distinctCount];
+            var forwardFallback = new ITaskItem[distinctCount];
+            var reverseFallback = new ITaskItem[distinctCount];
 
             for (int i = 0; i < distinctCount; i++)
             {
                 string value = $"value{i}";
                 ImmutableDictionary<string, string> backingMetadata = ImmutableDictionaryExtensions.EmptyMetadata.Add("Metadata", value);
-                var item = new UtilitiesTaskItem($"ItemSpec{i}");
-                ((IMetadataContainer)item).ImportMetadata(backingMetadata);
+                var item = CreateUtilitiesTaskItem($"ItemSpec{i}", backingMetadata);
                 var fallback = new FallbackTaskItem($"ItemSpec{i}", "Metadata", value);
 
-                optimizedItems[i] = item;
-                fallbackItems[i] = fallback;
-                optimizedItems[(distinctCount * 2) - 1 - i] = item;
-                fallbackItems[(distinctCount * 2) - 1 - i] = fallback;
+                forwardOptimized[i] = item;
+                forwardFallback[i] = fallback;
+                reverseOptimized[distinctCount - 1 - i] = item;
+                reverseFallback[distinctCount - 1 - i] = fallback;
             }
 
-            var optimized = SerializeWithHits(optimizedItems);
-            byte[] fallbackBytes = SerializeWithHits(fallbackItems).Bytes;
+            var evictionOptimized = SerializeEvents([forwardOptimized, reverseOptimized]);
+            byte[] evictionFallbackBytes = SerializeEvents([forwardFallback, reverseFallback]).Bytes;
 
-            optimized.Bytes.ShouldBe(fallbackBytes);
+            evictionOptimized.Bytes.ShouldBe(evictionFallbackBytes);
 #if DEBUG
-            optimized.Hits.ShouldBeInRange(1, capacity);
+            evictionOptimized.Hits[0].ShouldBe(0);
+            evictionOptimized.Hits[1].ShouldBeInRange(1, capacity);
 #endif
 
+            // 3. Oversized count & length reuse transiently within a list without persistent cross-event retention.
             ImmutableDictionary<string, string>.Builder oversizedCountBuilder = ImmutableDictionaryExtensions.EmptyMetadata.ToBuilder();
             for (int i = 0; i <= BuildEventArgsWriter.MaxCachedMetadataCount; i++)
             {
@@ -1316,48 +1341,89 @@ namespace Microsoft.Build.UnitTests
             }
 
             ImmutableDictionary<string, string> oversizedCountMetadata = oversizedCountBuilder.ToImmutable();
-            var oversizedCountItem = new UtilitiesTaskItem("OversizedCount");
-            ((IMetadataContainer)oversizedCountItem).ImportMetadata(oversizedCountMetadata);
+            var oversizedCountItem = CreateUtilitiesTaskItem("OversizedCount", oversizedCountMetadata);
             var oversizedCountFallback = new FallbackTaskItem("OversizedCount", oversizedCountMetadata.ToDictionary(kvp => kvp.Key, kvp => kvp.Value));
 
             ImmutableDictionary<string, string> oversizedLengthMetadata = ImmutableDictionaryExtensions.EmptyMetadata
                 .Add("K", new string('x', BuildEventArgsWriter.MaxCachedMetadataLength));
-            var oversizedLengthItem = new UtilitiesTaskItem("OversizedLength");
-            ((IMetadataContainer)oversizedLengthItem).ImportMetadata(oversizedLengthMetadata);
+            var oversizedLengthItem = CreateUtilitiesTaskItem("OversizedLength", oversizedLengthMetadata);
             var oversizedLengthFallback = new FallbackTaskItem("OversizedLength", "K", oversizedLengthMetadata["K"]);
 
-            var oversized = SerializeWithHits([oversizedCountItem, oversizedCountItem, oversizedLengthItem, oversizedLengthItem]);
-            byte[] oversizedFallbackBytes = SerializeWithHits(
-                [oversizedCountFallback, oversizedCountFallback, oversizedLengthFallback, oversizedLengthFallback]).Bytes;
+            var oversizedOptimized = SerializeEvents(
+                [
+                    [oversizedCountItem, oversizedLengthItem, oversizedCountItem, oversizedLengthItem],
+                    [oversizedCountItem],
+                    [oversizedLengthItem],
+                ]);
+            byte[] oversizedFallbackBytes = SerializeEvents(
+                [
+                    [oversizedCountFallback, oversizedLengthFallback, oversizedCountFallback, oversizedLengthFallback],
+                    [oversizedCountFallback],
+                    [oversizedLengthFallback],
+                ]).Bytes;
 
-            oversized.Bytes.ShouldBe(oversizedFallbackBytes);
+            oversizedOptimized.Bytes.ShouldBe(oversizedFallbackBytes);
 #if DEBUG
-            oversized.Hits.ShouldBe(0);
+            oversizedOptimized.Hits.ShouldBe([2, 2, 2]);
 #endif
 
-            static (byte[] Bytes, int Hits) SerializeWithHits(ITaskItem[] items)
+            static UtilitiesTaskItem CreateUtilitiesTaskItem(string itemSpec, ImmutableDictionary<string, string> metadata)
             {
-                var args = new TaskParameterEventArgs(
-                    TaskParameterMessageKind.TaskOutput,
-                    "ParameterName",
-                    "PropertyName",
-                    "ItemName",
-                    items,
-                    logItemMetadata: true,
-                    DateTime.MinValue);
+                var item = new UtilitiesTaskItem(itemSpec);
+                ((IMetadataContainer)item).ImportMetadata(metadata);
+                return item;
+            }
+
+            static (ImmutableDictionary<string, string> A, ImmutableDictionary<string, string> B, ImmutableDictionary<string, string> C) FindCollidingTriple()
+            {
+                var first = new ImmutableDictionary<string, string>[BuildEventArgsWriter.MetadataReferenceCacheSetCount];
+                var second = new ImmutableDictionary<string, string>[BuildEventArgsWriter.MetadataReferenceCacheSetCount];
+                for (int i = 0; i <= BuildEventArgsWriter.MetadataReferenceCacheSetCount * 2; i++)
+                {
+                    ImmutableDictionary<string, string> candidate = ImmutableDictionaryExtensions.EmptyMetadata.Add("Metadata", $"lru{i}");
+                    int setIndex = RuntimeHelpers.GetHashCode(candidate) & setMask;
+                    if (first[setIndex] == null)
+                    {
+                        first[setIndex] = candidate;
+                    }
+                    else if (second[setIndex] == null)
+                    {
+                        second[setIndex] = candidate;
+                    }
+                    else
+                    {
+                        return (first[setIndex], second[setIndex], candidate);
+                    }
+                }
+
+                throw new InvalidOperationException("Pigeonhole bound exceeded.");
+            }
+
+            static (byte[] Bytes, int[] Hits) SerializeEvents(ITaskItem[][] eventItems)
+            {
+                int[] hitsAfterEachEvent = new int[eventItems.Length];
                 using var stream = new MemoryStream();
-                int hits = 0;
                 using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
                 {
                     var eventWriter = new BuildEventArgsWriter(writer);
-                    eventWriter.Write(args);
+                    for (int i = 0; i < eventItems.Length; i++)
+                    {
+                        var args = new TaskParameterEventArgs(
+                            TaskParameterMessageKind.TaskOutput,
+                            "ParameterName",
+                            "PropertyName",
+                            "ItemName",
+                            eventItems[i],
+                            logItemMetadata: true,
+                            DateTime.MinValue);
+                        eventWriter.Write(args);
 #if DEBUG
-                    hits = eventWriter.MetadataReferenceCacheHits;
+                        hitsAfterEachEvent[i] = eventWriter.MetadataReferenceCacheHits;
 #endif
-                    eventWriter.Write(args);
+                    }
                 }
 
-                return (stream.ToArray(), hits);
+                return (stream.ToArray(), hitsAfterEachEvent);
             }
         }
 

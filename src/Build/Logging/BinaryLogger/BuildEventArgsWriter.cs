@@ -35,7 +35,7 @@ namespace Microsoft.Build.Logging
         private const int MaxCachedStringLength = 4096;
         private const int LargeStringReferenceCacheSize = 4; // Must remain a power of two.
         private const int MaxCachedLargeStringLength = 131072;
-        internal const int MetadataReferenceCacheSetCount = 256; // Must remain a power of two; 2-way set-associative (512 entries).
+        internal const int MetadataReferenceCacheSetCount = 2048; // Must remain a power of two; 2-way set-associative (4096 entries).
         internal const int MaxCachedMetadataCount = 256;
         internal const int MaxCachedMetadataLength = 16384;
 
@@ -1168,11 +1168,12 @@ namespace Microsoft.Build.Logging
 
             Write(count);
 
+            MetadataReferenceCacheSet listMetadataCache = default;
             foreach (var item in items)
             {
                 if (item is ITaskItem taskItem)
                 {
-                    Write(taskItem, writeMetadata);
+                    Write(taskItem, writeMetadata, ref listMetadataCache);
                 }
                 else if (item is IItemData itemData)
                 {
@@ -1337,7 +1338,7 @@ namespace Microsoft.Build.Logging
             }
         }
 
-        private void Write(ITaskItem item, bool writeMetadata = true)
+        private void Write(ITaskItem item, bool writeMetadata, ref MetadataReferenceCacheSet listMetadataCache)
         {
             WriteDeduplicatedString(item.ItemSpec);
             if (!writeMetadata)
@@ -1366,14 +1367,24 @@ namespace Microsoft.Build.Logging
                         return;
                     }
 
+                    if (listMetadataCache.TryGet(backingMetadata, out int cachedRecordId))
+                    {
+#if DEBUG
+                        MetadataReferenceCacheHits++;
+#endif
+                        Write(cachedRecordId);
+                        return;
+                    }
+
                     if (backingMetadata.Count <= MaxCachedMetadataCount)
                     {
                         metadataCacheSetIndex = RuntimeHelpers.GetHashCode(backingMetadata) & (MetadataReferenceCacheSetCount - 1);
-                        if (metadataReferenceCache[metadataCacheSetIndex].TryGet(backingMetadata, out int cachedRecordId))
+                        if (metadataReferenceCache[metadataCacheSetIndex].TryGet(backingMetadata, out cachedRecordId))
                         {
 #if DEBUG
                             MetadataReferenceCacheHits++;
 #endif
+                            listMetadataCache.Add(backingMetadata, cachedRecordId);
                             Write(cachedRecordId);
                             return;
                         }
@@ -1410,9 +1421,13 @@ namespace Microsoft.Build.Logging
             int metadataRecordId = WriteNameValueList();
             nameValueListBuffer.Clear();
 
-            if (metadataCacheSetIndex >= 0 && metadataLength <= MaxCachedMetadataLength)
+            if (backingMetadata != null)
             {
-                metadataReferenceCache[metadataCacheSetIndex].Add(backingMetadata, metadataRecordId);
+                listMetadataCache.Add(backingMetadata, metadataRecordId);
+                if (metadataCacheSetIndex >= 0 && metadataLength <= MaxCachedMetadataLength)
+                {
+                    metadataReferenceCache[metadataCacheSetIndex].Add(backingMetadata, metadataRecordId);
+                }
             }
         }
 
