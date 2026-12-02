@@ -304,8 +304,13 @@ namespace Microsoft.Build.Shared
                     ? DirectoryCacheCounter.ListingNotStoredChangedDuringEnumeration
                 : DirectoryCacheCounter.ListingStores;
 
+            if (outcome == DirectoryCacheCounter.ListingStores && !cache.TryStore(path, type, entries, before, out entries))
+            {
+                outcome = DirectoryCacheCounter.ListingNotStoredCapacity;
+            }
+
             cache.Statistics.Record(outcome, path);
-            return outcome == DirectoryCacheCounter.ListingStores ? cache.Store(path, type, entries, before) : entries;
+            return entries;
         }
 
         /// <summary>

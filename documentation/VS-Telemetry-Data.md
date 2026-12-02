@@ -170,9 +170,9 @@ Each node counts its own outcomes and sends the counts for the build with its ta
 |----------|---------|
 | `EvaluationsUsingCache`, `EvaluationsWithCallerContext` | Build evaluations that used the shared cache, or a caller's evaluation context instead |
 | `ListingHits`, `ListingMissesNotCached`, `ListingMissesChanged`, `ListingMissesUnavailable` | Directory listing lookups: reused, never cached, invalidated by a change, or not validated because the directory stamp was unavailable |
-| `ListingStores`, `ListingNotStoredNoStamp`, `ListingNotStoredTooRecent`, `ListingNotStoredEnumerationFailed`, `ListingNotStoredSymbolicLink`, `ListingNotStoredChangedDuringEnumeration` | Whether a fresh listing was stored, and why not: no stamp, a stamp younger than the 1.05 s age window (Linux and macOS), a failed or denied enumeration, a symbolic link entry (Linux and macOS), or a change during enumeration |
+| `ListingStores`, `ListingNotStoredNoStamp`, `ListingNotStoredTooRecent`, `ListingNotStoredEnumerationFailed`, `ListingNotStoredSymbolicLink`, `ListingNotStoredChangedDuringEnumeration`, `ListingNotStoredCapacity` | Whether a fresh listing was stored, and why not: no stamp, a stamp younger than the 1.05 s age window (Linux and macOS), a failed or denied enumeration, a symbolic link entry (Linux and macOS), a change during enumeration, or a full cache |
 | `GlobHits`, `GlobMissesNotCached`, `GlobMissesChanged`, `GlobMissesUnavailable`, `GlobNotShareable` | Shared glob result lookups, and globs whose root cannot be shared |
-| `GlobStores`, `GlobNotStored*` | Whether a glob result was stored, and why not: a listing that wasn't cached, an unrecorded missing path, an unsupported path, a skipped or cyclic directory, conflicting dependencies, a failed glob, a dependency that changed, or no dependencies |
+| `GlobStores`, `GlobNotStored*` | Whether a glob result was stored, and why not: a listing that wasn't cached, an unrecorded missing path, an unsupported path, a skipped or cyclic directory, conflicting dependencies, a failed glob, a dependency that changed, no dependencies, or a full cache |
 | `MissingPathHits`, `MissingPathMissesChanged`, `MissingPathMissesUnavailable` | Existence probes answered from a recorded missing path, or not |
 | `MissingPathRecords`, `MissingPathNotRecorded*` | Whether a missing path was recorded, and why not: unsupported path, stamp too recent, no ancestor stamp, the path exists, or the capacity limit. A path on a directory that can't be cached, such as a UNC path, counts its `StampUnavailable*` reason instead |
 | `StampEvaluationReuse`, `StampVerifiedReuse`, `StampReads`, `StampMissing` | Directory stamps reused within an evaluation, reused from an earlier verified native read (Windows), read natively, or for a directory that doesn't exist |
@@ -181,6 +181,7 @@ Each node counts its own outcomes and sends the counts for the build with its ta
 | `StampUnavailableAccessDenied`, `StampUnavailableJournalInactive`, `StampUnavailableInvalidJournal` | Windows: the change journal can't be opened, is inactive, or lost continuity (for example it wrapped past MSBuild's position or was recreated) |
 | `StampUnavailableLinkedPath`, `StampUnavailableJournalCatchUp`, `StampUnavailableOther` | The path goes through a junction, symbolic link or mount point; the journal couldn't be read up to date in time; or another error |
 | `JournalBytesRead` | Bytes of change journal records read (Windows) |
+| `IdleEntriesDropped` | Listings, glob results and missing paths dropped when a build started because the last 3 builds didn't use them |
 
 The property contains counts and fixed names only, no paths. For per-decision details, enable the `DirectoryCache` EventSource keyword; see [MSBuild EventSource tracing](specs/event-source.md). Setting `MSBUILDFLUSHNODESTELEMETRYINTOCONSOLE=1` also prints the build's counters with the other node telemetry.
 ---

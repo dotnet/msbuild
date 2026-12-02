@@ -175,28 +175,35 @@ internal sealed class DirectoryListingCache
     internal DirectoryListingCache BeginBuild()
     {
         int oldest = Interlocked.Increment(ref _retention.Build) - MaximumIdleBuilds;
+        int dropped = 0;
         foreach (KeyValuePair<(string Directory, FileMatcher.FileSystemEntity Kind), Listing> pair in _listings)
         {
             if (pair.Value.LastUsedBuild < oldest && TryRemoveExact(_listings, pair.Key, pair.Value))
             {
                 _retention.Release(pair.Value.Size);
+                dropped++;
             }
         }
 
         foreach (KeyValuePair<string, GlobResultCache.Entry> pair in _globResults)
         {
-            if (pair.Value.LastUsedBuild < oldest)
+            if (pair.Value.LastUsedBuild < oldest && RemoveGlobResult(pair.Key, pair.Value))
             {
-                RemoveGlobResult(pair.Key, pair.Value);
+                dropped++;
             }
         }
 
         foreach (KeyValuePair<string, MissingPath> pair in _missingPaths)
         {
-            if (pair.Value.LastUsedBuild < oldest)
+            if (pair.Value.LastUsedBuild < oldest && TryRemoveExact(_missingPaths, pair.Key, pair.Value))
             {
-                TryRemoveExact(_missingPaths, pair.Key, pair.Value);
+                dropped++;
             }
+        }
+
+        if (dropped != 0)
+        {
+            _statistics.Add(DirectoryCacheCounter.IdleEntriesDropped, dropped);
         }
 
         return this;
@@ -213,6 +220,7 @@ internal sealed class DirectoryListingCache
         // A result that is already stored is kept; see above.
         if (_globResults.ContainsKey(key) || !_retention.TryReserve(size))
         {
+            _statistics.Record(DirectoryCacheCounter.GlobNotStoredCapacity, key);
             return false;
         }
 
@@ -225,12 +233,15 @@ internal sealed class DirectoryListingCache
         return false;
     }
 
-    internal void RemoveGlobResult(string key, GlobResultCache.Entry entry)
+    internal bool RemoveGlobResult(string key, GlobResultCache.Entry entry)
     {
         if (TryRemoveExact(_globResults, key, entry))
         {
             _retention.Release(SizeOf(key) + entry.Size);
+            return true;
         }
+
+        return false;
     }
 
     internal void MarkUsed(GlobResultCache.Entry entry) => MarkUsed(ref entry.LastUsedBuild);
