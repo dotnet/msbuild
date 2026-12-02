@@ -36,6 +36,7 @@ namespace Microsoft.Build.Framework.UnitTests
                 skippedDueToUpToDateCount: 2,
                 skippedDueToConditionCount: 1,
                 skippedDueToPreviouslyBuiltCount: 2);
+            td.AddDirectoryCacheCounters([0, 3, 0, 9]);
 
             WorkerNodeTelemetryEventArgs args = new WorkerNodeTelemetryEventArgs(td);
 
@@ -59,6 +60,7 @@ namespace Microsoft.Build.Framework.UnitTests
             argDeserialized.WorkerNodeTelemetryData.SkippedDueToConditionCount.ShouldBe(1);
             argDeserialized.WorkerNodeTelemetryData.SkippedDueToPreviouslyBuiltCount.ShouldBe(2);
             argDeserialized.WorkerNodeTelemetryData.TasksExecutionData[(TaskOrTargetTelemetryKey)"task2"].TotalMemoryBytes.ShouldBeNull();
+            argDeserialized.WorkerNodeTelemetryData.DirectoryCacheCounters.ShouldBe([0L, 3L, 0L, 9L]);
         }
 
         [Fact]
@@ -94,6 +96,7 @@ namespace Microsoft.Build.Framework.UnitTests
             deserialized.WorkerNodeTelemetryData.SkippedTargetsCount.ShouldBe(0);
             deserialized.WorkerNodeTelemetryData.UpToDateInputOutputTargetsCount.ShouldBe(0);
             deserialized.WorkerNodeTelemetryData.ExecutedInputOutputTargetsCount.ShouldBe(0);
+            deserialized.WorkerNodeTelemetryData.DirectoryCacheCounters.ShouldBeNull();
             reader.ReadInt32().ShouldBe(nextPacketValue);
         }
 

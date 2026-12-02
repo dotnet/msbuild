@@ -1508,7 +1508,8 @@ namespace Microsoft.Build.Execution
                 ?.SetTags(_buildTelemetry)
                 .SetTags(_telemetryConsumingLogger?.WorkerNodeTelemetryData.AsActivityDataHolder(
                     includeTasksDetails: !Traits.Instance.ExcludeTasksDetailsFromTelemetry,
-                    includeTargetDetails: false));
+                    includeTargetDetails: false,
+                    directoryCacheEnabled: ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_13)));
 
             if (_buildTelemetry?.BuildSuccess == false)
             {

@@ -152,6 +152,37 @@ Each target outcome is counted where it occurs. A target that runs and is later 
 
 Queries that combine historical and current data should partition on `BuildInsightsSchemaVersion`. Version 1 used unique target details and calculated `IncrementalityRatio` from all skipped targets; version 2 uses target outcomes and the Inputs/Outputs ratio described above.
 
+## 5. Shared Directory Cache Telemetry
+
+Reports whether build evaluations used the shared directory cache (change wave 18.13), why directories could not be cached, and how often listings, glob results and missing-path answers were reused.
+
+### Directory Cache Info (`DirectoryCache` Activity Property)
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `Status` | string | `DisabledByChangeWave`, `NotUsed` (no build evaluation used the cache), `NotUsedCallerContext` (evaluations used an `EvaluationContext` supplied by the caller), `Unavailable` (no directory could be cached), `PartiallyAvailable` or `Active` |
+| `PrimaryUnavailableReason` | string | The most frequent `StampUnavailable*` counter, or null when every directory could be cached |
+| `Counters` | object | Nonzero counters by name, summed over all nodes of the build |
+
+Each node counts its own outcomes and sends the counts for the build with its task and target data. A counter name is stable once released.
+
+| Counters | Meaning |
+|----------|---------|
+| `EvaluationsUsingCache`, `EvaluationsWithCallerContext` | Build evaluations that used the shared cache, or a caller's evaluation context instead |
+| `ListingHits`, `ListingMissesNotCached`, `ListingMissesChanged`, `ListingMissesUnavailable` | Directory listing lookups: reused, never cached, invalidated by a change, or not validated because the directory stamp was unavailable |
+| `ListingStores`, `ListingNotStoredNoStamp`, `ListingNotStoredTooRecent`, `ListingNotStoredEnumerationFailed`, `ListingNotStoredSymbolicLink`, `ListingNotStoredChangedDuringEnumeration` | Whether a fresh listing was stored, and why not: no stamp, a stamp younger than the 1.05 s age window (Linux and macOS), a failed or denied enumeration, a symbolic link entry (Linux and macOS), or a change during enumeration |
+| `GlobHits`, `GlobMissesNotCached`, `GlobMissesChanged`, `GlobMissesUnavailable`, `GlobNotShareable` | Shared glob result lookups, and globs whose root cannot be shared |
+| `GlobStores`, `GlobNotStored*` | Whether a glob result was stored, and why not: a listing that wasn't cached, an unrecorded missing path, an unsupported path, a skipped or cyclic directory, conflicting dependencies, a failed glob, a dependency that changed, or no dependencies |
+| `MissingPathHits`, `MissingPathMissesChanged`, `MissingPathMissesUnavailable` | Existence probes answered from a recorded missing path, or not |
+| `MissingPathRecords`, `MissingPathNotRecorded*` | Whether a missing path was recorded, and why not: unsupported path, stamp too recent, no ancestor stamp, the path exists, or the capacity limit |
+| `StampEvaluationReuse`, `StampVerifiedReuse`, `StampReads`, `StampMissing` | Directory stamps reused within an evaluation, reused from an earlier verified native read (Windows), read natively, or for a directory that doesn't exist |
+| `StampUnavailableNoDriveLetter`, `StampUnavailableNotFixedDrive` | The directory has no drive letter (UNC or device path), or is on a removable, network or `subst` drive |
+| `StampUnavailableUnsupportedFileSystem`, `…Network`, `…Plan9`, `…Overlay`, `…Fuse`, `…Fat` | The filesystem isn't admitted. Windows admits NTFS and ReFS; Linux ext2/3/4, XFS, Btrfs and tmpfs; macOS local APFS and HFS+. The suffix identifies network filesystems (NFS, SMB/CIFS, Ceph, AFS; on macOS also AFP, WebDAV and any non-local volume), 9P (WSL drvfs), OverlayFS (containers), FUSE and FAT/exFAT |
+| `StampUnavailableAccessDenied`, `StampUnavailableJournalInactive`, `StampUnavailableInvalidJournal` | Windows: the change journal can't be opened, is inactive, or lost continuity (for example it wrapped past MSBuild's position or was recreated) |
+| `StampUnavailableLinkedPath`, `StampUnavailableJournalCatchUp`, `StampUnavailableOther` | The path goes through a junction, symbolic link or mount point; the journal couldn't be read up to date in time; or another error |
+| `JournalBytesRead` | Bytes of change journal records read (Windows) |
+
+The property contains counts and fixed names only, no paths. For per-decision details, enable the `DirectoryCache` EventSource keyword; see [MSBuild EventSource tracing](specs/event-source.md). Setting `MSBUILDFLUSHNODESTELEMETRYINTOCONSOLE=1` also prints the build's counters with the other node telemetry.
 ---
 
 ## Privacy Considerations

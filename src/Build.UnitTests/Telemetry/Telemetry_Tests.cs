@@ -333,6 +333,44 @@ namespace Microsoft.Build.Engine.UnitTests
         }
 
         [Fact]
+        public void WorkerNodeTelemetryCollection_ReportsDirectoryCacheUse()
+        {
+            WorkerNodeTelemetryData? workerNodeTelemetryData = null;
+            void CaptureTelemetry(WorkerNodeTelemetryData data) => workerNodeTelemetryData = data;
+            InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted += CaptureTelemetry;
+            try
+            {
+                var testProject = """
+                    <Project>
+                      <ItemGroup>
+                        <Source Include="**/*.cs" />
+                      </ItemGroup>
+                      <Target Name="Build" />
+                    </Project>
+                    """;
+
+                Helpers.BuildProjectContentUsingBuildManager(
+                    testProject,
+                    new MockLogger(_output),
+                    new BuildParameters { IsTelemetryEnabled = true }).OverallResult.ShouldBe(BuildResultCode.Success);
+            }
+            finally
+            {
+                InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted -= CaptureTelemetry;
+            }
+
+            IReadOnlyList<long> counters = workerNodeTelemetryData.ShouldNotBeNull().DirectoryCacheCounters.ShouldNotBeNull();
+            counters[(int)DirectoryCacheCounter.EvaluationsUsingCache].ShouldBe(1);
+            Enumerable.Range((int)DirectoryCacheCounter.ListingHits, DirectoryCacheCounter.ListingNotStoredChangedDuringEnumeration - DirectoryCacheCounter.ListingHits + 1)
+                .Sum(i => counters[i]).ShouldBeGreaterThan(0, "The glob's directory listings must be counted.");
+
+            var properties = workerNodeTelemetryData!.AsActivityDataHolder(includeTasksDetails: false, includeTargetDetails: false)!.GetActivityProperties();
+            var directoryCache = properties[nameof(BuildInsights.DirectoryCache)].ShouldBeOfType<DirectoryCacheInfo>();
+            directoryCache.Status.ShouldBeOneOf("Active", "PartiallyAvailable", "Unavailable");
+            directoryCache.Counters[nameof(DirectoryCacheCounter.EvaluationsUsingCache)].ShouldBe(1);
+        }
+
+        [Fact]
         public void WorkerNodeTelemetryCollection_TracksTargetOutcomes()
         {
             WorkerNodeTelemetryData? workerNodeTelemetryData = null;

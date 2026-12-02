@@ -101,7 +101,7 @@ namespace Microsoft.Build.Shared.FileSystem
         /// </summary>
         private bool ReadExists(string path, Func<string, bool> probe)
         {
-            if (_directoryListingCache?.ValidateMissingPath(path) == DirectorySnapshotStatus.Valid) { return false; }
+            if (_directoryListingCache?.ProbeMissingPath(path) == DirectorySnapshotStatus.Valid) { return false; }
             bool exists = probe(path);
             if (!exists) { _directoryListingCache?.TryRecordMissingPath(path, _fileSystem); }
             return exists;

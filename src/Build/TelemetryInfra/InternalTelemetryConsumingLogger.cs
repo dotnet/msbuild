@@ -2,9 +2,11 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Framework.Telemetry;
+using Microsoft.Build.Shared;
 
 namespace Microsoft.Build.TelemetryInfra;
 
@@ -84,6 +86,17 @@ internal sealed class InternalTelemetryConsumingLogger : ILogger
         foreach (var task in _workerNodeTelemetryData.TasksExecutionData.OrderByDescending(t => t.Value.ExecutionsCount))
         {
             Console.WriteLine($"{task.Key} - {task.Value.ExecutionsCount}");
+        }
+
+        Console.WriteLine("==========================================");
+        Console.WriteLine("Directory cache:");
+        IReadOnlyList<long>? directoryCacheCounters = _workerNodeTelemetryData.DirectoryCacheCounters;
+        for (int i = 0; directoryCacheCounters is not null && i < directoryCacheCounters.Count && i < DirectoryCacheStatistics.CounterCount; i++)
+        {
+            if (directoryCacheCounters[i] != 0)
+            {
+                Console.WriteLine($"{DirectoryCacheStatistics.GetName(i)} - {directoryCacheCounters[i]}");
+            }
         }
 
         Console.WriteLine("==========================================");
