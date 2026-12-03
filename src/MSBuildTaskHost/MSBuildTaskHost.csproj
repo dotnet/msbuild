@@ -29,6 +29,10 @@
     <!-- Work around arcade generating invalid string resource code on .NET 3.5 -->
     <DefineConstants>$(DefineConstants);NET20</DefineConstants>
 
+    <!-- Use the .NET Framework 4.x ResGen.exe. When the .NET Framework 3.5 development tools are installed, the
+         .NET Framework 3.5 ResGen.exe is chosen instead, and it can't run without .NET Framework 3.5 installed. -->
+    <ResgenToolPath Condition="'$(SDK40ToolsPath)' != ''">$(SDK40ToolsPath)</ResgenToolPath>
+
     <!-- The .NET Core version of MSBuild doesn't support targeting .NET Framework 3.5.  So in that case, we import
          a .props file that prevents building the project from doing much of anything. -->
     <ExcludeFromBuild Condition="'$(MSBuildRuntimeType)' != 'Full'">true</ExcludeFromBuild>
