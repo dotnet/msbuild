@@ -51,5 +51,7 @@ namespace Microsoft.Build.Graph
         /// An optional <see cref="ProjectGraph.ProjectInstanceFactoryFunc" /> to use when evaluating individual projects in the graph.
         /// </summary>
         public ProjectGraph.ProjectInstanceFactoryFunc? ProjectInstanceFactoryFunc { get; init; }
+
+        internal bool PredictRidAgnosticReferences { get; init; }
     }
 }

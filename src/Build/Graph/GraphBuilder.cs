@@ -52,6 +52,7 @@ namespace Microsoft.Build.Graph
 
         private readonly ProjectGraph.ProjectInstanceFactoryFunc _projectInstanceFactory;
         private readonly ProjectGraphMode _graphMode;
+        private readonly bool _predictRidAgnosticReferences;
         private IReadOnlyDictionary<string, IReadOnlyCollection<string>> _solutionDependencies;
         private ConcurrentDictionary<ConfigurationMetadata, Lazy<ProjectInstance>> _platformNegotiationInstancesCache = new();
 
@@ -70,6 +71,7 @@ namespace Microsoft.Build.Graph
             ProjectInterpretation projectInterpretation,
             int degreeOfParallelism,
             ProjectGraphMode mode,
+            bool predictRidAgnosticReferences,
             CancellationToken cancellationToken)
         {
             var (actualEntryPoints, solutionDependencies) = ExpandSolutionIfPresent(entryPoints.ToImmutableArray());
@@ -89,6 +91,7 @@ namespace Microsoft.Build.Graph
             _projectInstanceFactory = projectInstanceFactory;
             _projectInterpretation = projectInterpretation;
             _graphMode = mode;
+            _predictRidAgnosticReferences = predictRidAgnosticReferences && actualEntryPoints.Count == 1;
         }
 
         public void BuildGraph()
@@ -548,10 +551,9 @@ namespace Microsoft.Build.Graph
             ProjectInstance projectInstance;
             try
             {
-                projectInstance = _projectInstanceFactory(
-                    configurationMetadata.ProjectFullPath,
-                    globalProperties,
-                    _projectCollection);
+                projectInstance = _predictRidAgnosticReferences && _platformNegotiationInstancesCache.TryGetValue(configurationMetadata, out var cachedInstance)
+                    ? cachedInstance.Value
+                    : _projectInstanceFactory(configurationMetadata.ProjectFullPath, globalProperties, _projectCollection);
             }
             catch (InvalidProjectFileException ex) when (_projectReferrers.TryGetValue(configurationMetadata, out var referrers) && !referrers.IsEmpty)
             {
@@ -626,7 +628,7 @@ namespace Microsoft.Build.Graph
         {
             var referenceInfos = new List<ProjectInterpretation.ReferenceInfo>();
 
-            foreach (var referenceInfo in _projectInterpretation.GetReferences(parsedProject, _projectCollection, GetInstanceForPlatformNegotiationWithCaching, _graphMode))
+            foreach (var referenceInfo in _projectInterpretation.GetReferences(parsedProject, _projectCollection, GetInstanceForPlatformNegotiationWithCaching, _graphMode, _predictRidAgnosticReferences))
             {
                 if (FileUtilities.IsSolutionFilename(referenceInfo.ReferenceConfiguration.ProjectFullPath))
                 {

@@ -467,6 +467,7 @@ namespace Microsoft.Build.Graph
                 ProjectInterpretation.Instance,
                 options.DegreeOfParallelism,
                 options.Mode,
+                options.PredictRidAgnosticReferences,
                 cancellationToken);
             graphBuilder.BuildGraph();
 
