@@ -79,6 +79,16 @@ public sealed class DirectoryChangeTime_Tests(ITestOutputHelper output)
     }
 
     [Theory]
+    [InlineData(0, (uint)DirectoryChangeTime.RequiredLinuxFields, false)]
+    [InlineData(0, (uint)(DirectoryChangeTime.RequiredLinuxFields & ~DirectoryChangeTime.StatxFields.MountId), true)] // Linux before 5.8
+    [InlineData(38, 0u, true)] // ENOSYS: the kernel lacks statx
+    [InlineData(1, 0u, true)] // EPERM: a seccomp filter blocks statx
+    [InlineData(2, 0u, false)] // ENOENT
+    [InlineData(13, 0u, false)] // EACCES
+    public void StatxTurnsOffLinuxStampsOnlyWhenNoFolderCouldGetOne(int error, uint fields, bool turnsOff)
+        => DirectoryChangeTime.StatxCanNeverStamp(error, (DirectoryChangeTime.StatxFields)fields).ShouldBe(turnsOff);
+
+    [Theory]
     [InlineData(-1)]
     [InlineData(1_000_000_000)]
     public void MacOSRejectsInvalidTimestampNanoseconds(long nanoseconds)

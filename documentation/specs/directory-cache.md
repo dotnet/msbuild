@@ -37,7 +37,7 @@ No other state of the process changes these answers. A stamp identifies the fold
 
 ## Linux and macOS: directory metadata
 
-- Supported on local ext2/3/4, XFS, Btrfs and tmpfs (`statx`), and local APFS and HFS+ (`lstat`). A stamp holds the device, inode, mount or filesystem ID, size, mode, `ctime` and `mtime`.
+- Supported on local ext2/3/4, XFS, Btrfs and tmpfs (`statx`, on Linux 5.8 or later, which reports the mount ID), and local APFS and HFS+ (`lstat`). A stamp holds the device, inode, mount or filesystem ID, size, mode, `ctime` and `mtime`.
 - A listing or missing path is stored only when the directory's `ctime` and `mtime` are at least 1.05 s old, so later changes in the same timestamp tick are still detected.
 - On filesystems with 1-second timestamps (ext2/3/4 with 128-byte inodes, HFS+), a clock stepped back into the second a cached folder last changed could reproduce its old stamp after another change. This risk is accepted: MSBuild already accepts clock-jump risk elsewhere, for example in timestamp-based incremental builds.
 - Paths are normalized before they're stamped, so a `..` after a symbolic link names the same folder that enumeration lists.
