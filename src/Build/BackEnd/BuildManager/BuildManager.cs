@@ -1440,7 +1440,7 @@ namespace Microsoft.Build.Execution
 
                             _buildTelemetry.DirectoryCache = TelemetryDataUtils.GetDirectoryCacheInfo(
                                 _directoryCacheCounters,
-                                ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14));
+                                ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15));
 
                             loggingService.LogTelemetry(buildEventContext: null, _buildTelemetry.EventName, _buildTelemetry.GetProperties());
 

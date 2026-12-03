@@ -155,7 +155,7 @@ Queries that combine historical and current data should partition on `BuildInsig
 
 ## 5. Shared Directory Cache Telemetry
 
-Reports whether build evaluations used the shared directory cache (change wave 18.14), why directories could not be cached, and how often listings, glob results and missing-path answers were reused.
+Reports whether build evaluations used the shared directory cache (change wave 18.15), why directories could not be cached, and how often listings, glob results and missing-path answers were reused.
 
 ### Directory Cache Info (`DirectoryCache` Activity Property)
 
