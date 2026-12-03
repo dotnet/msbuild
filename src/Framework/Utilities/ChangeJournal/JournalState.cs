@@ -52,13 +52,6 @@ internal sealed class JournalState
     internal const int MaximumCatchUpBytes = 16 * 1024 * 1024;
 
     /// <summary>
-    /// How many rounds of reading one catch-up does at most. A round reads up to where the journal ended when the round
-    /// started; records written meanwhile need another round. A few rounds absorb a burst of changes, while a volume that
-    /// keeps changing is left for a later read instead of being chased.
-    /// </summary>
-    private const int MaximumCatchUpRounds = 3;
-
-    /// <summary>
     /// Whether records were requested from USN 0 since the journal was last checked. Windows treats a read from 0 as "from the
     /// oldest record still kept", so records trimmed meanwhile are skipped without an error; see <see cref="IsContinuous"/>.
     /// It is a field because a catch-up can stop early, after the cursor moved past 0, and the next check must still know.
@@ -123,13 +116,17 @@ internal sealed class JournalState
     }
 
     /// <summary>
-    /// Applies every record written since <see cref="Cursor"/>, so the tracked folders reflect all changes up to now.
+    /// Applies every record written before this call, so the tracked folders reflect every change made before it started.
     /// </summary>
+    /// <remarks>
+    /// Reading stops at where the journal ended when the call started, because earlier changes have smaller USNs. Records
+    /// written meanwhile are left for the next catch-up, so a volume that keeps changing can't keep this one from finishing.
+    /// </remarks>
     /// <param name="reader">The volume's journal.</param>
     /// <param name="remainingBytes">How much more journal data the current stamp read may process, shared by all catch-ups of
     /// that read; reduced by what this call reads.</param>
-    /// <returns><see langword="false"/> when the journal couldn't be read up to its end. The state stays usable for a later
-    /// try unless a record may have been missed, in which case it is <see cref="Disabled"/>.</returns>
+    /// <returns><see langword="false"/> when the journal couldn't be read that far. The state stays usable for a later try
+    /// unless a record may have been missed, in which case it is <see cref="Disabled"/>.</returns>
     internal bool CatchUp(IJournalReader reader, ref int remainingBytes)
     {
         if (Disabled || !reader.Query(out USN_JOURNAL_DATA_V0 journal) || !DisableUnlessContinuous(journal))
@@ -137,18 +134,15 @@ internal sealed class JournalState
             return false;
         }
 
-        for (int round = 0; Cursor != journal.NextUsn; round++)
+        if (Cursor == journal.NextUsn)
         {
-            if (round == MaximumCatchUpRounds
-                || !ReadUpTo(journal.NextUsn, reader, ref remainingBytes)
-                || !reader.Query(out journal)
-                || !DisableUnlessContinuous(journal))
-            {
-                return false;
-            }
+            return true;
         }
 
-        return true;
+        // Query again to confirm that nothing was trimmed or replaced while reading.
+        return ReadUpTo(journal.NextUsn, reader, ref remainingBytes)
+            && reader.Query(out journal)
+            && DisableUnlessContinuous(journal);
     }
 
     /// <summary>
