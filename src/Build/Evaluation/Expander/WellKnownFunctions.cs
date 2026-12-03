@@ -765,11 +765,12 @@ namespace Microsoft.Build.Evaluation.Expander
         }
 
         /// <summary>
-        /// The evaluation's caching file system, which reuses existence answers (change wave 18.14), or null to probe the disk.
-        /// Only an evaluation has a caching file system; while targets run, files come and go, so checks there stay live.
+        /// The build evaluation's caching file system, which reuses existence answers, or null to probe the disk. Targets run
+        /// with <see cref="FileSystems.Default"/>, and other evaluations' hosts keep their file system after evaluation, so
+        /// their checks stay live.
         /// </summary>
         private static IFileSystem? EvaluationFileSystem(IFileSystem fileSystem)
-            => fileSystem is CachingFileSystemWrapper && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14) ? fileSystem : null;
+            => fileSystem is CachingFileSystemWrapper { ServesBuildEvaluation: true } ? fileSystem : null;
 
         /// <summary>
         /// Shortcut to avoid calling into binding if we recognize some most common functions.
@@ -862,8 +863,8 @@ namespace Microsoft.Build.Evaluation.Expander
                     return TryExecutePathFunction(methodName, out returnVal, args);
                 }
                 else if ((receiverType == typeof(File) || receiverType == typeof(Directory))
-                    && EvaluationFileSystem(fileSystem) is IFileSystem evaluationFileSystem
                     && string.Equals(methodName, nameof(File.Exists), StringComparison.OrdinalIgnoreCase)
+                    && EvaluationFileSystem(fileSystem) is IFileSystem evaluationFileSystem
                     && ParseArgs.TryGetArg(args, out string? path))
                 {
                     // Nothing exists at an empty path, often an unset property; Path.GetFullPath would throw for it.

@@ -37,12 +37,11 @@ namespace Microsoft.Build.Shared.FileSystem
         internal CachingFileSystemWrapper(IFileSystem fileSystem, DirectoryListingCache? directoryListingCache)
         {
             _fileSystem = fileSystem;
+            ServesBuildEvaluation = directoryListingCache is not null && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14);
 
             // Directory stamps vouch only for the real file system's answers.
-            _directoryListingCache = directoryListingCache is not null
-                && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14)
-                && FileSystems.SupportsDirectoryCache(fileSystem)
-                    ? directoryListingCache.ForEvaluation() : null;
+            _directoryListingCache = ServesBuildEvaluation && FileSystems.SupportsDirectoryCache(fileSystem)
+                ? directoryListingCache!.ForEvaluation() : null;
             Func<string, bool> directoryExists = fileSystem.DirectoryExists;
             Func<string, bool> fileExists = fileSystem.FileExists;
             Func<string, bool> fileOrDirectoryExists = fileSystem.FileOrDirectoryExists;
@@ -54,6 +53,13 @@ namespace Microsoft.Build.Shared.FileSystem
 
         public bool SupportsDirectEnumeration =>
             _fileSystem is IDirectFileSystemEnumeration { SupportsDirectEnumeration: true };
+
+        /// <summary>
+        /// Whether this file system belongs to a build evaluation, which was given the shared directory cache. Only then do
+        /// property functions reuse its existence answers: other hosts keep a project's file system after evaluation, for
+        /// <c>Project.ExpandString</c>, where answers must stay live.
+        /// </summary>
+        internal bool ServesBuildEvaluation { get; }
 
         internal IFileSystem UnderlyingFileSystem => _fileSystem;
 

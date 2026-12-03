@@ -1004,76 +1004,40 @@ namespace Microsoft.Build.UnitTests.Definition
             evaluationCount.ShouldBe(2);
         }
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void ExistencePropertyFunctionsReuseTheEvaluationLocalFileSystem(bool enableWave)
+        [Fact]
+        public void ExistencePropertyFunctionsStayLiveOutsideBuildEvaluations()
         {
-            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", enableWave ? null : ChangeWaves.Wave18_14.ToString());
-            ChangeWaves.ResetStateForTests();
             string root = _env.CreateFolder().Path;
             string file = Path.Combine(root, "present");
             string missing = Path.Combine(root, "missing");
             string directory = Directory.CreateDirectory(Path.Combine(root, "directory")).FullName;
             File.WriteAllText(file, "");
-            var source = new CountingFileSystem();
             string xml = $"""
                 <Project>
                   <PropertyGroup>
                     <File>$([MSBuild]::FileExists('{file}'))</File>
-                    <FileAgain>$([System.IO.File]::Exists('{file}'))</FileAgain>
-                    <Missing>$([MSBuild]::FileExists('{missing}'))</Missing>
-                    <MissingAgain>$([System.IO.File]::Exists('{missing}'))</MissingAgain>
-                    <Directory>$([MSBuild]::DirectoryExists('{directory}'))</Directory>
-                    <DirectoryAgain>$([System.IO.Directory]::Exists('{directory}'))</DirectoryAgain>
-                    <ConditionResult Condition="Exists('{file}') And !Exists('{missing}')">yes</ConditionResult>
+                    <Missing>$([System.IO.File]::Exists('{missing}'))</Missing>
+                    <Directory>$([System.IO.Directory]::Exists('{directory}'))</Directory>
                   </PropertyGroup>
                 </Project>
                 """;
-            Project Evaluate()
+            using XmlReader reader = XmlReader.Create(new StringReader(xml));
+            Project project = Project.FromXmlReader(reader, new ProjectOptions
             {
-                var context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared)
-                    .ContextWithFileSystem(new CachingFileSystemWrapper(source));
-                ProjectCollection collection = _env.CreateProjectCollection().Collection;
-                collection.RegisterLogger(new MockLogger(_output));
-                using XmlReader reader = XmlReader.Create(new StringReader(xml));
-                return Project.FromXmlReader(reader, new ProjectOptions
-                {
-                    ProjectCollection = collection,
-                    EvaluationContext = context,
-                });
-            }
+                ProjectCollection = _env.CreateProjectCollection().Collection,
+                EvaluationContext = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared),
+            });
+            project.GetPropertyValue("File").ShouldBe("True");
+            project.GetPropertyValue("Missing").ShouldBe("False");
+            project.GetPropertyValue("Directory").ShouldBe("True");
 
-            Project first = Evaluate();
-            first.GetPropertyValue("File").ShouldBe("True");
-            first.GetPropertyValue("FileAgain").ShouldBe("True");
-            first.GetPropertyValue("Missing").ShouldBe("False");
-            first.GetPropertyValue("MissingAgain").ShouldBe("False");
-            first.GetPropertyValue("Directory").ShouldBe("True");
-            first.GetPropertyValue("DirectoryAgain").ShouldBe("True");
-            first.GetPropertyValue("ConditionResult").ShouldBe("yes");
-            source.Calls(file, "file").ShouldBe(enableWave ? 1 : 0);
-            source.Calls(missing, "file").ShouldBe(enableWave ? 1 : 0);
-            source.Calls(directory, "directory").ShouldBe(enableWave ? 1 : 0);
-            source.Calls(file, "any").ShouldBe(enableWave ? 0 : 1);
-            source.Calls(missing, "any").ShouldBe(1);
-
+            // A host keeps the project, and with it the evaluation's file system, after evaluation.
             File.Delete(file);
             File.WriteAllText(missing, "");
             Directory.Delete(directory);
-            first.ExpandString($"$([System.IO.File]::Exists('{file}'))").ShouldBe(enableWave ? "True" : "False");
-            first.ExpandString($"$([System.IO.File]::Exists('{missing}'))").ShouldBe(enableWave ? "False" : "True");
-            first.ExpandString($"$([System.IO.Directory]::Exists('{directory}'))").ShouldBe(enableWave ? "True" : "False");
-            Project second = Evaluate();
-            second.GetPropertyValue("File").ShouldBe("False");
-            second.GetPropertyValue("FileAgain").ShouldBe("False");
-            second.GetPropertyValue("Missing").ShouldBe("True");
-            second.GetPropertyValue("MissingAgain").ShouldBe("True");
-            second.GetPropertyValue("Directory").ShouldBe("False");
-            second.GetPropertyValue("DirectoryAgain").ShouldBe("False");
-            second.GetPropertyValue("ConditionResult").ShouldBeEmpty();
-            source.Calls(file, "file").ShouldBe(enableWave ? 2 : 0);
-            source.Calls(directory, "directory").ShouldBe(enableWave ? 2 : 0);
+            project.ExpandString($"$([MSBuild]::FileExists('{file}'))").ShouldBe("False");
+            project.ExpandString($"$([System.IO.File]::Exists('{missing}'))").ShouldBe("True");
+            project.ExpandString($"$([System.IO.Directory]::Exists('{directory}'))").ShouldBe("False");
         }
 
         [Theory]
@@ -1086,7 +1050,7 @@ namespace Microsoft.Build.UnitTests.Definition
             string directory = _env.CreateFolder().Path;
             string file = Path.Combine(directory, "present");
             File.WriteAllText(file, "");
-            var fileSystem = new CachingFileSystemWrapper(FileSystems.Default);
+            var fileSystem = new CachingFileSystemWrapper(FileSystems.Default, new DirectoryListingCache());
             (Type Type, string Path)[] probes = [(typeof(File), file + "\0suffix"), (typeof(Directory), directory + "\0suffix")];
 
             foreach ((Type type, string path) in probes)
@@ -1096,7 +1060,7 @@ namespace Microsoft.Build.UnitTests.Definition
                 result.ShouldBeNull();
             }
 
-            // With the change wave, an ordinary path is answered here, so the paths above were deferred because of their nulls.
+            // In a build evaluation, an ordinary path is answered here, so the paths above were deferred because of their nulls.
             WellKnownFunctions.TryExecuteWellKnownFunction(nameof(File.Exists), typeof(File), fileSystem, out _, null, [file])
                 .ShouldBe(enableWave);
         }
@@ -1114,7 +1078,7 @@ namespace Microsoft.Build.UnitTests.Definition
             string directory = Path.Combine(root, relative);
             Directory.CreateDirectory(@"\\?\" + directory);
             _env.SetCurrentDirectory(root);
-            var fileSystem = new CachingFileSystemWrapper(FileSystems.Default);
+            var fileSystem = new CachingFileSystemWrapper(FileSystems.Default, new DirectoryListingCache());
             string[] paths = [directory, Path.Combine(directory, "missing"), relative, Path.Combine(relative, "missing")];
 
             foreach (string path in paths)
@@ -1124,7 +1088,7 @@ namespace Microsoft.Build.UnitTests.Definition
                 result.ShouldBeNull();
             }
 
-            // With the change wave, a short path is answered here, so the paths above were deferred because of their length.
+            // In a build evaluation, a short path is answered here, so the paths above were deferred because of their length.
             WellKnownFunctions.TryExecuteWellKnownFunction(nameof(Directory.Exists), typeof(Directory), fileSystem, out _, null, [root])
                 .ShouldBe(enableWave);
         }
@@ -1144,7 +1108,7 @@ namespace Microsoft.Build.UnitTests.Definition
             foreach (Exception failure in failures)
             {
                 var throwing = new ThrowingExistenceFileSystem(failure);
-                var fileSystem = new CachingFileSystemWrapper(throwing);
+                var fileSystem = new CachingFileSystemWrapper(throwing, new DirectoryListingCache());
                 foreach ((Type type, string path) in probes)
                 {
                     WellKnownFunctions.TryExecuteWellKnownFunction(nameof(File.Exists), type, fileSystem,
@@ -1152,7 +1116,7 @@ namespace Microsoft.Build.UnitTests.Definition
                     result.ShouldBeNull();
                 }
 
-                // With the change wave, the evaluation's file system was asked, and its failure deferred to the usual call.
+                // In a build evaluation, the evaluation's file system was asked, and its failure deferred to the usual call.
                 throwing.Calls.ShouldBe(enableWave ? probes.Length : 0);
             }
         }
@@ -1167,7 +1131,7 @@ namespace Microsoft.Build.UnitTests.Definition
             string first = _env.CreateFolder().Path;
             string second = _env.CreateFolder().Path;
             File.WriteAllText(Path.Combine(first, "present"), "");
-            var fileSystem = new CachingFileSystemWrapper(FileSystems.Default);
+            var fileSystem = new CachingFileSystemWrapper(FileSystems.Default, new DirectoryListingCache());
 
             _env.SetCurrentDirectory(first);
             WellKnownFunctions.TryExecuteWellKnownFunction(function, receiver, fileSystem, out object present, null, ["present"]).ShouldBeTrue();
@@ -1273,35 +1237,6 @@ namespace Microsoft.Build.UnitTests.Definition
             {
                 Calls++;
                 throw failure;
-            }
-        }
-
-        private sealed class CountingFileSystem : ManagedFileSystem
-        {
-            private readonly Dictionary<(string Path, string Kind), int> _calls = [];
-
-            internal int Calls(string path, string kind)
-                => _calls.TryGetValue((path, kind), out int count) ? count : 0;
-
-            private void Count(string path, string kind)
-                => _calls[(path, kind)] = Calls(path, kind) + 1;
-
-            public override bool FileExists(string path)
-            {
-                Count(path, "file");
-                return File.Exists(path);
-            }
-
-            public override bool DirectoryExists(string path)
-            {
-                Count(path, "directory");
-                return Directory.Exists(path);
-            }
-
-            public override bool FileOrDirectoryExists(string path)
-            {
-                Count(path, "any");
-                return File.Exists(path) || Directory.Exists(path);
             }
         }
 
