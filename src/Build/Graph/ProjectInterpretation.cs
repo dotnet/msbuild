@@ -282,7 +282,10 @@ namespace Microsoft.Build.Graph
                 || !project.Targets.TryGetValue("_GetProjectReferenceTargetFrameworkProperties", out ProjectTargetInstance discovery)
                 || !build.Location.File.Equals(discovery.Location.File, StringComparison.OrdinalIgnoreCase)
                 || project.DefaultTargets.Count != 1
-                || !project.DefaultTargets[0].Equals("Build", StringComparison.OrdinalIgnoreCase))
+                || !project.DefaultTargets[0].Equals("Build", StringComparison.OrdinalIgnoreCase)
+                || !project.Targets.TryGetValue("ResolveProjectReferences", out ProjectTargetInstance resolve)
+                || !build.Location.File.Equals(resolve.Location.File, StringComparison.OrdinalIgnoreCase)
+                || !BuildDependsOnResolveProjectReferences(project))
             {
                 return false;
             }
@@ -304,6 +307,34 @@ namespace Microsoft.Build.Graph
             return false;
         }
 
+        // Custom build chains may build references without the RID-agnostic negotiation, so only
+        // predict when Build reaches ResolveProjectReferences through DependsOnTargets.
+        private static bool BuildDependsOnResolveProjectReferences(ProjectInstance project)
+        {
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var pending = new Stack<string>();
+            pending.Push("Build");
+
+            while (pending.Count > 0)
+            {
+                string targetName = pending.Pop();
+                if (targetName.Equals("ResolveProjectReferences", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (visited.Add(targetName) && project.Targets.TryGetValue(targetName, out ProjectTargetInstance target))
+                {
+                    foreach (string dependency in ExpressionShredder.SplitSemiColonSeparatedList(project.ExpandString(target.DependsOnTargets)))
+                    {
+                        pending.Push(dependency);
+                    }
+                }
+            }
+
+            return false;
+        }
+
         private static bool IsRidAgnostic(ProjectInstance project, ProjectCollection collection, ProjectGraph.ProjectInstanceFactoryFunc factory)
         {
             if (GetProjectType(project) == ProjectType.OuterBuild)
@@ -314,7 +345,9 @@ namespace Microsoft.Build.Graph
                 {
                     var properties = GetGlobalPropertiesForItem(innerBuild, project.GlobalPropertiesDictionary, false, null);
                     ProjectInstance inner = factory(project.FullPath, properties.ToDictionary(), collection);
-                    if (inner is null || !IsRidAgnostic(inner, collection, factory))
+
+                    // An inner build that still evaluates as an outer build would recurse forever.
+                    if (inner is null || GetProjectType(inner) == ProjectType.OuterBuild || !IsRidAgnosticInnerBuild(inner))
                     {
                         return false;
                     }
@@ -323,6 +356,11 @@ namespace Microsoft.Build.Graph
                 return true;
             }
 
+            return IsRidAgnosticInnerBuild(project);
+        }
+
+        private static bool IsRidAgnosticInnerBuild(ProjectInstance project)
+        {
             string isRidAgnostic = project.GetPropertyValue("IsRidAgnostic");
             return string.IsNullOrEmpty(isRidAgnostic)
                 ? string.IsNullOrEmpty(project.GetPropertyValue("RuntimeIdentifier")) && string.IsNullOrEmpty(project.GetPropertyValue("RuntimeIdentifiers"))

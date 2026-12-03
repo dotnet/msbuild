@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.IO;
 using System.Linq;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
@@ -236,6 +237,88 @@ namespace Microsoft.Build.Graph.UnitTests
 
             graph.ProjectNodes.Count.ShouldBe(2);
             graph.ProjectNodes.All(node => node.ProjectInstance.GlobalProperties["RuntimeIdentifier"] == "win-x64").ShouldBeTrue();
+        }
+
+        [Fact]
+        public void RidAgnosticReferencePredictionDeclinesInnerBuildsThatEvaluateAsOuterBuilds()
+        {
+            var folder = _env.CreateFolder(createFolder: true);
+            folder.CreateFile("lib.proj", $"""
+                <Project TreatAsLocalProperty="TargetFramework">
+                  <PropertyGroup><TargetFramework /></PropertyGroup>
+                  {MultitargetingManagedImports}
+                </Project>
+                """);
+            string app = folder.CreateFile("app.proj", $"""
+                <Project>
+                  {CommonImports}
+                  <ItemGroup><ProjectReference Include="lib.proj" /></ItemGroup>
+                </Project>
+                """).Path;
+
+            string Construct(bool predict)
+            {
+                try
+                {
+                    ProjectGraph graph = new(new ProjectGraphOptions
+                    {
+                        EntryPoints = [new ProjectGraphEntryPoint(app, new Dictionary<string, string>
+                        {
+                            ["RuntimeIdentifier"] = "win-x64",
+                            ["NuGetRestoreTargets"] = _emptyNuGetTargets.Path
+                        })],
+                        ProjectCollection = _env.CreateProjectCollection().Collection,
+                        PredictRidAgnosticReferences = predict
+                    });
+                    return string.Join(";", graph.ProjectNodes
+                        .Select(node => $"{Path.GetFileName(node.ProjectInstance.FullPath)}:{node.ProjectInstance.GlobalProperties.ContainsKey("RuntimeIdentifier")}")
+                        .OrderBy(node => node, StringComparer.Ordinal));
+                }
+                catch (Exception ex)
+                {
+                    return ex.GetType().FullName;
+                }
+            }
+
+            Construct(predict: true).ShouldBe(Construct(predict: false));
+        }
+
+        [Fact]
+        public void IsolatedGraphBuildKeepsRuntimePropertiesWhenBuildBypassesResolveProjectReferences()
+        {
+            var folder = _env.CreateFolder(createFolder: true);
+            folder.CreateFile("lib.proj", $"""
+                <Project>
+                  {CommonImports}
+                  <PropertyGroup><BuildDependsOn>RecordBuild</BuildDependsOn></PropertyGroup>
+                  <Target Name="RecordBuild">
+                    <Message Text="LIB_BUILD RID=$(RuntimeIdentifier)" Importance="high" />
+                  </Target>
+                </Project>
+                """);
+            string app = folder.CreateFile("app.proj", $"""
+                <Project>
+                  {CommonImports}
+                  <PropertyGroup><BuildDependsOn>BuildReferencesDirectly</BuildDependsOn></PropertyGroup>
+                  <ItemGroup><ProjectReference Include="lib.proj" /></ItemGroup>
+                  <Target Name="BuildReferencesDirectly">
+                    <MSBuild Projects="@(ProjectReference)" Targets="Build" />
+                  </Target>
+                </Project>
+                """).Path;
+
+            using var session = new Helpers.BuildManagerSession(_env, new BuildParameters
+            {
+                DefaultToolsVersion = "Current",
+                ProjectIsolationMode = ProjectIsolationMode.True
+            });
+            GraphBuildResult result = session.BuildGraphSubmission(new GraphBuildRequestData(
+                new ProjectGraphEntryPoint(app, new Dictionary<string, string> { ["RuntimeIdentifier"] = "win-x64" }),
+                ["Build"]));
+
+            result.OverallResult.ShouldBe(BuildResultCode.Success);
+            session.Logger.AssertNoErrors();
+            session.Logger.BuildMessageEvents.Count(message => message.Message == "LIB_BUILD RID=win-x64").ShouldBe(1);
         }
 
         /// <summary>
