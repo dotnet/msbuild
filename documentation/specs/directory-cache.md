@@ -45,4 +45,4 @@ No other state of the process changes these answers. A stamp identifies the fold
 
 ## Testing on real filesystems
 
-Native tests run against a real volume when `MSBUILD_DIRECTORY_CACHE_TEST_<FS>_ROOT` names an existing folder on it, where `<FS>` is `NTFS`, `REFS`, `EXT2`, `EXT3`, `EXT4`, `XFS`, `BTRFS`, `TMPFS`, `APFS` or `HFS`. Without it they are skipped.
+Native tests run against a real volume. `MSBUILD_DIRECTORY_CACHE_TEST_<FS>_ROOT` names an existing folder on the filesystem `<FS>`: `NTFS`, `REFS`, `EXT2`, `EXT3`, `EXT4`, `XFS`, `BTRFS`, `TMPFS`, `APFS` or `HFS`. Without it, the NTFS, ext4 and APFS tests use the temporary folder when it is on that filesystem, as it is on the Windows, Linux and macOS CI agents, so CI runs them by default. Tests for the other filesystems are skipped without it.

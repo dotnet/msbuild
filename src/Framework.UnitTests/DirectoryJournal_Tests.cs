@@ -42,7 +42,7 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
     [InlineData("ReFS")]
     public void NativeVolumeAdmissionPreservesInactiveJournalFallback(string fileSystem)
     {
-        string fixtureRoot = GetNativeFixtureRoot(fileSystem);
+        string fixtureRoot = NativeFileSystemFixture.GetRoot(fileSystem);
         using TestEnvironment env = TestEnvironment.Create(_output);
         string path = env.CreateFolder(Path.Combine(fixtureRoot, "msbuild-journal-" + Guid.NewGuid().ToString("N"))).Path;
         var journal = new DirectoryJournal();
@@ -64,7 +64,7 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
     [InlineData("ReFS")]
     public void NativeJournalInvalidatesCreateRenameAndDelete(string fileSystem)
     {
-        string fixtureRoot = GetNativeFixtureRoot(fileSystem);
+        string fixtureRoot = NativeFileSystemFixture.GetRoot(fileSystem);
         using TestEnvironment env = TestEnvironment.Create(_output);
         string path = env.CreateFolder(Path.Combine(fixtureRoot, "msbuild-journal-" + Guid.NewGuid().ToString("N"))).Path;
         var journal = new DirectoryJournal();
@@ -1128,19 +1128,6 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
         version = 0;
         return state.CatchUp(reader, ref maximumReadBytes) && state.Folders.TryGetVersion(path, out version)
             ? DirectoryStampStatus.Available : DirectoryStampStatus.Unavailable;
-    }
-
-    private static string GetNativeFixtureRoot(string fileSystem)
-    {
-        string variable = $"MSBUILD_DIRECTORY_CACHE_TEST_{fileSystem.ToUpperInvariant()}_ROOT";
-        string? configured = Environment.GetEnvironmentVariable(variable);
-        if (string.IsNullOrEmpty(configured))
-        {
-            Assert.Skip($"Set {variable} to an existing {fileSystem} fixture directory.");
-        }
-        string path = Path.GetFullPath(configured!);
-        new DriveInfo(Path.GetPathRoot(path)!).DriveFormat.ShouldBe(fileSystem);
-        return path;
     }
 
     private sealed class FakeReader : IJournalReader
