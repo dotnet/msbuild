@@ -282,8 +282,19 @@ internal sealed class GlobResultCache
         internal int LastUsedBuild;
 
         /// <summary>
-        /// The path references the entry holds, plus one for the entry itself, so even an empty result counts against the budget.
+        /// About how much memory the entry uses, so even an empty result counts against the budget.
         /// </summary>
-        internal long Size => Files.Length + Dependencies.Length + 1L;
+        internal readonly long Size = DirectoryListingCache.EntryOverhead + DirectoryListingCache.SizeOf(files) + SizeOf(dependencies);
+
+        private static long SizeOf(ImmutableArray<Dependency> dependencies)
+        {
+            long size = 0;
+            foreach (Dependency dependency in dependencies)
+            {
+                size += DirectoryListingCache.SizeOf(dependency.Path);
+            }
+
+            return size;
+        }
     }
 }
