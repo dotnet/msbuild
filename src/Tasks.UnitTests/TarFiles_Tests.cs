@@ -171,20 +171,36 @@ namespace Microsoft.Build.Tasks.UnitTests
         }
 
         [Theory]
-        [InlineData("TwoFiles")]
-        [InlineData("FileAndDirectory")]
-        public void DuplicateArchivePathLogsError(string scenario)
+        [InlineData("TwoFiles", "MSB4343")]
+        [InlineData("FileAndDirectory", "MSB4343")]
+        [InlineData("SameFileWithDifferentMode", "MSB4346")]
+        [InlineData("FileInsideFile", "MSB4347")]
+        [InlineData("FileNestedInsideFile", "MSB4347")]
+        [InlineData("DirectoryInsideFile", "MSB4347")]
+        public void ConflictingArchivePathsLogError(string scenario, string expectedCode)
         {
             using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
 
             TransientTestFile first = testEnvironment.CreateFile(testEnvironment.CreateFolder(createFolder: true), "first.txt", "first");
-            string secondPath = scenario == "FileAndDirectory"
-                ? testEnvironment.CreateFolder(createFolder: true).Path
-                : testEnvironment.CreateFile(testEnvironment.CreateFolder(createFolder: true), "second.txt", "second").Path;
+            string secondPath = scenario switch
+            {
+                "FileAndDirectory" or "DirectoryInsideFile" => testEnvironment.CreateFolder(createFolder: true).Path,
+                "SameFileWithDifferentMode" => first.Path,
+                _ => testEnvironment.CreateFile(testEnvironment.CreateFolder(createFolder: true), "second.txt", "second").Path,
+            };
+
+            // A file and a directory at the same path are entries "same" and "same/", but extracting one replaces the other.
+            // An entry inside the path of a file can't be extracted, because its parent directory can't be created.
+            Dictionary<string, string> secondMetadata = scenario switch
+            {
+                "SameFileWithDifferentMode" => new() { ["ArchivePath"] = "same", ["UnixFileMode"] = "755" },
+                "FileInsideFile" or "DirectoryInsideFile" => new() { ["ArchivePath"] = "same/inside" },
+                "FileNestedInsideFile" => new() { ["ArchivePath"] = "same/nested/inside" },
+                _ => new() { ["ArchivePath"] = "same" },
+            };
 
             string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
 
-            // A file and a directory at the same path are entries "same" and "same/", but extracting one replaces the other.
             TarFiles tarFiles = new TarFiles
             {
                 BuildEngine = _mockEngine,
@@ -192,15 +208,45 @@ namespace Microsoft.Build.Tasks.UnitTests
                 SourceFiles =
                 [
                     new TaskItem(first.Path, new Dictionary<string, string> { ["ArchivePath"] = "same" }),
-                    new TaskItem(secondPath, new Dictionary<string, string> { ["ArchivePath"] = "same" }),
+                    new TaskItem(secondPath, secondMetadata),
                 ],
                 TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
             };
 
             tarFiles.Execute().ShouldBeFalse(_mockEngine.Log);
 
-            _mockEngine.Log.ShouldContain("MSB4343", customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldContain(expectedCode, customMessage: _mockEngine.Log);
+            _mockEngine.Errors.ShouldBe(1, customMessage: _mockEngine.Log);
             File.Exists(tarFilePath).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void DirectoryItemsCanContainOtherItems()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            TransientTestFolder directory = testEnvironment.CreateFolder(createFolder: true);
+            TransientTestFile file = testEnvironment.CreateFile(testEnvironment.CreateFolder(createFolder: true), "file.txt", "content");
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            // Only a file's own path is a conflict, not a path that merely starts with its name.
+            TarFiles tarFiles = new TarFiles
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceFiles =
+                [
+                    new TaskItem(directory.Path, new Dictionary<string, string> { ["ArchivePath"] = "lib" }),
+                    new TaskItem(file.Path, new Dictionary<string, string> { ["ArchivePath"] = "lib/nested/file.txt" }),
+                    new TaskItem(file.Path, new Dictionary<string, string> { ["ArchivePath"] = "tool" }),
+                    new TaskItem(file.Path, new Dictionary<string, string> { ["ArchivePath"] = "tools/file.txt" }),
+                ],
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarFiles.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            TarDirectory_Tests.ReadTarEntries(tarFilePath).Select(entry => entry.Name).ShouldBe(["lib/", "lib/nested/file.txt", "tool", "tools/file.txt"]);
         }
 
         [Fact]

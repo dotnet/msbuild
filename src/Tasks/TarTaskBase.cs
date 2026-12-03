@@ -149,6 +149,10 @@ namespace Microsoft.Build.Tasks
         /// A link to a file is then stored as a regular file with the contents and metadata of its target, and a link to a
         /// directory as a directory, whose contents <see cref="TarDirectory"/> adds too. By default, links are stored as links.
         /// </summary>
+        /// <remarks>
+        /// A link whose target doesn't exist or can't be resolved fails the task, as does a link in <see cref="TarDirectory"/>
+        /// that leads back to a directory being archived. No archive is created in either case.
+        /// </remarks>
         public bool FollowSymbolicLinks { get; set; }
 
         /// <inheritdoc />

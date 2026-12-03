@@ -48,6 +48,11 @@ namespace Microsoft.Build.Tasks
         /// <c>DeterministicTimestamp</c> does; see <c>OwnerId</c>.
         /// </para>
         /// <para>
+        /// An item that is included more than once, for example from overlapping globs, is added once. Including it again with
+        /// different <c>UnixFileMode</c> or ownership metadata is an error, as is storing different items at the same path, or
+        /// an item inside the path of a file or link.
+        /// </para>
+        /// <para>
         /// The list must not be empty: like tar refusing to create an empty archive, the task reports an error. An item that is
         /// the archive itself, for example from a glob that matches the archive of a previous build, is skipped.
         /// </para>
@@ -204,9 +209,13 @@ namespace Microsoft.Build.Tasks
                 string path = entry.EntryName.TrimEnd('/');
                 if (entriesByPath.TryGetValue(path, out ArchiveEntry previous))
                 {
-                    if (!string.Equals(previous.SourcePath, entry.SourcePath, FileUtilities.PathComparison) || previous.Ownership != entry.Ownership || previous.Mode != entry.Mode)
+                    if (!string.Equals(previous.SourcePath, entry.SourcePath, FileUtilities.PathComparison))
                     {
                         Log.LogErrorWithCodeFromResources("TarFiles.ErrorDuplicateArchivePath", path, previous.SourcePath, entry.SourcePath);
+                    }
+                    else if (previous.Ownership != entry.Ownership || previous.Mode != entry.Mode)
+                    {
+                        Log.LogErrorWithCodeFromResources("TarFiles.ErrorDuplicateItemWithDifferentMetadata", entry.SourcePath, path);
                     }
 
                     continue;
@@ -214,6 +223,27 @@ namespace Microsoft.Build.Tasks
 
                 entriesByPath.Add(path, entry);
                 uniqueEntries.Add(entry);
+            }
+
+            // Only a directory can contain other entries: extracting an entry inside the path of a file or link fails, because
+            // its parent directory can't be created. TarDirectory can't produce this, but items can be stored at any path.
+            Dictionary<string, ArchiveEntry>.AlternateLookup<ReadOnlySpan<char>> entriesBySpan = entriesByPath.GetAlternateLookup<ReadOnlySpan<char>>();
+            HashSet<string>? reportedParents = null;
+            foreach (ArchiveEntry entry in uniqueEntries)
+            {
+                string name = entry.EntryName;
+                for (int i = name.IndexOf('/'); i >= 0 && i < name.Length - 1; i = name.IndexOf('/', i + 1))
+                {
+                    if (entriesBySpan.TryGetValue(name.AsSpan(0, i), out ArchiveEntry parent) && !parent.EntryName.EndsWith('/'))
+                    {
+                        if ((reportedParents ??= new(StringComparer.Ordinal)).Add(parent.EntryName))
+                        {
+                            Log.LogErrorWithCodeFromResources("TarFiles.ErrorEntryInsideFile", parent.EntryName, parent.SourcePath, name.TrimEnd('/'), entry.SourcePath);
+                        }
+
+                        break;
+                    }
+                }
             }
 
             return uniqueEntries;
