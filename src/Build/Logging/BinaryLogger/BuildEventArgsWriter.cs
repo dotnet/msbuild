@@ -33,6 +33,14 @@ namespace Microsoft.Build.Logging
     {
         private const int StringReferenceCacheSize = 256; // Must remain a power of two.
         private const int MaxCachedStringLength = 4096;
+        // Must remain a power of two; 2-way set-associative (4,096 entries, 48 KiB SOH < 85 KB LOH).
+        // Hit-rate knee measured on OrchardCore/MSBuild /mt builds (~60% vs ~70-75% unbounded).
+        internal const int MetadataReferenceCacheSetCount = 2048;
+
+        // Heuristic retention caps (~32 KiB UTF-16) to avoid pinning huge dictionaries across events;
+        // oversized shared dicts are still reused within a single item list via listMetadataCache.
+        internal const int MaxCachedMetadataCount = 256;
+        internal const int MaxCachedMetadataLength = 16384;
 
         private readonly Stream originalStream;
 
@@ -98,10 +106,9 @@ namespace Microsoft.Build.Logging
         private readonly Dictionary<HashKey, int> nameValueListHashes = new Dictionary<HashKey, int>();
 
         /// <summary>
-        /// Avoid repeatedly enumerating and hashing metadata dictionaries shared across items (because they're copy-on-write and frequently unmodified).
+        /// Avoid repeatedly enumerating and hashing metadata dictionaries shared across items without allocating GC handles or retaining unbounded dictionaries.
         /// </summary>
-        private readonly ConditionalWeakTable<ImmutableDictionary<string, string>, StrongBox<int>> metadataRecordIds =
-            new ConditionalWeakTable<ImmutableDictionary<string, string>, StrongBox<int>>();
+        private readonly MetadataReferenceCacheSet[] metadataReferenceCache = new MetadataReferenceCacheSet[MetadataReferenceCacheSetCount];
 
 #if DEBUG
         internal int MetadataReferenceCacheHits { get; private set; }
@@ -166,6 +173,11 @@ namespace Microsoft.Build.Logging
 
             this.binaryWriter = currentRecordWriter;
         }
+
+        /// <summary>
+        /// Clears cached metadata dictionary references so a writer retained after shutdown does not root them.
+        /// </summary>
+        internal void ClearMetadataReferenceCache() => Array.Clear(metadataReferenceCache, 0, metadataReferenceCache.Length);
 
         /// <summary>
         /// Write a provided instance of BuildEventArgs to the BinaryWriter
@@ -1163,11 +1175,12 @@ namespace Microsoft.Build.Logging
 
             Write(count);
 
+            MetadataReferenceCacheSet listMetadataCache = default;
             foreach (var item in items)
             {
                 if (item is ITaskItem taskItem)
                 {
-                    Write(taskItem, writeMetadata);
+                    Write(taskItem, writeMetadata, ref listMetadataCache);
                 }
                 else if (item is IItemData itemData)
                 {
@@ -1332,7 +1345,7 @@ namespace Microsoft.Build.Logging
             }
         }
 
-        private void Write(ITaskItem item, bool writeMetadata = true)
+        private void Write(ITaskItem item, bool writeMetadata, ref MetadataReferenceCacheSet listMetadataCache)
         {
             WriteDeduplicatedString(item.ItemSpec);
             if (!writeMetadata)
@@ -1342,6 +1355,8 @@ namespace Microsoft.Build.Logging
             }
 
             ImmutableDictionary<string, string> backingMetadata = null;
+            int metadataCacheSetIndex = -1;
+            long metadataLength = 0;
             IMetadataContainer metadataContainer = item as IMetadataContainer;
             if (metadataContainer != null
 #if FEATURE_APPDOMAIN
@@ -1359,17 +1374,32 @@ namespace Microsoft.Build.Logging
                         return;
                     }
 
-                    if (metadataRecordIds.TryGetValue(backingMetadata, out StrongBox<int> cachedRecord))
+                    if (listMetadataCache.TryGet(backingMetadata, out int cachedRecordId))
                     {
 #if DEBUG
                         MetadataReferenceCacheHits++;
 #endif
-                        Write(cachedRecord.Value);
+                        Write(cachedRecordId);
                         return;
+                    }
+
+                    if (backingMetadata.Count <= MaxCachedMetadataCount)
+                    {
+                        metadataCacheSetIndex = RuntimeHelpers.GetHashCode(backingMetadata) & (MetadataReferenceCacheSetCount - 1);
+                        if (metadataReferenceCache[metadataCacheSetIndex].TryGet(backingMetadata, out cachedRecordId))
+                        {
+#if DEBUG
+                            MetadataReferenceCacheHits++;
+#endif
+                            listMetadataCache.Add(backingMetadata, cachedRecordId);
+                            Write(cachedRecordId);
+                            return;
+                        }
                     }
 
                     foreach (KeyValuePair<string, string> kvp in backingMetadata)
                     {
+                        metadataLength += kvp.Key.Length + (kvp.Value?.Length ?? 0);
                         nameValueListBuffer.Add(new KeyValuePair<string, string>(
                             kvp.Key,
                             EscapingUtilities.UnescapeAll(kvp.Value)));
@@ -1400,7 +1430,11 @@ namespace Microsoft.Build.Logging
 
             if (backingMetadata != null)
             {
-                metadataRecordIds.Add(backingMetadata, new StrongBox<int>(metadataRecordId));
+                listMetadataCache.Add(backingMetadata, metadataRecordId);
+                if (metadataCacheSetIndex >= 0 && metadataLength <= MaxCachedMetadataLength)
+                {
+                    metadataReferenceCache[metadataCacheSetIndex].Add(backingMetadata, metadataRecordId);
+                }
             }
         }
 
@@ -1739,6 +1773,42 @@ namespace Microsoft.Build.Logging
             internal string Text;
             internal int RecordId;
             internal HashKey Hash;
+        }
+
+        private struct MetadataReferenceCacheSet
+        {
+            private ImmutableDictionary<string, string> metadata0;
+            private ImmutableDictionary<string, string> metadata1;
+            private int recordId0;
+            private int recordId1;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal bool TryGet(ImmutableDictionary<string, string> metadata, out int recordId)
+            {
+                if (ReferenceEquals(metadata0, metadata))
+                {
+                    recordId = recordId0;
+                    return true;
+                }
+
+                if (ReferenceEquals(metadata1, metadata))
+                {
+                    recordId = recordId1;
+                    (metadata0, metadata1) = (metadata, metadata0);
+                    (recordId0, recordId1) = (recordId, recordId0);
+                    return true;
+                }
+
+                recordId = 0;
+                return false;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal void Add(ImmutableDictionary<string, string> metadata, int recordId)
+            {
+                (metadata0, metadata1) = (metadata, metadata0);
+                (recordId0, recordId1) = (recordId, recordId0);
+            }
         }
 
         internal readonly struct HashKey : IEquatable<HashKey>
