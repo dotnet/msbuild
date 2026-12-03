@@ -9,6 +9,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.Versioning;
 using Microsoft.Build.Shared;
+using Microsoft.Build.UnitTests.Shared;
 using Shouldly;
 using Windows.Win32;
 using Windows.Win32.System.Ioctl;
@@ -864,6 +865,61 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
     }
 
     [Fact(Skip = "Requires an accessible NTFS or ReFS change journal.", SkipType = typeof(DirectoryJournal_Tests), SkipUnless = nameof(WindowsJournalAvailable))]
+    public void NativeReadsRejectALinkSpelledLikeATrackedFolderInACaseSensitiveFolder()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        MakeCaseSensitiveOrSkip(root);
+        string real = Directory.CreateDirectory(Path.Combine(root, "real")).FullName;
+        string child = Directory.CreateDirectory(Path.Combine(real, "child")).FullName;
+        string link = Path.Combine(root, "REAL");
+        RunnerUtilities.RunProcessAndGetOutput("cmd.exe", $"/c mklink /J \"{link}\" \"{real}\"", out bool linked, outputHelper: _output);
+        linked.ShouldBeTrue();
+        var journal = new DirectoryJournal();
+        try
+        {
+            // Tracking the real folder first means the link's spelling finds it tracked.
+            journal.ReadStamp(child, out _).ShouldBe(DirectoryStampStatus.Available);
+            journal.ReadStamp(Path.Combine(link, "child"), out _).ShouldBe(DirectoryStampStatus.Unavailable,
+                "In a case-sensitive folder, a name that differs from the real folder's only by case can be a link.");
+        }
+        finally
+        {
+            journal.Clear();
+        }
+    }
+
+    [Fact(Skip = "Requires an accessible NTFS or ReFS change journal.", SkipType = typeof(DirectoryJournal_Tests), SkipUnless = nameof(WindowsJournalAvailable))]
+    public void NativeReadsRejectAFolderRenamedByCaseBeforeItIsTracked()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        MakeCaseSensitiveOrSkip(root);
+        string input = Directory.CreateDirectory(Path.Combine(root, "input")).FullName;
+        var journal = new DirectoryJournal();
+        try
+        {
+            journal.AfterPathCheck = opened =>
+            {
+                journal.AfterPathCheck = null;
+                // .NET Framework refuses to rename a folder to a name that differs only by case, so go through another name.
+                string moved = Path.Combine(root, "moved");
+                Directory.Move(input, moved);
+                Directory.Move(moved, Path.Combine(root, "INPUT"));
+                Directory.CreateDirectory(input);
+                // Another read catches up past the rename before the renamed folder is tracked.
+                journal.ReadStamp(root, out _).ShouldBe(DirectoryStampStatus.Available);
+            };
+            journal.ReadStamp(input, out _).ShouldNotBe(DirectoryStampStatus.Available,
+                "The opened folder is now INPUT, so its identity must not be recorded for input.");
+        }
+        finally
+        {
+            journal.Clear();
+        }
+    }
+
+    [Fact(Skip = "Requires an accessible NTFS or ReFS change journal.", SkipType = typeof(DirectoryJournal_Tests), SkipUnless = nameof(WindowsJournalAvailable))]
     public void NativeReadsRejectAFolderReplacedBeforeItIsTracked()
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
@@ -897,6 +953,22 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
 
     private static JournalState CreateState()
         => new(new USN_JOURNAL_DATA_V0 { UsnJournalID = 1 });
+
+    /// <summary>
+    /// Makes an empty folder case-sensitive, like the folders WSL creates, or skips the test when Windows can't.
+    /// </summary>
+    private void MakeCaseSensitiveOrSkip(string folder)
+    {
+        // fsutil exits with 0 even when it fails, so check the result: a case-sensitive folder doesn't find "PROBE" as "probe".
+        RunnerUtilities.RunProcessAndGetOutput("fsutil.exe", $"file setCaseSensitiveInfo \"{folder}\" enable", out _, outputHelper: _output);
+        string probe = Directory.CreateDirectory(Path.Combine(folder, "probe")).FullName;
+        bool caseSensitive = !Directory.Exists(Path.Combine(folder, "PROBE"));
+        Directory.Delete(probe);
+        if (!caseSensitive)
+        {
+            Assert.Skip("Windows can't make this folder case-sensitive.");
+        }
+    }
 
     /// <summary>
     /// Tracks a folder and reads the journal up to its end, as a stamp read would.

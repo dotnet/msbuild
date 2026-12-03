@@ -62,22 +62,29 @@ internal static unsafe class NativeFolder
     }
 
     /// <summary>
-    /// Whether <paramref name="path"/> is the real path of an open folder, and which volume the folder is on.
+    /// Whether <paramref name="path"/> is the real path of an open folder, and which volume the folder is on. Also returns
+    /// the real path with <paramref name="path"/>'s drive letter as <paramref name="realPath"/>, for <see cref="IsStillAt"/>;
+    /// it can differ from <paramref name="path"/> in case.
     /// </summary>
     /// <remarks>
     /// The real path differs when the path goes through a junction, symbolic link, mount point or a <c>subst</c> drive that maps
     /// to a folder, or uses a short 8.3 name. The journal reports changes by file ID, so such a path could be tracked as one
     /// folder while it shows another. (A <c>subst</c> drive that maps to a volume's root names the same paths as the volume's
     /// own letter, so it passes.) Network drives have no volume path, so they fail here too.
+    /// <para/>
+    /// A name may differ in case from the name on disk only inside a folder that ignores case, where it can't name anything
+    /// else. In a case-sensitive folder (WSL creates them, for example) it could name a link next to the real folder. Such a
+    /// folder can't become case-sensitive while it has entries, so the journal reports a change to the named folder first.
     /// </remarks>
-    internal static bool IsRealPath(HANDLE folder, string path, out Guid volume) => ComparePath(folder, path, out volume, findVolume: true);
+    internal static bool IsRealPath(HANDLE folder, string path, out Guid volume, out string realPath)
+        => ComparePath(folder, path, findVolume: true, out volume, out realPath);
 
     /// <summary>
-    /// Whether an open folder is still at <paramref name="path"/>; it may have been renamed since it was opened. The caller
-    /// already knows that <paramref name="path"/> is on the folder's volume, so only the path on the volume is compared.
-    /// Like Windows, the comparison ignores case, so a rename that only changes case isn't noticed.
+    /// Whether an open folder is still at <paramref name="realPath"/>, as found by <see cref="IsRealPath"/>; it may have been
+    /// renamed since it was opened. The caller already knows that the path is on the folder's volume, so only the path on the
+    /// volume is compared. Names must match exactly, so a rename that only changes case is noticed too.
     /// </summary>
-    internal static bool IsStillAt(HANDLE folder, string path) => ComparePath(folder, path, out _, findVolume: false);
+    internal static bool IsStillAt(HANDLE folder, string realPath) => ComparePath(folder, realPath, findVolume: false, out _, out _);
 
     /// <summary>
     /// Reads the journal identity of an open folder: its file ID, its parent's file ID and the USN of its latest change.
@@ -167,12 +174,14 @@ internal static unsafe class NativeFolder
 
     /// <summary>
     /// Asks Windows for an open folder's real path and compares it with <paramref name="path"/>. With
-    /// <paramref name="findVolume"/>, asks for the path by volume and also returns the volume; otherwise asks only for the
-    /// path on the volume, which is cheaper.
+    /// <paramref name="findVolume"/>, asks for the path by volume, returns the volume, and accepts names that differ in case
+    /// where that is harmless (see <see cref="IsRealPath"/>); otherwise asks only for the path on the volume, which is cheaper,
+    /// and requires the same case.
     /// </summary>
-    private static bool ComparePath(HANDLE folder, string path, out Guid volume, bool findVolume)
+    private static bool ComparePath(HANDLE folder, string path, bool findVolume, out Guid volume, out string realPath)
     {
         volume = default;
+        realPath = path;
         GETFINALPATHNAMEBYHANDLE_FLAGS format = findVolume ? GETFINALPATHNAMEBYHANDLE_FLAGS.VOLUME_NAME_GUID : GETFINALPATHNAMEBYHANDLE_FLAGS.VOLUME_NAME_NONE;
         using BufferScope<char> buffer = new(stackalloc char[(int)PInvoke.MAX_PATH]);
         uint length = GetFinalPath(folder, format, buffer.AsSpan());
@@ -196,14 +205,98 @@ internal static unsafe class NativeFolder
             return false;
         }
 
-        ReadOnlySpan<char> realPath = buffer.AsSpan().Slice(0, (int)length);
-        if (findVolume && !TrySplitVolumePath(realPath, out volume, out realPath))
+        ReadOnlySpan<char> volumePath = buffer.AsSpan().Slice(0, (int)length);
+        ReadOnlySpan<char> pathOnVolume = volumePath;
+        if (findVolume && !TrySplitVolumePath(volumePath, out volume, out pathOnVolume))
         {
             return false;
         }
 
-        // Ignore a trailing separator. Windows compares names without regard to case.
-        return realPath.TrimEnd('\\').Equals(path.AsSpan().Slice(DrivePrefixLength).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        // Ignore a trailing separator.
+        pathOnVolume = pathOnVolume.TrimEnd('\\');
+        ReadOnlySpan<char> expected = path.AsSpan().Slice(DrivePrefixLength).TrimEnd('\\');
+        if (pathOnVolume.SequenceEqual(expected))
+        {
+            return true;
+        }
+
+        if (!findVolume || !pathOnVolume.Equals(expected, StringComparison.OrdinalIgnoreCase)
+            || !IgnoresCaseWhereNamesDiffer(volumePath.Slice(0, VolumePathPrefix.Length + GuidLength + 1), pathOnVolume, expected))
+        {
+            return false;
+        }
+
+        realPath = path.Substring(0, DrivePrefixLength) + pathOnVolume.ToString();
+        return true;
+    }
+
+    /// <summary>
+    /// Whether every name in <paramref name="expected"/> that differs in case from <paramref name="pathOnVolume"/> is in a
+    /// folder that ignores case.
+    /// </summary>
+    /// <param name="volumeName">The volume, <c>\\?\Volume{GUID}</c>.</param>
+    /// <param name="pathOnVolume">The real path on the volume, such as <c>\folder\name</c>.</param>
+    /// <param name="expected">The path on the volume as given; it differs from <paramref name="pathOnVolume"/> only in case.</param>
+    private static bool IgnoresCaseWhereNamesDiffer(ReadOnlySpan<char> volumeName, ReadOnlySpan<char> pathOnVolume, ReadOnlySpan<char> expected)
+    {
+        int nameStart = 0;
+        for (int i = 0; i < pathOnVolume.Length; i++)
+        {
+            if (pathOnVolume[i] == '\\')
+            {
+                nameStart = i;
+            }
+            else if (pathOnVolume[i] != expected[i])
+            {
+                // The folder that holds this name is the path up to it; the volume's root folder needs its separator.
+                string parent = volumeName.ToString() + (nameStart == 0 ? @"\" : pathOnVolume.Slice(0, nameStart).ToString());
+                if (!IgnoresCase(parent))
+                {
+                    return false;
+                }
+
+                // Skip to the next name.
+                int next = pathOnVolume.Slice(i).IndexOf('\\');
+                if (next < 0)
+                {
+                    break;
+                }
+
+                i += next - 1;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether the folder at <paramref name="path"/> ignores case, as folders do unless made case-sensitive. A folder whose
+    /// case sensitivity can't be read doesn't count as ignoring case.
+    /// </summary>
+    private static bool IgnoresCase(string path)
+    {
+        HANDLE folder = Open(path, FILE_ACCESS_RIGHTS.FILE_READ_ATTRIBUTES);
+        if (folder == HANDLE.INVALID_HANDLE_VALUE)
+        {
+            DirectoryJournal.TraceError($"opening '{path}'");
+            return false;
+        }
+
+        try
+        {
+            FILE_CASE_SENSITIVE_INFO info;
+            if (!PInvoke.GetFileInformationByHandleEx(folder, FILE_INFO_BY_HANDLE_CLASS.FileCaseSensitiveInfo, &info, (uint)sizeof(FILE_CASE_SENSITIVE_INFO)))
+            {
+                DirectoryJournal.TraceError("reading a folder's case sensitivity");
+                return false;
+            }
+
+            return (info.Flags & PInvoke.FILE_CS_FLAG_CASE_SENSITIVE_DIR) == 0;
+        }
+        finally
+        {
+            PInvoke.CloseHandle(folder);
+        }
     }
 
     private static uint GetFinalPath(HANDLE item, GETFINALPATHNAMEBYHANDLE_FLAGS format, Span<char> buffer)

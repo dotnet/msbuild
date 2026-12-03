@@ -20,7 +20,8 @@ namespace Microsoft.Build.Shared;
 /// somewhere else. A cached listing is reused only while its folder is tracked and has the same version.
 /// <para/>
 /// Paths are compared without regard to case, like Windows does. In the rare folder where case matters, two names that
-/// differ only by case share a node; tracking one of them under its file ID invalidates the other, which is safe.
+/// differ only by case share a node; tracking one of them under its file ID invalidates the other, which is safe. Such a
+/// name never leads to a link instead: <see cref="NativeFolder.IsRealPath"/> rejects that path before it is tracked.
 /// <para/>
 /// Not thread-safe; <see cref="DirectoryJournal"/> serializes access.
 /// </remarks>
