@@ -121,6 +121,11 @@ namespace Microsoft.Build.BackEnd
         private NodeLoggingContext _nodeLoggingContext;
 
         /// <summary>
+        /// The shared directory cache outcomes of the last build, until the node sends them to the build manager.
+        /// </summary>
+        private long[] _directoryCacheCounters;
+
+        /// <summary>
         /// Flag indicating if we should trace.
         /// </summary>
         private readonly bool _debugDumpState;
@@ -325,10 +330,12 @@ namespace Microsoft.Build.BackEnd
                     // Snapshot the directory cache outcomes even without telemetry, so each build reports only its own, and an
                     // EventSource listener gets them. In-proc nodes share the build manager's cache; a snapshot takes only outcomes
                     // not yet reported, so none is repeated. The counts must reach the collector before it sends its data below.
+                    // The node also sends them to the build manager, which reports them in build telemetry.
                     if (_componentHost.BuildParameters.DirectoryListingCache?.Statistics.TakeSnapshot() is long[] directoryCacheCounters)
                     {
                         DirectoryCacheStatistics.Report(directoryCacheCounters);
                         _nodeLoggingContext.TelemetryCollector?.AddDirectoryCacheCounters(directoryCacheCounters);
+                        _directoryCacheCounters = directoryCacheCounters;
                     }
                     // Flush and send the per-BuildRequestEngine telemetry data if any was collected.
                     _nodeLoggingContext.TelemetryCollector?.FinalizeProcessing(_nodeLoggingContext);
@@ -362,6 +369,14 @@ namespace Microsoft.Build.BackEnd
 
                 ChangeStatus(BuildRequestEngineStatus.Uninitialized);
             }
+        }
+
+        /// <inheritdoc/>
+        public long[] TakeDirectoryCacheCounters()
+        {
+            long[] counters = _directoryCacheCounters;
+            _directoryCacheCounters = null;
+            return counters;
         }
 
         /// <summary>

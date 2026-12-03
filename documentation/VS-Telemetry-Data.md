@@ -31,7 +31,7 @@ flowchart LR
     COLLECTOR["Telemetry collector"]
 
     CLIENT -->|"build request, start time, server state<br/>(server connection)"| OWNER
-    WORKER -->|"task and target data<br/>(node connection)"| OWNER
+    WORKER -->|"task and target data, directory cache counts<br/>(node connection)"| OWNER
     TASKHOST -->|"events logged by tasks<br/>(node connection)"| LOGGERS
     OWNER -->|"build event per build, hang diagnostics<br/>(VS telemetry API)"| SESSION
     CRASHED -.->|"crash event<br/>(a session is created if the process has none)"| SESSION
@@ -77,7 +77,7 @@ The primary telemetry event capturing overall build information.
 | `ProjectPath` | string | Path to the project file being built |
 | `FailureCategory` | string | Primary failure category when build fails (see Error Categorization) |
 | `ErrorCounts` | object | Breakdown of errors by category (see Error Categorization) |
-| `DirectoryCacheStatus`, `DirectoryCachePrimaryUnavailableReason`, `DirectoryCacheCounters` | string | The shared directory cache summary, as strings for the CLI and SDK (see [Shared Directory Cache Telemetry](#5-shared-directory-cache-telemetry)) |
+| `DirectoryCacheStatus`, `DirectoryCachePrimaryUnavailableReason`, `DirectoryCacheCounters` | string | The shared directory cache summary as strings, reported by every build, including on .NET (see [Shared Directory Cache Telemetry](#5-shared-directory-cache-telemetry)) |
 
 `TaskHostConsoleOutputForwarded` records actual use, not enablement, and contains no console text or task identity.
 
@@ -165,7 +165,7 @@ Reports whether build evaluations used the shared directory cache (change wave 1
 | `PrimaryUnavailableReason` | string | The most frequent `StampUnavailable*` counter, or null when every stamp read succeeded or the cache wasn't used |
 | `Counters` | object | Nonzero counters by name, summed over the build |
 
-Each cache owner counts its own outcomes: the build manager and each worker node (in-proc nodes share the build manager's cache). The counts are sent for the build with the task and target data. A counter name is stable once released.
+Each cache owner counts its own outcomes: the build manager and each worker node (in-proc nodes share the build manager's cache). As it shuts down at the end of a build, each node sends the build manager its counts over the node connection, whether or not node telemetry is collected. The `DirectoryCache` activity property, like the rest of the build insights, is reported only where node telemetry is collected (`MSBuild.exe` and Visual Studio on .NET Framework). A counter name is stable once released.
 
 | Counters | Meaning |
 |----------|---------|
@@ -186,11 +186,13 @@ Each cache owner counts its own outcomes: the build manager and each worker node
 | `JournalBytesRead` | Bytes of change journal records read (Windows) |
 | `IdleEntriesDropped` | Listings, glob results and missing paths dropped when a build started because the last 3 builds didn't use them |
 
-The property contains counts and fixed names only, no paths. For per-decision details, enable the `DirectoryCache` EventSource keyword; see [MSBuild EventSource tracing](specs/event-source.md). Setting `MSBUILDFLUSHNODESTELEMETRYINTOCONSOLE=1` also prints the build's counters with the other node telemetry.
+The summary contains counts and fixed names only, no paths. For per-decision details, enable the `DirectoryCache` EventSource keyword; see [MSBuild EventSource tracing](specs/event-source.md). Where node telemetry is collected, setting `MSBUILDFLUSHNODESTELEMETRYINTOCONSOLE=1` also prints the build's counters with the other node telemetry. Builds on .NET don't collect node telemetry, so the variable prints nothing there.
 
-The CLI and SDK receive only string properties, so the `build` event carries the same summary as `DirectoryCacheStatus`, `DirectoryCachePrimaryUnavailableReason` and `DirectoryCacheCounters` (`Name=Value` pairs separated by commas).
+Every build, including builds on .NET such as `dotnet build`, also reports the summary as string properties of the `build` telemetry event that loggers receive. Unless its telemetry is opted out, the .NET SDK sends them with the rest of that event as its `msbuild/build` event:
 
-The summary comes from node telemetry, which MSBuild collects only on .NET Framework (`MSBuild.exe` and Visual Studio) today. Builds on .NET, such as `dotnet build`, don't report it.
+- `DirectoryCacheStatus`: the `Status` above. Always present.
+- `DirectoryCachePrimaryUnavailableReason`: the `PrimaryUnavailableReason` above. Present only when some directory stamp was unavailable.
+- `DirectoryCacheCounters`: the nonzero counters as `Name=Value` pairs separated by commas, such as `EvaluationsUsingCache=3,ListingHits=120,StampReads=40`. Omitted when every counter is zero.
 
 ---
 
