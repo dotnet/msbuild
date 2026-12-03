@@ -23,7 +23,8 @@ namespace Microsoft.Build.Shared;
 internal static partial class DirectoryChangeTime
 {
 #if NET
-    // Set once the C library turns out to lack a function used here, so later reads don't fail the same way again.
+    // Set once this system turns out unable to stamp any folder, so later reads return at once: the C library lacks a
+    // function used here, or the kernel can't run statx or doesn't report the mount ID.
     private static volatile bool s_unavailable;
 #endif
 
@@ -63,8 +64,7 @@ internal static partial class DirectoryChangeTime
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
         {
             // An old C library may lack statx.
-            s_unavailable = true;
-            DebugTrace.WriteLine($"Directory change-time validation is unavailable: {ex.Message}", category: nameof(DirectoryChangeTime));
+            TurnOff(ex.Message);
         }
 #endif
         stamp = default;
@@ -76,6 +76,11 @@ internal static partial class DirectoryChangeTime
     // the values.
     private const int Enoent = 2;
     private const int Enotdir = 20;
+
+    // Linux errors meaning that statx can't be called at all: ENOSYS, the kernel lacks it; EPERM, a sandbox such as an older
+    // container runtime's seccomp filter blocks it.
+    private const int Eperm = 1;
+    private const int Enosys = 38;
 
     /// <summary>
     /// The file type bits of a file's mode (st_mode).
@@ -196,12 +201,24 @@ internal static partial class DirectoryChangeTime
 
             if (Statx(CurrentDirectory, pathPointer, StatxFlags.NoFollow | StatxFlags.ForceSync, RequiredLinuxFields, &data) != 0)
             {
-                return Failed(path, Marshal.GetLastPInvokeError());
+                int error = Marshal.GetLastPInvokeError();
+                return StatxCanNeverStamp(error, fields: 0) ? TurnOff($"statx failed with native error {error}.") : Failed(path, error);
             }
         }
 
-        return CreateLinuxStamp(data, out stamp);
+        return StatxCanNeverStamp(error: 0, data.Fields)
+            ? TurnOff("statx doesn't report mount IDs before Linux 5.8.")
+            : CreateLinuxStamp(data, out stamp);
     }
+
+    /// <summary>
+    /// Whether a statx call shows that no folder on this system can get a stamp: it failed with ENOSYS or EPERM, or it
+    /// succeeded without the mount ID, which kernels before Linux 5.8 don't report.
+    /// </summary>
+    /// <param name="error">The error statx failed with, or 0 when it succeeded.</param>
+    /// <param name="fields">The fields statx filled in, when it succeeded.</param>
+    internal static bool StatxCanNeverStamp(int error, StatxFields fields)
+        => error != 0 ? error is Enosys or Eperm : (fields & StatxFields.MountId) == 0;
 
     internal static DirectoryStampStatus CreateLinuxStamp(in StatxData data, out DirectoryChangeStamp stamp)
     {
@@ -353,6 +370,16 @@ internal static partial class DirectoryChangeTime
         }
 
         DebugTrace.WriteLine($"Could not read directory change time for '{path}': native error {error}.", category: nameof(DirectoryChangeTime));
+        return DirectoryStampStatus.Unavailable;
+    }
+
+    /// <summary>
+    /// Stops reading stamps for the rest of the process, once it is clear that none can be read.
+    /// </summary>
+    private static DirectoryStampStatus TurnOff(string reason)
+    {
+        s_unavailable = true;
+        DebugTrace.WriteLine($"Directory change-time validation is unavailable: {reason}", category: nameof(DirectoryChangeTime));
         return DirectoryStampStatus.Unavailable;
     }
 #endif
