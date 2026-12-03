@@ -7,6 +7,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Microsoft.Build.BackEnd.Logging;
+using Microsoft.Build.FileSystem;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared.FileSystem;
 using ParseArgs = Microsoft.Build.Evaluation.Expander.ArgumentParser;
@@ -767,8 +768,8 @@ namespace Microsoft.Build.Evaluation.Expander
         /// <summary>
         /// Executes the <see cref="File"/> functions that have an <see cref="IFileSystem"/> equivalent through
         /// <paramref name="fileSystem"/>, so that a file system passed to an evaluation context observes and answers them.
-        /// That file system expects full, normalized paths, so a relative path is resolved against the current directory
-        /// first, as <see cref="File"/> would have resolved it.
+        /// That file system expects full paths, so a relative path is resolved against the current directory first with
+        /// <see cref="Path.GetFullPath(string)"/>, exactly as <see cref="File"/> resolves it.
         /// Returns false for any other function, overload or argument, which then binds to <see cref="File"/> as before.
         /// </summary>
         private static bool TryExecuteFileFunction(string methodName, out object? returnVal, IFileSystem fileSystem, object[] args)
@@ -785,7 +786,7 @@ namespace Microsoft.Build.Evaluation.Expander
                 // File.Exists returns false instead of throwing for an invalid or inaccessible path.
                 try
                 {
-                    returnVal = fileSystem.FileExists(FileUtilities.NormalizePath(path));
+                    returnVal = fileSystem.FileExists(Path.GetFullPath(path));
                 }
                 catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
                 {
@@ -796,12 +797,12 @@ namespace Microsoft.Build.Evaluation.Expander
             }
             else if (string.Equals(methodName, nameof(File.ReadAllText), StringComparison.OrdinalIgnoreCase))
             {
-                returnVal = fileSystem.ReadFileAllText(FileUtilities.NormalizePath(path));
+                returnVal = fileSystem.ReadFileAllText(Path.GetFullPath(path));
                 return true;
             }
             else if (string.Equals(methodName, nameof(File.ReadAllBytes), StringComparison.OrdinalIgnoreCase))
             {
-                returnVal = fileSystem.ReadFileAllBytes(FileUtilities.NormalizePath(path));
+                returnVal = fileSystem.ReadFileAllBytes(Path.GetFullPath(path));
                 return true;
             }
 
@@ -825,7 +826,7 @@ namespace Microsoft.Build.Evaluation.Expander
                 // Directory.Exists returns false instead of throwing for an invalid or inaccessible path.
                 try
                 {
-                    returnVal = fileSystem.DirectoryExists(FileUtilities.NormalizePath(path));
+                    returnVal = fileSystem.DirectoryExists(Path.GetFullPath(path));
                 }
                 catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
                 {
@@ -839,11 +840,17 @@ namespace Microsoft.Build.Evaluation.Expander
         }
 
         /// <summary>
-        /// Returns the file system that file property functions should use, or null when change wave 18.15 is
-        /// disabled and they should use the machine's file system directly, as they did before.
+        /// Returns the file system that file property functions should use, which is the one a host supplied for this
+        /// evaluation, through <see cref="Context.EvaluationContext.Create(Context.EvaluationContext.SharingPolicy, MSBuildFileSystemBase)"/>
+        /// or an <see cref="IDirectoryCache"/>, so that it observes and answers them. Returns null when no host supplied one,
+        /// or change wave 18.15 is disabled, and they call <see cref="File"/> and <see cref="Directory"/> directly as before.
+        /// MSBuild's own file system is not used in their place: it does not answer exactly as <see cref="Directory"/> does,
+        /// for example for long directory paths on Windows, and a shared context would cache its answers.
         /// </summary>
         private static IFileSystem? EvaluationFileSystemOrNull(IFileSystem fileSystem)
-            => ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15) ? fileSystem : null;
+            => (fileSystem is MSBuildFileSystemBase or DirectoryCacheFileSystemWrapper) && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)
+                ? fileSystem
+                : null;
 
         /// <summary>
         /// Shortcut to avoid calling into binding if we recognize some most common functions.

@@ -240,6 +240,70 @@ namespace Microsoft.Build.UnitTests.Definition
             project.GetPropertyValue("MSBuildDirectoryExists").ShouldBe("False");
         }
 
+        [Fact]
+        public void FilePropertyFunctionsAreNotCachedBySharedContextWithoutPassedInFileSystem()
+        {
+            // Without a host file system, these functions ask the machine's file system directly, so a file or folder
+            // created between two evaluations that share a context is seen by the second one.
+            string file = Path.Combine(_env.DefaultTestDirectory.Path, "created.file");
+            string directory = Path.Combine(_env.DefaultTestDirectory.Path, "createdDirectory");
+            string projectFile = _env.CreateFile(
+                "1.proj",
+                $"""
+                <Project>
+                  <PropertyGroup>
+                    <FileExists>$([System.IO.File]::Exists('{file}'))</FileExists>
+                    <MSBuildFileExists>$([MSBuild]::FileExists('{file}'))</MSBuildFileExists>
+                    <DirectoryExists>$([System.IO.Directory]::Exists('{directory}'))</DirectoryExists>
+                    <MSBuildDirectoryExists>$([MSBuild]::DirectoryExists('{directory}'))</MSBuildDirectoryExists>
+                  </PropertyGroup>
+                </Project>
+                """).Path;
+            ProjectCollection projectCollection = _env.CreateProjectCollection().Collection;
+            EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
+
+            Project Evaluate() => Project.FromFile(projectFile, new ProjectOptions { ProjectCollection = projectCollection, EvaluationContext = context });
+
+            Project before = Evaluate();
+            File.WriteAllText(file, string.Empty);
+            Directory.CreateDirectory(directory);
+            projectCollection.UnloadAllProjects();
+            Project after = Evaluate();
+
+            foreach (string property in new[] { "FileExists", "MSBuildFileExists", "DirectoryExists", "MSBuildDirectoryExists" })
+            {
+                before.GetPropertyValue(property).ShouldBe("False", property);
+                after.GetPropertyValue(property).ShouldBe("True", property);
+            }
+        }
+
+        [Fact]
+        public void DirectoryCacheShouldSeeFilePropertyFunctions()
+        {
+            string file = Path.Combine(_env.DefaultTestDirectory.Path, "some.file");
+            string directory = Path.Combine(_env.DefaultTestDirectory.Path, "someDirectory");
+            var directoryCacheFactory = new Helpers.LoggingDirectoryCacheFactory();
+
+            Project.FromFile(
+                _env.CreateFile(
+                    "1.proj",
+                    $"""
+                    <Project>
+                      <PropertyGroup>
+                        <FileExists>$([System.IO.File]::Exists('{file}'))</FileExists>
+                        <DirectoryExists>$([System.IO.Directory]::Exists('{directory}'))</DirectoryExists>
+                      </PropertyGroup>
+                    </Project>
+                    """).Path,
+                new ProjectOptions
+                {
+                    ProjectCollection = _env.CreateProjectCollection().Collection,
+                    DirectoryCacheFactory = directoryCacheFactory,
+                });
+
+            directoryCacheFactory.DirectoryCaches.ShouldHaveSingleItem().ExistenceChecks.Keys.ShouldBe([file, directory], ignoreOrder: true);
+        }
+
         private Project EvaluateWithFileSystem(string projectContents, MSBuildFileSystemBase fileSystem)
             => Project.FromFile(
                 _env.CreateFile("1.proj", projectContents).Path,
