@@ -35,6 +35,10 @@ namespace Microsoft.Build.Shared;
 /// A folder checked this way is remembered, so later evaluations can stamp it without opening it again.
 /// The design follows BuildXL's change tracking (<c>FileChangeTrackingSet</c>).
 /// </para>
+/// <para>
+/// When a journal may have missed a record, for example because it was trimmed past what was read or recreated, everything
+/// tracked on its volume is dropped, and the next read starts over from the journal's current end.
+/// </para>
 /// </remarks>
 [SupportedOSPlatform("windows6.1")]
 internal sealed class DirectoryJournal
@@ -90,6 +94,11 @@ internal sealed class DirectoryJournal
     internal long AncestorWalks => Interlocked.Read(ref _ancestorWalks);
 
     /// <summary>
+    /// For tests: the volumes whose journals are open.
+    /// </summary>
+    internal ICollection<JournalVolume> OpenVolumes => _volumes.Values;
+
+    /// <summary>
     /// Whether the folders at <paramref name="path"/> may get stamps: the path has a drive letter, and the drive hasn't been
     /// rejected.
     /// </summary>
@@ -128,7 +137,7 @@ internal sealed class DirectoryJournal
             }
         }
 
-        // Trying to reuse a check can find that the drive's journal can no longer be trusted.
+        // Trying to reuse a check can reject the drive.
         if (_rejectedDrives.ContainsKey(driveLetter))
         {
             return DirectoryStampStatus.Unavailable;
@@ -519,14 +528,37 @@ internal sealed class DirectoryJournal
     }
 
     /// <summary>
-    /// Stops using a volume whose journal may have missed a record, and rejects the drive letter it was read through, so later
-    /// reads skip the drive without calling Windows. Callers hold <c>_lock</c>.
+    /// Stops using a volume whose journal may have missed a record, and forgets every folder checked on it. The next read
+    /// opens the journal again and tracks from its current end, under a new epoch, so no earlier stamp can match. Only an
+    /// error that won't go away rejects the drive letter, so later reads skip the drive without calling Windows. Callers
+    /// hold <c>_lock</c>.
     /// </summary>
     private void CloseUntrustedVolume(Guid volumeId, JournalVolume volume, char driveLetter)
     {
         _volumes.TryRemove(volumeId, out _);
         volume.Dispose();
-        RejectDrive(driveLetter, DriveRejection.InvalidJournal);
+
+        List<string>? stale = null;
+        foreach (KeyValuePair<string, CheckedFolder> entry in _checkedFolders)
+        {
+            if (entry.Value.Volume == volumeId)
+            {
+                (stale ??= []).Add(entry.Key);
+            }
+        }
+
+        if (stale is not null)
+        {
+            foreach (string path in stale)
+            {
+                _checkedFolders.Remove(path);
+            }
+        }
+
+        if (volume.Rejection != DriveRejection.None)
+        {
+            RejectDrive(driveLetter, volume.Rejection);
+        }
     }
 
     /// <summary>

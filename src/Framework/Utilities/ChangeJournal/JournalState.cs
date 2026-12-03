@@ -37,7 +37,8 @@ internal interface IJournalReader
 /// A stamp may only be trusted if no record was missed. The journal holds a limited range of records and Windows drops the
 /// oldest ones (it "trims" the journal) as new ones arrive; it can also be deleted and recreated. So before relying on the
 /// tracked folders, every catch-up confirms that it is still the same journal and that it still holds every record from
-/// <see cref="Cursor"/> on. If not, the state is <see cref="Disabled"/> for good.
+/// <see cref="Cursor"/> on. If not, the state is <see cref="Disabled"/> for good, and <see cref="DirectoryJournal"/> replaces
+/// it with a new one that starts at the journal's current end.
 /// <para/>
 /// Not thread-safe; <see cref="DirectoryJournal"/> serializes access.
 /// </remarks>

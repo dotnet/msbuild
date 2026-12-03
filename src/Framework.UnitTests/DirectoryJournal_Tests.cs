@@ -12,6 +12,7 @@ using Microsoft.Build.Shared;
 using Microsoft.Build.UnitTests.Shared;
 using Shouldly;
 using Windows.Win32;
+using Windows.Win32.Foundation;
 using Windows.Win32.System.Ioctl;
 using Xunit;
 
@@ -763,6 +764,34 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
             journal.ReadStamp(path, out after).ShouldBe(DirectoryStampStatus.Available);
             after.ShouldNotBe(before);
             journal.AncestorWalks.ShouldBeGreaterThan(walks);
+        }
+        finally
+        {
+            journal.Clear();
+        }
+    }
+
+    [Fact(Skip = "Requires an accessible NTFS or ReFS change journal.", SkipType = typeof(DirectoryJournal_Tests), SkipUnless = nameof(WindowsJournalAvailable))]
+    public void NativeReadsReopenAJournalThatMayHaveMissedRecordsButRejectALastingError()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string path = env.CreateFolder().Path;
+        var binding = new DriveLetterVolumes();
+        var journal = new DirectoryJournal();
+        try
+        {
+            journal.ReadStamp(path, out DirectoryChangeStamp before, binding).ShouldBe(DirectoryStampStatus.Available);
+
+            // As when the journal was trimmed past what was read, for example by a large checkout between builds.
+            journal.OpenVolumes.Single().State.Disable();
+            journal.ReadStamp(path, out DirectoryChangeStamp after, binding).ShouldBe(DirectoryStampStatus.Available,
+                "A gap in the journal must not turn the drive off for the life of the process.");
+            after.ShouldNotBe(before, "Tracking starts over, so no stamp issued before the gap may match.");
+            journal.CanStamp(path).ShouldBeTrue();
+
+            journal.OpenVolumes.Single().DisableOnLastingError((int)WIN32_ERROR.ERROR_INVALID_FUNCTION);
+            journal.ReadStamp(path, out _, binding).ShouldBe(DirectoryStampStatus.Unavailable);
+            journal.CanStamp(path).ShouldBeFalse("A journal that can't be read is not opened again on every read.");
         }
         finally
         {
