@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFrameworks>$(LibraryTargetFrameworks)</TargetFrameworks>
@@ -35,6 +35,8 @@
 
     <!-- Source Files -->
     <None Include="TaskDocumentation.xml" />
+    <!-- Csc reads <include> files directly, so CoreCompile must also track them as inputs. -->
+    <CustomAdditionalCompileInputs Include="TaskDocumentation.xml" />
     <Compile Include="BuiltInTasks.cs" />
     <Compile Include="AssemblyDependency\AssemblyAttributes.cs" />
     <Compile Include="AssemblyDependency\AssemblyMetadata.cs" />
