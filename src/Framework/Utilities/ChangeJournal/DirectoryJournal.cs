@@ -536,7 +536,8 @@ internal sealed class DirectoryJournal
                     if (volume.State.Disabled)
                     {
                         CloseUntrustedVolume(volumeId, volume, driveLetter);
-                        return Unavailable(DirectoryCacheCounter.StampUnavailableInvalidJournal, path);
+                        return Unavailable(volume.Rejection != DriveRejection.None
+                            ? ToCounter(volume.Rejection) : DirectoryCacheCounter.StampUnavailableInvalidJournal, path);
                     }
 
                     return Unavailable(failure, path);

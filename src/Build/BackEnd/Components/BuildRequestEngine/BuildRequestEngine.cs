@@ -330,11 +330,12 @@ namespace Microsoft.Build.BackEnd
                     // EventSource listener gets them. In-proc nodes share the build manager's cache; a snapshot takes only outcomes
                     // not yet reported, so none is repeated. The counts must reach the collector before it sends its data below.
                     // The node also sends them to the build manager, which reports them in build telemetry.
-                    if (_componentHost.BuildParameters.DirectoryListingCache?.Statistics.TakeSnapshot() is long[] directoryCacheCounters)
+                    long[] directoryCacheCounters = _componentHost.BuildParameters.DirectoryListingCache?.Statistics.TakeSnapshot();
+                    _directoryCacheCounters = directoryCacheCounters;
+                    if (directoryCacheCounters is not null)
                     {
                         DirectoryCacheStatistics.Report(directoryCacheCounters);
                         _nodeLoggingContext.TelemetryCollector?.AddDirectoryCacheCounters(directoryCacheCounters);
-                        _directoryCacheCounters = directoryCacheCounters;
                     }
                     // Flush and send the per-BuildRequestEngine telemetry data if any was collected.
                     _nodeLoggingContext.TelemetryCollector?.FinalizeProcessing(_nodeLoggingContext);

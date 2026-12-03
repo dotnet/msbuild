@@ -570,7 +570,7 @@ internal sealed class DirectoryListingCache
     /// </summary>
     /// <remarks>
     /// A path in a directory the cache can't stamp, such as a UNC path, passes: recording it fails when its parent's stamp is
-    /// read, which counts the reason once per directory in an evaluation.
+    /// read, which counts the reason each time.
     /// </remarks>
     /// <returns><see langword="false"/> for a path that no folder's stamp covers.</returns>
     private static bool TryNormalizeProbePath(string path, out string fullPath)
@@ -705,6 +705,8 @@ internal sealed class DirectoryListingCache
             {
                 DirectoryStampStatus.Available => DirectoryCacheCounter.StampReads,
                 DirectoryStampStatus.Missing => DirectoryCacheCounter.StampMissing,
+                // The system can't give stamps at all, such as Linux before 5.8.
+                _ when DirectoryChangeTime.IsTurnedOff => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystem,
                 _ => DirectoryCacheCounter.StampUnavailableOther,
             }, directory);
             return status;
