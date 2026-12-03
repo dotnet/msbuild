@@ -895,6 +895,34 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
     }
 
     [Fact(Skip = "Requires an accessible NTFS or ReFS change journal.", SkipType = typeof(DirectoryJournal_Tests), SkipUnless = nameof(WindowsJournalAvailable))]
+    public void NativeReadsDontOpenALinkedPathAgain()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        string target = Directory.CreateDirectory(Path.Combine(root, "target")).FullName;
+        Directory.CreateDirectory(Path.Combine(target, "child"));
+        string link = Path.Combine(root, "link");
+        RunnerUtilities.RunProcessAndGetOutput("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"", out bool linked, outputHelper: _output);
+        linked.ShouldBeTrue();
+        string[] paths = [link, Path.Combine(link, "child")];
+        var journal = new DirectoryJournal();
+        try
+        {
+            foreach (string path in paths)
+            {
+                journal.ReadStamp(path, out _).ShouldBe(DirectoryStampStatus.Unavailable);
+                long opened = journal.FoldersOpened;
+                journal.ReadStamp(path, out _).ShouldBe(DirectoryStampStatus.Unavailable);
+                journal.FoldersOpened.ShouldBe(opened, $"'{path}' is or goes through a link, which a later read knows without opening it.");
+            }
+        }
+        finally
+        {
+            journal.Clear();
+        }
+    }
+
+    [Fact(Skip = "Requires an accessible NTFS or ReFS change journal.", SkipType = typeof(DirectoryJournal_Tests), SkipUnless = nameof(WindowsJournalAvailable))]
     public void NativeRenamesThroughOneHandleChangeEveryFolderInvolved()
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
