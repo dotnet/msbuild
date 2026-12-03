@@ -553,6 +553,94 @@ namespace Microsoft.Build.Tasks.UnitTests
             File.ReadAllText(Path.Combine(destination.Path, "x", "escaped.txt")).ShouldBe("content");
         }
 
+        [RequiresSymbolicLinksFact]
+        public void RejectsSymbolicLinksThatLeaveDestinationUnderWindowsRules()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            // On Linux and macOS, "l -> a/../.." leads to the destination, because ".." applies to "sub/deep" that "a" leads
+            // to. Windows removes "a/.." textually instead, so there "l" leads to the destination's parent.
+            string firstTarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                new PaxTarEntry(TarEntryType.Directory, "sub/deep/"),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "a", "sub/deep"),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "l", "a/../.."));
+            string secondTarFilePath = CreateTarWithEntries(testEnvironment, CreateFileEntry("l/escaped.txt", "content"));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            Untar untar = CreateUntar(firstTarFilePath, destination);
+            untar.SourceFiles = [new TaskItem(firstTarFilePath), new TaskItem(secondTarFilePath)];
+
+            untar.Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4340", customMessage: _mockEngine.Log);
+            File.Exists(Path.Combine(Path.GetDirectoryName(destination.Path)!, "escaped.txt")).ShouldBeFalse();
+            new DirectoryInfo(Path.Combine(destination.Path, "l")).LinkTarget.ShouldBeNull();
+            new DirectoryInfo(Path.Combine(destination.Path, "a")).LinkTarget.ShouldNotBeNull();
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void RevalidatesSymbolicLinksWhenCreatingALinkFails()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            // "x" only escapes once "y" exists, and the invalid target of "n" must not prevent "x" from being removed.
+            string tarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                CreateLinkEntry(TarEntryType.SymbolicLink, "x", "y/.."),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "y", "."),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "n", "a\0b"));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            CreateUntar(tarFilePath, destination).Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4336", customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldContain("MSB4340", customMessage: _mockEngine.Log);
+            new FileInfo(Path.Combine(destination.Path, "x")).LinkTarget.ShouldBeNull();
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void RejectsAbsoluteSymbolicLinkTargetsOutsideDestinationWithoutFollowingThem()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: true);
+
+            // The target is outside the destination as written, even though following it would lead back inside.
+            TransientTestFolder outside = testEnvironment.CreateFolder(createFolder: true);
+            string outsideLinkPath = Path.Combine(outside.Path, "back");
+            Directory.CreateSymbolicLink(outsideLinkPath, destination.Path);
+
+            string tarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                CreateLinkEntry(TarEntryType.SymbolicLink, "l", outsideLinkPath));
+
+            CreateUntar(tarFilePath, destination).Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4340", customMessage: _mockEngine.Log);
+            new FileInfo(Path.Combine(destination.Path, "l")).LinkTarget.ShouldBeNull();
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void ReportsSymbolicLinkCyclesAsUnresolvable()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            string tarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                CreateLinkEntry(TarEntryType.SymbolicLink, "a", "b"),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "b", "a"));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            CreateUntar(tarFilePath, destination).Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4336", customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldNotContain("MSB4340", customMessage: _mockEngine.Log);
+        }
+
         [Fact]
         public void RetainsPreviousBehaviorWhenChangeWaveIsDisabled()
         {

@@ -2631,6 +2631,11 @@
         <target state="new">MSB4329: The {0} parameter is not supported when Format is "V7" because V7 tar archives don't store user or group names. Remove the {0} parameter or specify a different Format.</target>
         <note>{StrBegin="MSB4329: "}{0} is the name of the parameter ("OwnerName" or "GroupName"), which should not be translated. "Format" and "V7" should not be translated.</note>
       </trans-unit>
+      <trans-unit id="TarDirectory.OwnershipValueTooLargeForFormat">
+        <source>MSB4330: The {0} value "{1}" is too large for the "{2}" tar format. Specify a smaller value, or set Format to "Pax", which supports any value.</source>
+        <target state="new">MSB4330: The {0} value "{1}" is too large for the "{2}" tar format. Specify a smaller value, or set Format to "Pax", which supports any value.</target>
+        <note>{StrBegin="MSB4330: "}{0} is the name of the parameter ("OwnerId", "GroupId", "OwnerName" or "GroupName"), which should not be translated. {1} is the specified value. {2} is the tar format. "Format" and "Pax" should not be translated.</note>
+      </trans-unit>
       <trans-unit id="TaskRequiresFrameworkFailure">
         <source>MSB4803: The task "{0}" is not supported on the .NET Core version of MSBuild. Please use the .NET Framework version of MSBuild. See https://aka.ms/msbuild/MSB4803 for further details.</source>
         <target state="translated">MSB4803: MSBuild 的 .NET Core 版本不支援工作 "{0}"。請使用 MSBuild 的 .NET Framework 版本。如需進一步的詳細資料，請參閱 https://aka.ms/msbuild/MSB4803。</target>
@@ -2812,9 +2817,14 @@
         <note />
       </trans-unit>
       <trans-unit id="Untar.HardLinkTargetNotFound">
-        <source>The hard link target "{0}" does not exist. Hard links can only refer to files that are extracted before them, so make sure the target isn't excluded by the Include or Exclude parameters.</source>
-        <target state="new">The hard link target "{0}" does not exist. Hard links can only refer to files that are extracted before them, so make sure the target isn't excluded by the Include or Exclude parameters.</target>
+        <source>The hard link target "{0}" does not exist or isn't a regular file. Hard links can only refer to files that are extracted before them, so make sure the target isn't excluded by the Include or Exclude parameters.</source>
+        <target state="new">The hard link target "{0}" does not exist or isn't a regular file. Hard links can only refer to files that are extracted before them, so make sure the target isn't excluded by the Include or Exclude parameters.</target>
         <note>{0} is the path of the file that the hard link refers to. "Include" and "Exclude" are parameter names and should not be translated.</note>
+      </trans-unit>
+      <trans-unit id="Untar.SymbolicLinkCannotBeResolved">
+        <source>The symbolic link can't be resolved because it's part of a cycle of links or of a chain of more than {0} links.</source>
+        <target state="new">The symbolic link can't be resolved because it's part of a cycle of links or of a chain of more than {0} links.</target>
+        <note>{0} is the maximum number of links that are followed.</note>
       </trans-unit>
       <trans-unit id="Unzip.DidNotUnzipBecauseOfFileMatch">
         <source>Did not unzip from file "{0}" to file "{1}" because the "{2}" parameter was set to "{3}" in the project and the files' sizes and timestamps match.</source>

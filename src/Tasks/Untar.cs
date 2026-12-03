@@ -398,6 +398,13 @@ namespace Microsoft.Build.Tasks
 
                 try
                 {
+                    // Replace a link at the destination, like tar does, rather than writing to wherever it points. The runtime
+                    // replaces links that point to an existing file, but not links whose target doesn't exist.
+                    if (_wave18_15Enabled && destinationPath.LinkTarget is not null)
+                    {
+                        DeleteFileOrLink(destinationPath);
+                    }
+
                     Log.LogMessageFromResources(MessageImportance.Normal, "Untar.FileComment", entryName, destinationPath.FullName);
 
                     // Delegate to the runtime's extraction, which restores the archived modification time and
@@ -419,7 +426,7 @@ namespace Microsoft.Build.Tasks
 
             if (symbolicLinks is not null)
             {
-                CreateSymbolicLinks(symbolicLinks, destinationDirectory, fullDestinationDirectoryPath);
+                CreateSymbolicLinks(symbolicLinks, fullDestinationDirectoryPath);
             }
         }
 
@@ -433,57 +440,57 @@ namespace Microsoft.Build.Tasks
         /// <param name="fullDestinationDirectoryPath">The canonical full path of <paramref name="destinationDirectory"/>, with a trailing separator.</param>
         private void ExtractHardLink(string entryName, string linkName, FileInfo destinationPath, DirectoryInfo destinationDirectory, AbsolutePath fullDestinationDirectoryPath)
         {
-            AbsolutePath fullTargetPath = TaskEnvironment.GetAbsolutePath(Path.Combine(destinationDirectory.FullName, linkName)).GetCanonicalForm();
-
-            if (!fullTargetPath.Value.StartsWith(fullDestinationDirectoryPath, FileUtilities.PathComparison))
-            {
-                Log.LogErrorWithCodeFromResources("Untar.ErrorLinkTargetOutsideDestination", entryName, fullTargetPath.Value, fullDestinationDirectoryPath.Value);
-                return;
-            }
-
-            FileInfo targetPath = new(fullTargetPath);
-
-            // A file is trivially a hard link to itself.
-            if (string.Equals(targetPath.FullName, destinationPath.FullName, FileUtilities.PathComparison))
-            {
-                return;
-            }
-
-            // Hard link entries carry no content, so the file they refer to must already have been extracted.
-            if (!targetPath.Exists || targetPath.LinkTarget is not null)
-            {
-                string reason = Log.FormatResourceString("Untar.HardLinkTargetNotFound", targetPath.FullName);
-                Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, reason);
-                return;
-            }
-
-            if (SkipUnchangedFiles
-                && destinationPath.Exists
-                && destinationPath.LinkTarget is null
-                && destinationPath.Length == targetPath.Length
-                && destinationPath.LastWriteTimeUtc == targetPath.LastWriteTimeUtc)
-            {
-                Log.LogMessageFromResources(MessageImportance.Low, "Untar.DidNotUntarBecauseOfFileMatch", entryName, destinationPath.FullName, nameof(SkipUnchangedFiles), "true");
-                return;
-            }
-
-            if (FailIfNotIncremental)
-            {
-                Log.LogErrorWithCodeFromResources("Untar.ErrorFailIfNotIncremental", entryName, destinationPath.FullName);
-                return;
-            }
-
-            if (!TryPrepareLinkDestination(entryName, destinationPath))
-            {
-                return;
-            }
-
             try
             {
+                AbsolutePath fullTargetPath = TaskEnvironment.GetAbsolutePath(Path.Combine(destinationDirectory.FullName, linkName)).GetCanonicalForm();
+
+                if (!fullTargetPath.Value.StartsWith(fullDestinationDirectoryPath, FileUtilities.PathComparison))
+                {
+                    Log.LogErrorWithCodeFromResources("Untar.ErrorLinkTargetOutsideDestination", entryName, fullTargetPath.Value, fullDestinationDirectoryPath.Value);
+                    return;
+                }
+
+                FileInfo targetPath = new(fullTargetPath);
+
+                // A file is trivially a hard link to itself.
+                if (string.Equals(targetPath.FullName, destinationPath.FullName, FileUtilities.PathComparison))
+                {
+                    return;
+                }
+
+                // Hard link entries carry no content, so the file they refer to must already have been extracted.
+                if (!targetPath.Exists || targetPath.LinkTarget is not null)
+                {
+                    string reason = Log.FormatResourceString("Untar.HardLinkTargetNotFound", targetPath.FullName);
+                    Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, reason);
+                    return;
+                }
+
+                if (SkipUnchangedFiles
+                    && destinationPath.Exists
+                    && destinationPath.LinkTarget is null
+                    && destinationPath.Length == targetPath.Length
+                    && destinationPath.LastWriteTimeUtc == targetPath.LastWriteTimeUtc)
+                {
+                    Log.LogMessageFromResources(MessageImportance.Low, "Untar.DidNotUntarBecauseOfFileMatch", entryName, destinationPath.FullName, nameof(SkipUnchangedFiles), "true");
+                    return;
+                }
+
+                if (FailIfNotIncremental)
+                {
+                    Log.LogErrorWithCodeFromResources("Untar.ErrorFailIfNotIncremental", entryName, destinationPath.FullName);
+                    return;
+                }
+
+                if (!TryPrepareLinkDestination(entryName, destinationPath))
+                {
+                    return;
+                }
+
                 Log.LogMessageFromResources(MessageImportance.Normal, "Untar.FileComment", entryName, destinationPath.FullName);
                 File.CreateHardLink(destinationPath.FullName, targetPath.FullName);
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
             {
                 Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, e.Message);
             }
@@ -493,52 +500,59 @@ namespace Microsoft.Build.Tasks
         /// Creates the symbolic link entries of an archive after all of its other entries have been extracted.
         /// </summary>
         /// <remarks>
-        /// A link is only created when both its own location and the location it points to physically resolve inside the
-        /// destination directory, taking into account links created earlier. Because a later link can change where an
-        /// earlier one resolves (for example, by replacing a directory in its target path with a link to "."), every link
-        /// extracted by this task, including from earlier archives, is validated again once the archive's links exist, and
-        /// any link that now escapes the destination is removed before the next archive is extracted.
-        /// Links that existed in the destination before the task ran are trusted, like the destination directory itself.
+        /// A link is only created when both its own location and the location it points to resolve inside the destination
+        /// directory, taking into account links created earlier. Windows and the other operating systems resolve ".." in link
+        /// targets differently (see <see cref="ResolveWindowsPath"/> and <see cref="ResolvePosixPath"/>), so a link must stay
+        /// inside under both sets of rules; that way an archive is accepted or rejected the same way on every platform.
+        /// Because a later link can change where an earlier one resolves (for example, by replacing a directory in its target
+        /// path with a link to "."), every link extracted by this task, including from earlier archives, is validated again once
+        /// the archive's links exist, and any link that now leads outside the destination is removed before the next archive is
+        /// extracted. Links that existed in the destination before this task ran, including links extracted by other
+        /// invocations of the task, are trusted like the destination directory itself.
         /// </remarks>
         /// <param name="symbolicLinks">The symbolic link entries of the archive, in archive order.</param>
-        /// <param name="destinationDirectory">The directory the archive is extracted to.</param>
-        /// <param name="fullDestinationDirectoryPath">The canonical full path of <paramref name="destinationDirectory"/>, with a trailing separator.</param>
-        private void CreateSymbolicLinks(List<(string EntryName, string LinkName, FileInfo DestinationPath)> symbolicLinks, DirectoryInfo destinationDirectory, AbsolutePath fullDestinationDirectoryPath)
+        /// <param name="fullDestinationDirectoryPath">The canonical full path of the destination directory, with a trailing separator.</param>
+        private void CreateSymbolicLinks(List<(string EntryName, string LinkName, FileInfo DestinationPath)> symbolicLinks, AbsolutePath fullDestinationDirectoryPath)
         {
-            // The destination directory and its ancestors are trusted, but they may themselves involve links (for example,
-            // /tmp is a link on macOS), so compare against their physical location.
-            string destinationRoot = Path.GetPathRoot(destinationDirectory.FullName)!;
-            int remainingLinkHops = MaxSymbolicLinkHops;
-            string physicalDestinationDirectory = ResolvePhysicalPath(destinationRoot, destinationDirectory.FullName.AsSpan(destinationRoot.Length), ref remainingLinkHops)
-                ?? destinationDirectory.FullName;
+            ResolvedDestination destination = ResolveDestination(fullDestinationDirectoryPath);
 
-            foreach ((string entryName, string linkName, FileInfo destinationPath) in symbolicLinks)
+            try
             {
-                // Stop creating links when cancelled, but still revalidate the links created so far below.
-                if (_cancellationTokenSource.IsCancellationRequested)
+                foreach ((string entryName, string linkName, FileInfo destinationPath) in symbolicLinks)
                 {
-                    break;
-                }
+                    // Stop creating links when cancelled, but still revalidate the links created so far below.
+                    if (_cancellationTokenSource.IsCancellationRequested)
+                    {
+                        break;
+                    }
 
-                // Link names in archives use '/' as the separator, which Windows doesn't resolve in symbolic link targets.
-                string linkTarget = Path.DirectorySeparatorChar == '/' ? linkName : linkName.Replace('/', Path.DirectorySeparatorChar);
-
-                bool isTargetInside;
-                string? resolvedTarget;
-                try
-                {
-                    isTargetInside = TryResolveSymbolicLinkTarget(destinationPath, linkTarget, physicalDestinationDirectory, fullDestinationDirectoryPath, out resolvedTarget);
+                    CreateSymbolicLink(entryName, linkName, destinationPath, destination);
                 }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
-                    Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, e.Message);
-                    continue;
-                }
+            }
+            finally
+            {
+                // Links extracted from earlier archives are validated again too, because the links extracted from this archive
+                // can change where they resolve. This also runs if creating a link failed unexpectedly, so that no link that
+                // leads outside the destination is left behind.
+                _extractedSymbolicLinks.RemoveAll(link => RemoveOrUpdateSymbolicLink(link.EntryName, link.LinkName, link.DestinationPath, destination));
+            }
+        }
 
-                if (!isTargetInside)
+        /// <summary>
+        /// Creates a single symbolic link entry if it resolves inside the destination directory, logging an error otherwise.
+        /// </summary>
+        private void CreateSymbolicLink(string entryName, string linkName, FileInfo destinationPath, ResolvedDestination destination)
+        {
+            // Link names in archives use '/' as the separator, which Windows doesn't resolve in symbolic link targets.
+            string linkTarget = Path.DirectorySeparatorChar == '/' ? linkName : linkName.Replace('/', Path.DirectorySeparatorChar);
+
+            try
+            {
+                LinkResolution resolution = ResolveSymbolicLinkTarget(destinationPath.FullName, linkTarget, destination, out string? resolvedTarget);
+                if (resolution != LinkResolution.Inside)
                 {
-                    Log.LogErrorWithCodeFromResources("Untar.ErrorLinkTargetOutsideDestination", entryName, resolvedTarget ?? linkName, fullDestinationDirectoryPath.Value);
-                    continue;
+                    LogUnusableSymbolicLink(entryName, linkName, destinationPath, resolution, resolvedTarget, destination);
+                    return;
                 }
 
                 destinationPath.Refresh();
@@ -546,72 +560,80 @@ namespace Microsoft.Build.Tasks
                 {
                     Log.LogMessageFromResources(MessageImportance.Low, "Untar.DidNotUntarLinkBecauseOfLinkMatch", entryName, destinationPath.FullName, nameof(SkipUnchangedFiles), "true");
                     _extractedSymbolicLinks.Add((entryName, linkName, destinationPath));
-                    continue;
+                    return;
                 }
 
                 if (FailIfNotIncremental)
                 {
                     Log.LogErrorWithCodeFromResources("Untar.ErrorFailIfNotIncremental", entryName, destinationPath.FullName);
-                    continue;
+                    return;
                 }
 
                 if (!TryPrepareLinkDestination(entryName, destinationPath))
                 {
-                    continue;
+                    return;
                 }
 
-                try
+                Log.LogMessageFromResources(MessageImportance.Normal, "Untar.FileComment", entryName, destinationPath.FullName);
+
+                // Windows distinguishes links to directories from links to files.
+                if (Directory.Exists(resolvedTarget))
                 {
-                    Log.LogMessageFromResources(MessageImportance.Normal, "Untar.FileComment", entryName, destinationPath.FullName);
-
-                    // Windows distinguishes links to directories from links to files.
-                    if (Directory.Exists(resolvedTarget))
-                    {
-                        Directory.CreateSymbolicLink(destinationPath.FullName, linkTarget);
-                    }
-                    else
-                    {
-                        File.CreateSymbolicLink(destinationPath.FullName, linkTarget);
-                    }
-
-                    _extractedSymbolicLinks.Add((entryName, linkName, destinationPath));
+                    Directory.CreateSymbolicLink(destinationPath.FullName, linkTarget);
                 }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+                else
                 {
-                    Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, e.Message);
+                    File.CreateSymbolicLink(destinationPath.FullName, linkTarget);
                 }
+
+                _extractedSymbolicLinks.Add((entryName, linkName, destinationPath));
             }
-
-            // Links extracted from earlier archives are validated again too, because the links extracted from this archive
-            // can change where they resolve.
-            _extractedSymbolicLinks.RemoveAll(link => RemoveOrUpdateSymbolicLink(link.EntryName, link.LinkName, link.DestinationPath, physicalDestinationDirectory, fullDestinationDirectoryPath));
+            catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
+            {
+                Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, e.Message);
+            }
         }
 
         /// <summary>
-        /// Removes an extracted symbolic link, logging an error, if it no longer physically resolves inside the destination
-        /// directory. On Windows, a link that is kept is recreated if its type no longer matches what it points to.
+        /// Logs why a symbolic link isn't created or is removed.
+        /// </summary>
+        private void LogUnusableSymbolicLink(string entryName, string linkName, FileInfo destinationPath, LinkResolution resolution, string? resolvedPath, ResolvedDestination destination)
+        {
+            if (resolution == LinkResolution.Unresolvable)
+            {
+                string reason = Log.FormatResourceString("Untar.SymbolicLinkCannotBeResolved", MaxSymbolicLinkHops);
+                Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, reason);
+            }
+            else
+            {
+                Log.LogErrorWithCodeFromResources("Untar.ErrorLinkTargetOutsideDestination", entryName, resolvedPath ?? linkName, destination.FullPath);
+            }
+        }
+
+        /// <summary>
+        /// Removes an extracted symbolic link, logging an error, if it no longer resolves inside the destination directory. On
+        /// Windows, a link that is kept is recreated if its type no longer matches what it points to.
         /// </summary>
         /// <returns><see langword="true"/> if the link was removed or could not be validated; otherwise <see langword="false"/>.</returns>
-        private bool RemoveOrUpdateSymbolicLink(string entryName, string linkName, FileInfo destinationPath, string physicalDestinationDirectory, AbsolutePath fullDestinationDirectoryPath)
+        private bool RemoveOrUpdateSymbolicLink(string entryName, string linkName, FileInfo destinationPath, ResolvedDestination destination)
         {
             try
             {
-                int remainingLinkHops = MaxSymbolicLinkHops;
-                string? resolvedLink = ResolvePhysicalPath(physicalDestinationDirectory, destinationPath.FullName.AsSpan(fullDestinationDirectoryPath.Value.Length), ref remainingLinkHops);
-                if (resolvedLink is not null && IsSameOrNestedPath(physicalDestinationDirectory, resolvedLink))
+                LinkResolution resolution = ResolveInDestination(destinationPath.FullName, destination, out string? resolvedLink);
+                if (resolution == LinkResolution.Inside)
                 {
                     if (OperatingSystem.IsWindows())
                     {
-                        UpdateWindowsSymbolicLinkType(destinationPath, resolvedLink);
+                        UpdateWindowsSymbolicLinkType(destinationPath, resolvedLink!);
                     }
 
                     return false;
                 }
 
-                Log.LogErrorWithCodeFromResources("Untar.ErrorLinkTargetOutsideDestination", entryName, resolvedLink ?? linkName, fullDestinationDirectoryPath.Value);
+                LogUnusableSymbolicLink(entryName, linkName, destinationPath, resolution, resolvedLink, destination);
                 DeleteFileOrLink(destinationPath);
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
             {
                 Log.LogErrorWithCodeFromResources("Untar.ErrorCouldNotExtractFile", entryName, destinationPath.FullName, e.Message);
             }
@@ -653,16 +675,14 @@ namespace Microsoft.Build.Tasks
         }
 
         /// <summary>
-        /// Resolves the physical location that a symbolic link would point to and checks that both the link and its target
-        /// are inside the destination directory.
+        /// Resolves where a new symbolic link at <paramref name="linkFullPath"/> with the target <paramref name="linkTarget"/>
+        /// would lead, and whether both the link and that location are inside the destination directory.
         /// </summary>
-        /// <param name="destinationPath">The location of the link.</param>
+        /// <param name="linkFullPath">The canonical full path of the link, which is inside the destination directory.</param>
         /// <param name="linkTarget">The link's target, using the platform's directory separator.</param>
-        /// <param name="physicalDestinationDirectory">The physical path of the destination directory.</param>
-        /// <param name="fullDestinationDirectoryPath">The canonical full path of the destination directory, with a trailing separator.</param>
-        /// <param name="resolvedTarget">The physical path the link would point to, if it could be resolved.</param>
-        /// <returns><see langword="true"/> if the link and its target are inside the destination directory; otherwise <see langword="false"/>.</returns>
-        private static bool TryResolveSymbolicLinkTarget(FileInfo destinationPath, string linkTarget, string physicalDestinationDirectory, AbsolutePath fullDestinationDirectoryPath, [NotNullWhen(true)] out string? resolvedTarget)
+        /// <param name="destination">The destination directory.</param>
+        /// <param name="resolvedTarget">The location the link leads to under this platform's rules, if it could be resolved.</param>
+        private static LinkResolution ResolveSymbolicLinkTarget(string linkFullPath, string linkTarget, ResolvedDestination destination, out string? resolvedTarget)
         {
             resolvedTarget = null;
 
@@ -670,42 +690,129 @@ namespace Microsoft.Build.Tasks
             // resolve against is only decided when the link is accessed.
             if (Path.IsPathRooted(linkTarget) && !Path.IsPathFullyQualified(linkTarget))
             {
-                return false;
+                return LinkResolution.Outside;
             }
 
-            int remainingLinkHops = MaxSymbolicLinkHops;
-
-            // The link's location was already lexically checked against the destination, but a link created earlier may
-            // redirect one of its parent directories.
-            string? physicalLinkDirectory = ResolvePhysicalPath(physicalDestinationDirectory, destinationPath.DirectoryName.AsSpan(fullDestinationDirectoryPath.Value.Length - 1), ref remainingLinkHops);
-            if (physicalLinkDirectory is null || !IsSameOrNestedPath(physicalDestinationDirectory, physicalLinkDirectory))
-            {
-                return false;
-            }
+            int remainingPosixLinkHops = MaxSymbolicLinkHops;
+            int remainingWindowsLinkHops = MaxSymbolicLinkHops;
 
             if (Path.IsPathFullyQualified(linkTarget))
             {
+                // Don't access a location outside the destination just to find out where it leads: a target such as a network
+                // share would make the build connect to it.
+                string fullTarget = Path.GetFullPath(linkTarget);
+                if (!IsSameOrNestedPath(destination.FullPath, fullTarget)
+                    && !IsSameOrNestedPath(destination.PosixPath, fullTarget)
+                    && !IsSameOrNestedPath(destination.WindowsPath, fullTarget))
+                {
+                    resolvedTarget = fullTarget;
+                    return LinkResolution.Outside;
+                }
+
                 string root = Path.GetPathRoot(linkTarget)!;
-                resolvedTarget = ResolvePhysicalPath(root, linkTarget.AsSpan(root.Length), ref remainingLinkHops);
-            }
-            else
-            {
-                resolvedTarget = ResolvePhysicalPath(physicalLinkDirectory, linkTarget, ref remainingLinkHops);
+                return ClassifyResolvedPaths(
+                    ResolvePosixPath(root, linkTarget.AsSpan(root.Length), ref remainingPosixLinkHops),
+                    ResolveWindowsPath(fullTarget, ref remainingWindowsLinkHops),
+                    destination,
+                    out resolvedTarget);
             }
 
-            return resolvedTarget is not null && IsSameOrNestedPath(physicalDestinationDirectory, resolvedTarget);
+            // The link's location was already checked as written, but a link created earlier may redirect one of its parent
+            // directories, and a relative target is resolved from where the link's directory actually is.
+            ReadOnlySpan<char> relativeLinkDirectory = GetPathRelativeToDestination(Path.GetDirectoryName(linkFullPath)!, destination);
+            string? posixLinkDirectory = ResolvePosixPath(destination.PosixPath, relativeLinkDirectory, ref remainingPosixLinkHops);
+            string? windowsLinkDirectory = ResolveWindowsPath(Path.Join(destination.WindowsPath, relativeLinkDirectory), ref remainingWindowsLinkHops);
+
+            LinkResolution linkDirectoryResolution = ClassifyResolvedPaths(posixLinkDirectory, windowsLinkDirectory, destination, out resolvedTarget);
+            if (linkDirectoryResolution != LinkResolution.Inside)
+            {
+                return linkDirectoryResolution;
+            }
+
+            return ClassifyResolvedPaths(
+                ResolvePosixPath(posixLinkDirectory!, linkTarget, ref remainingPosixLinkHops),
+                ResolveWindowsPath(Path.GetFullPath(linkTarget, windowsLinkDirectory!), ref remainingWindowsLinkHops),
+                destination,
+                out resolvedTarget);
         }
 
         /// <summary>
-        /// Resolves a path to the physical location the operating system would access, following symbolic links and junctions
-        /// in every component. Unlike <see cref="Path.GetFullPath(string)"/>, ".." segments are applied to the physical
-        /// location reached so far, which is how the operating system resolves them.
+        /// Resolves where a path inside the destination directory leads once the links in it are followed, and whether that
+        /// location is inside the destination directory.
         /// </summary>
-        /// <param name="physicalBasePath">The physical path that <paramref name="relativePath"/> is relative to.</param>
+        /// <param name="fullPath">A canonical full path inside the destination directory.</param>
+        /// <param name="destination">The destination directory.</param>
+        /// <param name="resolvedPath">The location the path leads to under this platform's rules, if it could be resolved.</param>
+        private static LinkResolution ResolveInDestination(string fullPath, ResolvedDestination destination, out string? resolvedPath)
+        {
+            ReadOnlySpan<char> relativePath = GetPathRelativeToDestination(fullPath, destination);
+            int remainingPosixLinkHops = MaxSymbolicLinkHops;
+            int remainingWindowsLinkHops = MaxSymbolicLinkHops;
+
+            return ClassifyResolvedPaths(
+                ResolvePosixPath(destination.PosixPath, relativePath, ref remainingPosixLinkHops),
+                ResolveWindowsPath(Path.Join(destination.WindowsPath, relativePath), ref remainingWindowsLinkHops),
+                destination,
+                out resolvedPath);
+        }
+
+        /// <summary>
+        /// Resolves the destination directory under each set of rules. The destination directory and its ancestors are
+        /// trusted, but they may themselves involve links (for example, /tmp is a link on macOS), so paths are compared
+        /// against where they lead.
+        /// </summary>
+        private static ResolvedDestination ResolveDestination(AbsolutePath fullDestinationDirectoryPath)
+        {
+            string fullPath = fullDestinationDirectoryPath.Value;
+            string root = Path.GetPathRoot(fullPath)!;
+            int remainingPosixLinkHops = MaxSymbolicLinkHops;
+            int remainingWindowsLinkHops = MaxSymbolicLinkHops;
+
+            return new ResolvedDestination(
+                fullPath,
+                ResolvePosixPath(root, fullPath.AsSpan(root.Length), ref remainingPosixLinkHops) ?? fullPath,
+                ResolveWindowsPath(fullPath, ref remainingWindowsLinkHops) ?? fullPath);
+        }
+
+        /// <summary>
+        /// Gets the part of a canonical full path inside the destination directory that follows the destination directory.
+        /// </summary>
+        private static ReadOnlySpan<char> GetPathRelativeToDestination(string fullPath, ResolvedDestination destination)
+            => fullPath.Length > destination.FullPath.Length ? fullPath.AsSpan(destination.FullPath.Length) : [];
+
+        /// <summary>
+        /// Combines the results of resolving a path under both sets of rules.
+        /// </summary>
+        /// <param name="posixPath">The result of <see cref="ResolvePosixPath"/>.</param>
+        /// <param name="windowsPath">The result of <see cref="ResolveWindowsPath"/>.</param>
+        /// <param name="destination">The destination directory.</param>
+        /// <param name="resolvedPath">The location the path leads to under this platform's rules.</param>
+        /// <returns>
+        /// <see cref="LinkResolution.Inside"/> only if the path leads inside the destination directory under both sets of rules.
+        /// </returns>
+        private static LinkResolution ClassifyResolvedPaths(string? posixPath, string? windowsPath, ResolvedDestination destination, out string? resolvedPath)
+        {
+            resolvedPath = OperatingSystem.IsWindows() ? windowsPath : posixPath;
+
+            if (posixPath is null || windowsPath is null)
+            {
+                return LinkResolution.Unresolvable;
+            }
+
+            return IsSameOrNestedPath(destination.PosixPath, posixPath) && IsSameOrNestedPath(destination.WindowsPath, windowsPath)
+                ? LinkResolution.Inside
+                : LinkResolution.Outside;
+        }
+
+        /// <summary>
+        /// Resolves a path the way Linux and macOS follow symbolic links: every component is followed, and a ".." segment
+        /// refers to the parent of the location reached so far, even if it was reached through a link.
+        /// </summary>
+        /// <param name="physicalBasePath">The resolved path that <paramref name="relativePath"/> is relative to.</param>
         /// <param name="relativePath">The path to resolve, relative to <paramref name="physicalBasePath"/>.</param>
         /// <param name="remainingLinkHops">The number of links that may still be followed; used to detect link cycles.</param>
-        /// <returns>The resolved physical path, or <see langword="null"/> if too many links had to be followed.</returns>
-        private static string? ResolvePhysicalPath(string physicalBasePath, ReadOnlySpan<char> relativePath, ref int remainingLinkHops)
+        /// <returns>The resolved path, or <see langword="null"/> if too many links had to be followed.</returns>
+        private static string? ResolvePosixPath(string physicalBasePath, ReadOnlySpan<char> relativePath, ref int remainingLinkHops)
         {
             string current = physicalBasePath;
 
@@ -742,13 +849,61 @@ namespace Microsoft.Build.Tasks
                 if (Path.IsPathFullyQualified(linkTarget))
                 {
                     string root = Path.GetPathRoot(linkTarget)!;
-                    resolvedLink = ResolvePhysicalPath(root, linkTarget.AsSpan(root.Length), ref remainingLinkHops);
+                    resolvedLink = ResolvePosixPath(root, linkTarget.AsSpan(root.Length), ref remainingLinkHops);
                 }
                 else
                 {
-                    resolvedLink = ResolvePhysicalPath(Path.GetDirectoryName(current)!, linkTarget, ref remainingLinkHops);
+                    resolvedLink = ResolvePosixPath(Path.GetDirectoryName(current)!, linkTarget, ref remainingLinkHops);
                 }
 
+                if (resolvedLink is null)
+                {
+                    return null;
+                }
+
+                current = resolvedLink;
+            }
+
+            return current;
+        }
+
+        /// <summary>
+        /// Resolves a path the way Windows follows symbolic links and junctions: a link's target is joined to the location the
+        /// link was reached at and its ".." segments are removed textually, before the links in the result are followed.
+        /// </summary>
+        /// <param name="fullPath">The full path to resolve, without "." or ".." segments.</param>
+        /// <param name="remainingLinkHops">The number of links that may still be followed; used to detect link cycles.</param>
+        /// <returns>The resolved path, or <see langword="null"/> if too many links had to be followed.</returns>
+        private static string? ResolveWindowsPath(string fullPath, ref int remainingLinkHops)
+        {
+            string root = Path.GetPathRoot(fullPath)!;
+            ReadOnlySpan<char> relativePath = fullPath.AsSpan(root.Length);
+            string current = root;
+
+            foreach (Range range in relativePath.SplitAny(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            {
+                ReadOnlySpan<char> component = relativePath[range];
+
+                if (component.IsEmpty)
+                {
+                    continue;
+                }
+
+                current = Path.Join(current, component);
+
+                // LinkTarget doesn't follow the link, so this also detects links whose target doesn't exist.
+                string? linkTarget = new FileInfo(current).LinkTarget;
+                if (linkTarget is null)
+                {
+                    continue;
+                }
+
+                if (--remainingLinkHops < 0)
+                {
+                    return null;
+                }
+
+                string? resolvedLink = ResolveWindowsPath(Path.GetFullPath(linkTarget, Path.GetDirectoryName(current)!), ref remainingLinkHops);
                 if (resolvedLink is null)
                 {
                     return null;
@@ -954,5 +1109,34 @@ namespace Microsoft.Build.Tasks
                 }
             }
         }
+
+        /// <summary>
+        /// The outcome of resolving where a path leads once the symbolic links in it are followed.
+        /// </summary>
+        private enum LinkResolution
+        {
+            /// <summary>
+            /// The path leads inside the destination directory.
+            /// </summary>
+            Inside,
+
+            /// <summary>
+            /// The path leads outside the destination directory.
+            /// </summary>
+            Outside,
+
+            /// <summary>
+            /// The path can't be resolved because it involves a cycle of links or too many links.
+            /// </summary>
+            Unresolvable,
+        }
+
+        /// <summary>
+        /// The destination directory, as specified and as reached under each set of rules for following links.
+        /// </summary>
+        /// <param name="FullPath">The canonical full path of the destination directory, with a trailing separator.</param>
+        /// <param name="PosixPath">The destination directory resolved by <see cref="ResolvePosixPath"/>.</param>
+        /// <param name="WindowsPath">The destination directory resolved by <see cref="ResolveWindowsPath"/>.</param>
+        private readonly record struct ResolvedDestination(string FullPath, string PosixPath, string WindowsPath);
     }
 }

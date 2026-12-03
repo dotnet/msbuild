@@ -589,6 +589,78 @@ namespace Microsoft.Build.Tasks.UnitTests
             File.Exists(tarFilePath).ShouldBeFalse();
         }
 
+        [Fact]
+        public void OwnershipDoesNotChangeEntryModes()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+            testEnvironment.CreateFolder(Path.Combine(sourceFolder.Path, "sub"));
+
+            List<UnixFileMode> GetModes(string? ownerId)
+            {
+                string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+                TarDirectory tarDirectory = new TarDirectory
+                {
+                    BuildEngine = _mockEngine,
+                    DestinationFile = new TaskItem(tarFilePath),
+                    SourceDirectory = new TaskItem(sourceFolder.Path),
+                    OwnerId = ownerId,
+                    TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                };
+
+                tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
+
+                List<UnixFileMode> modes = [];
+                using FileStream stream = new FileStream(tarFilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using TarReader reader = new TarReader(stream);
+                for (TarEntry? entry = reader.GetNextEntry(); entry is not null; entry = reader.GetNextEntry())
+                {
+                    modes.Add(entry.Mode);
+                }
+
+                return modes;
+            }
+
+            GetModes(ownerId: "0").ShouldBe(GetModes(ownerId: null));
+        }
+
+        [Theory]
+        [InlineData(nameof(TarEntryFormat.Ustar), nameof(TarDirectory.OwnerId), "2097152")]
+        [InlineData(nameof(TarEntryFormat.V7), nameof(TarDirectory.GroupId), "3000000")]
+        [InlineData(nameof(TarEntryFormat.Gnu), nameof(TarDirectory.OwnerName), "abcdefghijklmnopqrstuvwxyz0123456")]
+        [InlineData(nameof(TarEntryFormat.Ustar), nameof(TarDirectory.GroupName), "abcdefghijklmnopqrstuvwxyz0123456")]
+        public void OwnershipValueTooLargeForFormatLogsError(string format, string parameterName, string value)
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                Format = format,
+                OwnerId = parameterName == nameof(TarDirectory.OwnerId) ? value : null,
+                GroupId = parameterName == nameof(TarDirectory.GroupId) ? value : null,
+                OwnerName = parameterName == nameof(TarDirectory.OwnerName) ? value : null,
+                GroupName = parameterName == nameof(TarDirectory.GroupName) ? value : null,
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4330", customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldContain(parameterName, customMessage: _mockEngine.Log);
+            File.Exists(tarFilePath).ShouldBeFalse();
+        }
+
         private static List<DateTimeOffset> GetTarEntryModificationTimes(string tarFilePath)
         {
             List<DateTimeOffset> modificationTimes = new List<DateTimeOffset>();

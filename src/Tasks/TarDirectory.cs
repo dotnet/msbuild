@@ -7,6 +7,7 @@ using System.Formats.Tar;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Text;
 using System.Threading;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
@@ -298,6 +299,15 @@ namespace Microsoft.Build.Tasks
                 }
             }
 
+            // Check the values against the header fields of the format up front, rather than failing while writing the archive.
+            if (!FitsFormat(nameof(OwnerId), OwnerId, IsIdTooLarge(ownerId))
+                || !FitsFormat(nameof(GroupId), GroupId, IsIdTooLarge(groupId))
+                || !FitsFormat(nameof(OwnerName), OwnerName, IsNameTooLong(OwnerName))
+                || !FitsFormat(nameof(GroupName), GroupName, IsNameTooLong(GroupName)))
+            {
+                return false;
+            }
+
             ownership = new TarOwnership(ownerId, groupId, OwnerName ?? string.Empty, GroupName ?? string.Empty);
 
             return true;
@@ -314,6 +324,24 @@ namespace Microsoft.Build.Tasks
                 Log.LogErrorWithCodeFromResources("TarDirectory.InvalidOwnershipId", parameterName, value);
 
                 return false;
+            }
+
+            // V7 and Ustar headers store IDs as 7 octal digits; Gnu and Pax headers can store any value.
+            bool IsIdTooLarge(int id) => format is TarEntryFormat.V7 or TarEntryFormat.Ustar && id > MaxOctalHeaderId;
+
+            // Ustar and Gnu headers store names in 32 bytes; Pax headers can store any name.
+            bool IsNameTooLong(string? name) => format is TarEntryFormat.Ustar or TarEntryFormat.Gnu && name is not null && Encoding.UTF8.GetByteCount(name) > MaxHeaderNameBytes;
+
+            bool FitsFormat(string parameterName, string? value, bool isTooLarge)
+            {
+                if (isTooLarge)
+                {
+                    Log.LogErrorWithCodeFromResources("TarDirectory.OwnershipValueTooLargeForFormat", parameterName, value, format.ToString());
+
+                    return false;
+                }
+
+                return true;
             }
         }
 
@@ -363,7 +391,11 @@ namespace Microsoft.Build.Tasks
                         if (deterministicTimestamp is not null || ownership is not null)
                         {
                             DateTimeOffset modificationTime = deterministicTimestamp ?? new DateTimeOffset(info.LastWriteTimeUtc);
-                            await WriteConstructedEntryAsync(writer, format, info, entryName, modificationTime, ownership, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+
+                            // Overriding only the ownership shouldn't change anything else, so use the Windows mode that
+                            // WriteEntry records. DeterministicTimestamp has always kept the default mode for each entry type.
+                            bool useDefaultWindowsMode = deterministicTimestamp is null;
+                            await WriteConstructedEntryAsync(writer, format, info, entryName, modificationTime, ownership, useDefaultWindowsMode, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                         }
                         else
                         {
@@ -583,10 +615,12 @@ namespace Microsoft.Build.Tasks
         /// <summary>
         /// Writes a single filesystem entry to the archive with the specified modification time and ownership. The entry is
         /// constructed manually (rather than via <see cref="TarWriter.WriteEntry(string, string)"/>) so that this metadata can be
-        /// overridden. The source file's Unix mode is preserved. Without <paramref name="ownership"/>, owner ids default to 0,
-        /// which both matches Windows behavior and is the conventional choice for a reproducible archive.
+        /// overridden. The source file's Unix mode is preserved; on Windows, the entry gets <see cref="DefaultWindowsMode"/>
+        /// like WriteEntry records when <paramref name="useDefaultWindowsMode"/> is set, and the default mode for its type
+        /// otherwise. Without <paramref name="ownership"/>, owner ids default to 0, which both matches Windows behavior and is
+        /// the conventional choice for a reproducible archive.
         /// </summary>
-        private static async System.Threading.Tasks.Task WriteConstructedEntryAsync(TarWriter writer, TarEntryFormat format, FileSystemInfo info, string entryName, DateTimeOffset modificationTime, TarOwnership? ownership, CancellationToken cancellationToken)
+        private static async System.Threading.Tasks.Task WriteConstructedEntryAsync(TarWriter writer, TarEntryFormat format, FileSystemInfo info, string entryName, DateTimeOffset modificationTime, TarOwnership? ownership, bool useDefaultWindowsMode, CancellationToken cancellationToken)
         {
             bool isSymbolicLink = info.LinkTarget is not null;
             bool isDirectory = info is DirectoryInfo && !isSymbolicLink;
@@ -616,10 +650,17 @@ namespace Microsoft.Build.Tasks
             }
 
             // Preserve the source's Unix permissions (for example, executable bits). This information does not exist on
-            // Windows, where the entry keeps the default mode for its type.
-            if (!isSymbolicLink && !OperatingSystem.IsWindows())
+            // Windows, where the entry gets either the mode WriteEntry records or the default mode for its type.
+            if (!OperatingSystem.IsWindows())
             {
-                entry.Mode = info.UnixFileMode;
+                if (!isSymbolicLink)
+                {
+                    entry.Mode = info.UnixFileMode;
+                }
+            }
+            else if (useDefaultWindowsMode)
+            {
+                entry.Mode = DefaultWindowsMode;
             }
 
             FileStream? dataStream = null;
@@ -666,6 +707,23 @@ namespace Microsoft.Build.Tasks
         /// <see cref="DateTimeOffset.FromUnixTimeSeconds(long)"/> — corresponding to <see cref="DateTimeOffset.MaxValue"/>.
         /// </summary>
         private const long MaxUnixTimeSeconds = 253402300799L;
+
+        /// <summary>
+        /// The largest user or group ID that V7 and Ustar headers can store, as 7 octal digits.
+        /// </summary>
+        private const int MaxOctalHeaderId = (1 << 21) - 1;
+
+        /// <summary>
+        /// The number of bytes that Ustar and Gnu headers store user and group names in.
+        /// </summary>
+        private const int MaxHeaderNameBytes = 32;
+
+        /// <summary>
+        /// The mode that <see cref="TarWriter.WriteEntry(string, string)"/> records for every entry on Windows, where files don't
+        /// have a Unix mode.
+        /// </summary>
+        private const UnixFileMode DefaultWindowsMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+            | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
 
         /// <summary>
         /// The RFC 3339 date-time formats accepted for <see cref="DeterministicTimestamp"/>, mirroring NuGet's
