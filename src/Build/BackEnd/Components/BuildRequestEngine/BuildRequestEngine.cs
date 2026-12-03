@@ -13,11 +13,11 @@ using Microsoft.Build.Execution;
 using Microsoft.Build.Experimental.BuildCheck.Infrastructure;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Framework.Utilities;
+using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.Debugging;
 using Microsoft.Build.TelemetryInfra;
 using Microsoft.NET.StringTools;
 #if FEATURE_WINDOWSINTEROP
-using Microsoft.Build.Shared;
 using Windows.Win32.System.SystemInformation;
 #endif
 using BuildAbortedException = Microsoft.Build.Exceptions.BuildAbortedException;
