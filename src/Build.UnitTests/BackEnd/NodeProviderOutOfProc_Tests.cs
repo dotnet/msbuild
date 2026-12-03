@@ -88,6 +88,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
         public void CreateNodes_WhenSomeConnectionsFail_LogsErrorWithReason()
         {
             using TestEnvironment env = TestEnvironment.Create(_output);
+            LimitListenerConnectionWait(env);
             using PartlyWorkingNodeLauncher launcher = new(workingNodeId: 2);
             ConcurrentQueue<string> log = new();
             TestComponentHost host = new(
@@ -111,6 +112,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
         public void CreateNodes_WhenAnotherNodeSucceedsAfterRetry_LogsFailureOfNodeThatExhaustedRetries()
         {
             using TestEnvironment env = TestEnvironment.Create(_output);
+            LimitListenerConnectionWait(env);
             using PartlyWorkingNodeLauncher launcher = new(workingNodeId: 3, failWorkingNodeFirstAttempt: true);
             ConcurrentQueue<string> log = new();
             TestComponentHost host = new(
@@ -129,6 +131,14 @@ namespace Microsoft.Build.UnitTests.BackEnd
             log.ShouldContain(line => line != null && line.Contains(failedPipeName));
             log.ShouldNotContain(line => line != null && line.Contains(transientPipeName));
         }
+
+        /// <summary>
+        /// The test listener waits for a client up to the node connection timeout (15 minutes by default),
+        /// and disposing the listener waits for that wait to end. Make the wait short, so that cleanup
+        /// cannot hang when the handshake fails.
+        /// </summary>
+        private static void LimitListenerConnectionWait(TestEnvironment env)
+            => env.SetEnvironmentVariable("MSBUILDNODECONNECTIONTIMEOUT", "10000");
 
         private static NodeConfiguration CreateNodeConfiguration(NodeInfo nodeInfo) => new(
             nodeInfo.NodeId,
