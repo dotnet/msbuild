@@ -462,45 +462,40 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
     }
 
     [WindowsOnlyFact]
-    public void ANewHeadIsDrainedBeforeIssuingAStamp()
+    public void ACatchUpReadsUpToWhereTheJournalEndedWhenItStarted()
     {
         var state = CreateState();
         state.Folders.Track(@"C:\fixture", new(10));
         state.Folders.TryGetVersion(@"C:\fixture", out long before).ShouldBeTrue();
         var reader = new FakeReader
         {
-            // The journal grows while it is read: a second round must read the record at USN 64.
-            Head = query => new() { UsnJournalID = 1, NextUsn = query == 1 ? 64 : 128 },
-            ReadBuffer = start => start == 0 ? Buffer(64) : Buffer(128, Entry(64, new(20), new(10), PInvoke.USN_REASON_FILE_CREATE)),
+            // A busy volume: the journal gains a record in the folder before every query.
+            Head = query => new() { UsnJournalID = 1, NextUsn = query * 64 },
+            ReadBuffer = start => Buffer(start + 64, Entry(start, new(20), new(10), PInvoke.USN_REASON_FILE_CREATE)),
         };
-        TrackAndCatchUp(state, reader, @"C:\fixture", new(10), out long after).ShouldBe(DirectoryStampStatus.Available);
-        state.Cursor.ShouldBe(128);
+        TrackAndCatchUp(state, reader, @"C:\fixture", new(10), out long first).ShouldBe(DirectoryStampStatus.Available,
+            "Records written while catching up must not keep the catch-up from finishing.");
+        state.Cursor.ShouldBe(64);
+        reader.Queries.ShouldBe(2, "One query for where to stop, and one to confirm nothing was trimmed meanwhile.");
+        first.ShouldBeGreaterThan(before);
+
+        TrackAndCatchUp(state, reader, @"C:\fixture", new(10), out long second).ShouldBe(DirectoryStampStatus.Available);
+        state.Cursor.ShouldBe(192);
         state.Disabled.ShouldBeFalse();
-        after.ShouldBeGreaterThan(before, "The entry created at USN 64 must change the folder's version before it is stamped.");
+        second.ShouldBeGreaterThan(first, "The records written during the first catch-up are applied by the next one.");
     }
 
     [WindowsOnlyFact]
-    public void ContinuousHeadGrowthAndReplayBudgetsDeferWithoutPoisoningTheVolume()
+    public void ReplayBudgetsDeferWithoutPoisoningTheVolume()
     {
+        // A budget of 72 bytes fits one buffer: the 8-byte USN to continue from and one 64-byte record.
         var state = CreateState();
         var reader = new FakeReader
         {
-            Head = query => new() { UsnJournalID = 1, NextUsn = query * 64 },
-            ReadBuffer = start => Buffer(start + 64),
+            Head = _ => new() { UsnJournalID = 1, NextUsn = 128 },
+            ReadBuffer = start => Buffer(start + 64,
+                Entry(start, new(20), new(10), PInvoke.USN_REASON_FILE_CREATE | PInvoke.USN_REASON_CLOSE)),
         };
-        TrackAndCatchUp(state, reader, @"C:\fixture", new(10), out _).ShouldBe(DirectoryStampStatus.Unavailable);
-
-        // One query to start, and one for each of the three catch-up rounds.
-        reader.Queries.ShouldBe(4);
-        state.Disabled.ShouldBeFalse();
-        reader.Head = _ => new() { UsnJournalID = 1, NextUsn = state.Cursor };
-        TrackAndCatchUp(state, reader, @"C:\fixture", new(10), out _).ShouldBe(DirectoryStampStatus.Available);
-
-        // A budget of 72 bytes fits one buffer: the 8-byte USN to continue from and one 64-byte record.
-        state = CreateState();
-        reader.Head = _ => new() { UsnJournalID = 1, NextUsn = 128 };
-        reader.ReadBuffer = start => Buffer(start + 64,
-            Entry(start, new(20), new(10), PInvoke.USN_REASON_FILE_CREATE | PInvoke.USN_REASON_CLOSE));
         TrackAndCatchUp(state, reader, @"C:\fixture", new(10), out _, maximumReadBytes: 72).ShouldBe(DirectoryStampStatus.Unavailable);
         state.Cursor.ShouldBe(64);
         state.Disabled.ShouldBeFalse();
