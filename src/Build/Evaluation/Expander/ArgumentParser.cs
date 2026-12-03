@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 #if NETFRAMEWORK
@@ -263,7 +264,7 @@ namespace Microsoft.Build.Evaluation.Expander
             }
         }
 
-        internal static bool TryGetArg(object[] args, out string? arg0)
+        internal static bool TryGetArg(object[] args, [NotNullWhen(true)] out string? arg0)
         {
             if (args.Length != 1)
             {

@@ -13,6 +13,8 @@ The evaluation engine (`Evaluator.cs`, `Expander.cs`, `LazyItemEvaluator.cs`) is
 * Undefined metadata and empty-string metadata must be treated equivalently.
 * Property precedence is last-write-wins within the import chain.
 * Gate evaluation behavior changes behind a [ChangeWave](../../documentation/wiki/ChangeWaves.md).
+* Evaluation-local filesystem caches assume filesystem stability for that evaluation: reuse observed existence/search results and directory stamps instead of repeatedly probing for each glob or listing kind.
+* Cross-evaluation reuse still requires dependency validation. Store a new snapshot only if the directory's stamp is the same before and after reading it; never attach the build's shared directory cache to a caller's `EvaluationContext`, keep it off under `-reportFileAccesses`, and never validate file contents or timestamps with directory stamps, which cover only membership. See [the directory cache spec](../../documentation/specs/directory-cache.md).
 
 ## Expander Safety
 
@@ -40,4 +42,5 @@ The evaluation engine (`Evaluator.cs`, `Expander.cs`, `LazyItemEvaluator.cs`) is
 ## Related Documentation
 
 * [ChangeWaves](../../documentation/wiki/ChangeWaves.md)
+* [Shared directory cache](../../documentation/specs/directory-cache.md)
 * [Target Maps](../../documentation/wiki/Target-Maps.md)

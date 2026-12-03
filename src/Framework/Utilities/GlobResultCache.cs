@@ -1,0 +1,300 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using Microsoft.Build.Framework;
+using Microsoft.Build.Shared.FileSystem;
+
+namespace Microsoft.Build.Shared;
+
+/// <summary>
+/// Shares glob results between evaluations. A result is stored with everything it was computed from, its
+/// <see cref="Dependency">dependencies</see>, and is reused only while every dependency still holds.
+/// </summary>
+/// <remarks>
+/// The results live in the <see cref="DirectoryListingCache"/>, which accounts for their size and drops unused ones. While a
+/// glob runs, a <see cref="Collector"/> records its dependencies; <see cref="Store"/> then decides whether the result can be
+/// shared.
+/// </remarks>
+internal sealed class GlobResultCache
+{
+    private readonly DirectoryListingCache _listings;
+
+    internal GlobResultCache(DirectoryListingCache cache) => _listings = cache;
+
+    /// <summary>
+    /// Checks that the stored listing with <paramref name="listingVersion"/> is still current. The caller also compares it with
+    /// its own evaluation's listing, so a reused glob result never disagrees with the rest of the evaluation.
+    /// </summary>
+    internal delegate DirectorySnapshotStatus SnapshotValidator(string path, FileMatcher.FileSystemEntity kind, long listingVersion);
+
+    internal bool CanAttemptSharing(string directory) => _listings.CanAttemptSharing(directory);
+
+    /// <summary>
+    /// Records that the glob read the listing <paramref name="entries"/>. Only a listing stored in the cache can be checked
+    /// for changes later, so a glob that read any other listing isn't shared.
+    /// </summary>
+    internal void RecordListing(Collector? collector, string path, FileMatcher.FileSystemEntity kind, IReadOnlyList<string> entries)
+    {
+        if (collector is null)
+        {
+            return;
+        }
+
+        if (!_listings.TryGetVersion(path, kind, entries, out long version))
+        {
+            collector.Reject();
+            return;
+        }
+
+        collector.Record(Dependency.Listing(path, kind, version));
+    }
+
+    /// <summary>
+    /// Records whether the glob found the directory <paramref name="path"/>.
+    /// </summary>
+    /// <param name="collector">The glob's collector, or <see langword="null"/> when the glob isn't shared.</param>
+    /// <param name="path">The directory.</param>
+    /// <param name="exists">Whether the directory exists.</param>
+    /// <param name="fileSystem">The file system that answered, or <see langword="null"/> when unknown. Only the real file
+    /// system's answers can be proven by directory stamps.</param>
+    internal void RecordExistence(Collector? collector, string path, bool exists, IFileSystem? fileSystem)
+    {
+        if (collector is null)
+        {
+            return;
+        }
+
+        // A missing path is recorded right away, while its parent's stamp still proves it missing.
+        if (!_listings.CanAttemptSharing(path) || (!exists && !IsProvenMissing(path, fileSystem)))
+        {
+            collector.Reject();
+            return;
+        }
+
+        collector.Record(Dependency.Existence(path, exists));
+    }
+
+    /// <summary>
+    /// Gets a stored glob result if everything it was computed from still holds. A result that no longer holds is removed;
+    /// one that can't be checked right now is kept for later evaluations.
+    /// </summary>
+    internal bool TryGet(string key, SnapshotValidator validateSnapshot, Func<string, bool> directoryExists, out string[] files)
+    {
+        if (_listings.GlobResults.TryGetValue(key, out Entry? entry))
+        {
+            DirectorySnapshotStatus status = Check(entry.Dependencies, validateSnapshot, directoryExists);
+            if (status == DirectorySnapshotStatus.Valid)
+            {
+                _listings.MarkUsed(entry);
+                files = entry.Files;
+                return true;
+            }
+
+            if (status == DirectorySnapshotStatus.Mismatch)
+            {
+                _listings.RemoveGlobResult(key, entry);
+            }
+        }
+
+        files = [];
+        return false;
+    }
+
+    /// <summary>
+    /// Stores a glob result with the dependencies <paramref name="collector"/> recorded, if a later evaluation can check them.
+    /// </summary>
+    internal void Store(string key, string[] files, FileMatcher.SearchAction action, string? failure, Collector collector)
+    {
+        // Other actions log a warning or an error, or return the file spec itself, which a stored file list doesn't reproduce.
+        if (failure is not null
+            || action is not (FileMatcher.SearchAction.None or FileMatcher.SearchAction.RunSearch or FileMatcher.SearchAction.ReturnEmptyList)
+            || !collector.Admissible)
+        {
+            return;
+        }
+
+        var dependencies = ImmutableArray.CreateBuilder<Dependency>(collector.Dependencies.Count);
+        foreach (Dependency dependency in collector.Dependencies.Values)
+        {
+            // A stored listing of a directory already proves that it exists.
+            if (dependency.Kind == DependencyKind.Existence && dependency.Exists && collector.HasListing(dependency.Path))
+            {
+                continue;
+            }
+
+            if (!CanCheckLater(dependency))
+            {
+                return;
+            }
+
+            dependencies.Add(dependency);
+        }
+
+        // A result that depends on nothing could never be invalidated.
+        if (dependencies.Count != 0)
+        {
+            _listings.TryAddGlobResult(key, new Entry(files, dependencies.ToImmutable()));
+        }
+    }
+
+    private bool IsProvenMissing(string path, IFileSystem? fileSystem)
+        => fileSystem is not null
+            && FileSystems.SupportsDirectoryCache(fileSystem)
+            && (_listings.ValidateMissingPath(path) == DirectorySnapshotStatus.Valid || _listings.TryRecordMissingPath(path, fileSystem));
+
+    /// <summary>
+    /// Whether a later evaluation can check that <paramref name="dependency"/> still holds.
+    /// </summary>
+    private bool CanCheckLater(Dependency dependency)
+    {
+        if (dependency.IsListing)
+        {
+            return true;
+        }
+
+        // The missing path's record may have been invalidated while the glob ran.
+        if (!dependency.Exists)
+        {
+            return _listings.ValidateMissingPath(dependency.Path) == DirectorySnapshotStatus.Valid;
+        }
+
+        // Like every directory a shared glob depends on, a directory it found but didn't list must be one the cache can stamp.
+        return _listings.TryReadStamp(dependency.Path, out _);
+    }
+
+    /// <summary>
+    /// Checks every dependency of a stored result. One mismatch is enough to drop the result; a dependency that can't be
+    /// checked right now only prevents its reuse this time.
+    /// </summary>
+    private DirectorySnapshotStatus Check(ImmutableArray<Dependency> dependencies, SnapshotValidator validateSnapshot, Func<string, bool> directoryExists)
+    {
+        DirectorySnapshotStatus result = DirectorySnapshotStatus.Valid;
+        foreach (Dependency dependency in dependencies)
+        {
+            DirectorySnapshotStatus status;
+            try
+            {
+                status = dependency.IsListing ? validateSnapshot(dependency.Path, dependency.Entities, dependency.ListingVersion)
+                    : !dependency.Exists ? _listings.ValidateMissingPath(dependency.Path)
+                    : directoryExists(dependency.Path) ? DirectorySnapshotStatus.Valid : DirectorySnapshotStatus.Mismatch;
+            }
+            catch (Exception ex) when (FileMatcher.IsIoRelatedExceptionOrAggregate(ex))
+            {
+                DebugTrace.WriteLine($"Could not validate cached glob dependency '{dependency.Path}': {ex.Message}", category: nameof(GlobResultCache));
+
+                // A listing that is no longer stored is gone; any other dependency only couldn't be checked this time.
+                status = dependency.IsListing && _listings.GetSnapshot(dependency.Path, dependency.Entities, dependency.ListingVersion) is null
+                    ? DirectorySnapshotStatus.Mismatch : DirectorySnapshotStatus.Unavailable;
+            }
+
+            if (status == DirectorySnapshotStatus.Mismatch)
+            {
+                return status;
+            }
+
+            if (status == DirectorySnapshotStatus.Unavailable)
+            {
+                result = status;
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Collects the dependencies of one glob while it runs. Thread-safe, because a glob lists subdirectories in parallel.
+    /// </summary>
+    internal sealed class Collector
+    {
+        private volatile bool _rejected;
+
+        internal readonly ConcurrentDictionary<(string Path, DependencyKind Kind), Dependency> Dependencies = new();
+
+        /// <summary>
+        /// Whether the glob's result may still be shared.
+        /// </summary>
+        internal bool Admissible => !_rejected;
+
+        internal void Reject() => _rejected = true;
+
+        /// <summary>
+        /// Records a dependency. If the glob saw the same path differently twice, the file system changed while it ran, so its
+        /// result isn't shared.
+        /// </summary>
+        internal void Record(Dependency dependency)
+        {
+            if (Dependencies.GetOrAdd((dependency.Path, dependency.Kind), dependency) != dependency)
+            {
+                Reject();
+            }
+        }
+
+        internal bool HasListing(string path)
+            => Dependencies.ContainsKey((path, DependencyKind.Files))
+                || Dependencies.ContainsKey((path, DependencyKind.Directories))
+                || Dependencies.ContainsKey((path, DependencyKind.FilesAndDirectories));
+    }
+
+    /// <summary>
+    /// What a glob dependency records about its path.
+    /// </summary>
+    internal enum DependencyKind
+    {
+        Files = FileMatcher.FileSystemEntity.Files,
+        Directories = FileMatcher.FileSystemEntity.Directories,
+        FilesAndDirectories = FileMatcher.FileSystemEntity.FilesAndDirectories,
+
+        /// <summary>Whether the path is an existing directory. Not a <see cref="FileMatcher.FileSystemEntity"/> value.</summary>
+        Existence = -1,
+    }
+
+    /// <summary>
+    /// Something a glob result was computed from: a stored listing, identified by its version rather than its entries so that a
+    /// replaced listing can be freed, or whether a directory exists.
+    /// </summary>
+    internal readonly record struct Dependency(string Path, DependencyKind Kind, long ListingVersion, bool Exists)
+    {
+        internal static Dependency Listing(string path, FileMatcher.FileSystemEntity entities, long version)
+            => new(path, (DependencyKind)entities, version, Exists: true);
+
+        internal static Dependency Existence(string path, bool exists) => new(path, DependencyKind.Existence, ListingVersion: 0, exists);
+
+        internal bool IsListing => Kind != DependencyKind.Existence;
+
+        internal FileMatcher.FileSystemEntity Entities => (FileMatcher.FileSystemEntity)Kind;
+    }
+
+    /// <summary>
+    /// A stored glob result.
+    /// </summary>
+    internal sealed class Entry(string[] files, ImmutableArray<Dependency> dependencies)
+    {
+        /// <summary>
+        /// The matched files. Every evaluation that reuses the result gets this array, so it is never changed; FileMatcher returns
+        /// copies to its callers.
+        /// </summary>
+        internal readonly string[] Files = files;
+        internal readonly ImmutableArray<Dependency> Dependencies = dependencies;
+        internal int LastUsedBuild;
+
+        /// <summary>
+        /// About how much memory the entry uses besides its key, so even an empty result counts against the budget.
+        /// </summary>
+        internal readonly long Size = DirectoryListingCache.EntryOverhead + DirectoryListingCache.SizeOf(files) + SizeOf(dependencies);
+
+        private static long SizeOf(ImmutableArray<Dependency> dependencies)
+        {
+            long size = 0;
+            foreach (Dependency dependency in dependencies)
+            {
+                size += DirectoryListingCache.SizeOf(dependency.Path);
+            }
+
+            return size;
+        }
+    }
+}

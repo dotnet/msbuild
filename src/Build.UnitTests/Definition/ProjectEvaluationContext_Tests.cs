@@ -11,8 +11,10 @@ using Microsoft.Build.Construction;
 using Microsoft.Build.Definition;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Evaluation.Context;
+using Microsoft.Build.Evaluation.Expander;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
+using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.FileSystem;
 using Microsoft.Build.Unittest;
 using Shouldly;
@@ -28,9 +30,10 @@ namespace Microsoft.Build.UnitTests.Definition
     /// </summary>
     public class ProjectEvaluationContext_Tests : IDisposable
     {
-        public ProjectEvaluationContext_Tests()
+        public ProjectEvaluationContext_Tests(ITestOutputHelper output)
         {
-            _env = TestEnvironment.Create();
+            _output = output;
+            _env = TestEnvironment.Create(output);
 
             _resolver = new SdkUtilities.ConfigurableMockSdkResolver(
                 new Dictionary<string, SdkResult>
@@ -47,6 +50,7 @@ namespace Microsoft.Build.UnitTests.Definition
 
         private readonly SdkUtilities.ConfigurableMockSdkResolver _resolver;
         private readonly TestEnvironment _env;
+        private readonly ITestOutputHelper _output;
 
         private static void SetResolverForContext(EvaluationContext context, SdkResolver resolver)
         {
@@ -998,6 +1002,312 @@ namespace Microsoft.Build.UnitTests.Definition
                 });
 
             evaluationCount.ShouldBe(2);
+        }
+
+        [Fact]
+        public void ExistencePropertyFunctionsStayLiveOutsideBuildEvaluations()
+        {
+            string root = _env.CreateFolder().Path;
+            string file = Path.Combine(root, "present");
+            string missing = Path.Combine(root, "missing");
+            string directory = Directory.CreateDirectory(Path.Combine(root, "directory")).FullName;
+            File.WriteAllText(file, "");
+            string xml = $"""
+                <Project>
+                  <PropertyGroup>
+                    <File>$([MSBuild]::FileExists('{file}'))</File>
+                    <Missing>$([System.IO.File]::Exists('{missing}'))</Missing>
+                    <Directory>$([System.IO.Directory]::Exists('{directory}'))</Directory>
+                  </PropertyGroup>
+                </Project>
+                """;
+            using XmlReader reader = XmlReader.Create(new StringReader(xml));
+            Project project = Project.FromXmlReader(reader, new ProjectOptions
+            {
+                ProjectCollection = _env.CreateProjectCollection().Collection,
+                EvaluationContext = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared),
+            });
+            project.GetPropertyValue("File").ShouldBe("True");
+            project.GetPropertyValue("Missing").ShouldBe("False");
+            project.GetPropertyValue("Directory").ShouldBe("True");
+
+            // A host keeps the project, and with it the evaluation's file system, after evaluation.
+            File.Delete(file);
+            File.WriteAllText(missing, "");
+            Directory.Delete(directory);
+            project.ExpandString($"$([MSBuild]::FileExists('{file}'))").ShouldBe("False");
+            project.ExpandString($"$([System.IO.File]::Exists('{missing}'))").ShouldBe("True");
+            project.ExpandString($"$([System.IO.Directory]::Exists('{directory}'))").ShouldBe("False");
+        }
+
+        [Fact]
+        public void ExistencePropertyFunctionsAnswerCorrectlyAcrossBuildEvaluations()
+        {
+            string root = _env.CreateFolder().Path;
+            string file = Path.Combine(root, "present");
+            string missing = Path.Combine(root, "missing");
+            string directory = Directory.CreateDirectory(Path.Combine(root, "directory")).FullName;
+            File.WriteAllText(file, "");
+            string xml = $"""
+                <Project>
+                  <PropertyGroup>
+                    <File>$([MSBuild]::FileExists('{file}'))</File>
+                    <Missing>$([System.IO.File]::Exists('{missing}'))</Missing>
+                    <Directory>$([System.IO.Directory]::Exists('{directory}'))</Directory>
+                    <MissingDirectory>$([MSBuild]::DirectoryExists('{missing}'))</MissingDirectory>
+                  </PropertyGroup>
+                </Project>
+                """;
+            var cache = new DirectoryListingCache();
+            Project Evaluate()
+            {
+                using XmlReader reader = XmlReader.Create(new StringReader(xml));
+                return Project.FromXmlReader(reader, new ProjectOptions
+                {
+                    ProjectCollection = _env.CreateProjectCollection().Collection,
+                    EvaluationContext = EvaluationContext.CreateForBuild(cache),
+                });
+            }
+
+            Project first = Evaluate();
+            try
+            {
+                first.GetPropertyValue("File").ShouldBe("True");
+                first.GetPropertyValue("Missing").ShouldBe("False");
+                first.GetPropertyValue("Directory").ShouldBe("True");
+                first.GetPropertyValue("MissingDirectory").ShouldBe("False");
+
+                File.Delete(file);
+                File.WriteAllText(missing, "");
+                Directory.Delete(directory);
+                Project second = Evaluate();
+                second.GetPropertyValue("File").ShouldBe("False");
+                second.GetPropertyValue("Missing").ShouldBe("True");
+                second.GetPropertyValue("Directory").ShouldBe("False");
+                second.GetPropertyValue("MissingDirectory").ShouldBe("False");
+            }
+            finally
+            {
+                cache.Clear();
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void BclExistenceFunctionsDeferEmbeddedNullPathsToBinding(bool enableWave)
+        {
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", enableWave ? null : ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+            string directory = _env.CreateFolder().Path;
+            string file = Path.Combine(directory, "present");
+            File.WriteAllText(file, "");
+            var fileSystem = new CachingFileSystemWrapper(FileSystems.Default, new DirectoryListingCache());
+            (Type Type, string Path)[] probes = [(typeof(File), file + "\0suffix"), (typeof(Directory), directory + "\0suffix")];
+
+            foreach ((Type type, string path) in probes)
+            {
+                WellKnownFunctions.TryExecuteWellKnownFunction(nameof(File.Exists), type, fileSystem,
+                    out object result, null, [path]).ShouldBeFalse();
+                result.ShouldBeNull();
+            }
+
+            // In a build evaluation, an ordinary path is answered here, so the paths above were deferred because of their nulls.
+            WellKnownFunctions.TryExecuteWellKnownFunction(nameof(File.Exists), typeof(File), fileSystem, out _, null, [file])
+                .ShouldBe(enableWave);
+        }
+
+        [WindowsOnlyTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void BclExistenceFunctionsPreserveLongPathBindingBehavior(bool enableWave)
+        {
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", enableWave ? null : ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+            string segment = new('a', 100);
+            string root = _env.CreateFolder().Path;
+            string relative = Path.Combine(segment, segment, new string('b', 50));
+            string directory = Path.Combine(root, relative);
+            Directory.CreateDirectory(@"\\?\" + directory);
+            _env.SetCurrentDirectory(root);
+            var fileSystem = new CachingFileSystemWrapper(FileSystems.Default, new DirectoryListingCache());
+            string[] paths = [directory, Path.Combine(directory, "missing"), relative, Path.Combine(relative, "missing")];
+
+            foreach (string path in paths)
+            {
+                WellKnownFunctions.TryExecuteWellKnownFunction(nameof(Directory.Exists), typeof(Directory),
+                    fileSystem, out object result, null, [path]).ShouldBeFalse();
+                result.ShouldBeNull();
+            }
+
+            // In a build evaluation, a short path is answered here, so the paths above were deferred because of their length.
+            WellKnownFunctions.TryExecuteWellKnownFunction(nameof(Directory.Exists), typeof(Directory), fileSystem, out _, null, [root])
+                .ShouldBe(enableWave);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void BclExistenceFunctionsDeferExpectedFileSystemFailuresToBinding(bool enableWave)
+        {
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", enableWave ? null : ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+            string directory = _env.CreateFolder().Path;
+            string file = Path.Combine(directory, "present");
+            File.WriteAllText(file, "");
+            Exception[] failures = [new IOException(), new UnauthorizedAccessException(), new PathTooLongException(), new ArgumentException()];
+            (Type Type, string Path)[] probes = [(typeof(File), file), (typeof(Directory), directory)];
+            foreach (Exception failure in failures)
+            {
+                var throwing = new ThrowingExistenceFileSystem(failure);
+                var fileSystem = new CachingFileSystemWrapper(throwing, new DirectoryListingCache());
+                foreach ((Type type, string path) in probes)
+                {
+                    WellKnownFunctions.TryExecuteWellKnownFunction(nameof(File.Exists), type, fileSystem,
+                        out object result, null, [path]).ShouldBeFalse();
+                    result.ShouldBeNull();
+                }
+
+                // In a build evaluation, the evaluation's file system was asked, and its failure deferred to the usual call.
+                throwing.Calls.ShouldBe(enableWave ? probes.Length : 0);
+            }
+        }
+
+        [Theory]
+        [InlineData(typeof(File), nameof(File.Exists))]
+        [InlineData(typeof(IntrinsicFunctions), nameof(IntrinsicFunctions.FileExists))]
+        public void ExistenceFunctionsCacheRelativePathsByTheirResolvedLocation(Type receiver, string function)
+        {
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+            string first = _env.CreateFolder().Path;
+            string second = _env.CreateFolder().Path;
+            File.WriteAllText(Path.Combine(first, "present"), "");
+            var fileSystem = new CachingFileSystemWrapper(FileSystems.Default, new DirectoryListingCache());
+
+            _env.SetCurrentDirectory(first);
+            WellKnownFunctions.TryExecuteWellKnownFunction(function, receiver, fileSystem, out object present, null, ["present"]).ShouldBeTrue();
+            present.ShouldBe(true);
+
+            _env.SetCurrentDirectory(second);
+            WellKnownFunctions.TryExecuteWellKnownFunction(function, receiver, fileSystem, out object missing, null, ["present"]).ShouldBeTrue();
+            missing.ShouldBe(false);
+        }
+
+        [Fact]
+        public void SharedDirectoryCacheRefreshesUpwardSearchImportsAndContentsBetweenEvaluations()
+        {
+            string root = _env.CreateFolder().Path;
+            string projectDirectory = Directory.CreateDirectory(Path.Combine(root, "subdirectory", "project")).FullName;
+            string imports = Directory.CreateDirectory(Path.Combine(root, "imports")).FullName;
+            string nearest = Path.Combine(root, "nearest.props");
+            string later = Path.Combine(root, "later.props");
+            string imported = Path.Combine(imports, "base.props");
+            string projectPath = Path.Combine(projectDirectory, "test.proj");
+            File.WriteAllText(nearest, "<Project />");
+            File.WriteAllText(imported, "<Project><PropertyGroup><ImportedValue>first</ImportedValue></PropertyGroup></Project>");
+            File.WriteAllText(projectPath, $"""
+                <Project>
+                  <PropertyGroup>
+                    <Nearest>$([MSBuild]::GetPathOfFileAbove('nearest.props', '$(MSBuildProjectDirectory)'))</Nearest>
+                    <NearestDirectory>$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildProjectDirectory)', 'nearest.props'))</NearestDirectory>
+                    <Missing Condition="!Exists('{later}')">yes</Missing>
+                  </PropertyGroup>
+                  <Import Project="{Path.Combine(imports, "*.props")}" />
+                  <Import Project="{later}" Condition="Exists('{later}')" />
+                </Project>
+                """);
+            // Each folder has its own version, so an answer checked against the wrong folder stays stale when only one changes.
+            var versions = new Dictionary<string, long>(StringComparer.Ordinal);
+            string Key(string directory) => directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            DirectoryStampStatus Read(string directory, out DirectoryChangeStamp stamp)
+            {
+                versions.TryGetValue(Key(directory), out long version);
+                stamp = new(1, 2, 3, version);
+                return Directory.Exists(directory) ? DirectoryStampStatus.Available : DirectoryStampStatus.Missing;
+            }
+            void Changed(string directory)
+            {
+                versions.TryGetValue(Key(directory), out long version);
+                versions[Key(directory)] = version + 1;
+            }
+            var cache = new DirectoryListingCache(Read);
+            Project Evaluate()
+            {
+                ProjectCollection collection = _env.CreateProjectCollection().Collection;
+                collection.RegisterLogger(new MockLogger(_output));
+                return Project.FromFile(projectPath, new ProjectOptions
+                {
+                    ProjectCollection = collection,
+                    EvaluationContext = EvaluationContext.CreateForBuild(cache),
+                });
+            }
+
+            Project first = Evaluate();
+            first.GetPropertyValue("Nearest").ShouldBe(nearest);
+            first.GetPropertyValue("NearestDirectory").ShouldBe(root);
+            first.GetPropertyValue("ImportedValue").ShouldBe("first");
+            first.GetPropertyValue("Missing").ShouldBe("yes");
+            KeyValuePair<string, GlobResultCache.Entry>[] stored = cache.GlobResults.ToArray();
+            stored.ShouldNotBeEmpty();
+            Evaluate().GetPropertyValue("ImportedValue").ShouldBe("first");
+            foreach (KeyValuePair<string, GlobResultCache.Entry> pair in stored)
+            {
+                cache.GlobResults[pair.Key].ShouldBeSameAs(pair.Value, "An unchanged evaluation reuses its shared globs.");
+            }
+
+            File.WriteAllText(imported, "<Project><PropertyGroup><ImportedValue>updated-content</ImportedValue></PropertyGroup></Project>");
+            Evaluate().GetPropertyValue("ImportedValue").ShouldBe("updated-content",
+                "Unchanged membership must not reuse imported XML contents.");
+
+            // One folder changes per step.
+            string closer = Path.Combine(projectDirectory, "nearest.props");
+            File.WriteAllText(closer, "<Project />");
+            Changed(projectDirectory);
+            Project closerAdded = Evaluate();
+            closerAdded.GetPropertyValue("Nearest").ShouldBe(closer);
+            closerAdded.GetPropertyValue("NearestDirectory").ShouldBe(projectDirectory);
+
+            File.WriteAllText(later, "<Project><PropertyGroup><ConditionalValue>present</ConditionalValue></PropertyGroup></Project>");
+            Changed(root);
+            Project laterAdded = Evaluate();
+            laterAdded.GetPropertyValue("ConditionalValue").ShouldBe("present");
+            laterAdded.GetPropertyValue("Missing").ShouldBeEmpty();
+
+            File.Delete(imported);
+            File.WriteAllText(Path.Combine(imports, "replacement.props"),
+                "<Project><PropertyGroup><ImportedValue>replacement</ImportedValue></PropertyGroup></Project>");
+            Changed(imports);
+            Evaluate().GetPropertyValue("ImportedValue").ShouldBe("replacement");
+
+            File.Delete(closer);
+            Changed(projectDirectory);
+            Project closerRemoved = Evaluate();
+            closerRemoved.GetPropertyValue("Nearest").ShouldBe(nearest);
+            closerRemoved.GetPropertyValue("NearestDirectory").ShouldBe(root);
+
+            File.Delete(later);
+            Changed(root);
+            Project laterRemoved = Evaluate();
+            laterRemoved.GetPropertyValue("ConditionalValue").ShouldBeEmpty();
+            laterRemoved.GetPropertyValue("Missing").ShouldBe("yes");
+        }
+
+        private sealed class ThrowingExistenceFileSystem(Exception failure) : ManagedFileSystem
+        {
+            internal int Calls;
+
+            public override bool FileExists(string path)
+            {
+                Calls++;
+                throw failure;
+            }
+
+            public override bool DirectoryExists(string path)
+            {
+                Calls++;
+                throw failure;
+            }
         }
 
         private void EvaluateProjects(IEnumerable<string> projectContents, EvaluationContext context, Action<Project> afterEvaluationAction)
