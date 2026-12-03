@@ -208,6 +208,13 @@ namespace Microsoft.Build.Tasks
         private protected abstract bool TryResolveSources();
 
         /// <summary>
+        /// Lets a task identify inputs that refer to the existing destination before it is unlinked.
+        /// </summary>
+        private protected virtual void BeforeOverwrite()
+        {
+        }
+
+        /// <summary>
         /// Collects the entries to write to the archive, logging an error for any that can't be added.
         /// </summary>
         /// <param name="format">The tar entry format the archive is written in.</param>
@@ -407,8 +414,24 @@ namespace Microsoft.Build.Tasks
         /// Gets the location of a directory with links resolved, as the operating system resolves them.
         /// </summary>
         private protected static string GetResolvedDirectoryPath(DirectoryInfo directory)
-            => (NativeMethodsShared.IsWindows ? directory.ResolveLinkTarget(returnFinalTarget: true)?.FullName : NativeMethodsShared.RealPath(directory.FullName))
-                ?? directory.FullName;
+        {
+            if (!NativeMethodsShared.IsWindows)
+            {
+                return NativeMethodsShared.RealPath(directory.FullName) ?? directory.FullName;
+            }
+
+            // ResolveLinkTarget only accepts a link in the final component. Find the nearest linked ancestor: the
+            // final target returned by Windows resolves the path through that ancestor, and the suffix contains no links.
+            for (DirectoryInfo? ancestor = directory; ancestor is not null; ancestor = ancestor.Parent)
+            {
+                if (ancestor.LinkTarget is not null && ancestor.ResolveLinkTarget(returnFinalTarget: true) is { } target)
+                {
+                    return Path.Join(target.FullName, directory.FullName.AsSpan(ancestor.FullName.Length).TrimStart(Path.DirectorySeparatorChar));
+                }
+            }
+
+            return directory.FullName;
+        }
 
         /// <summary>
         /// Compares the names of two existing entries, accounting for case sensitivity at each directory, not just on the host OS.
@@ -541,6 +564,7 @@ namespace Microsoft.Build.Tasks
 
                 try
                 {
+                    BeforeOverwrite();
                     File.Delete(DestinationFileInfo.FullName);
                 }
                 catch (Exception e)

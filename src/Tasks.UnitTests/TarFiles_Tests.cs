@@ -340,6 +340,35 @@ namespace Microsoft.Build.Tasks.UnitTests
             TarDirectory_Tests.ReadTarEntries(previousArchive.Path).Select(entry => entry.Name).ShouldBe(["file.txt"]);
         }
 
+        [RequiresSymbolicLinksFact]
+        public void OverwriteSkipsThePreviousArchiveReachedThroughADirectoryLink()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder root = env.CreateFolder(createFolder: true);
+            TransientTestFolder real = env.CreateFolder(Path.Combine(root.Path, "real"));
+            TransientTestFolder nested = env.CreateFolder(Path.Combine(real.Path, "nested"));
+            TransientTestFile archive = env.CreateFile(nested, "previous.tar", "old archive");
+            env.CreateFile(env.CreateFolder(Path.Combine(nested.Path, "other")), "previous.tar", "keep me");
+            string alias = Path.Combine(root.Path, "alias");
+            Directory.CreateSymbolicLink(alias, real.Path);
+            string aliasDirectory = Path.Combine(alias, "nested");
+
+            TarFiles task = new()
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(archive.Path),
+                Overwrite = true,
+                SourceFiles = [new TaskItem(Path.Combine(aliasDirectory, "previous.tar")), new TaskItem(Path.Combine(aliasDirectory, "other", "previous.tar"))],
+                SourceFilesRoot = new TaskItem(aliasDirectory),
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            task.Execute().ShouldBeTrue(_mockEngine.Log);
+            TarEntry entry = TarDirectory_Tests.ReadTarEntries(archive.Path).ShouldHaveSingleItem();
+            entry.Name.ShouldBe("other/previous.tar");
+            TarDirectory_Tests.ReadContent(entry).ShouldBe("keep me");
+        }
+
         [Fact]
         public void ItemMetadataOverridesOwnershipAndMode()
         {

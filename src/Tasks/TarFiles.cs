@@ -32,6 +32,8 @@ namespace Microsoft.Build.Tasks
         /// </summary>
         private const int MaxUnixFileMode = 0xFFF;
 
+        private HashSet<string>? _overwrittenArchiveAliases;
+
         /// <summary>
         /// Gets or sets the files and directories to create a tar archive from.
         /// </summary>
@@ -69,6 +71,7 @@ namespace Microsoft.Build.Tasks
         /// <inheritdoc />
         private protected override bool TryResolveSources()
         {
+            _overwrittenArchiveAliases = null;
             // MSBuild reports a missing SourceFiles parameter itself and passes an empty item list as an empty array; null is
             // only possible when the task is created directly.
             if (SourceFiles is not { Length: > 0 })
@@ -79,6 +82,37 @@ namespace Microsoft.Build.Tasks
 
             return true;
         }
+
+        /// <inheritdoc />
+        private protected override void BeforeOverwrite()
+        {
+            string? resolvedDestination = null;
+            foreach (ITaskItem item in SourceFiles)
+            {
+                ReadOnlySpan<char> name = Path.GetFileName(Path.TrimEndingDirectorySeparator(item.ItemSpec.AsSpan()));
+                if (!name.Equals(DestinationFileInfo.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string path = GetSourcePath(item);
+                if (path == DestinationFileInfo.FullName || !File.Exists(path))
+                {
+                    continue;
+                }
+
+                // Resolve only the directories: a file symlink or hard link is a separate entry that survives the unlink.
+                resolvedDestination ??= ResolveParent(DestinationFileInfo);
+                if (AreSameEntryPaths(ResolveParent(new FileInfo(path)), resolvedDestination))
+                {
+                    (_overwrittenArchiveAliases ??= new(StringComparer.Ordinal)).Add(path);
+                }
+            }
+
+            static string ResolveParent(FileInfo file) => Path.Combine(GetResolvedDirectoryPath(file.Directory!), file.Name);
+        }
+
+        private string GetSourcePath(ITaskItem item) => Path.TrimEndingDirectorySeparator(TaskEnvironment.GetAbsolutePath(item.ItemSpec).GetCanonicalForm());
 
         /// <inheritdoc />
         private protected override void LogCreatingArchive(int entryCount)
@@ -106,12 +140,12 @@ namespace Microsoft.Build.Tasks
 
             foreach (ITaskItem item in SourceFiles)
             {
-                string sourcePath = Path.TrimEndingDirectorySeparator(TaskEnvironment.GetAbsolutePath(item.ItemSpec).GetCanonicalForm());
+                string sourcePath = GetSourcePath(item);
 
                 // Like TarDirectory, which lists its sources before it creates the archive, never add the archive to itself. This
                 // can happen when the items come from a glob that also matches the archive of a previous build. TryPrepare
                 // has already removed it, so a case-only variant that still exists is a distinct source.
-                if (sourcePath == DestinationFileInfo.FullName ||
+                if (sourcePath == DestinationFileInfo.FullName || _overwrittenArchiveAliases?.Contains(sourcePath) == true ||
                     (sourcePath.Equals(DestinationFileInfo.FullName, FileUtilities.PathComparison) && !Path.Exists(sourcePath)))
                 {
                     Log.LogMessageFromResources(MessageImportance.Low, "TarFiles.DidNotAddDestinationFile", sourcePath);
