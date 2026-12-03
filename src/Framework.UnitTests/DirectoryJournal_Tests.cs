@@ -960,7 +960,7 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
 
         // Windows writes a journal record when a change adds a new reason to the file's open, so renaming twice through one
         // handle is the case where a second record could be left out.
-        using Microsoft.Win32.SafeHandles.SafeFileHandle handle = CreateFileW(file, Delete | Synchronize, 7, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        using Microsoft.Win32.SafeHandles.SafeFileHandle handle = CreateFileW(file, Delete | Synchronize, ShareAll, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
         handle.IsInvalid.ShouldBeFalse();
         try
         {
@@ -1001,6 +1001,8 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
 
     private const uint Delete = 0x00010000;
     private const uint Synchronize = 0x00100000;
+    private const uint ShareAll = 7; // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+    private const uint OpenExisting = 3;
     private const int FileRenameInfo = 3;
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]

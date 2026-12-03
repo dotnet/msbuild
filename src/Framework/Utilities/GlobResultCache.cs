@@ -282,7 +282,7 @@ internal sealed class GlobResultCache
         internal int LastUsedBuild;
 
         /// <summary>
-        /// About how much memory the entry uses, so even an empty result counts against the budget.
+        /// About how much memory the entry uses besides its key, so even an empty result counts against the budget.
         /// </summary>
         internal readonly long Size = DirectoryListingCache.EntryOverhead + DirectoryListingCache.SizeOf(files) + SizeOf(dependencies);
 

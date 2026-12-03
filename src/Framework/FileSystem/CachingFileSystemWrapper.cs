@@ -41,7 +41,7 @@ namespace Microsoft.Build.Shared.FileSystem
 
             // Directory stamps vouch only for the real file system's answers.
             _directoryListingCache = ServesBuildEvaluation && FileSystems.SupportsDirectoryCache(fileSystem)
-                ? directoryListingCache!.ForEvaluation() : null;
+                ? directoryListingCache?.ForEvaluation() : null;
             Func<string, bool> directoryExists = fileSystem.DirectoryExists;
             Func<string, bool> fileExists = fileSystem.FileExists;
             Func<string, bool> fileOrDirectoryExists = fileSystem.FileOrDirectoryExists;

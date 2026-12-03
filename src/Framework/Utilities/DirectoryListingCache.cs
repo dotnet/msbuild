@@ -35,15 +35,15 @@ namespace Microsoft.Build.Shared;
 internal sealed class DirectoryListingCache
 {
     /// <summary>
-    /// About how much memory the shared listings and glob results may use: their paths (listing entries, glob result files
-    /// and glob dependencies) and the entries themselves.
+    /// About how much memory the shared listings and glob results may use: their keys, their paths (listing entries, glob
+    /// result files and glob dependencies) and the entries themselves.
     /// </summary>
     internal const long DefaultMaximumCachedBytes = 100L * 1024 * 1024;
 
     /// <summary>
-    /// The memory an entry uses besides its paths: its objects and its slot in a dictionary.
+    /// The memory an entry uses besides its key and its paths: its objects, its stamp and its slot in a dictionary.
     /// </summary>
-    internal const long EntryOverhead = 64;
+    internal const long EntryOverhead = 256;
 
     /// <summary>
     /// The memory a path uses besides its characters: the string object and the reference to it.
@@ -199,8 +199,9 @@ internal sealed class DirectoryListingCache
     internal bool TryAddGlobResult(string key, GlobResultCache.Entry entry)
     {
         entry.LastUsedBuild = _retention.Build;
+        long size = SizeOf(key) + entry.Size;
         // A result that is already stored is kept; see above.
-        if (_globResults.ContainsKey(key) || !_retention.TryReserve(entry.Size))
+        if (_globResults.ContainsKey(key) || !_retention.TryReserve(size))
         {
             return false;
         }
@@ -210,7 +211,7 @@ internal sealed class DirectoryListingCache
             return true;
         }
 
-        _retention.Release(entry.Size);
+        _retention.Release(size);
         return false;
     }
 
@@ -218,7 +219,7 @@ internal sealed class DirectoryListingCache
     {
         if (TryRemoveExact(_globResults, key, entry))
         {
-            _retention.Release(entry.Size);
+            _retention.Release(SizeOf(key) + entry.Size);
         }
     }
 
@@ -252,6 +253,7 @@ internal sealed class DirectoryListingCache
         out IReadOnlyList<string> snapshot)
     {
         var key = (directory, kind);
+        long size = EntryOverhead + SizeOf(directory) + SizeOf(entries);
         IReadOnlyList<string>? stored = null;
         while (true)
         {
@@ -264,7 +266,6 @@ internal sealed class DirectoryListingCache
                 return true;
             }
 
-            long size = EntryOverhead + SizeOf(entries);
             if (!_retention.TryReserve(size))
             {
                 snapshot = entries;

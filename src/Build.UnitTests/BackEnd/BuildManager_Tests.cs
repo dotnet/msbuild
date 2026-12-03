@@ -1260,9 +1260,19 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 return [.. result.ResultsByTarget["Build"].Items.Select(item => Path.GetFileName(item.ItemSpec)).OrderBy(name => name, StringComparer.Ordinal)];
             }
 
+            // On Linux and macOS a folder is cached only once its timestamps are old enough to compare.
+            if (!NativeMethodsShared.IsWindows)
+            {
+                Thread.Sleep(1100);
+            }
+
             Build().ShouldBe(["a.cs"]);
             DirectoryListingCache shared = SharedDirectoryCache(_buildManager);
             shared.ShouldNotBeNull();
+            if (shared.TryReadStamp(root, out _))
+            {
+                shared.CachedBytes.ShouldBeGreaterThan(0, "The first build stored the folder's listing, so the second must notice the new file.");
+            }
 
             // No build looks this entry up; for the next few builds only clearing the cache removes it.
             shared.TryAddGlobResult("kept", new GlobResultCache.Entry([], [])).ShouldBeTrue();
