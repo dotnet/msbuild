@@ -34,6 +34,7 @@
     <Compile Include="..\GlobalUsings.cs" Link="GlobalUsings.cs" />
 
     <!-- Source Files -->
+    <None Include="TaskDocumentation.xml" />
     <Compile Include="BuiltInTasks.cs" />
     <Compile Include="AssemblyDependency\AssemblyAttributes.cs" />
     <Compile Include="AssemblyDependency\AssemblyMetadata.cs" />

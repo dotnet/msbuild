@@ -23,6 +23,10 @@ Contributed tasks must have unit tests in place to prove they work and to preven
 ## Documentation
 You can document the new task in the [visualstudio-docs](https://github.com/MicrosoftDocs/visualstudio-docs/tree/main/docs/msbuild) repository.  This helps users discover the new functionality.  The easiest way is to copy the documentation page for an existing task as a template.
 
+For repeated XML documentation, put the shared content in a separate `.xml` file and reference it with `<include file="..." path="..." />`.
+The `file` path is relative to the C# source file. The `path` attribute is an XPath that selects the documentation element.
+For example, `TarDirectory` and `Untar` share remarks with `<include file="TaskDocumentation.xml" path="doc/TarTaskRuntime/remarks" />`.
+
 ## Ship schedule
 MSBuild ships regularly with Visual Studio.  It also is updated in Preview releases.  Once your contribution is merged, expect it to be available in the next release.
 
