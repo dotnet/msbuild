@@ -297,8 +297,72 @@ internal class TypeLoader
             localAssemblies,
             runtimeAssemblies);
 #endif
-        return new MetadataLoadContext(new PathAssemblyResolver(assembliesDictionary.Values));
+        MetadataAssemblyResolver resolver = new PathAssemblyResolver(assembliesDictionary.Values);
+#if NET
+        if (OperatingSystem.IsWindows())
+        {
+            resolver = new LegacyGacMetadataResolver(resolver);
+        }
+#endif
+        return new MetadataLoadContext(resolver);
     }
+
+#if NET
+    // .NET cannot load the Framework GAC, but metadata inspection of out-of-process tasks
+    // may need their Framework dependencies, such as Microsoft.Build.Utilities.v3.5.
+    private sealed class LegacyGacMetadataResolver(MetadataAssemblyResolver primary) : MetadataAssemblyResolver
+    {
+        public override Assembly Resolve(MetadataLoadContext context, AssemblyName assemblyName)
+        {
+            Assembly assembly = primary.Resolve(context, assemblyName);
+            if (assembly is not null)
+            {
+                return assembly;
+            }
+
+            string path = GetClr2GacAssemblyPath(assemblyName) ?? GetClr4GacAssemblyPath(assemblyName);
+            return path is null ? null : context.LoadFromAssemblyPath(path);
+        }
+    }
+
+    internal static string GetClr2GacAssemblyPath(AssemblyName assemblyName) => GetGacAssemblyPath(assemblyName, false);
+
+    internal static string GetClr4GacAssemblyPath(AssemblyName assemblyName) => GetGacAssemblyPath(assemblyName, true);
+
+    private static string GetGacAssemblyPath(AssemblyName assemblyName, bool clr4)
+    {
+        if (!OperatingSystem.IsWindows()
+            || string.IsNullOrEmpty(assemblyName.Name)
+            || assemblyName.Name is "." or ".."
+            || assemblyName.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            || assemblyName.Version is null
+            || assemblyName.GetPublicKeyToken() is not { Length: > 0 } token)
+        {
+            return null;
+        }
+
+        string culture = assemblyName.CultureName ?? string.Empty;
+        if (culture.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            return null;
+        }
+
+        string identityDirectory = $"{(clr4 ? "v4.0_" : string.Empty)}{assemblyName.Version}_{culture}_{Convert.ToHexString(token).ToLowerInvariant()}";
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string gacRoot = clr4 ? Path.Combine(windows, "Microsoft.NET", "assembly") : Path.Combine(windows, "assembly");
+        string[] caches = ["GAC_MSIL", "GAC_32", "GAC_64", "GAC"];
+        foreach (string cache in caches)
+        {
+            string path = Path.Combine(gacRoot, cache, assemblyName.Name, identityDirectory, assemblyName.Name + ".dll");
+            if (File.Exists(path))
+            {
+                return path;
+            }
+        }
+
+        return null;
+    }
+#endif
 
     // MetadataLoadContext can expose a PropertyInfo even when resolving PropertyType fails because a
     // dependency is absent. Reading the PropertySig blob from the declaring assembly avoids resolving that
