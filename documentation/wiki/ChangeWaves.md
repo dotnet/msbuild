@@ -37,10 +37,10 @@ Change wave checks around features will be removed in the release that accompani
 
 ### 18.15
 - [Untar extracts symbolic and hard link entries instead of skipping them.](https://github.com/dotnet/msbuild/pull/15747) Links that resolve outside the destination directory are rejected with MSB4340. The `Include` and `Exclude` filters ignore the leading `./` that archives created from `.` add to every entry name, and a single pattern is normalized like a list of patterns, so patterns that contain `/` also match on Windows. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to skip link entries and keep the previous filter matching.
+- [Build evaluations reuse directory listings, glob results and missing-path answers from earlier evaluations and builds, after checking through the USN journal (NTFS, ReFS) or folder metadata (local Linux and macOS filesystems) that the folders they depend on haven't changed. Within a build evaluation, the `Exists` property functions of `[MSBuild]`, `System.IO.File` and `System.IO.Directory` reuse the evaluation's answers.](https://github.com/dotnet/msbuild/pull/15613) See [the directory cache spec](../specs/directory-cache.md).
 
 ### 18.14
 - [AssignTargetPath recognizes forward slashes in relative path specifiers and correctly handles relative paths outside the root folder cone on Windows.](https://github.com/dotnet/msbuild/pull/15267)
-- [Build evaluations reuse directory listings, glob results and missing-path answers from earlier evaluations and builds, after checking through the USN journal (NTFS, ReFS) or folder metadata (local Linux and macOS filesystems) that the folders they depend on haven't changed. Within a build evaluation, the `Exists` property functions of `[MSBuild]`, `System.IO.File` and `System.IO.Directory` reuse the evaluation's answers.](https://github.com/dotnet/msbuild/pull/15613) See [the directory cache spec](../specs/directory-cache.md).
 - [AddToWin32Manifest preserves the generated manifest's timestamp when its contents are unchanged, allowing CoreCompile to skip unchanged builds with PreferNativeArm64 enabled.](https://github.com/dotnet/msbuild/issues/15417) Set `MSBUILDDISABLEFEATURESFROMVERSION=18.14` to retain unconditional manifest writes.
 
 ### 18.13
