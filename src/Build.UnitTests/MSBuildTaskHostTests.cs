@@ -38,6 +38,29 @@ public class MSBuildTaskHostTests(ITestOutputHelper testOutput) : IDisposable
         success.ShouldBeTrue();
     }
 
+    /// <summary>
+    ///  Verifies that the CLR2 task host can load its localized resources. The task asks the build engine to build
+    ///  a project, which the task host refuses by logging MSB5022 from its satellite assembly for the UI culture
+    ///  that MSBuild passes to it.
+    /// </summary>
+    [WindowsNet35OnlyFact]
+    public void BuildEngineCallbackErrorIsLocalized()
+    {
+        TransientTestFolder testFolder = _environment.CreateFolder(createFolder: true);
+
+        CopyFilesRecursively(Path.Combine(TestAssetsRootPath, "Net35BuildEngineCallbackTask"), testFolder.Path);
+        string projectFilePath = Path.Combine(testFolder.Path, "RunBuildEngineCallbackTask.proj");
+
+        _environment.SetEnvironmentVariable("DOTNET_CLI_UI_LANGUAGE", "de");
+
+        string output = RunnerUtilities.ExecBootstrapedMSBuild($"\"{projectFilePath}\"", out bool success, outputHelper: testOutput);
+
+        success.ShouldBeFalse(customMessage: output);
+
+        // Only the ASCII prefix of the German message is checked, so the assertion doesn't depend on console encoding.
+        output.ShouldContain("MSB5022: Der MSBuild-Aufgabenhost", customMessage: output);
+    }
+
     private static void CopyFilesRecursively(string sourcePath, string targetPath)
     {
         // First Create all directories
