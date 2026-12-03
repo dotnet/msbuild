@@ -24,18 +24,25 @@ internal sealed class BuildInsights
     /// </summary>
     public BuildIncrementalityInfo? Incrementality { get; }
 
+    /// <summary>
+    /// Whether and how the shared directory cache was used.
+    /// </summary>
+    public DirectoryCacheInfo? DirectoryCache { get; }
+
     public BuildInsights(
         List<TaskDetailInfo> tasks,
         List<TargetDetailInfo> targets,
         TargetsSummaryInfo targetsSummary,
         TasksSummaryInfo tasksSummary,
-        BuildIncrementalityInfo? incrementality = null)
+        BuildIncrementalityInfo? incrementality = null,
+        DirectoryCacheInfo? directoryCache = null)
     {
         Tasks = tasks;
         Targets = targets;
         TargetsSummary = targetsSummary;
         TasksSummary = tasksSummary;
         Incrementality = incrementality;
+        DirectoryCache = directoryCache;
     }
 
     internal record TasksSummaryInfo(TaskCategoryStats? Microsoft, TaskCategoryStats? Custom);
@@ -107,4 +114,17 @@ internal sealed class BuildInsights
         double IncrementalityRatio,
         int UpToDateInputOutputTargetsCount,
         int ExecutedInputOutputTargetsCount);
+
+    /// <summary>
+    /// Whether and how the shared directory cache was used in the build.
+    /// </summary>
+    /// <param name="Status">
+    /// <c>DisabledByChangeWave</c>, <c>NotUsed</c> (no build evaluation used it, or none read a directory stamp through it),
+    /// or how many directory stamps could be read: <c>Unavailable</c> (none), <c>PartiallyAvailable</c> (some) or
+    /// <c>Active</c> (all).
+    /// </param>
+    /// <param name="PrimaryUnavailableReason">The most frequent <c>StampUnavailable</c> counter, or null when every stamp read
+    /// succeeded or the cache wasn't used.</param>
+    /// <param name="Counters">Nonzero outcome counters, keyed by <see cref="Microsoft.Build.Shared.DirectoryCacheCounter"/> name.</param>
+    internal record DirectoryCacheInfo(string Status, string? PrimaryUnavailableReason, Dictionary<string, long> Counters);
 }

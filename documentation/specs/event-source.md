@@ -10,13 +10,14 @@ This document covers **MSBuild tracing via `EventSource`**, not MSBuild's logger
 
 MSBuild's tracing provider is `Microsoft-Build`, implemented by `Microsoft.Build.Eventing.MSBuildEventSource`.
 
-MSBuild defines three keywords:
+MSBuild defines four keywords:
 
 | Keyword | Value | Meaning |
 | --- | --- | --- |
 | `All` | `0x1` | Applied to general MSBuild tracing events. |
 | `PerformanceLog` | `0x2` | Subset of low-volume events that MSBuild can also mirror to its text performance log. |
 | `EvaluationMeasurements` | `0x4` | Opt-in project evaluation totals and completed-pass measurements. These events are not included by `All`. |
+| `DirectoryCache` | `0x8` | Opt-in shared directory cache diagnostics: one event per cache decision at `Verbose` level and per-build counters at `Informational` level. These events are not included by `All`. |
 
 ### How traces are collected
 
@@ -25,16 +26,16 @@ MSBuild defines three keywords:
 | Event tracing tooling such as PerfView | Full `Microsoft-Build` provider events. On Windows this is the normal way to inspect traces. |
 | `DOTNET_PERFLOG_DIR` environment variable | A text file written by `PerformanceLogEventListener` containing only events marked with the `PerformanceLog` keyword. |
 
-Example PerfView collection:
+Example PerfView collection for a performance trace. Without a keyword mask, `*Microsoft-Build` enables every keyword at `Verbose` level, including the high-volume `DirectoryCache` decision events, so the mask `0x7` selects only `All`, `PerformanceLog` and `EvaluationMeasurements`:
 
 ```text
-PerfView /OnlyProviders=*Microsoft-Build run MSBuild.exe <project-or-solution>
+PerfView /OnlyProviders=*Microsoft-Build:0x7:Verbose run MSBuild.exe <project-or-solution>
 ```
 
 Example:
 
 ```text
-..\PerfView /OnlyProviders=*Microsoft-Build run .\MSBuild.exe .\MSBuild.slnx
+..\PerfView /OnlyProviders=*Microsoft-Build:0x7:Verbose run .\MSBuild.exe .\MSBuild.slnx
 ```
 
 To collect only the opt-in evaluation measurements with PerfView:
@@ -50,6 +51,14 @@ dotnet-trace collect --providers Microsoft-Build:0x4:Informational -- dotnet bui
 ```
 
 `EvaluationMeasurements` is intentionally separate from `All`; include both keyword masks when both event families are needed.
+
+To see why the shared directory cache hit or missed, collect `DirectoryCache` at `Verbose` level. Use `Informational` to get only the per-build counters:
+
+```text
+dotnet-trace collect --providers Microsoft-Build:0x8:Verbose -- dotnet build <project-or-solution>
+```
+
+When no session enables the keyword, a decision costs a counter increment and an `IsEnabled` check; no event payload is built. A session that enables every keyword at `Verbose` level, such as a provider without a keyword mask, also receives the decision events, which number in the hundreds or thousands per evaluation. Leave `0x8` out of the mask for performance traces.
 
 ## How to read an MSBuild trace quickly
 
@@ -95,7 +104,7 @@ MSBuild mostly models traceable work as **`Start` / `Stop` event pairs**. Treat 
 
 Important details:
 
-* MSBuild does **not** define custom `EventTask` values or custom related-activity IDs. Most paired events rely on their names rather than explicit opcodes; evaluation measurement events 113 and 114 explicitly use the `Info` opcode.
+* MSBuild does **not** define custom `EventTask` values or custom related-activity IDs. Most paired events rely on their names rather than explicit opcodes; evaluation measurement events 113 and 114 and directory cache events 117 and 118 explicitly use the `Info` opcode.
 * Correlation is therefore mostly by **paired event names**, **thread/process context**, and **payload identity** such as project path, target name, task ID, submission ID, node ID, or plugin name.
 * Parent/child relationships are the code-flow relationships you see in the trace. For example, `Evaluate*` usually appears inside `BuildProject*`, and `ExecuteTask*` usually appears inside `Target*`.
 * Not every `Stop` event implies success. Some stop events only mean "scope ended." Success is only explicit when there is a payload such as `result`, `success`, `succeeded`, `wasUpToDate`, `wasResultCached`, or `cacheResultType`.
@@ -160,6 +169,8 @@ Only rows marked **PerfLog = Yes** are included in the `DOTNET_PERFLOG_DIR` text
 | `ParseStart` (33)<br/>`ParseStop` (34) | No | Around `ProjectParser.Parse`, which turns already-loaded XML into `ProjectRootElement` objects. | `projectFileName`: project file being parsed. |
 | `LoadDocumentStart` (29)<br/>`LoadDocumentStop` (30) | Yes | Around loading an XML project document from disk into `XmlDocumentWithLocation`. | `fullPath`: full path of the file being loaded. |
 | `SaveStart` (39)<br/>`SaveStop` (40) | No | Around saving a `ProjectRootElement` back to disk. | `fileLocation`: target file location being saved. |
+| `DirectoryCacheDecision` (117) | No | One event per shared directory cache decision while `DirectoryCache` is enabled at `Verbose` level: a listing, glob or missing-path lookup, a store or the reason it was not stored, and each directory stamp read with the reason it was unavailable. `EvaluationsUsingCache`, `StampEvaluationReuse`, `JournalBytesRead` and `IdleEntriesDropped` are only counted, not written as decisions. High volume. | `decision` (`string`): a `DirectoryCacheCounter` name such as `ListingHits`, `ListingMissesChanged`, `GlobNotStoredListingNotCached` or `StampUnavailableUnsupportedFileSystemOverlay`. Every name is listed in [VS-Telemetry-Data.md](../VS-Telemetry-Data.md#5-shared-directory-cache-telemetry).<br/>`path` (`string`): the directory, probed path or glob key. |
+| `DirectoryCacheStatistics` (118) | No | At the end of each build, while `DirectoryCache` is enabled at `Informational` level, the build manager and each worker node write the outcomes their cache counted during the build. In-proc nodes share the build manager's cache, so each outcome appears once. Omitted when there are none. | `counters` (`string`): nonzero counters as semicolon-separated `name=value` pairs. |
 
 ### Target and task execution
 

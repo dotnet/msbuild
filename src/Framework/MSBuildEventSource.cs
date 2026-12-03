@@ -39,6 +39,12 @@ namespace Microsoft.Build.Eventing
             /// Keyword for opt-in project evaluation duration measurements.
             /// </summary>
             public const EventKeywords EvaluationMeasurements = (EventKeywords)0x4;
+
+            /// <summary>
+            /// Keyword for opt-in shared directory cache diagnostics: per-decision events at verbose level
+            /// and per-build counters at informational level.
+            /// </summary>
+            public const EventKeywords DirectoryCache = (EventKeywords)0x8;
         }
 
         /// <summary>
@@ -898,6 +904,31 @@ namespace Microsoft.Build.Eventing
         public void StrictModeDirectoryScanStop(int buildId, string projectFile)
         {
             WriteEvent(116, buildId, projectFile);
+        }
+        #endregion
+
+        #region Directory cache events
+
+        /// <summary>
+        /// Records one shared directory cache decision, such as a hit or a miss with its reason.
+        /// </summary>
+        /// <param name="decision">The outcome name, for example <c>ListingHits</c> or <c>ListingMissesChanged</c>.</param>
+        /// <param name="path">The directory, probed path, or glob the decision applies to.</param>
+        [Event(117, Level = EventLevel.Verbose, Opcode = EventOpcode.Info, Keywords = Keywords.DirectoryCache)]
+        public void DirectoryCacheDecision(string decision, string path)
+        {
+            WriteEvent(117, decision, path);
+        }
+
+        /// <summary>
+        /// Records the directory cache outcomes counted during a build. The build manager and each node
+        /// report at the end of a build; in-proc nodes share the build manager's cache.
+        /// </summary>
+        /// <param name="counters">Nonzero counters as semicolon-separated name=value pairs.</param>
+        [Event(118, Level = EventLevel.Informational, Opcode = EventOpcode.Info, Keywords = Keywords.DirectoryCache)]
+        public void DirectoryCacheStatistics(string counters)
+        {
+            WriteEvent(118, counters);
         }
         #endregion
     }

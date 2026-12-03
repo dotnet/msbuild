@@ -31,7 +31,7 @@ flowchart LR
     COLLECTOR["Telemetry collector"]
 
     CLIENT -->|"build request, start time, server state<br/>(server connection)"| OWNER
-    WORKER -->|"task and target data<br/>(node connection)"| OWNER
+    WORKER -->|"task and target data, directory cache counts<br/>(node connection)"| OWNER
     TASKHOST -->|"events logged by tasks<br/>(node connection)"| LOGGERS
     OWNER -->|"build event per build, hang diagnostics<br/>(VS telemetry API)"| SESSION
     CRASHED -.->|"crash event<br/>(a session is created if the process has none)"| SESSION
@@ -77,6 +77,7 @@ The primary telemetry event capturing overall build information.
 | `ProjectPath` | string | Path to the project file being built |
 | `FailureCategory` | string | Primary failure category when build fails (see Error Categorization) |
 | `ErrorCounts` | object | Breakdown of errors by category (see Error Categorization) |
+| `DirectoryCacheStatus`, `DirectoryCachePrimaryUnavailableReason`, `DirectoryCacheCounters` | string | The shared directory cache summary as strings, reported by every build, including on .NET (see [Shared Directory Cache Telemetry](#5-shared-directory-cache-telemetry)) |
 
 `TaskHostConsoleOutputForwarded` records actual use, not enablement, and contains no console text or task identity.
 
@@ -151,6 +152,47 @@ Classifies builds as full or incremental based on how many targets with `Inputs`
 Each target outcome is counted where it occurs. A target that runs and is later requested again contributes once to `ExecutedTargetsCount` and once to `SkippedDueToPreviouslyBuiltCount`. Results reused from another request do not contribute to the Inputs/Outputs ratio. A build is classified as **Incremental** when `IncrementalityRatio` is at least 0.7, and as **Unknown** when no target with `Inputs` and `Outputs` was either executed or skipped as up to date.
 
 Queries that combine historical and current data should partition on `BuildInsightsSchemaVersion`. Version 1 used unique target details and calculated `IncrementalityRatio` from all skipped targets; version 2 uses target outcomes and the Inputs/Outputs ratio described above.
+
+## 5. Shared Directory Cache Telemetry
+
+Reports whether build evaluations used the shared directory cache (change wave 18.15), why directories could not be cached, and how often listings, glob results and missing-path answers were reused.
+
+### Directory Cache Info (`DirectoryCache` Activity Property)
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `Status` | string | `DisabledByChangeWave`, `NotUsed` (no build evaluation used the cache, or none read a directory stamp through it), or how many directory stamps could be read: `Unavailable` (none), `PartiallyAvailable` (some) or `Active` (all). Whether listings, globs and missing paths were then stored is in the `*Stores` and `*NotStored*` counters |
+| `PrimaryUnavailableReason` | string | The most frequent `StampUnavailable*` counter, or null when every stamp read succeeded or the cache wasn't used |
+| `Counters` | object | Nonzero counters by name, summed over the build |
+
+Each cache owner counts its own outcomes: the build manager and each worker node (in-proc nodes share the build manager's cache). As it shuts down at the end of a build, each node sends the build manager its counts over the node connection, whether or not node telemetry is collected. The `DirectoryCache` activity property, like the rest of the build insights, is reported only where node telemetry is collected (`MSBuild.exe` and Visual Studio on .NET Framework). A counter name is stable once released.
+
+| Counters | Meaning |
+|----------|---------|
+| `EvaluationsUsingCache` | Build evaluations that used the shared cache |
+| `ListingHits`, `ListingMissesNotCached`, `ListingMissesChanged`, `ListingMissesUnavailable` | Directory listing lookups: reused, not in the cache, invalidated by a change, or not validated because the directory stamp was unavailable |
+| `ListingStores`, `ListingNotStoredNoStamp`, `ListingNotStoredTooRecent`, `ListingNotStoredEnumerationFailed`, `ListingNotStoredSymbolicLink`, `ListingNotStoredChangedDuringEnumeration`, `ListingNotStoredCapacity` | Whether a fresh listing was stored, and why not: no stamp before or after enumeration, a stamp younger than the 1.05 s age window (Linux and macOS), a failed or denied enumeration, a symbolic link entry (Linux and macOS), a change during enumeration, or a full cache |
+| `GlobHits`, `GlobMissesNotCached`, `GlobMissesChanged`, `GlobMissesUnavailable` | Shared glob result lookups: reused, not in the cache, invalidated by a change, or not validated because a stamp was unavailable or the evaluation already holds another version of a listing |
+| `GlobNotShareable` | Globs that start in a directory the cache can't stamp |
+| `GlobStores`, `GlobNotStoredListingNotCached`, `GlobNotStoredMissingPathNotRecorded`, `GlobNotStoredUnsupportedPath`, `GlobNotStoredSkippedDirectory`, `GlobNotStoredConflict`, `GlobNotStoredFailed`, `GlobNotStoredUncheckable`, `GlobNotStoredNoDependencies`, `GlobNotStoredCapacity` | Whether a glob result was stored, and why not: it read a listing that wasn't cached, a missing path that couldn't be recorded, or a directory the cache can't stamp, or resolved a short 8.3 name; it skipped a directory because of a link; it saw a directory change while it ran; it failed, enumerated a drive, or returned the file spec itself; a dependency can't be checked later; it has no dependencies; or the cache is full |
+| `MissingPathHits`, `MissingPathMissesChanged`, `MissingPathMissesUnavailable` | Existence probes of a recorded missing path: answered from the record, or not because its directory changed or its stamp was unavailable. Probes of paths without a record aren't counted, since most probed paths exist |
+| `MissingPathRecords`, `MissingPathNotRecordedUnsupportedPath`, `MissingPathNotRecordedTooRecent`, `MissingPathNotRecordedNoStamp`, `MissingPathNotRecordedExists`, `MissingPathNotRecordedCapacity` | Whether a path a probe found missing was recorded, and why not: a `~` (8.3 name) or an alternate stream in the path, a stamp too recent, no stamp for the nearest existing directory (such as a UNC share, whose `StampUnavailable*` reason is counted each time) or a failure to check the path, the path exists by now, or the capacity limit |
+| `StampEvaluationReuse`, `StampVerifiedReuse`, `StampReads`, `StampMissing` | Directory stamp reads answered by an earlier read in the same evaluation (whatever its result), reused from an earlier verified native read (Windows), read natively, or for a directory that doesn't exist |
+| `StampUnavailableNoDriveLetter`, `StampUnavailableNotFixedDrive` | Windows: the directory has no drive letter (UNC or device path), or is on a removable or network drive |
+| `StampUnavailableUnsupportedFileSystem`, `StampUnavailableUnsupportedFileSystemNetwork`, `StampUnavailableUnsupportedFileSystemPlan9`, `StampUnavailableUnsupportedFileSystemOverlay`, `StampUnavailableUnsupportedFileSystemFuse`, `StampUnavailableUnsupportedFileSystemFat` | The filesystem isn't admitted. Windows admits NTFS and ReFS; Linux ext2/3/4, XFS, Btrfs and tmpfs; macOS local APFS and HFS+. On Linux and macOS the suffix identifies network filesystems (NFS, SMB/CIFS, Ceph, AFS; on macOS also AFP, WebDAV and any non-local volume), 9P (WSL drvfs), OverlayFS (containers), FUSE and FAT/exFAT; Windows reports every rejected filesystem without a suffix |
+| `StampUnavailableAccessDenied`, `StampUnavailableJournalInactive`, `StampUnavailableInvalidJournal` | Windows: the change journal or the directory can't be opened for lack of access, the journal is inactive, or it lost continuity (for example it wrapped past MSBuild's position or was recreated) |
+| `StampUnavailableLinkedPath`, `StampUnavailableJournalCatchUp` | Windows: the path isn't the folder's real path (it goes through a junction, symbolic link, mount point or `subst` drive, or uses a short 8.3 name), or the folder or one above it is a reparse point, such as a cloud or ProjFS placeholder; or the journal couldn't be read up to date in time |
+| `StampUnavailableOther` | Any other failure, such as a directory that changed while its stamp was read. On Linux and macOS this includes denied access and symbolic links |
+| `JournalBytesRead` | Bytes of change journal records read (Windows) |
+| `IdleEntriesDropped` | Listings, glob results and missing paths dropped when a build started because the last 3 builds didn't use them |
+
+The summary contains counts and fixed names only, no paths. For per-decision details, enable the `DirectoryCache` EventSource keyword; see [MSBuild EventSource tracing](specs/event-source.md). Where node telemetry is collected, setting `MSBUILDFLUSHNODESTELEMETRYINTOCONSOLE=1` also prints the build's counters with the other node telemetry. Builds on .NET don't collect node telemetry, so the variable prints nothing there.
+
+Every build, including builds on .NET such as `dotnet build`, also reports the summary as string properties of the `build` telemetry event that loggers receive. Unless its telemetry is opted out, the .NET SDK sends them with the rest of that event as its `msbuild/build` event:
+
+- `DirectoryCacheStatus`: the `Status` above. Always present.
+- `DirectoryCachePrimaryUnavailableReason`: the `PrimaryUnavailableReason` above. Present only when some directory stamp was unavailable.
+- `DirectoryCacheCounters`: the nonzero counters as `Name=Value` pairs separated by commas, such as `EvaluationsUsingCache=3,ListingHits=120,StampReads=40`. Omitted when every counter is zero.
 
 ---
 
