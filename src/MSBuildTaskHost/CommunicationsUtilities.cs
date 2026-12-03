@@ -180,7 +180,7 @@ internal sealed class HandshakeResult
         => new(status, value: 0, errorMessage);
 }
 
-internal sealed class Handshake
+internal sealed class Clr2TaskHostHandshake
 {
     /// <summary>
     /// Marker indicating that the next integer in the child handshake response is the PacketVersion.
@@ -196,8 +196,19 @@ internal sealed class Handshake
     // Source options of the handshake.
     internal HandshakeOptions HandshakeOptions { get; }
 
-    public Handshake(HandshakeOptions nodeType)
+    public Clr2TaskHostHandshake()
     {
+        HandshakeOptions nodeType = HandshakeOptions.TaskHost | HandshakeOptions.CLR2;
+        if (NativeMethods.Is64Bit)
+        {
+            nodeType |= HandshakeOptions.X64;
+        }
+
+        // A child and its parent must have the same elevation level.
+        if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+        {
+            nodeType |= HandshakeOptions.Administrator;
+        }
         HandshakeOptions = nodeType;
 
         // Build handshake options with version in upper bits
@@ -494,7 +505,7 @@ internal static class CommunicationsUtilities
             {
                 // If the received handshake part is not PacketVersionFromChildMarker it means we communicate with the host that does not support packet version negotiation.
                 // Fallback to the old communication validation pattern.
-                if (innerResult.Value != Handshake.PacketVersionFromChildMarker)
+                if (innerResult.Value != Clr2TaskHostHandshake.PacketVersionFromChildMarker)
                 {
                     result = CreateVersionMismatchResult(isProvider, innerResult.Value);
                     return false;
@@ -590,33 +601,6 @@ internal static class CommunicationsUtilities
         }
 
         return true;
-    }
-
-    /// <summary>
-    /// Given the appropriate information, return the equivalent HandshakeOptions.
-    /// </summary>
-    internal static HandshakeOptions GetHandshakeOptions()
-    {
-        // For MSBuildTaskHost, the HandshakeOptions are easy to compute.
-        HandshakeOptions options = HandshakeOptions.TaskHost;
-
-        options |= HandshakeOptions.CLR2;
-
-        if (NativeMethods.Is64Bit)
-        {
-            options |= HandshakeOptions.X64;
-        }
-
-        // If we are running in elevated privs, we will only accept a handshake from an elevated process as well.
-        // Both the client and the host will calculate this separately, and the idea is that if they come out the same
-        // then we can be sufficiently confident that the other side has the same elevation level as us.  This is complementary
-        // to the username check which is also done on connection.
-        if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
-        {
-            options |= HandshakeOptions.Administrator;
-        }
-
-        return options;
     }
 
     /// <summary>

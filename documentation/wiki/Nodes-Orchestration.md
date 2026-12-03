@@ -33,6 +33,63 @@ Endpoints (nodes) communicate via named pipes (Windows or named pipes API implem
 
 The validation of transport is done via [proprietary handshake](https://github.com/dotnet/msbuild/blob/main/src/Build/BackEnd/Components/Communications/NodeProviderOutOfProcBase.cs#L501-L508).
 
+### Handshake types
+
+The internal C# 15 `Handshake` union contains five protocol types:
+
+| Type | Installation identity | Session and compatibility rules |
+| --- | --- | --- |
+| `WorkerNodeHandshake` | Current tools directory and Framework assembly file version | Includes the Windows session and resolved change wave. |
+| `ServerNodeHandshake` | Current tools directory and Framework assembly file version | Uses session zero. Its key omits the session, and its first-byte check remains disabled. RAR uses this same protocol. |
+| `NetTaskHostHandshake` | SDK tools directory and version sentinel `99` | Includes the Windows session but excludes change waves. Preserves the existing architecture and drive-letter tolerance. |
+| `FrameworkTaskHostHandshake` | Current tools directory and Framework assembly file version | Includes the Windows session but excludes change waves. |
+| `Clr2TaskHostHandshake` | Task-host executable directory and Framework assembly file version | Includes the Windows session but excludes change waves. Matches the standalone CLR2 host protocol. |
+
+`TaskHostHandshake` is a separate union that contains only the three task-host types.
+Task-host request options cannot name a different runtime or node kind.
+Worker handshakes derive their configuration from the current process.
+
+`CommunicationsUtilities` provides purpose-specific factories instead of a general `GetHandshakeOptions` API.
+Worker, server, RAR, and child task-host factories return the required handshake type directly.
+Parent task-host factories return runtime-specific request structs.
+Each request carries the launch paths and returns its concrete handshake type.
+
+CLR2 requests use the task-host executable directory when they create the handshake.
+`GetTaskHostRequest` selects a request through a closed union when the requested runtime is determined at run time.
+The provider derives `TaskHostNodeKey` from the request and matches the request before it selects a launch path.
+The key uses the handshake flags and resolved launch identity to preserve pooling behavior.
+Request flags remain available for connection keys and existence checks, without calculating installation identity.
+
+Explicit .NET requests omit architecture bits because the parent cannot determine the SDK host's architecture.
+Child factories preserve the current architecture bits for compatibility with deployed parents.
+CLR2 request factories do not enable node reuse.
+Task-host options use one architecture value before they produce wire flags.
+Unspecified and x86 remain distinct in memory but share the same wire identity and reusable hosts.
+Existing task hosts do not report launch priority, so it is not part of the handshake identity.
+The typed request retains the priority for the `/low` argument of modern task hosts.
+The resolved launch identity still includes the command-line arguments used for node reuse.
+
+`NodeEndpointOutOfProcBase<THandshake>` binds each endpoint to its required handshake type.
+The CLI task-host endpoint uses `NetTaskHostHandshake` or `FrameworkTaskHostHandshake`, depending on its runtime.
+The standalone CLR2 endpoint constructs only its own `Clr2TaskHostHandshake`.
+`NodeProviderOutOfProcBase<THandshake>` accepts only `NodeLaunchData<THandshake>`.
+Worker providers require `WorkerNodeHandshake`, and task-host providers require `TaskHostHandshake`.
+Launch recipes create the matching handshake, node mode, and command-line arguments from the same request.
+When legacy CLR2 task-host support is enabled, its recipe keeps the empty command line and does not specify a node mode.
+Other builds retain the existing fallback command line and node mode.
+`NodeConnection<THandshake>` also requires the selected handshake type when it connects to a pipe.
+A successful connection carries its stream and negotiated packet version together.
+A failed connection carries its status and diagnostic instead of a stream.
+Node contexts accept the successful connection without separating the stream from its packet version.
+A worker handshake cannot be passed to a server endpoint or converted to `TaskHostHandshake`.
+The process launcher receives only process configuration, not an untyped handshake.
+
+This refactoring does not change the wire format.
+All protocols still send seven big-endian integers and the existing end marker.
+Task hosts retain their packet-version negotiation and legacy version-one fallback.
+Node reuse and task-host connection lifetimes retain their existing rules.
+The refactoring changes internal APIs only, so it does not require a ChangeWave.
+
 `NodeEndpointOutOfProcBase` combines queued logging packet frames into pipe writes up to a configurable byte budget. `MSBUILDLOGPACKETBATCHSIZE` sets that budget in bytes: the default is 64 KiB, zero disables batching, and values from zero through 1 MiB are accepted inclusively. Invalid values use the default. Each packet is serialized independently with its existing type, length, payload, and negotiated version; batching does not change the wire format or binary log contents. Pending frames are written when the queue drains, before control packets, and before shutdown, without waiting for more packets. Frames at least as large as a configured positive limit bypass the batch buffer. This setting controls user-space logging writes independently of `MSBUILDNODECONNECTIONBUFFERSIZE`, which controls the kernel pipe buffer size.
 
 
