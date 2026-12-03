@@ -153,7 +153,7 @@ internal sealed class GlobResultCache
 
             if (!CanCheckLater(dependency))
             {
-                _listings.Statistics.Record(DirectoryCacheCounter.GlobNotStoredChanged, key);
+                _listings.Statistics.Record(DirectoryCacheCounter.GlobNotStoredUncheckable, key);
                 return;
             }
 
@@ -167,18 +167,13 @@ internal sealed class GlobResultCache
             return;
         }
 
-        if (_listings.TryAddGlobResult(key, new Entry(files, dependencies.ToImmutable())))
-        {
-            _listings.Statistics.Record(DirectoryCacheCounter.GlobStores, key);
-        }
+        _listings.TryAddGlobResult(key, new Entry(files, dependencies.ToImmutable()));
     }
 
-    // The existence probe that produced the answer already counted the missing-path outcome.
     private bool IsProvenMissing(string path, IFileSystem? fileSystem)
         => fileSystem is not null
             && FileSystems.SupportsDirectoryCache(fileSystem)
-            && (_listings.ValidateMissingPath(path) == DirectorySnapshotStatus.Valid
-                || _listings.TryRecordMissingPath(path, fileSystem, count: false));
+            && (_listings.ValidateMissingPath(path) == DirectorySnapshotStatus.Valid || _listings.TryRecordMissingPath(path, fileSystem));
 
     /// <summary>
     /// Whether a later evaluation can check that <paramref name="dependency"/> still holds.

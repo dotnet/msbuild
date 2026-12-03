@@ -3340,10 +3340,9 @@ namespace Microsoft.Build.Execution
 
             Assumed.Equal(EvaluationId, BuildEventContext.InvalidEvaluationId, "Evaluation ID is invalid prior to evaluation");
 
-            if (submissionId != BuildEventContext.InvalidSubmissionId)
+            if (evaluationContext is null)
             {
-                buildParameters.DirectoryListingCache?.Statistics.Increment(evaluationContext is not null
-                    ? DirectoryCacheCounter.EvaluationsWithCallerContext : DirectoryCacheCounter.EvaluationsUsingCache);
+                buildParameters.DirectoryListingCache?.Statistics.Increment(DirectoryCacheCounter.EvaluationsUsingCache);
             }
 
             // A caller's evaluation context keeps its own caches.

@@ -921,7 +921,8 @@ namespace Microsoft.Build.Eventing
         }
 
         /// <summary>
-        /// Records the directory cache outcomes that one node counted during a build.
+        /// Records the directory cache outcomes counted since the cache's previous report. The build manager and each node
+        /// report at the end of a build; in-proc nodes share the build manager's cache.
         /// </summary>
         /// <param name="counters">Nonzero counters as semicolon-separated name=value pairs.</param>
         [Event(118, Level = EventLevel.Informational, Opcode = EventOpcode.Info, Keywords = Keywords.DirectoryCache)]

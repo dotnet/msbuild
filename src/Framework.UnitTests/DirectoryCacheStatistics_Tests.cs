@@ -87,7 +87,7 @@ public sealed class DirectoryCacheStatistics_Tests(ITestOutputHelper output)
 
         string missing = Path.Combine(root, "missing.txt");
         cache.ProbeMissingPath(missing).ShouldBe(DirectorySnapshotStatus.Mismatch);
-        cache.TryRecordMissingPath(missing, FileSystems.Default).ShouldBeTrue();
+        cache.TryRecordProbedMissingPath(missing, FileSystems.Default).ShouldBeTrue();
         Count(DirectoryCacheCounter.MissingPathRecords).ShouldBe(1);
         cache.ProbeMissingPath(missing).ShouldBe(DirectorySnapshotStatus.Valid);
         Count(DirectoryCacheCounter.MissingPathHits).ShouldBe(1);
@@ -98,22 +98,23 @@ public sealed class DirectoryCacheStatistics_Tests(ITestOutputHelper output)
         Count(DirectoryCacheCounter.MissingPathMissesChanged).ShouldBe(1);
 
         File.WriteAllText(missing, "");
-        cache.TryRecordMissingPath(missing, FileSystems.Default).ShouldBeFalse();
+        cache.TryRecordProbedMissingPath(missing, FileSystems.Default).ShouldBeFalse();
         Count(DirectoryCacheCounter.MissingPathNotRecordedExists).ShouldBe(1);
+        cache.TryRecordMissingPath(missing, FileSystems.Default).ShouldBeFalse();
+        Count(DirectoryCacheCounter.MissingPathNotRecordedExists).ShouldBe(1, "Only existence probes count as records.");
     }
 
     [WindowsOnlyFact]
-    public void MissingPathsInDirectoriesThatCannotBeCachedRecordTheReason()
+    public void ProbesInADirectoryThatCannotBeCachedCountItsReasonOncePerEvaluation()
     {
         var cache = new DirectoryListingCache();
+        DirectoryListingCache evaluation = cache.CreateEvaluationCache();
         const string unc = @"\\server\share\missing.txt";
 
-        cache.TryRecordMissingPath(unc, FileSystems.Default).ShouldBeFalse();
+        evaluation.TryRecordProbedMissingPath(unc, FileSystems.Default).ShouldBeFalse();
+        evaluation.TryRecordProbedMissingPath(unc, FileSystems.Default).ShouldBeFalse();
         cache.Statistics.Peek(DirectoryCacheCounter.StampUnavailableNoDriveLetter).ShouldBe(1);
-        cache.Statistics.Peek(DirectoryCacheCounter.MissingPathNotRecordedUnsupportedPath).ShouldBe(0);
-
-        cache.TryRecordMissingPath(unc, FileSystems.Default, count: false).ShouldBeFalse();
-        cache.Statistics.Peek(DirectoryCacheCounter.StampUnavailableNoDriveLetter).ShouldBe(1, "Qualifying a dependency doesn't count the probe again.");
+        cache.Statistics.Peek(DirectoryCacheCounter.MissingPathNotRecordedNoStamp).ShouldBe(2);
     }
 
     [Fact]

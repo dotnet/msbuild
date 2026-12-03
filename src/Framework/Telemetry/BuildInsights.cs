@@ -119,11 +119,11 @@ internal sealed class BuildInsights
     /// Whether and how the shared directory cache was used in the build.
     /// </summary>
     /// <param name="Status">
-    /// <c>DisabledByChangeWave</c>, <c>NotUsed</c> (no build evaluation used it), <c>NotUsedCallerContext</c> (evaluations used a caller's
-    /// evaluation context), or how many directory stamps could be read: <c>Unavailable</c> (none), <c>PartiallyAvailable</c>
-    /// (some) or <c>Active</c> (all).
+    /// <c>DisabledByChangeWave</c>, <c>NotUsed</c> (no build evaluation used it, or none read a directory stamp through it),
+    /// or how many directory stamps could be read: <c>Unavailable</c> (none), <c>PartiallyAvailable</c> (some) or
+    /// <c>Active</c> (all).
     /// </param>
     /// <param name="PrimaryUnavailableReason">The most frequent reason a directory could not be cached, or null when none.</param>
-    /// <param name="Counters">Nonzero outcome counters, keyed by <c>DirectoryCacheCounter</c> name.</param>
+    /// <param name="Counters">Nonzero outcome counters, keyed by <see cref="Microsoft.Build.Shared.DirectoryCacheCounter"/> name.</param>
     internal record DirectoryCacheInfo(string Status, string? PrimaryUnavailableReason, Dictionary<string, long> Counters);
 }

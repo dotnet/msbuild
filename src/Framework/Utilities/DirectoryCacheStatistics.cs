@@ -12,13 +12,16 @@ using Microsoft.Build.Eventing;
 namespace Microsoft.Build.Shared;
 
 /// <summary>
-/// Outcomes of the shared directory cache and the reasons for misses. The names are emitted in telemetry and
-/// diagnostics, so existing names must not change; append new values before <see cref="Count"/>.
+/// Outcomes of the shared directory cache and the reasons for misses. Telemetry reports them by name, so a shipped name must
+/// not change. Nodes send them to each other by position, which is safe because the nodes of a build run the same MSBuild.
 /// </summary>
+/// <remarks>
+/// The <c>StampUnavailable</c> values must stay together, from <see cref="StampUnavailableNoDriveLetter"/> to
+/// <see cref="StampUnavailableOther"/>: telemetry sums them as one range.
+/// </remarks>
 internal enum DirectoryCacheCounter
 {
     EvaluationsUsingCache,
-    EvaluationsWithCallerContext,
 
     ListingHits,
     ListingMissesNotCached,
@@ -28,7 +31,9 @@ internal enum DirectoryCacheCounter
     ListingNotStoredNoStamp,
     ListingNotStoredTooRecent,
     ListingNotStoredEnumerationFailed,
+    ListingNotStoredSymbolicLink,
     ListingNotStoredChangedDuringEnumeration,
+    ListingNotStoredCapacity,
 
     GlobHits,
     GlobMissesNotCached,
@@ -42,8 +47,9 @@ internal enum DirectoryCacheCounter
     GlobNotStoredSkippedDirectory,
     GlobNotStoredConflict,
     GlobNotStoredFailed,
-    GlobNotStoredChanged,
+    GlobNotStoredUncheckable,
     GlobNotStoredNoDependencies,
+    GlobNotStoredCapacity,
 
     MissingPathHits,
     MissingPathMissesChanged,
@@ -75,11 +81,6 @@ internal enum DirectoryCacheCounter
     StampUnavailableOther,
 
     JournalBytesRead,
-
-    ListingNotStoredSymbolicLink,
-
-    ListingNotStoredCapacity,
-    GlobNotStoredCapacity,
     IdleEntriesDropped,
 
     Count,
@@ -109,9 +110,15 @@ internal sealed class DirectoryCacheStatistics
     // Keyed by managed thread ID. A thread that reuses the ID of a finished thread continues its counters.
     private readonly Dictionary<int, Block> _blocks = [];
 
+    /// <summary>
+    /// Counts an outcome that has no path to report.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Increment(DirectoryCacheCounter counter) => GetCounts()[(int)counter]++;
 
+    /// <summary>
+    /// Adds <paramref name="value"/> to a counter that has no path to report.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Add(DirectoryCacheCounter counter, int value) => GetCounts()[(int)counter] += value;
 
@@ -157,7 +164,7 @@ internal sealed class DirectoryCacheStatistics
     }
 
     /// <summary>
-    /// Returns how often an outcome was counted, without affecting snapshots.
+    /// For tests: returns how often an outcome was counted, without affecting snapshots.
     /// </summary>
     internal long Peek(DirectoryCacheCounter counter)
     {
@@ -240,6 +247,8 @@ internal sealed class DirectoryCacheStatistics
 
     private sealed class Block
     {
+        // int rather than long, so that one thread's unsynchronized increment and another thread's read are atomic even on a
+        // 32-bit process.
         internal readonly int[] Counts = new int[CounterCount];
         internal readonly int[] Reported = new int[CounterCount];
     }
