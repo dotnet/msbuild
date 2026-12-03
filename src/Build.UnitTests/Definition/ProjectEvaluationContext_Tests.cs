@@ -1165,11 +1165,19 @@ namespace Microsoft.Build.UnitTests.Definition
                   <Import Project="{later}" Condition="Exists('{later}')" />
                 </Project>
                 """);
-            long version = 1;
+            // Each folder has its own version, so an answer checked against the wrong folder stays stale when only one changes.
+            var versions = new Dictionary<string, long>(StringComparer.Ordinal);
+            string Key(string directory) => directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             DirectoryStampStatus Read(string directory, out DirectoryChangeStamp stamp)
             {
+                versions.TryGetValue(Key(directory), out long version);
                 stamp = new(1, 2, 3, version);
                 return Directory.Exists(directory) ? DirectoryStampStatus.Available : DirectoryStampStatus.Missing;
+            }
+            void Changed(string directory)
+            {
+                versions.TryGetValue(Key(directory), out long version);
+                versions[Key(directory)] = version + 1;
             }
             var cache = new DirectoryListingCache(Read);
             Project Evaluate()
@@ -1200,27 +1208,37 @@ namespace Microsoft.Build.UnitTests.Definition
             Evaluate().GetPropertyValue("ImportedValue").ShouldBe("updated-content",
                 "Unchanged membership must not reuse imported XML contents.");
 
+            // One folder changes per step.
             string closer = Path.Combine(projectDirectory, "nearest.props");
             File.WriteAllText(closer, "<Project />");
+            Changed(projectDirectory);
+            Project closerAdded = Evaluate();
+            closerAdded.GetPropertyValue("Nearest").ShouldBe(closer);
+            closerAdded.GetPropertyValue("NearestDirectory").ShouldBe(projectDirectory);
+
             File.WriteAllText(later, "<Project><PropertyGroup><ConditionalValue>present</ConditionalValue></PropertyGroup></Project>");
+            Changed(root);
+            Project laterAdded = Evaluate();
+            laterAdded.GetPropertyValue("ConditionalValue").ShouldBe("present");
+            laterAdded.GetPropertyValue("Missing").ShouldBeEmpty();
+
             File.Delete(imported);
             File.WriteAllText(Path.Combine(imports, "replacement.props"),
                 "<Project><PropertyGroup><ImportedValue>replacement</ImportedValue></PropertyGroup></Project>");
-            version++;
-            Project changed = Evaluate();
-            changed.GetPropertyValue("Nearest").ShouldBe(closer);
-            changed.GetPropertyValue("NearestDirectory").ShouldBe(projectDirectory);
-            changed.GetPropertyValue("ImportedValue").ShouldBe("replacement");
-            changed.GetPropertyValue("ConditionalValue").ShouldBe("present");
-            changed.GetPropertyValue("Missing").ShouldBeEmpty();
+            Changed(imports);
+            Evaluate().GetPropertyValue("ImportedValue").ShouldBe("replacement");
 
             File.Delete(closer);
+            Changed(projectDirectory);
+            Project closerRemoved = Evaluate();
+            closerRemoved.GetPropertyValue("Nearest").ShouldBe(nearest);
+            closerRemoved.GetPropertyValue("NearestDirectory").ShouldBe(root);
+
             File.Delete(later);
-            version++;
-            Project removed = Evaluate();
-            removed.GetPropertyValue("Nearest").ShouldBe(nearest);
-            removed.GetPropertyValue("ConditionalValue").ShouldBeEmpty();
-            removed.GetPropertyValue("Missing").ShouldBe("yes");
+            Changed(root);
+            Project laterRemoved = Evaluate();
+            laterRemoved.GetPropertyValue("ConditionalValue").ShouldBeEmpty();
+            laterRemoved.GetPropertyValue("Missing").ShouldBe("yes");
         }
 
         private sealed class ThrowingExistenceFileSystem(Exception failure) : ManagedFileSystem
