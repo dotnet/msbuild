@@ -36,6 +36,7 @@ Change wave checks around features will be removed in the release that accompani
 ## Current Rotation of Change Waves
 
 ### 18.15
+- [Untar extracts symbolic and hard link entries instead of skipping them.](https://github.com/dotnet/msbuild/pull/15747) Links that resolve outside the destination directory are rejected with MSB4340. The `Include` and `Exclude` filters ignore the leading `./` that archives created from `.` add to every entry name, and a single pattern is normalized like a list of patterns, so patterns that contain `/` also match on Windows. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to skip link entries and keep the previous filter matching.
 
 ### 18.14
 - [AssignTargetPath recognizes forward slashes in relative path specifiers and correctly handles relative paths outside the root folder cone on Windows.](https://github.com/dotnet/msbuild/pull/15267)

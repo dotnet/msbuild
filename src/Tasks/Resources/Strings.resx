@@ -3077,6 +3077,18 @@
     <value>MSB4327: The Compression value "{0}" is not valid. Specify one of "None", "GZip" or "ZStandard".</value>
     <comment>{StrBegin="MSB4327: "}</comment>
   </data>
+  <data name="TarDirectory.InvalidOwnershipId">
+    <value>MSB4328: The {0} value "{1}" is not valid. Specify a non-negative integer.</value>
+    <comment>{StrBegin="MSB4328: "}{0} is the name of the parameter ("OwnerId" or "GroupId"), which should not be translated. {1} is the specified value.</comment>
+  </data>
+  <data name="TarDirectory.OwnershipNameNotSupportedByFormat">
+    <value>MSB4329: The {0} parameter is not supported when Format is "V7" because V7 tar archives don't store user or group names. Remove the {0} parameter or specify a different Format.</value>
+    <comment>{StrBegin="MSB4329: "}{0} is the name of the parameter ("OwnerName" or "GroupName"), which should not be translated. "Format" and "V7" should not be translated.</comment>
+  </data>
+  <data name="TarDirectory.OwnershipValueTooLargeForFormat">
+    <value>MSB4330: The {0} value "{1}" is too large for the "{2}" tar format. Specify a smaller value, or set Format to "Pax", which supports any value.</value>
+    <comment>{StrBegin="MSB4330: "}{0} is the name of the parameter ("OwnerId", "GroupId", "OwnerName" or "GroupName"), which should not be translated. {1} is the specified value. {2} is the tar format. "Format" and "Pax" should not be translated.</comment>
+  </data>
   <data name="TarDirectory.Comment">
     <value>Creating tar archive from directory "{0}" to "{1}".</value>
   </data>
@@ -3131,6 +3143,21 @@
   </data>
   <data name="Untar.FileComment">
     <value>Untarring file "{0}" to "{1}".</value>
+  </data>
+  <data name="Untar.ErrorLinkTargetOutsideDestination">
+    <value>MSB4340: Failed to untar link "{0}" because its target "{1}" is outside the destination directory "{2}". Links can only point to files and directories inside the destination directory.</value>
+    <comment>{StrBegin="MSB4340: "}{0} is the name of the link entry in the archive. {1} is the path the link points to. {2} is the destination directory.</comment>
+  </data>
+  <data name="Untar.HardLinkTargetNotFound">
+    <value>The hard link target "{0}" does not exist or isn't a regular file. Hard links can only refer to files that are extracted before them, so make sure the target isn't excluded by the Include or Exclude parameters.</value>
+    <comment>{0} is the path of the file that the hard link refers to. "Include" and "Exclude" are parameter names and should not be translated.</comment>
+  </data>
+  <data name="Untar.SymbolicLinkCannotBeResolved">
+    <value>The symbolic link can't be resolved because it's part of a cycle of links or of a chain of more than {0} links.</value>
+    <comment>{0} is the maximum number of links that are followed.</comment>
+  </data>
+  <data name="Untar.DidNotUntarLinkBecauseOfLinkMatch">
+    <value>Did not untar link "{0}" to "{1}" because the "{2}" parameter was set to "{3}" in the project and the existing link has the same target.</value>
   </data>
 
   <!--
