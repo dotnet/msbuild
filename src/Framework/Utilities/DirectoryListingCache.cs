@@ -28,8 +28,9 @@ namespace Microsoft.Build.Shared;
 /// </para>
 /// <para>
 /// Each evaluation uses its own view of the owner's cache (<see cref="CreateEvaluationCache"/>). A view shares all entries
-/// with the owner, and remembers the stamps it read, so the evaluation reads each directory's stamp once and sees the file
-/// system in one consistent state.
+/// with the owner, and remembers the stamps its listings were checked against, so every glob of the evaluation sees a
+/// directory as it was when the evaluation first listed it. A missing path is checked against the folder's current stamp
+/// instead, the first time the evaluation asks; its file system then remembers the answer.
 /// </para>
 /// </remarks>
 internal sealed class DirectoryListingCache
@@ -80,8 +81,8 @@ internal sealed class DirectoryListingCache
     // Set in an evaluation's view; null in the owner's cache.
     private readonly DirectoryListingCache? _owner;
 
-    // The stamps this evaluation read. A plain dictionary under a lock held while a stamp is read, so the evaluation reads each
-    // directory's stamp only once; its stamp reads don't run in parallel.
+    // The stamps this evaluation checked its listings against. A plain dictionary under a lock held while a stamp is read, so
+    // the evaluation reads each directory's stamp only once; its stamp reads don't run in parallel.
     private readonly Dictionary<string, StampRead>? _evaluationStamps;
 
     // Linux and macOS: whether a directory, at a stamp, contains a symbolic link, so that an evaluation lists a directory only
@@ -366,7 +367,8 @@ internal sealed class DirectoryListingCache
             return DirectorySnapshotStatus.Mismatch;
         }
 
-        DirectoryStampStatus status = ReadStamp(missing.Parent, out DirectoryChangeStamp stamp);
+        // The current stamp, not one this evaluation read earlier: the path may have been created since.
+        DirectoryStampStatus status = ReadUncachedStamp(missing.Parent, out DirectoryChangeStamp stamp);
         if (status == DirectoryStampStatus.Unavailable)
         {
             return DirectorySnapshotStatus.Unavailable;
@@ -403,7 +405,7 @@ internal sealed class DirectoryListingCache
             string? parent = Path.GetDirectoryName(missingChild);
             while (parent is not null)
             {
-                DirectoryStampStatus status = ReadStamp(parent, out DirectoryChangeStamp stamp);
+                DirectoryStampStatus status = ReadUncachedStamp(parent, out DirectoryChangeStamp stamp);
                 if (status == DirectoryStampStatus.Missing)
                 {
                     missingChild = parent;
@@ -544,7 +546,8 @@ internal sealed class DirectoryListingCache
     }
 
     /// <summary>
-    /// Reads a directory's stamp once per evaluation; the owner's cache, which no evaluation uses directly, reads it every time.
+    /// Reads a directory's stamp for its listings once per evaluation; the owner's cache, which no evaluation uses directly,
+    /// reads it every time.
     /// </summary>
     private DirectoryStampStatus ReadStamp(string directory, out DirectoryChangeStamp stamp)
     {

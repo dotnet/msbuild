@@ -157,6 +157,31 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void MissingPathsAreCheckedAgainstTheFolderAsItIsNow()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        string missing = Path.Combine(root, "later.props");
+        long version = 1;
+        DirectoryStampStatus Read(string directory, out DirectoryChangeStamp stamp)
+        {
+            stamp = new(1, 2, 3, version);
+            return DirectoryStampStatus.Available;
+        }
+
+        var cache = new DirectoryListingCache(Read);
+        cache.CreateEvaluationCache().TryRecordMissingPath(missing, FileSystems.Default).ShouldBeTrue();
+
+        // An evaluation reads the folder's stamp, for example to list it, and then another node creates the file.
+        DirectoryListingCache evaluation = cache.CreateEvaluationCache();
+        evaluation.TryReadStamp(root, out _).ShouldBeTrue();
+        File.WriteAllText(missing, "");
+        version++;
+        evaluation.ValidateMissingPath(missing).ShouldBe(DirectorySnapshotStatus.Mismatch,
+            "The folder changed after the evaluation first read its stamp, so the path may exist now.");
+    }
+
+    [Fact]
     public void ListingsAndGlobResultsStayWithinTheMemoryBudget()
     {
         DirectoryChangeStamp stamp = new(1, 2, 3, 1);
@@ -509,7 +534,7 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         var second = new CachingFileSystemWrapper(FileSystems.Default, cache.CreateEvaluationCache());
         second.FileOrDirectoryExists(path).ShouldBeFalse();
         second.DirectoryExists(path).ShouldBeFalse();
-        source.Reads.ShouldBe(firstReads + 1, "The nearest existing ancestor needs only one validation in the new evaluation.");
+        source.Reads.ShouldBe(firstReads + 2, "Each kind of check validates the proof once, against the nearest existing ancestor's current stamp.");
 
         source.Status = DirectoryStampStatus.Unavailable;
         cache.CreateEvaluationCache().ValidateMissingPath(path).ShouldBe(DirectorySnapshotStatus.Unavailable);
@@ -562,7 +587,7 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void MissingPathProofFromAStaleEvaluationMemoCannotValidateInANewEvaluation()
+    public void MissingPathProofsIgnoreTheStampsAnEvaluationReadEarlier()
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
         string root = env.CreateFolder().Path;
@@ -578,7 +603,8 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         source.Change(root);
         evaluation.TryRecordMissingPath(path, FileSystems.Default).ShouldBeTrue();
         evaluation.ValidateMissingPath(path).ShouldBe(DirectorySnapshotStatus.Valid);
-        cache.CreateEvaluationCache().ValidateMissingPath(path).ShouldBe(DirectorySnapshotStatus.Mismatch);
+        cache.CreateEvaluationCache().ValidateMissingPath(path).ShouldBe(DirectorySnapshotStatus.Valid,
+            "The proof was recorded against the folder's current stamp, not the one the evaluation read before the folder changed.");
     }
 
     [Fact]
