@@ -49,7 +49,8 @@ namespace Microsoft.Build.Tasks
         /// <para>
         /// The <c>OwnerId</c>, <c>GroupId</c>, <c>OwnerName</c> and <c>GroupName</c> metadata override the parameters of the
         /// same names for an item, and the <c>UnixFileMode</c> metadata sets the permissions recorded for it as an octal mode,
-        /// for example <c>755</c>.
+        /// for example <c>755</c>. An item with <c>UnixFileMode</c> but no ownership records owner and group ID <c>0</c>, like
+        /// <c>DeterministicTimestamp</c> does; see <c>OwnerId</c>.
         /// </para>
         /// <para>
         /// The list must not be empty: like tar refusing to create an empty archive, the task reports an error. An item that is
@@ -229,11 +230,12 @@ namespace Microsoft.Build.Tasks
         /// <param name="path">The path, with '/' separators.</param>
         /// <returns>
         /// The normalized path, or <see langword="null"/> if the path is empty, rooted, or has ".." segments. A Windows drive
-        /// prefix such as "C:" is rejected on every platform, so that a project creates the same archive everywhere.
+        /// prefix such as "C:" is rejected on every platform, also after leading "." segments, so that a project creates the same
+        /// archive everywhere.
         /// </returns>
         private static string? NormalizeArchivePath(string path)
         {
-            if (path.Length == 0 || path[0] == '/' || (path.Length >= 2 && path[1] == ':' && char.IsAsciiLetter(path[0])))
+            if (path.Length == 0 || path[0] == '/')
             {
                 return null;
             }
@@ -250,7 +252,7 @@ namespace Microsoft.Build.Tasks
                     continue;
                 }
 
-                if (segment is "..")
+                if (segment is ".." || (builder.Length == 0 && segment.Length >= 2 && segment[1] == ':' && char.IsAsciiLetter(segment[0])))
                 {
                     return null;
                 }

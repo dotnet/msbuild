@@ -101,6 +101,10 @@ namespace Microsoft.Build.Tasks
         /// deterministic order regardless of this value).
         /// This parameter is optional.
         /// </summary>
+        /// <remarks>
+        /// When specified, the task constructs each entry itself: entries record owner and group ID <c>0</c> with empty names
+        /// unless ownership is specified (see <see cref="OwnerId"/>), and hard-linked files are stored as separate regular files.
+        /// </remarks>
         public string? DeterministicTimestamp { get; set; }
 
         /// <summary>
@@ -108,7 +112,10 @@ namespace Microsoft.Build.Tasks
         /// This parameter is optional.
         /// </summary>
         /// <remarks>
-        /// By default, each entry records the owner of its source file, which ties the archive to the account that created it.
+        /// By default, each entry records the owner of its source file on Unix, which ties the archive to the account that created
+        /// it, and owner ID <c>0</c> on Windows. Entries that the task constructs itself, because <see cref="DeterministicTimestamp"/>
+        /// or <c>UnixFileMode</c> metadata is specified, can't read the source owner and record owner and group ID <c>0</c> with
+        /// empty names instead.
         /// When any of <see cref="OwnerId"/>, <see cref="GroupId"/>, <see cref="OwnerName"/> or <see cref="GroupName"/> is
         /// specified, every entry records exactly the specified ownership instead: an unspecified ID is recorded as <c>0</c> and
         /// an unspecified name is left empty, so that only the numeric IDs identify the owner (like <c>tar --numeric-owner</c>).
@@ -728,8 +735,8 @@ namespace Microsoft.Build.Tasks
         /// constructed manually (rather than via <see cref="TarWriter.WriteEntry(string, string)"/>) so that this metadata can be
         /// overridden. Without <paramref name="mode"/>, the source file's Unix mode is preserved; on Windows, the entry gets
         /// <see cref="DefaultWindowsMode"/> like WriteEntry records when <paramref name="useDefaultWindowsMode"/> is set, and the
-        /// default mode for its type otherwise. Without <paramref name="ownership"/>, owner ids default to 0, which both matches
-        /// Windows behavior and is the conventional choice for a reproducible archive.
+        /// default mode for its type otherwise. Without <paramref name="ownership"/>, owner ids default to 0 because .NET has no API
+        /// to read a file's owner; this matches Windows behavior and is the conventional choice for a reproducible archive.
         /// </summary>
         private static async System.Threading.Tasks.Task WriteConstructedEntryAsync(TarWriter writer, TarEntryFormat format, FileSystemInfo info, string entryName, DateTimeOffset modificationTime, TarOwnership? ownership, UnixFileMode? mode, bool useDefaultWindowsMode, CancellationToken cancellationToken)
         {

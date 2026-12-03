@@ -102,6 +102,7 @@ namespace Microsoft.Build.Tasks.UnitTests
         [InlineData("ArchivePathWithParentSegment")]
         [InlineData("RootedArchivePath")]
         [InlineData("ArchivePathWithDrive")]
+        [InlineData("ArchivePathWithDriveAfterDotSegment")]
         [InlineData("InvalidUnixFileMode")]
         [InlineData("InvalidOwnerId")]
         [InlineData("MissingFile")]
@@ -120,6 +121,7 @@ namespace Microsoft.Build.Tasks.UnitTests
                 "ArchivePathWithParentSegment" => new() { ["ArchivePath"] = "../escape.txt" },
                 "RootedArchivePath" => new() { ["ArchivePath"] = "/rooted.txt" },
                 "ArchivePathWithDrive" => new() { ["ArchivePath"] = "C:/drive.txt" },
+                "ArchivePathWithDriveAfterDotSegment" => new() { ["ArchivePath"] = "./C:/drive.txt" },
                 "InvalidUnixFileMode" => new() { ["UnixFileMode"] = "999" },
                 "InvalidOwnerId" => new() { ["OwnerId"] = "abc" },
                 _ => [],
