@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -234,6 +235,49 @@ namespace Microsoft.Build.Engine.UnitTests
             }
 
             return true;
+        }
+    }
+
+    [MSBuildMultiThreadableTask]
+    public sealed class CustomFactoryProducedTask : Task
+    {
+        public override bool Execute()
+        {
+            Log.LogMessage(MessageImportance.High, "CustomFactoryProducedTask executed");
+            return true;
+        }
+    }
+
+    public sealed class CustomCliTestTaskFactory : ITaskFactory
+    {
+        public CustomCliTestTaskFactory()
+        {
+            string? markerPath = Environment.GetEnvironmentVariable("MSBUILD_CUSTOM_FACTORY_MARKER_PATH");
+            if (!string.IsNullOrEmpty(markerPath))
+            {
+                File.WriteAllText(markerPath, "ctor");
+            }
+        }
+
+        public string FactoryName => nameof(CustomCliTestTaskFactory);
+        public Type TaskType => typeof(CustomFactoryProducedTask);
+
+        public bool Initialize(string taskName, IDictionary<string, TaskPropertyInfo> parameterGroup, string taskBody, IBuildEngine taskFactoryLoggingHost)
+        {
+            if (Environment.GetEnvironmentVariable("MSBUILD_CUSTOM_FACTORY_THROW_IN_INIT") == "1")
+            {
+                throw new InvalidOperationException("CustomCliTestTaskFactory.Initialize should not be called in multithreaded mode.");
+            }
+
+            return true;
+        }
+
+        public TaskPropertyInfo[] GetTaskParameters() => [];
+
+        public ITask CreateTask(IBuildEngine taskFactoryLoggingHost) => new CustomFactoryProducedTask();
+
+        public void CleanupTask(ITask task)
+        {
         }
     }
 
@@ -965,6 +1009,95 @@ namespace Microsoft.Build.Engine.UnitTests
                 out success,
                 false,
                 _output);
+        }
+
+        [Fact]
+        public void CustomTaskFactory_FailsWithMSB4291InMultiThreadedMode_WithoutInitializingFactory()
+        {
+            _env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", null);
+            _env.SetEnvironmentVariable("MSBUILDFORCEMULTITHREADED", null);
+            _env.SetEnvironmentVariable("MSBUILDENABLEMULTITHREADED", null);
+
+            TransientTestFolder folder = _env.CreateFolder(createFolder: true);
+            string markerPath = Path.Combine(folder.Path, "factory-invoked.txt");
+            string binlogPath = Path.Combine(folder.Path, "custom-factory-mt.binlog");
+            _env.SetEnvironmentVariable("MSBUILD_CUSTOM_FACTORY_MARKER_PATH", markerPath);
+            _env.SetEnvironmentVariable("MSBUILD_CUSTOM_FACTORY_THROW_IN_INIT", "1");
+
+            TransientTestFile projectFile = folder.CreateFile("custom-factory.proj", $"""
+                <Project>
+                    <UsingTask TaskName="CustomTask1"
+                               TaskFactory="{typeof(CustomCliTestTaskFactory).FullName}"
+                               AssemblyFile="{typeof(CustomCliTestTaskFactory).Assembly.Location}" />
+                    <Target Name="Build">
+                        <CustomTask1 />
+                    </Target>
+                </Project>
+                """);
+
+            string output = RunnerUtilities.ExecMSBuild(
+                BuildEnvironmentHelper.Instance.CurrentMSBuildExePath,
+                $"\"{projectFile.Path}\" /m /mt /nr:false \"/bl:{binlogPath}\"",
+                out bool success,
+                false,
+                _output);
+
+            success.ShouldBeFalse(output);
+            File.Exists(markerPath).ShouldBeFalse("Custom task factory constructor should never be invoked in multithreaded mode.");
+
+            MockLogger logger = ReadBinlog(binlogPath);
+            BuildErrorEventArgs error = logger.Errors.ShouldHaveSingleItem();
+            error.Code.ShouldBe("MSB4291");
+            error.Message.ShouldNotBeNull();
+            error.Message.ShouldContain("-mt:false");
+            error.Message.ShouldContain("Directory.Build.rsp");
+            error.Message.ShouldContain("multithreaded-msbuild.md#custom-task-factories");
+        }
+
+        [Fact]
+        public void CustomTaskFactory_DirectoryBuildRspOptOut_SucceedsWhenMtEnabledByEnvironment()
+        {
+            _env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", null);
+            _env.SetEnvironmentVariable("MSBUILDFORCEMULTITHREADED", null);
+            _env.SetEnvironmentVariable("MSBUILDENABLEMULTITHREADED", "1");
+            _env.SetEnvironmentVariable("MSBUILD_CUSTOM_FACTORY_MARKER_PATH", null);
+            _env.SetEnvironmentVariable("MSBUILD_CUSTOM_FACTORY_THROW_IN_INIT", null);
+
+            TransientTestFolder folder = _env.CreateFolder(createFolder: true);
+            TransientTestFile projectFile = folder.CreateFile("custom-factory.proj", $"""
+                <Project>
+                    <UsingTask TaskName="CustomTask1"
+                               TaskFactory="{typeof(CustomCliTestTaskFactory).FullName}"
+                               AssemblyFile="{typeof(CustomCliTestTaskFactory).Assembly.Location}" />
+                    <Target Name="Build">
+                        <CustomTask1 />
+                    </Target>
+                </Project>
+                """);
+
+            // Without Directory.Build.rsp, MSBUILDENABLEMULTITHREADED=1 enables -mt and fails with MSB4291.
+            string failedOutput = RunnerUtilities.ExecMSBuild(
+                BuildEnvironmentHelper.Instance.CurrentMSBuildExePath,
+                $"\"{projectFile.Path}\" /m /nr:false",
+                out bool failedRunSuccess,
+                false,
+                _output);
+
+            failedRunSuccess.ShouldBeFalse(failedOutput);
+            failedOutput.ShouldContain("MSB4291");
+
+            // Adding -mt:false to Directory.Build.rsp disables multithreaded mode and allows the custom task factory to run.
+            folder.CreateFile("Directory.Build.rsp", "-mt:false");
+
+            string succeededOutput = RunnerUtilities.ExecMSBuild(
+                BuildEnvironmentHelper.Instance.CurrentMSBuildExePath,
+                $"\"{projectFile.Path}\" /m /nr:false",
+                out bool succeededRunSuccess,
+                false,
+                _output);
+
+            succeededRunSuccess.ShouldBeTrue(succeededOutput);
+            succeededOutput.ShouldContain("CustomFactoryProducedTask executed");
         }
     }
 }

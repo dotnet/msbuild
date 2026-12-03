@@ -2554,8 +2554,13 @@ Utilization:          {0} Average Utilization: {1:###.0}</value>
     <value>succeeded: {0}</value>
     <comment>{0} whole number</comment>
   </data>
+  <data name="CustomTaskFactoryMultiThreadedNotSupported" xml:space="preserve">
+    <value>MSB4291: Custom TaskFactory "{0}" for task "{1}" is not supported in multithreaded mode. Add "-mt:false" to a Directory.Build.rsp file to disable multithreaded mode for this build. For more information and other options, see https://github.com/dotnet/msbuild/blob/main/documentation/specs/multithreading/multithreaded-msbuild.md#custom-task-factories</value>
+    <comment>{StrBegin="MSB4291: "}{0} is the custom TaskFactory name. {1} is the task name. Do not localize "TaskFactory", "-mt:false", "Directory.Build.rsp", or the URL.</comment>
+  </data>
   <data name="CustomTaskFactoryOutOfProcNotSupported" xml:space="preserve">
-    <value>Custom TaskFactory '{0}' for Task '{1}' does not support out of process TaskHost execution. Turn off the multithreaded build mode or remove the custom TaskFactory from your &lt;UsingTask&gt; definitions in project files.</value>
+    <value>Custom TaskFactory '{0}' for Task '{1}' does not support out-of-process TaskHost execution. Unset MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC or remove the custom TaskFactory from your &lt;UsingTask&gt; definitions in project files.</value>
+    <comment>{0} is the custom TaskFactory name. {1} is the task name. Do not localize "TaskFactory", "TaskHost", "MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", or "&lt;UsingTask&gt;".</comment>
   </data>
   <data name="NETHostTaskLoad_Failed" xml:space="preserve">
     <value>The task failed to load because it requires the MSBuild .NET Runtime Task Host, but the .NET Runtime Task Host could not be found for the specified version.
