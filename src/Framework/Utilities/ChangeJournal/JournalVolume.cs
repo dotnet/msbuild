@@ -34,7 +34,7 @@ internal enum DriveRejection
     /// <summary>The volume has no active journal. MSBuild never creates or enables one.</summary>
     JournalInactive,
 
-    /// <summary>The journal described itself inconsistently, or a record may have been missed.</summary>
+    /// <summary>The journal described itself inconsistently, or Windows returned a malformed answer.</summary>
     InvalidJournal,
 }
 
@@ -70,6 +70,12 @@ internal sealed unsafe class JournalVolume : IJournalReader, IDisposable
     /// What has been read from this volume's journal so far, and the folders tracked on the volume.
     /// </summary>
     internal JournalState State { get; }
+
+    /// <summary>
+    /// Why the drive can't be used, once reading the journal failed with an error that won't go away; until then
+    /// <see cref="DriveRejection.None"/>.
+    /// </summary>
+    internal DriveRejection Rejection { get; private set; }
 
     /// <summary>
     /// Opens the journal of the volume <paramref name="volume"/>.
@@ -122,14 +128,7 @@ internal sealed unsafe class JournalVolume : IJournalReader, IDisposable
         var volumeHandle = new SafeFileHandle((nint)handle.Value, ownsHandle: true);
         if (!TryQuery(volumeHandle, out USN_JOURNAL_DATA_V0 journal, out int queryError))
         {
-            rejection = queryError switch
-            {
-                (int)WIN32_ERROR.ERROR_ACCESS_DENIED => DriveRejection.AccessDenied,
-                (int)WIN32_ERROR.ERROR_JOURNAL_NOT_ACTIVE or (int)WIN32_ERROR.ERROR_JOURNAL_DELETE_IN_PROGRESS => DriveRejection.JournalInactive,
-                (int)WIN32_ERROR.ERROR_INVALID_FUNCTION or (int)WIN32_ERROR.ERROR_NOT_SUPPORTED => DriveRejection.UnsupportedFileSystem,
-                (int)WIN32_ERROR.ERROR_INVALID_DATA => DriveRejection.InvalidJournal,
-                _ => DriveRejection.None,
-            };
+            rejection = GetRejection(queryError);
             volumeHandle.Dispose();
             return null;
         }
@@ -213,18 +212,29 @@ internal sealed unsafe class JournalVolume : IJournalReader, IDisposable
     public void Dispose() => _volume.Dispose();
 
     /// <summary>
-    /// Errors that won't go away by trying again: the journal was deleted or disabled, this user lost access to it, this
-    /// Windows version can't read a journal without administrator rights, or Windows returned a malformed answer.
+    /// Why the drive can't be used after an error that won't go away by trying again: the journal was deleted or disabled,
+    /// this user lost access to it, this Windows version can't read a journal without administrator rights, or Windows
+    /// returned a malformed answer. Other errors give <see cref="DriveRejection.None"/>.
     /// </summary>
-    private static bool IsLastingJournalError(int error)
-        => error is (int)WIN32_ERROR.ERROR_JOURNAL_NOT_ACTIVE or (int)WIN32_ERROR.ERROR_JOURNAL_DELETE_IN_PROGRESS
-            or (int)WIN32_ERROR.ERROR_ACCESS_DENIED or (int)WIN32_ERROR.ERROR_INVALID_FUNCTION or (int)WIN32_ERROR.ERROR_NOT_SUPPORTED
-            or (int)WIN32_ERROR.ERROR_INVALID_DATA;
-
-    private void DisableOnLastingError(int error)
+    private static DriveRejection GetRejection(int error) => error switch
     {
-        if (IsLastingJournalError(error))
+        (int)WIN32_ERROR.ERROR_ACCESS_DENIED => DriveRejection.AccessDenied,
+        (int)WIN32_ERROR.ERROR_JOURNAL_NOT_ACTIVE or (int)WIN32_ERROR.ERROR_JOURNAL_DELETE_IN_PROGRESS => DriveRejection.JournalInactive,
+        (int)WIN32_ERROR.ERROR_INVALID_FUNCTION or (int)WIN32_ERROR.ERROR_NOT_SUPPORTED => DriveRejection.UnsupportedFileSystem,
+        (int)WIN32_ERROR.ERROR_INVALID_DATA => DriveRejection.InvalidJournal,
+        _ => DriveRejection.None,
+    };
+
+    /// <summary>
+    /// Disables the state after an error that won't go away, and sets <see cref="Rejection"/>, so the drive is rejected
+    /// instead of the journal being opened again.
+    /// </summary>
+    internal void DisableOnLastingError(int error)
+    {
+        DriveRejection rejection = GetRejection(error);
+        if (rejection != DriveRejection.None)
         {
+            Rejection = rejection;
             State.Disable();
         }
     }
