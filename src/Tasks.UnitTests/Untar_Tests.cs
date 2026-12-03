@@ -505,6 +505,31 @@ namespace Microsoft.Build.Tasks.UnitTests
         }
 
         [RequiresSymbolicLinksFact]
+        public void ExtractsLinkToLaterDirectoryLinkAsDirectory()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            // "first" only points to a directory once "second" exists. Windows can open files through a file link to a
+            // directory, but can't use the link itself as a directory, so check that it can be enumerated.
+            string tarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                new PaxTarEntry(TarEntryType.Directory, "target"),
+                CreateFileEntry("target/file.txt", "content"),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "first", "second"),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "second", "target"));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            CreateUntar(tarFilePath, destination).Execute().ShouldBeTrue(_mockEngine.Log);
+
+            string firstPath = Path.Combine(destination.Path, "first");
+            new DirectoryInfo(firstPath).LinkTarget.ShouldBe("second");
+            Directory.Exists(firstPath).ShouldBeTrue();
+            Directory.GetFiles(firstPath).ShouldBe([Path.Combine(firstPath, "file.txt")]);
+            File.ReadAllText(Path.Combine(firstPath, "file.txt")).ShouldBe("content");
+        }
+
+        [RequiresSymbolicLinksFact]
         public void RevalidatesSymbolicLinksFromEarlierArchives()
         {
             using TestEnvironment testEnvironment = TestEnvironment.Create();

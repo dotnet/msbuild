@@ -584,15 +584,15 @@ namespace Microsoft.Build.Tasks
 
             // Links extracted from earlier archives are validated again too, because the links extracted from this archive
             // can change where they resolve.
-            _extractedSymbolicLinks.RemoveAll(link => RemoveIfOutsideDestination(link.EntryName, link.LinkName, link.DestinationPath, physicalDestinationDirectory, fullDestinationDirectoryPath));
+            _extractedSymbolicLinks.RemoveAll(link => RemoveOrUpdateSymbolicLink(link.EntryName, link.LinkName, link.DestinationPath, physicalDestinationDirectory, fullDestinationDirectoryPath));
         }
 
         /// <summary>
         /// Removes an extracted symbolic link, logging an error, if it no longer physically resolves inside the destination
-        /// directory.
+        /// directory. On Windows, a link that is kept is recreated if its type no longer matches what it points to.
         /// </summary>
         /// <returns><see langword="true"/> if the link was removed or could not be validated; otherwise <see langword="false"/>.</returns>
-        private bool RemoveIfOutsideDestination(string entryName, string linkName, FileInfo destinationPath, string physicalDestinationDirectory, AbsolutePath fullDestinationDirectoryPath)
+        private bool RemoveOrUpdateSymbolicLink(string entryName, string linkName, FileInfo destinationPath, string physicalDestinationDirectory, AbsolutePath fullDestinationDirectoryPath)
         {
             try
             {
@@ -600,6 +600,11 @@ namespace Microsoft.Build.Tasks
                 string? resolvedLink = ResolvePhysicalPath(physicalDestinationDirectory, destinationPath.FullName.AsSpan(fullDestinationDirectoryPath.Value.Length), ref remainingLinkHops);
                 if (resolvedLink is not null && IsSameOrNestedPath(physicalDestinationDirectory, resolvedLink))
                 {
+                    if (OperatingSystem.IsWindows())
+                    {
+                        UpdateWindowsSymbolicLinkType(destinationPath, resolvedLink);
+                    }
+
                     return false;
                 }
 
@@ -612,6 +617,39 @@ namespace Microsoft.Build.Tasks
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Recreates a Windows symbolic link as a directory link if it points to a directory, or as a file link otherwise.
+        /// </summary>
+        /// <remarks>
+        /// Windows links are either file or directory links, and a file link to a directory can't be used as a directory (for
+        /// example, it can't be enumerated). A link's type is chosen from its target when the link is created, but links are
+        /// created in archive order, so a link can point to a directory only through a link created after it. For example, a
+        /// macOS framework's "Headers -> Versions/Current/Headers" sorts before "Versions/Current -> A".
+        /// </remarks>
+        /// <param name="destinationPath">The location of the link.</param>
+        /// <param name="resolvedLink">The physical path that the link points to once all links are followed.</param>
+        private static void UpdateWindowsSymbolicLinkType(FileInfo destinationPath, string resolvedLink)
+        {
+            destinationPath.Refresh();
+
+            bool isDirectoryLink = (destinationPath.Attributes & FileAttributes.Directory) != 0;
+            if (isDirectoryLink == Directory.Exists(resolvedLink) || destinationPath.LinkTarget is not string linkTarget)
+            {
+                return;
+            }
+
+            DeleteFileOrLink(destinationPath);
+
+            if (isDirectoryLink)
+            {
+                File.CreateSymbolicLink(destinationPath.FullName, linkTarget);
+            }
+            else
+            {
+                Directory.CreateSymbolicLink(destinationPath.FullName, linkTarget);
+            }
         }
 
         /// <summary>
