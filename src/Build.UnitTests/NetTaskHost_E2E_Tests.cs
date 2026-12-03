@@ -91,7 +91,7 @@ namespace Microsoft.Build.Engine.UnitTests
         }
 
         /// <summary>
-        /// Regression test for the inbox TarDirectory/Untar registrations in Microsoft.Common.tasks.
+        /// Regression test for the inbox TarDirectory/TarFiles/Untar registrations in Microsoft.Common.tasks.
         ///
         /// Those tasks depend on System.Formats.Tar, so they only exist in the .NETCoreApp tasks assembly. On
         /// .NET Framework MSBuild they are therefore registered against the SDK's .NETCoreApp tasks assembly via

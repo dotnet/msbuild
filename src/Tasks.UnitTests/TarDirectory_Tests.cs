@@ -20,7 +20,15 @@ namespace Microsoft.Build.Tasks.UnitTests
 {
     public class TarDirectory_Tests
     {
-        private readonly MockEngine _mockEngine = new MockEngine();
+        private readonly ITestOutputHelper _output;
+
+        private readonly MockEngine _mockEngine;
+
+        public TarDirectory_Tests(ITestOutputHelper output)
+        {
+            _output = output;
+            _mockEngine = new MockEngine(output);
+        }
 
         [Theory]
         [InlineData(TarDirectory.TarCompression.None)]
@@ -659,6 +667,106 @@ namespace Microsoft.Build.Tasks.UnitTests
             _mockEngine.Log.ShouldContain("MSB4330", customMessage: _mockEngine.Log);
             _mockEngine.Log.ShouldContain(parameterName, customMessage: _mockEngine.Log);
             File.Exists(tarFilePath).ShouldBeFalse();
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void FollowSymbolicLinksStoresLinkTargets()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            TransientTestFolder realFolder = testEnvironment.CreateFolder(Path.Combine(sourceFolder.Path, "real"));
+            testEnvironment.CreateFile(realFolder, "file.txt", "content");
+            File.CreateSymbolicLink(Path.Combine(sourceFolder.Path, "file-link.txt"), Path.Combine("real", "file.txt"));
+            Directory.CreateSymbolicLink(Path.Combine(sourceFolder.Path, "dir-link"), "real");
+
+            List<TarEntry> CreateArchive(bool followSymbolicLinks)
+            {
+                string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+                TarDirectory tarDirectory = new TarDirectory
+                {
+                    BuildEngine = _mockEngine,
+                    DestinationFile = new TaskItem(tarFilePath),
+                    SourceDirectory = new TaskItem(sourceFolder.Path),
+                    FollowSymbolicLinks = followSymbolicLinks,
+                    TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                };
+
+                tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
+
+                return ReadTarEntries(tarFilePath);
+            }
+
+            CreateArchive(followSymbolicLinks: false).Select(entry => (entry.Name, entry.EntryType)).ShouldBe(
+            [
+                ("dir-link", TarEntryType.SymbolicLink),
+                ("file-link.txt", TarEntryType.SymbolicLink),
+                ("real/", TarEntryType.Directory),
+                ("real/file.txt", TarEntryType.RegularFile),
+            ]);
+
+            List<TarEntry> followed = CreateArchive(followSymbolicLinks: true);
+            followed.Select(entry => (entry.Name, entry.EntryType)).ShouldBe(
+            [
+                ("dir-link/", TarEntryType.Directory),
+                ("dir-link/file.txt", TarEntryType.RegularFile),
+                ("file-link.txt", TarEntryType.RegularFile),
+                ("real/", TarEntryType.Directory),
+                ("real/file.txt", TarEntryType.RegularFile),
+            ]);
+            ReadContent(followed[2]).ShouldBe("content");
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void FollowSymbolicLinksLogsErrorForLoopsAndMissingTargets()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            TransientTestFolder subFolder = testEnvironment.CreateFolder(Path.Combine(sourceFolder.Path, "sub"));
+            string loopLinkPath = Path.Combine(subFolder.Path, "up");
+            string danglingLinkPath = Path.Combine(sourceFolder.Path, "dangling.txt");
+            Directory.CreateSymbolicLink(loopLinkPath, "..");
+            File.CreateSymbolicLink(danglingLinkPath, "missing.txt");
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                FollowSymbolicLinks = true,
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4341", customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldContain(loopLinkPath, customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldContain(danglingLinkPath, customMessage: _mockEngine.Log);
+            File.Exists(tarFilePath).ShouldBeFalse();
+        }
+
+        internal static List<TarEntry> ReadTarEntries(string tarFilePath)
+        {
+            List<TarEntry> entries = [];
+
+            using FileStream stream = new FileStream(tarFilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using TarReader reader = new TarReader(stream);
+            for (TarEntry? entry = reader.GetNextEntry(copyData: true); entry is not null; entry = reader.GetNextEntry(copyData: true))
+            {
+                entries.Add(entry);
+            }
+
+            return entries;
+        }
+
+        internal static string ReadContent(TarEntry entry)
+        {
+            using StreamReader reader = new StreamReader(entry.DataStream!);
+            return reader.ReadToEnd();
         }
 
         private static List<DateTimeOffset> GetTarEntryModificationTimes(string tarFilePath)

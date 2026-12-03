@@ -1,0 +1,282 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+using System;
+using System.Collections.Generic;
+using System.Formats.Tar;
+using System.IO;
+using System.Text;
+using Microsoft.Build.Framework;
+
+namespace Microsoft.Build.Tasks
+{
+    /// <summary>
+    /// Represents a task that can create a tar archive from a set of files and directories.
+    /// </summary>
+    /// <remarks>
+    /// This task uses the <see cref="System.Formats.Tar"/> APIs which are only available when MSBuild
+    /// runs on .NET (not .NET Framework). It is therefore registered to run only on the .NET runtime and
+    /// is unavailable in Visual Studio / MSBuild.exe.
+    /// </remarks>
+    [MSBuildMultiThreadableTask]
+    public sealed class TarFiles : TarTaskBase
+    {
+        /// <summary>
+        /// The metadata of a <see cref="SourceFiles"/> item that sets its path in the archive.
+        /// </summary>
+        private const string ArchivePathMetadataName = "ArchivePath";
+
+        /// <summary>
+        /// The metadata of a <see cref="SourceFiles"/> item that sets its octal Unix file mode.
+        /// </summary>
+        private const string UnixFileModeMetadataName = "UnixFileMode";
+
+        /// <summary>
+        /// The largest Unix file mode, with all permission bits and the setuid, setgid and sticky bits set (octal 7777).
+        /// </summary>
+        private const int MaxUnixFileMode = 0xFFF;
+
+        /// <summary>
+        /// Gets or sets the files and directories to create a tar archive from.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Each item is added at the path in its <c>ArchivePath</c> metadata, for example <c>lib/net11.0/a.dll</c>, or, without
+        /// that metadata, at its path relative to <see cref="SourceFilesRoot"/>. An item that is a directory adds a directory
+        /// entry, not the directory's contents. Entries are written in the ordinal order of their paths in the archive.
+        /// </para>
+        /// <para>
+        /// The <c>OwnerId</c>, <c>GroupId</c>, <c>OwnerName</c> and <c>GroupName</c> metadata override the parameters of the
+        /// same names for an item, and the <c>UnixFileMode</c> metadata sets the permissions recorded for it as an octal mode,
+        /// for example <c>755</c>.
+        /// </para>
+        /// <para>
+        /// The list must not be empty: like tar refusing to create an empty archive, the task reports an error.
+        /// </para>
+        /// </remarks>
+        [Required]
+        public ITaskItem[] SourceFiles { get; set; } = null!;
+
+        /// <summary>
+        /// Gets or sets a <see cref="ITaskItem"/> with the directory that <see cref="SourceFiles"/> are added relative to when
+        /// they don't have <c>ArchivePath</c> metadata. This parameter is optional.
+        /// </summary>
+        public ITaskItem? SourceFilesRoot { get; set; }
+
+        /// <inheritdoc />
+        private protected override bool TryResolveSources()
+        {
+            // MSBuild reports a missing SourceFiles parameter itself and passes an empty item list as an empty array; null is
+            // only possible when the task is created directly.
+            if (SourceFiles is not { Length: > 0 })
+            {
+                Log.LogErrorWithCodeFromResources("TarFiles.ErrorNothingToArchive", DestinationFileInfo.FullName);
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <inheritdoc />
+        private protected override void LogCreatingArchive(int entryCount)
+            => Log.LogMessageFromResources(MessageImportance.High, "TarFiles.Comment", DestinationFileInfo.FullName, entryCount);
+
+        /// <inheritdoc />
+        private protected override void LogFailIfNotIncremental()
+            => Log.LogErrorWithCodeFromResources("TarFiles.ErrorFailIfNotIncremental", DestinationFileInfo.FullName);
+
+        /// <inheritdoc />
+        private protected override void LogFailure(string message, string lockedFileMessage)
+            => Log.LogErrorWithCodeFromResources("TarFiles.ErrorFailed", DestinationFileInfo.FullName, message, lockedFileMessage);
+
+        /// <summary>
+        /// Collects an entry for every item of <see cref="SourceFiles"/>, logging an error for any item that can't be added, and
+        /// sorts the entries by name using an ordinal comparison, like <see cref="TarDirectory"/>.
+        /// </summary>
+        private protected override List<ArchiveEntry> CollectEntries(TarEntryFormat format, TarOwnership? ownership)
+        {
+            string? rootPath = SourceFilesRoot is null
+                ? null
+                : FileUtilities.EnsureTrailingSlash(TaskEnvironment.GetAbsolutePath(SourceFilesRoot.ItemSpec).GetCanonicalForm());
+
+            List<ArchiveEntry> entries = new(SourceFiles.Length);
+
+            foreach (ITaskItem item in SourceFiles)
+            {
+                string sourcePath = Path.TrimEndingDirectorySeparator(TaskEnvironment.GetAbsolutePath(item.ItemSpec).GetCanonicalForm());
+
+                string? entryName;
+                string archivePath = item.GetMetadata(ArchivePathMetadataName);
+                if (archivePath.Length > 0)
+                {
+                    // ArchivePath is a path inside the archive, so accept either separator on every platform.
+                    entryName = NormalizeArchivePath(archivePath.Replace('\\', '/'));
+                    if (entryName is null)
+                    {
+                        LogCannotAddEntry(sourcePath, "TarFiles.ReasonInvalidArchivePath", archivePath);
+                        continue;
+                    }
+                }
+                else if (rootPath is not null && sourcePath.Length > rootPath.Length && sourcePath.StartsWith(rootPath, FileUtilities.PathComparison))
+                {
+                    // Like TarDirectory, only translate the separator on Windows, where '\\' can't be part of a name.
+                    string relativePath = sourcePath.Substring(rootPath.Length);
+                    if (Path.DirectorySeparatorChar != '/')
+                    {
+                        relativePath = relativePath.Replace(Path.DirectorySeparatorChar, '/');
+                    }
+
+                    entryName = NormalizeArchivePath(relativePath) ?? relativePath;
+                }
+                else
+                {
+                    LogCannotAddEntry(sourcePath, "TarFiles.ReasonNoArchivePath");
+                    continue;
+                }
+
+                FileSystemInfo source = Directory.Exists(sourcePath) ? new DirectoryInfo(sourcePath) : new FileInfo(sourcePath);
+                if (!source.Exists && source.LinkTarget is null)
+                {
+                    LogCannotAddEntry(sourcePath, "TarFiles.ReasonDoesNotExist");
+                    continue;
+                }
+
+                if (FollowSymbolicLinks && source.LinkTarget is not null && !TryResolveFollowedLink(source, out source))
+                {
+                    continue;
+                }
+
+                if (source is DirectoryInfo && source.LinkTarget is null)
+                {
+                    entryName += "/";
+                }
+
+                TarOwnership? entryOwnership = ownership;
+                string ownerId = item.GetMetadata(nameof(OwnerId));
+                string groupId = item.GetMetadata(nameof(GroupId));
+                string ownerName = item.GetMetadata(nameof(OwnerName));
+                string groupName = item.GetMetadata(nameof(GroupName));
+                if ((ownerId.Length > 0 || groupId.Length > 0 || ownerName.Length > 0 || groupName.Length > 0)
+                    && !TryResolveOwnership(
+                        ownerId.Length > 0 ? ownerId : OwnerId,
+                        groupId.Length > 0 ? groupId : GroupId,
+                        ownerName.Length > 0 ? ownerName : OwnerName,
+                        groupName.Length > 0 ? groupName : GroupName,
+                        format,
+                        sourcePath,
+                        out entryOwnership))
+                {
+                    continue;
+                }
+
+                UnixFileMode? mode = null;
+                string modeValue = item.GetMetadata(UnixFileModeMetadataName);
+                if (modeValue.Length > 0)
+                {
+                    if (!TryParseUnixFileMode(modeValue, out UnixFileMode parsedMode))
+                    {
+                        LogCannotAddEntry(sourcePath, "TarFiles.ReasonInvalidUnixFileMode", modeValue);
+                        continue;
+                    }
+
+                    mode = parsedMode;
+                }
+
+                entries.Add(new ArchiveEntry(source, entryName, sourcePath, entryOwnership, mode));
+            }
+
+            entries.Sort(static (left, right) => string.CompareOrdinal(left.EntryName, right.EntryName));
+
+            // An item list can contain the same item more than once, for example when it's built from overlapping globs. Only
+            // different sources at the same path in the archive are ambiguous.
+            List<ArchiveEntry> uniqueEntries = new(entries.Count);
+            foreach (ArchiveEntry entry in entries)
+            {
+                if (uniqueEntries.Count > 0 && string.Equals(uniqueEntries[^1].EntryName, entry.EntryName, StringComparison.Ordinal))
+                {
+                    ArchiveEntry previous = uniqueEntries[^1];
+                    if (!string.Equals(previous.SourcePath, entry.SourcePath, FileUtilities.PathComparison) || previous.Ownership != entry.Ownership || previous.Mode != entry.Mode)
+                    {
+                        Log.LogErrorWithCodeFromResources("TarFiles.ErrorDuplicateArchivePath", entry.EntryName, previous.SourcePath, entry.SourcePath);
+                    }
+
+                    continue;
+                }
+
+                uniqueEntries.Add(entry);
+            }
+
+            return uniqueEntries;
+        }
+
+        /// <summary>
+        /// Normalizes a path inside the archive: separators are '/', and empty and "." segments are removed.
+        /// </summary>
+        /// <param name="path">The path, with '/' separators.</param>
+        /// <returns>
+        /// The normalized path, or <see langword="null"/> if the path is empty, rooted, or has ".." segments. A Windows drive
+        /// prefix such as "C:" is rejected on every platform, so that a project creates the same archive everywhere.
+        /// </returns>
+        private static string? NormalizeArchivePath(string path)
+        {
+            if (path.Length == 0 || path[0] == '/' || (path.Length >= 2 && path[1] == ':' && char.IsAsciiLetter(path[0])))
+            {
+                return null;
+            }
+
+            ReadOnlySpan<char> pathSpan = path.AsSpan();
+            StringBuilder builder = new(path.Length);
+
+            foreach (Range range in pathSpan.Split('/'))
+            {
+                ReadOnlySpan<char> segment = pathSpan[range];
+
+                if (segment.IsEmpty || segment is ".")
+                {
+                    continue;
+                }
+
+                if (segment is "..")
+                {
+                    return null;
+                }
+
+                if (builder.Length > 0)
+                {
+                    builder.Append('/');
+                }
+
+                builder.Append(segment);
+            }
+
+            return builder.Length > 0 ? builder.ToString() : null;
+        }
+
+        /// <summary>
+        /// Parses an octal Unix file mode such as <c>755</c> or <c>0644</c>, including the setuid, setgid and sticky bits.
+        /// </summary>
+        private static bool TryParseUnixFileMode(string value, out UnixFileMode mode)
+        {
+            mode = UnixFileMode.None;
+            int result = 0;
+
+            foreach (char c in value)
+            {
+                if (c is < '0' or > '7')
+                {
+                    return false;
+                }
+
+                result = (result * 8) + (c - '0');
+                if (result > MaxUnixFileMode)
+                {
+                    return false;
+                }
+            }
+
+            mode = (UnixFileMode)result;
+
+            return true;
+        }
+    }
+}
