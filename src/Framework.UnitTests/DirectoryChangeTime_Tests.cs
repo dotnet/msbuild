@@ -3,9 +3,13 @@
 
 #if NET
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using Microsoft.Build.Shared;
+using Microsoft.Build.Shared.FileSystem;
 using Shouldly;
 using Xunit;
 
@@ -212,6 +216,31 @@ public sealed class DirectoryChangeTime_Tests(ITestOutputHelper output)
         DirectoryChangeTime.Read(Path.Combine(link, "..", "shared"), out DirectoryChangeStamp stamp, out _).ShouldBe(DirectoryStampStatus.Available);
 
         stamp.IdentityLow.ShouldBe(expected.IdentityLow, "Enumeration resolves '..' textually, so the stamp must come from the same folder.");
+    }
+
+    [UnixOnlyFact]
+    public void ACachedTemporaryFolderListingIsNotReusedAfterAFileIsAdded()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        File.WriteAllText(Path.Combine(root, "first.cs"), "");
+        if (DirectoryChangeTime.Read(root, out DirectoryChangeStamp stamp, out _) != DirectoryStampStatus.Available)
+        {
+            Assert.Skip($"The temporary folder's filesystem does not produce directory stamps: {root}");
+        }
+
+        var cache = new DirectoryListingCache();
+
+        // Wait only until the folder may be cached; see DirectoryChangeStamp.IsOldEnoughToCache.
+        SpinWait.SpinUntil(() => cache.CanStore(stamp, DateTime.UtcNow), TimeSpan.FromSeconds(10)).ShouldBeTrue();
+        string[] Query() => [.. new FileMatcher(FileSystems.Default, new ConcurrentDictionary<string, IReadOnlyList<string>>(), directoryListingCache: cache)
+            .GetFiles(root, "*.cs").FileList.Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal)];
+
+        Query().ShouldBe(["first.cs"]);
+        cache.GlobResults.ShouldNotBeEmpty("The listing must be cached, or there is nothing stale to reuse.");
+
+        File.WriteAllText(Path.Combine(root, "second.cs"), "");
+        Query().ShouldBe(["first.cs", "second.cs"]);
     }
 
     private static string LinuxFileSystemAt(string path)
