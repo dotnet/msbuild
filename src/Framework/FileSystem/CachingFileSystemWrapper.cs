@@ -37,7 +37,7 @@ namespace Microsoft.Build.Shared.FileSystem
         internal CachingFileSystemWrapper(IFileSystem fileSystem, DirectoryListingCache? directoryListingCache)
         {
             _fileSystem = fileSystem;
-            ServesBuildEvaluation = directoryListingCache is not null && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14);
+            ServesBuildEvaluation = directoryListingCache is not null && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15);
 
             // Directory stamps vouch only for the real file system's answers.
             _directoryListingCache = ServesBuildEvaluation && FileSystems.SupportsDirectoryCache(fileSystem)

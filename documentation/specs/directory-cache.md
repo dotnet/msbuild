@@ -2,7 +2,7 @@
 
 MSBuild reuses directory answers across evaluations and builds in the same process. Each answer is checked against the directories it depends on before reuse; when that can't be proven, evaluation enumerates or probes the filesystem as usual.
 
-The cache is part of change wave 18.14. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.14` to turn it off.
+The cache is part of change wave 18.15. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to turn it off.
 
 ## What is shared
 

@@ -219,7 +219,7 @@ namespace Microsoft.Build.Shared
             _caseFolding = caseFolding;
             _allowDirectEnumeration = allowDirectEnumeration;
             if (directoryListingCache is not null && getFileSystemEntriesWithStatus is not null
-                && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14))
+                && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
             {
                 // A matcher with its own listing cache belongs to one evaluation, so it uses that evaluation's view of the
                 // shared cache, which reads each directory's stamp once.

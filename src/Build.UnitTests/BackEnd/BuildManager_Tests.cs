@@ -1294,7 +1294,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
         [Fact]
         public void BuildsShareNoDirectoryCacheWhenItsChangeWaveIsDisabled()
         {
-            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_14.ToString());
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
             ChangeWaves.ResetStateForTests();
 
             _buildManager.Build(_parameters, GetBuildRequestData("<Project><Target Name='Build' /></Project>")).ShouldHaveSucceeded();
