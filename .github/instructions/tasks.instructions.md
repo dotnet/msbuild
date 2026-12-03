@@ -19,7 +19,7 @@ Built-in tasks ship with MSBuild and cannot be independently versioned.
 * Validate inputs early in `Execute()` — fail fast with `Log.LogError` using MSBxxxx codes.
 * `[Output]` properties must be set before returning `true`.
 * All user-facing strings go in `.resx` files; use `ResourceUtilities.FormatResourceStringStripCodeAndKeyword` for formatting.
-* Share repeated XML documentation through `<include file="..." path="..." />` rather than copying text. See `src/Tasks/TaskDocumentation.xml` and its use in `TarDirectory.cs` and `Untar.cs`.
+* Share repeated XML documentation through `<include file="..." path="..." />` rather than copying text. See `src/Tasks/TaskDocumentation.xml` and its use in `TarDirectory.cs` and `Untar.cs`. Add the shared file as a `CustomAdditionalCompileInputs` item so that `CoreCompile` runs again when the file changes.
 
 ## ResolveAssemblyReference (RAR)
 
