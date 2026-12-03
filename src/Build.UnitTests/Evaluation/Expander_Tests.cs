@@ -2,12 +2,10 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
@@ -41,6 +39,8 @@ namespace Microsoft.Build.UnitTests.Evaluation
 {
     public class Expander_Tests
     {
+        private const string EnableAllPropertyFunctionsSwitch = "Microsoft.Build.EnableAllPropertyFunctions";
+
         private readonly ITestOutputHelper _output;
         private string _dateToParse = new DateTime(2010, 12, 25).ToString(CultureInfo.CurrentCulture);
         private static readonly string s_rootPathPrefix = NativeMethodsShared.IsWindows ? "C:\\" : Path.VolumeSeparatorChar.ToString();
@@ -2516,7 +2516,7 @@ namespace Microsoft.Build.UnitTests.Evaluation
         public void PropertyFunctionConvertsComplexValues(string scenario, string expected)
         {
             using TestEnvironment env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
 
             PropertyDictionary<ProjectPropertyInstance> properties = new();
             Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(properties, FileSystems.Default);
@@ -2852,29 +2852,26 @@ namespace Microsoft.Build.UnitTests.Evaluation
         }
 
         /// <summary>
-        /// Expand property function that is only available when MSBUILDENABLEALLPROPERTYFUNCTIONS=1
+        /// Expand a property function that is only available when all property functions are enabled.
         /// </summary>
         [WindowsFullFrameworkOnlyFact(additionalMessage: "https://github.com/dotnet/coreclr/issues/15662")]
         public void PropertyStaticFunctionAllEnabled()
         {
-            using (var env = TestEnvironment.Create())
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
+
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
+
+            try
             {
-                env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+                string result = expander.ExpandIntoStringLeaveEscaped("$([System.Type]::GetType(`System.Type`))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
 
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
-
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-
-                try
-                {
-                    string result = expander.ExpandIntoStringLeaveEscaped("$([System.Type]::GetType(`System.Type`))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
-
-                    Assert.Equal("System.Type", result);
-                }
-                finally
-                {
-                    AvailableStaticMethods.Reset_ForUnitTestsOnly();
-                }
+                Assert.Equal("System.Type", result);
+            }
+            finally
+            {
+                AvailableStaticMethods.Reset_ForUnitTestsOnly();
             }
         }
 
@@ -2884,25 +2881,21 @@ namespace Microsoft.Build.UnitTests.Evaluation
         [Fact]
         public void PropertyStaticFunctionLocatedFromAssemblyWithNamespaceName()
         {
-            PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
 
-            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-
-            AppContext.TryGetSwitch("Microsoft.Build.EnableAllPropertyFunctions", out bool originalSwitch);
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
             try
             {
-                AppContext.SetSwitch("Microsoft.Build.EnableAllPropertyFunctions", true);
-
                 string result = expander.ExpandIntoStringLeaveEscaped("$([System.Diagnostics.Process]::GetCurrentProcess().Id)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
 
-                int pid;
-                Assert.True(int.TryParse(result, out pid));
+                Assert.True(int.TryParse(result, out int pid));
                 Assert.Equal(System.Diagnostics.Process.GetCurrentProcess().Id, pid);
             }
             finally
             {
-                AppContext.SetSwitch("Microsoft.Build.EnableAllPropertyFunctions", originalSwitch);
                 AvailableStaticMethods.Reset_ForUnitTestsOnly();
             }
         }
@@ -5427,31 +5420,26 @@ $(
         [InlineData("gettype")]
         public void GetTypeMethod_ShouldBeAllowed_EnabledByEnvVariable(string methodName)
         {
-            using (var env = TestEnvironment.Create())
-            {
-                // This is the one test that vets the environment-variable opt-in actually flows through
-                // to the feature check. Mimic a prior test having set the AppContext switch (which cannot
-                // be returned to "unset" via the public API), then clear it reflectively so FeatureSwitches
-                // falls back to the variable. Doing both makes the test deterministic regardless of test
-                // ordering and self-validates the reflective unset on every runtime (.NET Core and .NET
-                // Framework store the switch in different internal fields).
-                AppContext.SetSwitch("Microsoft.Build.EnableAllPropertyFunctions", false);
-                UnsetAppContextSwitch("Microsoft.Build.EnableAllPropertyFunctions");
-                env.SetEnvironmentVariable("MSBUILDENABLEALLPROPERTYFUNCTIONS", "1");
-                var root = env.CreateFolder();
+            using TestEnvironment env = TestEnvironment.Create(_output);
 
-                var projectFile = env.CreateFile(root, ".proj",
-                    @$"<Project>
-    <PropertyGroup>
-        <foo>aa</foo>
-        <typeval>$(foo.{methodName}().FullName)</typeval>
-    </PropertyGroup>
-</Project>");
-                Should.NotThrow(() =>
-                {
-                    new ProjectInstance(projectFile.Path);
-                });
-            }
+            // This is the one test that verifies the environment-variable opt-in reaches the feature check.
+            // Clear the AppContext switch so FeatureSwitches falls back to the environment variable.
+            env.ClearAppContextSwitch(EnableAllPropertyFunctionsSwitch);
+            env.SetEnvironmentVariable("MSBUILDENABLEALLPROPERTYFUNCTIONS", "1");
+            var root = env.CreateFolder();
+
+            var projectFile = root.CreateFile(".proj", $"""
+                <Project>
+                    <PropertyGroup>
+                        <foo>aa</foo>
+                        <typeval>$(foo.{methodName}().FullName)</typeval>
+                    </PropertyGroup>
+                </Project>
+                """);
+            Should.NotThrow(() =>
+            {
+                new ProjectInstance(projectFile.Path);
+            });
         }
 
         [Theory]
@@ -5559,49 +5547,6 @@ $(
             public override void Revert()
             {
                 FileUtilities.CurrentThreadWorkingDirectory = _originalValue;
-            }
-        }
-
-        /// <summary>
-        /// TransientTestState that flips the EnableAllPropertyFunctions AppContext switch on and restores
-        /// its original value on revert (deterministic; does not stick across tests).
-        /// </summary>
-        private sealed class TransientEnableAllPropertyFunctions : TransientTestState
-        {
-            private readonly bool _original;
-
-            public TransientEnableAllPropertyFunctions()
-            {
-                AppContext.TryGetSwitch("Microsoft.Build.EnableAllPropertyFunctions", out _original);
-                AppContext.SetSwitch("Microsoft.Build.EnableAllPropertyFunctions", true);
-            }
-
-            public override void Revert() => AppContext.SetSwitch("Microsoft.Build.EnableAllPropertyFunctions", _original);
-        }
-
-        /// <summary>
-        /// Returns an AppContext switch to the "unset" state so that the FeatureSwitches check falls
-        /// back to the environment variable. AppContext can only set a switch true or false (never
-        /// unset), so the entry is removed reflectively from the runtime's private switch table. The
-        /// backing field differs by runtime (.NET Core uses `s_switches`, .NET Framework uses
-        /// `s_switchMap`), so this scans the non-public static dictionaries and clears the key from
-        /// whichever one holds it rather than hard-coding a field name.
-        /// </summary>
-        private static void UnsetAppContextSwitch(string switchName)
-        {
-            foreach (FieldInfo field in typeof(AppContext).GetFields(BindingFlags.NonPublic | BindingFlags.Static))
-            {
-                if (field.GetValue(null) is IDictionary switches)
-                {
-                    lock (switches)
-                    {
-                        if (switches.Contains(switchName))
-                        {
-                            switches.Remove(switchName);
-                            return;
-                        }
-                    }
-                }
             }
         }
 
@@ -6138,7 +6083,7 @@ $(
         public void FileReadAllLines_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6170,7 +6115,7 @@ $(
         public void FileWriteAllText_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6186,7 +6131,7 @@ $(
         public void FileAppendAllText_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6202,7 +6147,7 @@ $(
         public void FileDelete_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6256,7 +6201,7 @@ $(
         public void FileGetLastAccessTimeUtc_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6278,7 +6223,7 @@ $(
         public void DirectoryCreateDirectory_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6293,7 +6238,7 @@ $(
         public void DirectoryDelete_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6402,7 +6347,7 @@ $(
         public void FileCopy_TwoRelativePaths_BothResolveFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6420,7 +6365,7 @@ $(
         public void FileMove_TwoRelativePaths_BothResolveFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6438,7 +6383,7 @@ $(
         public void DirectoryMove_TwoRelativePaths_BothResolveFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 

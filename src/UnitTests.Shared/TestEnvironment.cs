@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Build.Framework;
@@ -368,6 +369,33 @@ namespace Microsoft.Build.UnitTests
             return WithTransientTestState(new TransientTestEnvironmentVariable(environmentVariableName, newValue));
         }
 
+        /// <summary>
+        ///  Sets an AppContext switch until this test environment is disposed, then restores its prior state.
+        /// </summary>
+        /// <param name="switchName">The name of the switch to set.</param>
+        /// <param name="value"><see langword="true"/> to enable the switch; <see langword="false"/> to disable it.</param>
+        /// <exception cref="ArgumentException"><paramref name="switchName"/> is <see langword="null"/> or empty.</exception>
+        /// <exception cref="InvalidOperationException">The runtime's AppContext switch table field could not be found.</exception>
+        public void SetAppContextSwitch(string switchName, bool value)
+        {
+            var state = new TransientAppContextSwitch(switchName);
+            state.Set(value);
+            WithTransientTestState(state);
+        }
+
+        /// <summary>
+        ///  Clears an AppContext switch until this test environment is disposed, then restores its prior state.
+        /// </summary>
+        /// <param name="switchName">The name of the switch to clear.</param>
+        /// <exception cref="ArgumentException"><paramref name="switchName"/> is <see langword="null"/> or empty.</exception>
+        /// <exception cref="InvalidOperationException">The runtime's AppContext switch table field could not be found.</exception>
+        public void ClearAppContextSwitch(string switchName)
+        {
+            var state = new TransientAppContextSwitch(switchName);
+            state.Clear();
+            WithTransientTestState(state);
+        }
+
         public TransientTestState SetCurrentDirectory(string newWorkingDirectory)
         {
             return WithTransientTestState(new TransientWorkingDirectory(newWorkingDirectory));
@@ -393,6 +421,85 @@ namespace Microsoft.Build.UnitTests
         }
 
         #endregion
+
+#nullable enable
+        private sealed class TransientAppContextSwitch : TransientTestState
+        {
+            // AppContext has no public API for removing a switch, so use reflection to access the runtime's
+            // private switch table. Read and write the entry directly so cleanup can restore either the
+            // original entry or its absence without a lookup that could repopulate the table.
+#if NETFRAMEWORK
+            private const string SwitchTableFieldName = "s_switchMap";
+#else
+            private const string SwitchTableFieldName = "s_switches";
+#endif
+
+            private static readonly FieldInfo? s_switchTableField =
+                typeof(AppContext).GetField(SwitchTableFieldName, BindingFlags.NonPublic | BindingFlags.Static);
+
+            private readonly string _switchName;
+            private readonly object? _originalEntry;
+
+            public TransientAppContextSwitch(string switchName)
+            {
+                ArgumentException.ThrowIfNullOrEmpty(switchName);
+                _switchName = switchName;
+
+                // Preserve the actual table entry, not a value supplied by runtime configuration.
+                if (GetSwitchTable() is { } switches)
+                {
+                    lock (switches)
+                    {
+                        _originalEntry = switches[switchName];
+                    }
+                }
+            }
+
+            public void Set(bool value)
+                => AppContext.SetSwitch(_switchName, value);
+
+            public void Clear()
+                => WriteEntry(null);
+
+            public override void Revert()
+                => WriteEntry(_originalEntry);
+
+            /// <summary>
+            ///  Reads the runtime's AppContext switch table without initializing it.
+            /// </summary>
+            /// <returns>
+            ///  The switch table, or <see langword="null"/> if the runtime has not created it yet.
+            /// </returns>
+            /// <exception cref="InvalidOperationException">The switch table field could not be found.</exception>
+            private static IDictionary? GetSwitchTable()
+            {
+                if (s_switchTableField is null)
+                {
+                    throw new InvalidOperationException($"Could not find the AppContext switch table field '{SwitchTableFieldName}' on this runtime.");
+                }
+
+                return (IDictionary?)s_switchTableField.GetValue(null);
+            }
+
+            private void WriteEntry(object? entry)
+            {
+                if (GetSwitchTable() is { } switches)
+                {
+                    lock (switches)
+                    {
+                        if (entry is null)
+                        {
+                            switches.Remove(_switchName);
+                        }
+                        else
+                        {
+                            switches[_switchName] = entry;
+                        }
+                    }
+                }
+            }
+        }
+#nullable disable
 
         private sealed class DefaultOutput : ITestOutputHelper
         {
