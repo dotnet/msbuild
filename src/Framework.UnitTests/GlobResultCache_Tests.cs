@@ -240,6 +240,20 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         cache.TryGet(linked, FileMatcher.FileSystemEntity.Files, out _).ShouldBeFalse(
             "Replacing a link's target changes how the link is listed without changing the folder's stamp.");
     }
+
+    [UnixOnlyFact]
+    public void UnixEvaluationsLookForSymbolicLinksOncePerDirectoryAndStamp()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string directory = env.CreateFolder().Path;
+        DirectoryChangeStamp stamp = new(1, 2, 3, 1);
+        DirectoryListingCache evaluation = new DirectoryListingCache().CreateEvaluationCache();
+        evaluation.ContainsSymbolicLink(directory, stamp).ShouldBeFalse();
+
+        File.CreateSymbolicLink(Path.Combine(directory, "link.cs"), directory);
+        evaluation.ContainsSymbolicLink(directory, stamp).ShouldBeFalse("The answer at an unchanged stamp is reused.");
+        evaluation.ContainsSymbolicLink(directory, new DirectoryChangeStamp(1, 2, 3, 2)).ShouldBeTrue("A new stamp is looked at again.");
+    }
 #endif
 
     [Theory]

@@ -83,6 +83,10 @@ internal sealed class DirectoryListingCache
     // The stamps this evaluation read. A plain dictionary under a lock held while a stamp is read, so the evaluation reads each
     // directory's stamp only once; its stamp reads don't run in parallel.
     private readonly Dictionary<string, StampRead>? _evaluationStamps;
+
+    // Linux and macOS: whether a directory, at a stamp, contains a symbolic link, so that an evaluation lists a directory only
+    // once to find out, for all kinds of listings.
+    private readonly Dictionary<string, (DirectoryChangeStamp Stamp, bool HasLink)>? _symbolicLinkChecks;
 #if FEATURE_WINDOWSINTEROP
     private readonly DirectoryJournal? _journal;
     private readonly DriveLetterVolumes? _driveLetters;
@@ -120,6 +124,7 @@ internal sealed class DirectoryListingCache
         _retention = owner._retention;
         _globResults = owner._globResults;
         _evaluationStamps = new(StringComparer.Ordinal);
+        _symbolicLinkChecks = NativeMethods.IsWindows ? null : new(StringComparer.Ordinal);
 #if FEATURE_WINDOWSINTEROP
         _journal = owner._journal;
         _driveLetters = NativeMethods.IsWindows && _journal is not null && _readStamp is null ? new DriveLetterVolumes() : null;
@@ -597,6 +602,36 @@ internal sealed class DirectoryListingCache
             stamp = default;
             return DirectoryStampStatus.Unavailable;
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="directory"/>, at <paramref name="stamp"/>, contains a symbolic link; see
+    /// <see cref="ContainsSymbolicLink(string)"/>. An evaluation looks once per directory and stamp: replacing an entry with a
+    /// link changes the directory's stamp.
+    /// </summary>
+    internal bool ContainsSymbolicLink(string directory, DirectoryChangeStamp stamp)
+    {
+        if (_symbolicLinkChecks is null)
+        {
+            return ContainsSymbolicLink(directory);
+        }
+
+        lock (_symbolicLinkChecks)
+        {
+            if (_symbolicLinkChecks.TryGetValue(directory, out (DirectoryChangeStamp Stamp, bool HasLink) check)
+                && check.Stamp == stamp)
+            {
+                return check.HasLink;
+            }
+        }
+
+        bool hasLink = ContainsSymbolicLink(directory);
+        lock (_symbolicLinkChecks)
+        {
+            _symbolicLinkChecks[directory] = (stamp, hasLink);
+        }
+
+        return hasLink;
     }
 
     /// <summary>
