@@ -133,6 +133,7 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         cache.TryAddGlobResult("idle", new GlobResultCache.Entry(["b.cs"], [])).ShouldBeTrue();
         cache.TryRecordMissingPath(usedMissing, FileSystems.Default).ShouldBeTrue();
         cache.TryRecordMissingPath(idleMissing, FileSystems.Default).ShouldBeTrue();
+        long stored = cache.CachedBytes;
 
         for (int build = 0; build < DirectoryListingCache.MaximumIdleBuilds; build++)
         {
@@ -151,12 +152,12 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         cache.TryGet("used", files, out _).ShouldBeTrue();
         cache.GlobResults.ContainsKey("used").ShouldBeTrue();
         cache.ValidateMissingPath(usedMissing).ShouldBe(DirectorySnapshotStatus.Valid);
-        // Each entry counts its paths plus one for itself.
-        cache.CachedEntries.ShouldBe(2 + 2, "Only the used listing and glob result are counted.");
+        // The used and the idle entries are the same size.
+        cache.CachedBytes.ShouldBe(stored / 2, "Only the used listing and glob result are counted.");
     }
 
     [Fact]
-    public void ListingsAndGlobResultsStayWithinTheEntryBudget()
+    public void ListingsAndGlobResultsStayWithinTheMemoryBudget()
     {
         DirectoryChangeStamp stamp = new(1, 2, 3, 1);
         DirectoryStampStatus Read(string directory, out DirectoryChangeStamp current)
@@ -165,22 +166,27 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
             return DirectoryStampStatus.Available;
         }
 
-        var cache = new DirectoryListingCache(Read);
         const FileMatcher.FileSystemEntity files = FileMatcher.FileSystemEntity.Files;
-        // Each entry counts its paths plus one for itself, so two halves don't fit.
-        string[] half = Enumerable.Repeat("a.cs", (int)(DirectoryListingCache.MaximumCachedEntries / 2)).ToArray();
+        string[] entries = ["a.cs", "b.cs"];
+        var measure = new DirectoryListingCache(Read);
+        measure.TryStore("first", files, entries, stamp, out _).ShouldBeTrue();
+        long budget = measure.CachedBytes * 3 / 2;
 
-        cache.TryStore("first", files, half, stamp, out _).ShouldBeTrue();
-        cache.TryStore("second", files, half, stamp, out IReadOnlyList<string> notStored).ShouldBeFalse();
-        notStored.ShouldBeSameAs(half, "A listing that doesn't fit is used without being cached.");
+        // Room for one such listing, not two.
+        var cache = new DirectoryListingCache(Read, budget);
+        cache.TryStore("first", files, entries, stamp, out _).ShouldBeTrue();
+        cache.TryStore("second", files, entries, stamp, out IReadOnlyList<string> notStored).ShouldBeFalse();
+        notStored.ShouldBeSameAs(entries, "A listing that doesn't fit is used without being cached.");
         cache.TryGet("second", files, out _).ShouldBeFalse();
-        cache.TryAddGlobResult(Key, new GlobResultCache.Entry(half, [])).ShouldBeFalse();
-        cache.CachedEntries.ShouldBeLessThanOrEqualTo(DirectoryListingCache.MaximumCachedEntries);
+        cache.TryAddGlobResult(Key, new GlobResultCache.Entry(entries, [])).ShouldBeFalse();
+        cache.CachedBytes.ShouldBeLessThanOrEqualTo(budget);
 
         stamp = new(1, 2, 3, 2);
         cache.TryGet("first", files, out _).ShouldBeFalse();
-        cache.CachedEntries.ShouldBe(0, "An invalidated listing releases its share of the budget.");
-        cache.TryStore("second", files, half, stamp, out _).ShouldBeTrue();
+        cache.CachedBytes.ShouldBe(0, "An invalidated listing releases its share of the budget.");
+        cache.TryStore("second", files, [new string('a', 100), new string('b', 100)], stamp, out _)
+            .ShouldBeFalse("The budget counts the paths' characters, not just the number of paths.");
+        cache.TryStore("second", files, entries, stamp, out _).ShouldBeTrue();
     }
 
 #if NET

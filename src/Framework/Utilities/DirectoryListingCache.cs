@@ -24,7 +24,7 @@ namespace Microsoft.Build.Shared;
 /// <para>
 /// The cache's owner (a build manager or a worker node) keeps it across builds. Entries not used in the last
 /// <see cref="MaximumIdleBuilds"/> builds are dropped when a build starts, and new entries are refused while the cache
-/// holds <see cref="MaximumCachedEntries"/> path references, so a long-lived owner's memory stays bounded.
+/// holds about <see cref="DefaultMaximumCachedBytes"/> of paths, so a long-lived owner's memory stays bounded.
 /// </para>
 /// <para>
 /// Each evaluation uses its own view of the owner's cache (<see cref="CreateEvaluationCache"/>). A view shares all entries
@@ -35,10 +35,20 @@ namespace Microsoft.Build.Shared;
 internal sealed class DirectoryListingCache
 {
     /// <summary>
-    /// The most path references the shared listings and glob results may hold: listing entries, glob result files and
-    /// glob dependencies.
+    /// About how much memory the shared listings and glob results may use: their paths (listing entries, glob result files
+    /// and glob dependencies) and the entries themselves.
     /// </summary>
-    internal const long MaximumCachedEntries = 1_000_000;
+    internal const long DefaultMaximumCachedBytes = 100L * 1024 * 1024;
+
+    /// <summary>
+    /// The memory an entry uses besides its paths: its objects and its slot in a dictionary.
+    /// </summary>
+    internal const long EntryOverhead = 64;
+
+    /// <summary>
+    /// The memory a path uses besides its characters: the string object and the reference to it.
+    /// </summary>
+    private const long PathOverhead = 32;
 
     /// <summary>
     /// Entries not used in this many consecutive builds are dropped when the next build starts.
@@ -83,12 +93,13 @@ internal sealed class DirectoryListingCache
     }
 
     /// <param name="readStamp">Reads directory stamps instead of the native journal or metadata; for tests.</param>
-    internal DirectoryListingCache(DirectoryStampReader? readStamp)
+    /// <param name="maximumCachedBytes">The memory budget of listings and glob results; for tests.</param>
+    internal DirectoryListingCache(DirectoryStampReader? readStamp, long maximumCachedBytes = DefaultMaximumCachedBytes)
     {
         _listings = new();
         _unsupportedDirectories = new(FileUtilities.PathComparer);
         _missingPaths = new(StringComparer.Ordinal);
-        _retention = new();
+        _retention = new(maximumCachedBytes);
         _globResults = new(StringComparer.Ordinal);
         _readStamp = readStamp;
 #if FEATURE_WINDOWSINTEROP
@@ -127,9 +138,9 @@ internal sealed class DirectoryListingCache
     internal IReadOnlyDictionary<string, GlobResultCache.Entry> GlobResults => _globResults;
 
     /// <summary>
-    /// The number of path references the shared listings and glob results hold.
+    /// About how much memory the shared listings and glob results use.
     /// </summary>
-    internal long CachedEntries => Volatile.Read(ref _retention.Entries);
+    internal long CachedBytes => Volatile.Read(ref _retention.Bytes);
 
     /// <summary>
     /// Creates a view of the owner's cache for one evaluation.
@@ -248,7 +259,7 @@ internal sealed class DirectoryListingCache
                 return true;
             }
 
-            long size = Listing.SizeOf(entries);
+            long size = EntryOverhead + SizeOf(entries);
             if (!_retention.TryReserve(size))
             {
                 snapshot = entries;
@@ -256,7 +267,7 @@ internal sealed class DirectoryListingCache
             }
 
             stored ??= entries is ImmutableArray<string> ? entries : ImmutableArray.CreateRange(entries);
-            var replacement = new Listing(stored, stamp, _retention.Build, Interlocked.Increment(ref _retention.LastListingVersion));
+            var replacement = new Listing(stored, stamp, size, _retention.Build, Interlocked.Increment(ref _retention.LastListingVersion));
             if (exists
                 ? _listings.TryUpdate(key, replacement, current!)
                 : _listings.TryAdd(key, replacement))
@@ -633,7 +644,7 @@ internal sealed class DirectoryListingCache
         _unsupportedDirectories.Clear();
         _missingPaths.Clear();
         _globResults.Clear();
-        Volatile.Write(ref _retention.Entries, 0);
+        Volatile.Write(ref _retention.Bytes, 0);
 #if FEATURE_WINDOWSINTEROP
         if (NativeMethods.IsWindows)
         {
@@ -643,6 +654,22 @@ internal sealed class DirectoryListingCache
     }
 
     /// <summary>
+    /// About how much memory <paramref name="paths"/> use.
+    /// </summary>
+    internal static long SizeOf(IReadOnlyList<string> paths)
+    {
+        long size = 0;
+        for (int i = 0; i < paths.Count; i++)
+        {
+            size += SizeOf(paths[i]);
+        }
+
+        return size;
+    }
+
+    internal static long SizeOf(string path) => PathOverhead + (sizeof(char) * (long)path.Length);
+
+    /// <summary>
     /// Removes an entry only if it still has <paramref name="value"/>, so an entry another evaluation just replaced survives.
     /// (.NET Framework has no <c>TryRemove(KeyValuePair)</c>.)
     /// </summary>
@@ -650,10 +677,11 @@ internal sealed class DirectoryListingCache
         where TKey : notnull
         => ((ICollection<KeyValuePair<TKey, TValue>>)dictionary).Remove(new(key, value));
 
-    private sealed class Listing(IReadOnlyList<string> entries, DirectoryChangeStamp stamp, int build, long version)
+    private sealed class Listing(IReadOnlyList<string> entries, DirectoryChangeStamp stamp, long size, int build, long version)
     {
         internal readonly IReadOnlyList<string> Entries = entries;
         internal readonly DirectoryChangeStamp Stamp = stamp;
+        internal readonly long Size = size;
 
         /// <summary>
         /// Identifies this stored listing. Glob results record it instead of holding <see cref="Entries"/>, so the entries of
@@ -661,13 +689,6 @@ internal sealed class DirectoryListingCache
         /// </summary>
         internal readonly long Version = version;
         internal int LastUsedBuild = build;
-
-        internal long Size => SizeOf(Entries);
-
-        /// <summary>
-        /// The entries, plus one for the listing itself, so even an empty listing counts against the budget.
-        /// </summary>
-        internal static long SizeOf(IReadOnlyList<string> entries) => entries.Count + 1L;
     }
 
     /// <summary>
@@ -681,26 +702,26 @@ internal sealed class DirectoryListingCache
     }
 
     /// <summary>
-    /// The build count and the size budget an owner shares with its evaluation views.
+    /// The build count and the memory budget an owner shares with its evaluation views.
     /// </summary>
-    private sealed class Retention
+    private sealed class Retention(long maximumBytes)
     {
         internal int Build;
-        internal long Entries;
+        internal long Bytes;
         internal long LastListingVersion;
 
         internal bool TryReserve(long size)
         {
-            if (Interlocked.Add(ref Entries, size) <= MaximumCachedEntries)
+            if (Interlocked.Add(ref Bytes, size) <= maximumBytes)
             {
                 return true;
             }
 
-            Interlocked.Add(ref Entries, -size);
+            Interlocked.Add(ref Bytes, -size);
             return false;
         }
 
-        internal void Release(long size) => Interlocked.Add(ref Entries, -size);
+        internal void Release(long size) => Interlocked.Add(ref Bytes, -size);
     }
 
     private readonly record struct StampRead(DirectoryStampStatus Status, DirectoryChangeStamp Stamp);
