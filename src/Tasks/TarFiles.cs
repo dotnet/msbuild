@@ -109,39 +109,40 @@ namespace Microsoft.Build.Tasks
                 string sourcePath = Path.TrimEndingDirectorySeparator(TaskEnvironment.GetAbsolutePath(item.ItemSpec).GetCanonicalForm());
 
                 // Like TarDirectory, which lists its sources before it creates the archive, never add the archive to itself. This
-                // can happen when the items come from a glob that also matches the archive of a previous build.
-                if (string.Equals(sourcePath, DestinationFileInfo.FullName, FileUtilities.PathComparison))
+                // can happen when the items come from a glob that also matches the archive of a previous build. TryPrepare
+                // has already removed it, so a case-only variant that still exists is a distinct source.
+                if (sourcePath == DestinationFileInfo.FullName ||
+                    (sourcePath.Equals(DestinationFileInfo.FullName, FileUtilities.PathComparison) && !Path.Exists(sourcePath)))
                 {
                     Log.LogMessageFromResources(MessageImportance.Low, "TarFiles.DidNotAddDestinationFile", sourcePath);
                     continue;
                 }
 
-                string? entryName;
                 string archivePath = item.GetMetadata(ArchivePathMetadataName);
                 if (archivePath.Length > 0)
                 {
                     // ArchivePath is a path inside the archive, so accept either separator on every platform.
-                    entryName = NormalizeArchivePath(archivePath.Replace('\\', '/'));
-                    if (entryName is null)
-                    {
-                        LogCannotAddEntry(sourcePath, "TarFiles.ReasonInvalidArchivePath", archivePath);
-                        continue;
-                    }
+                    archivePath = archivePath.Replace('\\', '/');
                 }
-                else if (rootPath is not null && sourcePath.Length > rootPath.Length && sourcePath.StartsWith(rootPath, FileUtilities.PathComparison))
+                else if (rootPath is not null && sourcePath.Length > rootPath.Length && AreSameEntryPaths(rootPath, sourcePath.AsSpan(0, rootPath.Length)))
                 {
                     // Like TarDirectory, only translate the separator on Windows, where '\\' can't be part of a name.
-                    string relativePath = sourcePath.Substring(rootPath.Length);
+                    archivePath = sourcePath.Substring(rootPath.Length);
                     if (Path.DirectorySeparatorChar != '/')
                     {
-                        relativePath = relativePath.Replace(Path.DirectorySeparatorChar, '/');
+                        archivePath = archivePath.Replace(Path.DirectorySeparatorChar, '/');
                     }
-
-                    entryName = NormalizeArchivePath(relativePath) ?? relativePath;
                 }
                 else
                 {
                     LogCannotAddEntry(sourcePath, "TarFiles.ReasonNoArchivePath");
+                    continue;
+                }
+
+                string? entryName = NormalizeArchivePath(archivePath);
+                if (entryName is null)
+                {
+                    LogCannotAddEntry(sourcePath, "TarFiles.ReasonInvalidArchivePath", archivePath);
                     continue;
                 }
 
@@ -209,7 +210,7 @@ namespace Microsoft.Build.Tasks
                 string path = entry.EntryName.TrimEnd('/');
                 if (entriesByPath.TryGetValue(path, out ArchiveEntry previous))
                 {
-                    if (!string.Equals(previous.SourcePath, entry.SourcePath, FileUtilities.PathComparison))
+                    if (!AreSameEntryPaths(previous.SourcePath, entry.SourcePath))
                     {
                         Log.LogErrorWithCodeFromResources("TarFiles.ErrorDuplicateArchivePath", path, previous.SourcePath, entry.SourcePath);
                     }

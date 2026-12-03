@@ -46,8 +46,9 @@ namespace Microsoft.Build.Tasks.UnitTests
             {
                 BuildEngine = _mockEngine,
                 DestinationFile = new TaskItem(tarFilePath),
-                // The same item twice, as from overlapping globs, is only added once.
-                SourceFiles = [new TaskItem(xml.Path), new TaskItem(package.Path), new TaskItem(props.Path), new TaskItem(xml.Path)],
+                // Inheriting ownership and specifying the same effective owner explicitly still produce one entry.
+                SourceFiles = [new TaskItem(xml.Path), new TaskItem(package.Path), new TaskItem(props.Path), new TaskItem(xml.Path, new Dictionary<string, string> { ["OwnerId"] = "2001" })],
+                OwnerId = "2001",
                 SourceFilesRoot = new TaskItem(root.Path),
                 TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
             };
@@ -56,6 +57,7 @@ namespace Microsoft.Build.Tasks.UnitTests
 
             List<TarEntry> entries = TarDirectory_Tests.ReadTarEntries(tarFilePath);
             entries.Select(entry => entry.Name).ShouldBe(["a.nupkg", "b.props", "sub/d.xml"]);
+            entries[2].Uid.ShouldBe(2001);
             TarDirectory_Tests.ReadContent(entries[2]).ShouldBe("xml");
         }
 
@@ -174,6 +176,7 @@ namespace Microsoft.Build.Tasks.UnitTests
         [InlineData("TwoFiles", "MSB4343")]
         [InlineData("FileAndDirectory", "MSB4343")]
         [InlineData("SameFileWithDifferentMode", "MSB4346")]
+        [InlineData("SameFileWithDifferentOwner", "MSB4346")]
         [InlineData("FileInsideFile", "MSB4347")]
         [InlineData("FileNestedInsideFile", "MSB4347")]
         [InlineData("DirectoryInsideFile", "MSB4347")]
@@ -185,7 +188,7 @@ namespace Microsoft.Build.Tasks.UnitTests
             string secondPath = scenario switch
             {
                 "FileAndDirectory" or "DirectoryInsideFile" => testEnvironment.CreateFolder(createFolder: true).Path,
-                "SameFileWithDifferentMode" => first.Path,
+                "SameFileWithDifferentMode" or "SameFileWithDifferentOwner" => first.Path,
                 _ => testEnvironment.CreateFile(testEnvironment.CreateFolder(createFolder: true), "second.txt", "second").Path,
             };
 
@@ -194,6 +197,7 @@ namespace Microsoft.Build.Tasks.UnitTests
             Dictionary<string, string> secondMetadata = scenario switch
             {
                 "SameFileWithDifferentMode" => new() { ["ArchivePath"] = "same", ["UnixFileMode"] = "755" },
+                "SameFileWithDifferentOwner" => new() { ["ArchivePath"] = "same", ["OwnerId"] = "1000" },
                 "FileInsideFile" or "DirectoryInsideFile" => new() { ["ArchivePath"] = "same/inside" },
                 "FileNestedInsideFile" => new() { ["ArchivePath"] = "same/nested/inside" },
                 _ => new() { ["ArchivePath"] = "same" },
@@ -218,6 +222,68 @@ namespace Microsoft.Build.Tasks.UnitTests
             _mockEngine.Log.ShouldContain(expectedCode, customMessage: _mockEngine.Log);
             _mockEngine.Errors.ShouldBe(1, customMessage: _mockEngine.Log);
             File.Exists(tarFilePath).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void CaseOnlySourceNamesRespectTheSourceFileSystem()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder root = env.CreateFolder(createFolder: true);
+            TransientTestFile first = env.CreateFile(root, "readme.txt", "first");
+            string second = Path.Combine(root.Path, "README.txt");
+            bool sameFile = File.Exists(second);
+            if (!sameFile)
+            {
+                env.CreateFile(root, "README.txt", "second");
+            }
+
+            string archive = Path.Combine(env.CreateFolder(createFolder: true).Path, "test.tar");
+            Dictionary<string, string> metadata = new() { ["ArchivePath"] = "readme" };
+            TarFiles task = new()
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(archive),
+                SourceFiles = [new TaskItem(first.Path, metadata), new TaskItem(second, metadata)],
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            task.Execute().ShouldBe(sameFile, customMessage: _mockEngine.Log);
+            if (sameFile)
+            {
+                TarDirectory_Tests.ReadTarEntries(archive).ShouldHaveSingleItem().Name.ShouldBe("readme");
+            }
+            else
+            {
+                _mockEngine.Log.ShouldContain("MSB4343");
+                File.Exists(archive).ShouldBeFalse();
+            }
+        }
+
+        [UnixOnlyFact]
+        public void RootRelativeDrivePrefixRequiresExplicitArchivePath()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder root = env.CreateFolder(createFolder: true);
+            TransientTestFolder directory = env.CreateFolder(Path.Combine(root.Path, "C:"));
+            TaskItem source = new(env.CreateFile(directory, "notes.txt", "notes").Path);
+            string archive = Path.Combine(env.CreateFolder(createFolder: true).Path, "test.tar");
+            bool CreateArchive() => new TarFiles
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(archive),
+                SourceFilesRoot = new TaskItem(root.Path),
+                SourceFiles = [source],
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            }.Execute();
+
+            CreateArchive().ShouldBeFalse(_mockEngine.Log);
+            _mockEngine.Log.ShouldContain("MSB4341");
+            _mockEngine.Log.ShouldContain("C:/notes.txt");
+            File.Exists(archive).ShouldBeFalse();
+
+            source.SetMetadata("ArchivePath", "data/notes.txt");
+            CreateArchive().ShouldBeTrue(_mockEngine.Log);
+            TarDirectory_Tests.ReadTarEntries(archive).ShouldHaveSingleItem().Name.ShouldBe("data/notes.txt");
         }
 
         [Fact]

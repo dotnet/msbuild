@@ -411,6 +411,77 @@ namespace Microsoft.Build.Tasks
                 ?? directory.FullName;
 
         /// <summary>
+        /// Compares the names of two existing entries, accounting for case sensitivity at each directory, not just on the host OS.
+        /// Does not follow the final entry if it is a link.
+        /// </summary>
+        private protected static bool AreSameEntryPaths(ReadOnlySpan<char> left, ReadOnlySpan<char> right)
+        {
+            if (left.SequenceEqual(right))
+            {
+                return true;
+            }
+
+            if (!left.Equals(right, StringComparison.OrdinalIgnoreCase) || !Path.Exists(left.ToString()) || !Path.Exists(right.ToString()))
+            {
+                return false;
+            }
+
+            // Both paths exist. Compare the on-disk names only where the spellings differ: case sensitivity can
+            // change between directories, even on the same volume.
+            int start = Path.GetPathRoot(left).Length;
+            while (start < left.Length)
+            {
+                int separator = left.Slice(start).IndexOf(Path.DirectorySeparatorChar);
+                int length = separator < 0 ? left.Length - start : separator;
+                ReadOnlySpan<char> name = left.Slice(start, length);
+                ReadOnlySpan<char> otherName = right.Slice(start, length);
+                if (!name.SequenceEqual(otherName))
+                {
+                    string parent = left.Slice(0, start).ToString();
+                    string? actualName = GetOnDiskName(parent, name.ToString());
+                    if (actualName is null || actualName != GetOnDiskName(parent, otherName.ToString()))
+                    {
+                        return false;
+                    }
+                }
+
+                start += length + 1;
+            }
+
+            return true;
+        }
+
+        private static string? GetOnDiskName(string parent, string name)
+        {
+            string? match = null;
+            bool ambiguous = false;
+            foreach (string path in Directory.EnumerateFileSystemEntries(parent, name, s_caseInsensitiveLookup))
+            {
+                ReadOnlySpan<char> candidate = Path.GetFileName(path.AsSpan());
+                if (candidate.SequenceEqual(name))
+                {
+                    return name;
+                }
+
+                // A Unix name may contain a wildcard. Don't treat an unrelated pattern match as the entry.
+                if (candidate.Equals(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    ambiguous |= match is not null;
+                    match = candidate.ToString();
+                }
+            }
+
+            return ambiguous ? null : match;
+        }
+
+        private static readonly EnumerationOptions s_caseInsensitiveLookup = new()
+        {
+            MatchCasing = MatchCasing.CaseInsensitive,
+            AttributesToSkip = 0,
+            IgnoreInaccessible = false,
+        };
+
+        /// <summary>
         /// Logs why a link that <c>realpath</c> couldn't resolve can't be followed: either its target doesn't exist, or it is part
         /// of a cycle of links.
         /// </summary>

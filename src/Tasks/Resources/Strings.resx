@@ -3137,7 +3137,7 @@
     <comment>"ArchivePath" is a metadata name and "SourceFilesRoot" a parameter name; neither should be translated.</comment>
   </data>
   <data name="TarFiles.ReasonInvalidArchivePath">
-    <value>Its ArchivePath metadata "{0}" is not a valid path inside the archive. Specify a relative path without ".." segments, for example "lib/file.dll".</value>
+    <value>"{0}" is not a valid path inside the archive. Set ArchivePath to a relative path without a drive prefix or ".." segments, for example "lib/file.dll".</value>
     <comment>{0} is the specified value. "ArchivePath" is a metadata name and should not be translated.</comment>
   </data>
   <data name="TarFiles.ReasonDoesNotExist">

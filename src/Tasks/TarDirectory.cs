@@ -164,8 +164,9 @@ namespace Microsoft.Build.Tasks
             ReadOnlySpan<char> directorySpan = directory.AsSpan().TrimEnd(Path.DirectorySeparatorChar);
             ReadOnlySpan<char> pathSpan = path.AsSpan().TrimEnd(Path.DirectorySeparatorChar);
 
-            return pathSpan.StartsWith(directorySpan, FileUtilities.PathComparison)
-                && (pathSpan.Length == directorySpan.Length || pathSpan[directorySpan.Length] == Path.DirectorySeparatorChar);
+            return pathSpan.Length >= directorySpan.Length
+                && (pathSpan.Length == directorySpan.Length || pathSpan[directorySpan.Length] == Path.DirectorySeparatorChar)
+                && AreSameEntryPaths(directorySpan, pathSpan.Slice(0, directorySpan.Length));
         }
 
         /// <summary>

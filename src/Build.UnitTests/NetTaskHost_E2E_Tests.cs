@@ -119,8 +119,9 @@ namespace Microsoft.Build.Engine.UnitTests
             string testProjectPath = Path.Combine(TestAssetsRootPath, "InboxTarTasks", "InboxTarTasks.csproj");
             string workDir = env.CreateFolder().Path;
 
+            // The bootstrap SDK contains the new task even when its layout is based on an older feature band.
             string output = RunnerUtilities.ExecBootstrapedMSBuild(
-                $"\"{testProjectPath}\" -t:TarRoundTrip -restore -v:n -p:WorkDir=\"{workDir}\" -p:LatestDotNetCoreForMSBuild={RunnerUtilities.LatestDotNetCoreForMSBuild}",
+                $"\"{testProjectPath}\" -t:TarRoundTrip -restore -v:n -p:NETCoreSdkVersion=11.0.200 -p:WorkDir=\"{workDir}\" -p:LatestDotNetCoreForMSBuild={RunnerUtilities.LatestDotNetCoreForMSBuild}",
                 out bool success,
                 outputHelper: _output,
                 timeoutMilliseconds: 120_000);
@@ -136,6 +137,43 @@ namespace Microsoft.Build.Engine.UnitTests
             // Both tasks actually ran and produced a correct archive round trip.
             output.ShouldContain("TAR_ROUND_TRIP_OK", customMessage: output);
             File.Exists(Path.Combine(workDir, "extracted", "hello.txt")).ShouldBeTrue();
+        }
+
+        [WindowsFullFrameworkOnlyFact]
+        public void NetTaskHost_OlderSdkDoesNotShadowPackageTarFiles()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            string project = env.CreateFile("test.proj", """
+                <Project>
+                  <PropertyGroup>
+                    <NETCoreSdkVersion>11.0.100</NETCoreSdkVersion>
+                    <NetCoreSdkRoot>$(MSBuildToolsPath)\</NetCoreSdkRoot>
+                  </PropertyGroup>
+                  <Import Project="$(MSBuildToolsPath)\Microsoft.Common.CurrentVersion.targets" />
+                  <UsingTask TaskName="Package.TarFiles" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+                    <Task>
+                      <Code Type="Class" Language="cs"><![CDATA[
+                        namespace Package
+                        {
+                          public class TarFiles : Microsoft.Build.Utilities.Task
+                          {
+                            public override bool Execute()
+                            {
+                              Log.LogMessage(Microsoft.Build.Framework.MessageImportance.High, "PACKAGE_TARFILES_OK");
+                              return true;
+                            }
+                          }
+                        }
+                      ]]></Code>
+                    </Task>
+                  </UsingTask>
+                  <Target Name="Run"><TarFiles /></Target>
+                </Project>
+                """).Path;
+
+            string output = RunnerUtilities.ExecBootstrapedMSBuild($"\"{project}\" -t:Run", out bool success, outputHelper: _output, timeoutMilliseconds: 120_000);
+            success.ShouldBeTrue(customMessage: output);
+            output.ShouldContain("PACKAGE_TARFILES_OK", customMessage: output);
         }
 
         [WindowsFullFrameworkOnlyFact]

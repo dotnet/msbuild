@@ -2687,8 +2687,8 @@
         <note />
       </trans-unit>
       <trans-unit id="TarFiles.ReasonInvalidArchivePath">
-        <source>Its ArchivePath metadata "{0}" is not a valid path inside the archive. Specify a relative path without ".." segments, for example "lib/file.dll".</source>
-        <target state="new">Its ArchivePath metadata "{0}" is not a valid path inside the archive. Specify a relative path without ".." segments, for example "lib/file.dll".</target>
+        <source>"{0}" is not a valid path inside the archive. Set ArchivePath to a relative path without a drive prefix or ".." segments, for example "lib/file.dll".</source>
+        <target state="new">"{0}" is not a valid path inside the archive. Set ArchivePath to a relative path without a drive prefix or ".." segments, for example "lib/file.dll".</target>
         <note>{0} is the specified value. "ArchivePath" is a metadata name and should not be translated.</note>
       </trans-unit>
       <trans-unit id="TarFiles.ReasonInvalidUnixFileMode">

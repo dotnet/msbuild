@@ -790,6 +790,43 @@ namespace Microsoft.Build.Tasks.UnitTests
         }
 
         [RequiresSymbolicLinksFact]
+        public void FollowSymbolicLinksDistinguishesCaseOnlySiblingFromCycle()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder root = env.CreateFolder(createFolder: true);
+            TransientTestFolder source = env.CreateFolder(Path.Combine(root.Path, "pack"));
+            string target = Path.Combine(root.Path, "PACK");
+            bool isCycle = Directory.Exists(target);
+            if (!isCycle)
+            {
+                env.CreateFile(env.CreateFolder(target), "file.txt", "content");
+            }
+
+            string link = Path.Combine(source.Path, "payload");
+            Directory.CreateSymbolicLink(link, target);
+            string archive = Path.Combine(env.CreateFolder(createFolder: true).Path, "test.tar");
+            TarDirectory task = new()
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(archive),
+                SourceDirectory = new TaskItem(source.Path),
+                FollowSymbolicLinks = true,
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            task.Execute().ShouldBe(!isCycle, customMessage: _mockEngine.Log);
+            if (isCycle)
+            {
+                _mockEngine.Log.ShouldContain("MSB4341");
+                File.Exists(archive).ShouldBeFalse();
+            }
+            else
+            {
+                ReadTarEntries(archive).Select(entry => entry.Name).ShouldBe(["payload/", "payload/file.txt"]);
+            }
+        }
+
+        [RequiresSymbolicLinksFact]
         public void FollowSymbolicLinksLogsErrorForLoopsAndMissingTargets()
         {
             using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
