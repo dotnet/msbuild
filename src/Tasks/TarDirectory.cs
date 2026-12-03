@@ -7,6 +7,7 @@ using System.Formats.Tar;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Text;
 using System.Threading;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
@@ -16,11 +17,7 @@ namespace Microsoft.Build.Tasks
     /// <summary>
     /// Represents a task that can create a tar archive from a directory.
     /// </summary>
-    /// <remarks>
-    /// This task uses the <see cref="System.Formats.Tar"/> APIs which are only available when MSBuild
-    /// runs on .NET (not .NET Framework). It is therefore registered to run only on the .NET runtime and
-    /// is unavailable in Visual Studio / MSBuild.exe.
-    /// </remarks>
+    /// <include file="TaskDocumentation.xml" path="doc/TarTaskRuntime/remarks" />
     [MSBuildMultiThreadableTask]
     public sealed class TarDirectory : TaskExtension, ICancelableTask, IIncrementalTask, IMultiThreadableTask
     {
@@ -109,6 +106,40 @@ namespace Microsoft.Build.Tasks
         /// </summary>
         public string? DeterministicTimestamp { get; set; }
 
+        /// <summary>
+        /// Gets or sets the numeric user ID to record as the owner of every entry in the archive, for example <c>0</c>.
+        /// This parameter is optional.
+        /// </summary>
+        /// <remarks>
+        /// By default, each entry records the owner of its source file, which ties the archive to the account that created it.
+        /// When any of <see cref="OwnerId"/>, <see cref="GroupId"/>, <see cref="OwnerName"/> or <see cref="GroupName"/> is
+        /// specified, every entry records exactly the specified ownership instead: an unspecified ID is recorded as <c>0</c> and
+        /// an unspecified name is left empty, so that only the numeric IDs identify the owner (like <c>tar --numeric-owner</c>).
+        /// Entries are then constructed the same way as with <see cref="DeterministicTimestamp"/>, so hard-linked files are stored
+        /// as separate regular files.
+        /// </remarks>
+        public string? OwnerId { get; set; }
+
+        /// <summary>
+        /// Gets or sets the numeric group ID to record for every entry in the archive, for example <c>0</c>.
+        /// This parameter is optional; see <see cref="OwnerId"/> for how the ownership parameters interact.
+        /// </summary>
+        public string? GroupId { get; set; }
+
+        /// <summary>
+        /// Gets or sets the user name to record as the owner of every entry in the archive, for example <c>root</c>.
+        /// This parameter is optional and not supported by the <c>V7</c> <see cref="Format"/>; see <see cref="OwnerId"/> for how
+        /// the ownership parameters interact.
+        /// </summary>
+        public string? OwnerName { get; set; }
+
+        /// <summary>
+        /// Gets or sets the group name to record for every entry in the archive, for example <c>root</c>.
+        /// This parameter is optional and not supported by the <c>V7</c> <see cref="Format"/>; see <see cref="OwnerId"/> for how
+        /// the ownership parameters interact.
+        /// </summary>
+        public string? GroupName { get; set; }
+
         /// <inheritdoc />
         public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
 
@@ -122,7 +153,7 @@ namespace Microsoft.Build.Tasks
         {
             // Evaluate all preconditions before yielding so that failures (which do no real work) don't
             // pay the cost of yielding and reacquiring the build engine node.
-            if (!TryPrepare(out DateTimeOffset? deterministicTimestamp, out TarEntryFormat format, out TarCompression compression))
+            if (!TryPrepare(out DateTimeOffset? deterministicTimestamp, out TarEntryFormat format, out TarCompression compression, out TarOwnership? ownership))
             {
                 return false;
             }
@@ -137,7 +168,7 @@ namespace Microsoft.Build.Tasks
                 // single blocking call. The write pipeline is async so it can flow the cancellation token into the
                 // runtime's asynchronous I/O; keeping the only GetAwaiter().GetResult() here (rather than in the
                 // per-entry loop) avoids repeatedly blocking a thread-pool thread inside the loop.
-                WriteArchiveAsync(deterministicTimestamp, format, compression)
+                WriteArchiveAsync(deterministicTimestamp, format, compression, ownership)
                     .ConfigureAwait(continueOnCapturedContext: false)
                     .GetAwaiter()
                     .GetResult();
@@ -154,11 +185,12 @@ namespace Microsoft.Build.Tasks
         /// Resolves the task's paths and validates its parameters, logging an error for any failed precondition.
         /// </summary>
         /// <returns><see langword="true"/> when the archive can be written; otherwise <see langword="false"/>.</returns>
-        private bool TryPrepare(out DateTimeOffset? deterministicTimestamp, out TarEntryFormat format, out TarCompression compression)
+        private bool TryPrepare(out DateTimeOffset? deterministicTimestamp, out TarEntryFormat format, out TarCompression compression, out TarOwnership? ownership)
         {
             deterministicTimestamp = null;
             format = default;
             compression = default;
+            ownership = null;
 
             _sourceDirectory = new DirectoryInfo(TaskEnvironment.GetAbsolutePath(SourceDirectory.ItemSpec));
             _destinationFile = new FileInfo(TaskEnvironment.GetAbsolutePath(DestinationFile.ItemSpec));
@@ -221,13 +253,98 @@ namespace Microsoft.Build.Tasks
                 return false;
             }
 
+            if (!TryGetOwnership(format, out ownership))
+            {
+                return false;
+            }
+
             return true;
+        }
+
+        /// <summary>
+        /// Resolves the optional ownership parameters, logging an error for any invalid value.
+        /// </summary>
+        /// <param name="format">The tar entry format the archive is written in.</param>
+        /// <param name="ownership">
+        /// On success, the ownership to record for every entry, or <see langword="null"/> when no ownership parameter was
+        /// specified and each entry should record the owner of its source file.
+        /// </param>
+        /// <returns><see langword="true"/> if the ownership parameters are valid; otherwise <see langword="false"/>.</returns>
+        private bool TryGetOwnership(TarEntryFormat format, out TarOwnership? ownership)
+        {
+            ownership = null;
+
+            if (string.IsNullOrEmpty(OwnerId) && string.IsNullOrEmpty(GroupId) && string.IsNullOrEmpty(OwnerName) && string.IsNullOrEmpty(GroupName))
+            {
+                return true;
+            }
+
+            if (!TryParseId(OwnerId, nameof(OwnerId), out int ownerId) || !TryParseId(GroupId, nameof(GroupId), out int groupId))
+            {
+                return false;
+            }
+
+            if (format == TarEntryFormat.V7)
+            {
+                string? unsupportedParameter = !string.IsNullOrEmpty(OwnerName) ? nameof(OwnerName) : !string.IsNullOrEmpty(GroupName) ? nameof(GroupName) : null;
+                if (unsupportedParameter is not null)
+                {
+                    Log.LogErrorWithCodeFromResources("TarDirectory.OwnershipNameNotSupportedByFormat", unsupportedParameter);
+
+                    return false;
+                }
+            }
+
+            // Check the values against the header fields of the format up front, rather than failing while writing the archive.
+            if (!FitsFormat(nameof(OwnerId), OwnerId, IsIdTooLarge(ownerId))
+                || !FitsFormat(nameof(GroupId), GroupId, IsIdTooLarge(groupId))
+                || !FitsFormat(nameof(OwnerName), OwnerName, IsNameTooLong(OwnerName))
+                || !FitsFormat(nameof(GroupName), GroupName, IsNameTooLong(GroupName)))
+            {
+                return false;
+            }
+
+            ownership = new TarOwnership(ownerId, groupId, OwnerName ?? string.Empty, GroupName ?? string.Empty);
+
+            return true;
+
+            bool TryParseId(string? value, string parameterName, out int id)
+            {
+                id = 0;
+
+                if (string.IsNullOrEmpty(value) || int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out id))
+                {
+                    return true;
+                }
+
+                Log.LogErrorWithCodeFromResources("TarDirectory.InvalidOwnershipId", parameterName, value);
+
+                return false;
+            }
+
+            // V7 and Ustar headers store IDs as 7 octal digits; Gnu and Pax headers can store any value.
+            bool IsIdTooLarge(int id) => format is TarEntryFormat.V7 or TarEntryFormat.Ustar && id > MaxOctalHeaderId;
+
+            // Ustar and Gnu headers store names in 32 bytes; Pax headers can store any name.
+            bool IsNameTooLong(string? name) => format is TarEntryFormat.Ustar or TarEntryFormat.Gnu && name is not null && Encoding.UTF8.GetByteCount(name) > MaxHeaderNameBytes;
+
+            bool FitsFormat(string parameterName, string? value, bool isTooLarge)
+            {
+                if (isTooLarge)
+                {
+                    Log.LogErrorWithCodeFromResources("TarDirectory.OwnershipValueTooLargeForFormat", parameterName, value, format.ToString());
+
+                    return false;
+                }
+
+                return true;
+            }
         }
 
         /// <summary>
         /// Asynchronously writes every source entry to the destination archive, logging an error on failure.
         /// </summary>
-        private async System.Threading.Tasks.Task WriteArchiveAsync(DateTimeOffset? deterministicTimestamp, TarEntryFormat format, TarCompression compression)
+        private async System.Threading.Tasks.Task WriteArchiveAsync(DateTimeOffset? deterministicTimestamp, TarEntryFormat format, TarCompression compression, TarOwnership? ownership)
         {
             try
             {
@@ -251,8 +368,8 @@ namespace Microsoft.Build.Tasks
                     };
 
                     // Write the archive entry-by-entry (rather than the one-shot TarFile.CreateFromDirectory) so that the
-                    // entries are emitted in a deterministic, ordinal-sorted order. When a deterministic timestamp is
-                    // supplied, each entry is constructed manually so its modification time can be overridden; otherwise
+                    // entries are emitted in a deterministic, ordinal-sorted order. When a deterministic timestamp or the
+                    // ownership is supplied, each entry is constructed manually so that metadata can be overridden; otherwise
                     // per-entry metadata is written exactly as TarFile.CreateFromDirectory would via WriteEntry.
                     using TarWriter writer = new TarWriter(compressionStream ?? destinationStream, format, leaveOpen: true);
 
@@ -267,9 +384,14 @@ namespace Microsoft.Build.Tasks
                             break;
                         }
 
-                        if (deterministicTimestamp is DateTimeOffset timestamp)
+                        if (deterministicTimestamp is not null || ownership is not null)
                         {
-                            await WriteStampedEntryAsync(writer, format, info, entryName, timestamp, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                            DateTimeOffset modificationTime = deterministicTimestamp ?? new DateTimeOffset(info.LastWriteTimeUtc);
+
+                            // Overriding only the ownership shouldn't change anything else, so use the Windows mode that
+                            // WriteEntry records. DeterministicTimestamp has always kept the default mode for each entry type.
+                            bool useDefaultWindowsMode = deterministicTimestamp is null;
+                            await WriteConstructedEntryAsync(writer, format, info, entryName, modificationTime, ownership, useDefaultWindowsMode, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                         }
                         else
                         {
@@ -487,12 +609,14 @@ namespace Microsoft.Build.Tasks
         }
 
         /// <summary>
-        /// Writes a single filesystem entry to the archive, stamping it with <paramref name="timestamp"/> in place of the
-        /// source file's last-write time. The entry is constructed manually (rather than via <see cref="TarWriter.WriteEntry(string, string)"/>)
-        /// so its modification time can be overridden. The source file's Unix mode is preserved; Unix owner ids default
-        /// to 0, which both matches Windows behavior and is the conventional choice for a reproducible archive.
+        /// Writes a single filesystem entry to the archive with the specified modification time and ownership. The entry is
+        /// constructed manually (rather than via <see cref="TarWriter.WriteEntry(string, string)"/>) so that this metadata can be
+        /// overridden. The source file's Unix mode is preserved; on Windows, the entry gets <see cref="DefaultWindowsMode"/>
+        /// like WriteEntry records when <paramref name="useDefaultWindowsMode"/> is set, and the default mode for its type
+        /// otherwise. Without <paramref name="ownership"/>, owner ids default to 0, which both matches Windows behavior and is
+        /// the conventional choice for a reproducible archive.
         /// </summary>
-        private static async System.Threading.Tasks.Task WriteStampedEntryAsync(TarWriter writer, TarEntryFormat format, FileSystemInfo info, string entryName, DateTimeOffset timestamp, CancellationToken cancellationToken)
+        private static async System.Threading.Tasks.Task WriteConstructedEntryAsync(TarWriter writer, TarEntryFormat format, FileSystemInfo info, string entryName, DateTimeOffset modificationTime, TarOwnership? ownership, bool useDefaultWindowsMode, CancellationToken cancellationToken)
         {
             bool isSymbolicLink = info.LinkTarget is not null;
             bool isDirectory = info is DirectoryInfo && !isSymbolicLink;
@@ -506,13 +630,33 @@ namespace Microsoft.Build.Tasks
             };
 
             TarEntry entry = CreateEntry(format, entryType, entryName);
-            entry.ModificationTime = timestamp;
+            entry.ModificationTime = modificationTime;
+
+            if (ownership is TarOwnership owner)
+            {
+                entry.Uid = owner.OwnerId;
+                entry.Gid = owner.GroupId;
+
+                // Only V7 entries can't store names, and specifying names with V7 is rejected up front.
+                if (entry is PosixTarEntry posixEntry)
+                {
+                    posixEntry.UserName = owner.OwnerName;
+                    posixEntry.GroupName = owner.GroupName;
+                }
+            }
 
             // Preserve the source's Unix permissions (for example, executable bits). This information does not exist on
-            // Windows, where the entry keeps the default mode for its type.
-            if (!isSymbolicLink && !OperatingSystem.IsWindows())
+            // Windows, where the entry gets either the mode WriteEntry records or the default mode for its type.
+            if (!OperatingSystem.IsWindows())
             {
-                entry.Mode = info.UnixFileMode;
+                if (!isSymbolicLink)
+                {
+                    entry.Mode = info.UnixFileMode;
+                }
+            }
+            else if (useDefaultWindowsMode)
+            {
+                entry.Mode = DefaultWindowsMode;
             }
 
             FileStream? dataStream = null;
@@ -561,6 +705,23 @@ namespace Microsoft.Build.Tasks
         private const long MaxUnixTimeSeconds = 253402300799L;
 
         /// <summary>
+        /// The largest user or group ID that V7 and Ustar headers can store, as 7 octal digits.
+        /// </summary>
+        private const int MaxOctalHeaderId = (1 << 21) - 1;
+
+        /// <summary>
+        /// The number of bytes that Ustar and Gnu headers store user and group names in.
+        /// </summary>
+        private const int MaxHeaderNameBytes = 32;
+
+        /// <summary>
+        /// The mode that <see cref="TarWriter.WriteEntry(string, string)"/> records for every entry on Windows, where files don't
+        /// have a Unix mode.
+        /// </summary>
+        private const UnixFileMode DefaultWindowsMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+            | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+
+        /// <summary>
         /// The RFC 3339 date-time formats accepted for <see cref="DeterministicTimestamp"/>, mirroring NuGet's
         /// deterministic-timestamp parsing.
         /// </summary>
@@ -580,5 +741,10 @@ namespace Microsoft.Build.Tasks
             GZip,
             ZStandard,
         }
+
+        /// <summary>
+        /// The ownership recorded for every entry in the archive when any ownership parameter is specified.
+        /// </summary>
+        private readonly record struct TarOwnership(int OwnerId, int GroupId, string OwnerName, string GroupName);
     }
 }

@@ -2621,6 +2621,21 @@
         <target state="translated">MSB4326: значение формата "{0}" недопустимо. Укажите одно из значений: "Pax", "Ustar", "V7" или "Gnu".</target>
         <note>{StrBegin="MSB4326: "}</note>
       </trans-unit>
+      <trans-unit id="TarDirectory.InvalidOwnershipId">
+        <source>MSB4328: The {0} value "{1}" is not valid. Specify a non-negative integer.</source>
+        <target state="new">MSB4328: The {0} value "{1}" is not valid. Specify a non-negative integer.</target>
+        <note>{StrBegin="MSB4328: "}{0} is the name of the parameter ("OwnerId" or "GroupId"), which should not be translated. {1} is the specified value.</note>
+      </trans-unit>
+      <trans-unit id="TarDirectory.OwnershipNameNotSupportedByFormat">
+        <source>MSB4329: The {0} parameter is not supported when Format is "V7" because V7 tar archives don't store user or group names. Remove the {0} parameter or specify a different Format.</source>
+        <target state="new">MSB4329: The {0} parameter is not supported when Format is "V7" because V7 tar archives don't store user or group names. Remove the {0} parameter or specify a different Format.</target>
+        <note>{StrBegin="MSB4329: "}{0} is the name of the parameter ("OwnerName" or "GroupName"), which should not be translated. "Format" and "V7" should not be translated.</note>
+      </trans-unit>
+      <trans-unit id="TarDirectory.OwnershipValueTooLargeForFormat">
+        <source>MSB4330: The {0} value "{1}" is too large for the "{2}" tar format. Specify a smaller value, or set Format to "Pax", which supports any value.</source>
+        <target state="new">MSB4330: The {0} value "{1}" is too large for the "{2}" tar format. Specify a smaller value, or set Format to "Pax", which supports any value.</target>
+        <note>{StrBegin="MSB4330: "}{0} is the name of the parameter ("OwnerId", "GroupId", "OwnerName" or "GroupName"), which should not be translated. {1} is the specified value. {2} is the tar format. "Format" and "Pax" should not be translated.</note>
+      </trans-unit>
       <trans-unit id="TaskRequiresFrameworkFailure">
         <source>MSB4803: The task "{0}" is not supported on the .NET Core version of MSBuild. Please use the .NET Framework version of MSBuild. See https://aka.ms/msbuild/MSB4803 for further details.</source>
         <target state="translated">MSB4803: задача "{0}" не поддерживается в MSBuild версии .NET Core. Используйте MSBuild версии .NET Framework. Дополнительные сведения: https://aka.ms/msbuild/MSB4803.</target>
@@ -2741,6 +2756,11 @@
         <target state="translated">Файл "{0}" не был распакован, так как он не соответствует фильтру включения или соответствует фильтру исключения.</target>
         <note />
       </trans-unit>
+      <trans-unit id="Untar.DidNotUntarLinkBecauseOfLinkMatch">
+        <source>Did not untar link "{0}" to "{1}" because the "{2}" parameter was set to "{3}" in the project and the existing link has the same target.</source>
+        <target state="new">Did not untar link "{0}" to "{1}" because the "{2}" parameter was set to "{3}" in the project and the existing link has the same target.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="Untar.ErrorCouldNotCreateDestinationDirectory">
         <source>MSB4331: Failed to untar to directory "{0}" because it could not be created.  {1}</source>
         <target state="translated">MSB4331: не удалось выполнить распаковку в каталог "{0}", так как создать его не удалось.  {1}</target>
@@ -2771,6 +2791,11 @@
         <target state="translated">MSB4332: не удалось распаковать файл "{0}", так как он не существует или недоступен.</target>
         <note>{StrBegin="MSB4332: "}</note>
       </trans-unit>
+      <trans-unit id="Untar.ErrorLinkTargetOutsideDestination">
+        <source>MSB4340: Failed to untar link "{0}" because its target "{1}" is outside the destination directory "{2}". Links can only point to files and directories inside the destination directory.</source>
+        <target state="new">MSB4340: Failed to untar link "{0}" because its target "{1}" is outside the destination directory "{2}". Links can only point to files and directories inside the destination directory.</target>
+        <note>{StrBegin="MSB4340: "}{0} is the name of the link entry in the archive. {1} is the path the link points to. {2} is the destination directory.</note>
+      </trans-unit>
       <trans-unit id="Untar.ErrorParsingPatternInvalidPath">
         <source>MSB4337: Failed to parse pattern "{0}" because it contains an invalid path character.</source>
         <target state="translated">MSB4337: не удалось проанализировать шаблон "{0}", так как он содержит недопустимый символ пути.</target>
@@ -2790,6 +2815,16 @@
         <source>Untarring file "{0}" to "{1}".</source>
         <target state="translated">Распаковка файла "{0}" в "{1}".</target>
         <note />
+      </trans-unit>
+      <trans-unit id="Untar.HardLinkTargetNotFound">
+        <source>The hard link target "{0}" does not exist or isn't a regular file. Hard links can only refer to files that are extracted before them, so make sure the target isn't excluded by the Include or Exclude parameters.</source>
+        <target state="new">The hard link target "{0}" does not exist or isn't a regular file. Hard links can only refer to files that are extracted before them, so make sure the target isn't excluded by the Include or Exclude parameters.</target>
+        <note>{0} is the path of the file that the hard link refers to. "Include" and "Exclude" are parameter names and should not be translated.</note>
+      </trans-unit>
+      <trans-unit id="Untar.SymbolicLinkCannotBeResolved">
+        <source>The symbolic link can't be resolved because it's part of a cycle of links or of a chain of more than {0} links.</source>
+        <target state="new">The symbolic link can't be resolved because it's part of a cycle of links or of a chain of more than {0} links.</target>
+        <note>{0} is the maximum number of links that are followed.</note>
       </trans-unit>
       <trans-unit id="Unzip.DidNotUnzipBecauseOfFileMatch">
         <source>Did not unzip from file "{0}" to file "{1}" because the "{2}" parameter was set to "{3}" in the project and the files' sizes and timestamps match.</source>
