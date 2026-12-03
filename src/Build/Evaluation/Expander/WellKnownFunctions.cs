@@ -29,7 +29,7 @@ namespace Microsoft.Build.Evaluation.Expander
             return true;
         }
 
-        private static readonly object s_logFunctionCallLock = new();
+        private static readonly LockType s_logFunctionCallLock = new();
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void LogFunctionCall(Type receiverType, string methodName, string fileName, object? objectInstance, object[] args)

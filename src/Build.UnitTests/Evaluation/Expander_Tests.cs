@@ -6034,19 +6034,12 @@ $(
             var wrongDir = env.CreateFolder(createFolder: true);
             string drive = Path.GetPathRoot(correctDir.Path).Substring(0, 2);
             env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
-
             ChangeWaves.ResetStateForTests();
-            try
-            {
-                string result = ExpandWithThreadWorkingDirectory(env,
-                    $"$([System.IO.Path]::GetFullPath('{drive}obj'))", correctDir.Path, wrongDir.Path);
 
-                result.ShouldBe(Path.Combine(correctDir.Path, "obj"));
-            }
-            finally
-            {
-                ChangeWaves.ResetStateForTests();
-            }
+            string result = ExpandWithThreadWorkingDirectory(env,
+                $"$([System.IO.Path]::GetFullPath('{drive}obj'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.Combine(correctDir.Path, "obj"));
         }
 
         [WindowsOnlyFact]
@@ -6057,19 +6050,12 @@ $(
             var wrongDir = env.CreateFolder(createFolder: true);
             string drive = Path.GetPathRoot(correctDir.Path).Substring(0, 2);
             env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
-
             ChangeWaves.ResetStateForTests();
-            try
-            {
-                string result = ExpandWithThreadWorkingDirectory(env,
-                    $"$([System.IO.Path]::GetFullPath('{drive}obj'))", correctDir.Path, wrongDir.Path);
 
-                result.ShouldBe(Path.Combine(wrongDir.Path, "obj"));
-            }
-            finally
-            {
-                ChangeWaves.ResetStateForTests();
-            }
+            string result = ExpandWithThreadWorkingDirectory(env,
+                $"$([System.IO.Path]::GetFullPath('{drive}obj'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.Combine(wrongDir.Path, "obj"));
         }
 
         [Fact]
