@@ -297,7 +297,7 @@ namespace Microsoft.Build.Shared
                 // A failed or denied listing returns no entries, which must not be reused as an empty directory.
                 && listed
                 // Unix lists a symbolic link as a file or folder according to its target, which the directory's stamp doesn't cover.
-                && (NativeMethods.IsWindows || !DirectoryListingCache.ContainsSymbolicLink(path))
+                && (NativeMethods.IsWindows || !cache.ContainsSymbolicLink(path, before))
                 && cache.TryReadStampAfterEnumeration(path, out DirectoryChangeStamp after)
                 && before == after)
             {
