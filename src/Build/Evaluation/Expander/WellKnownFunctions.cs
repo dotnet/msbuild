@@ -767,13 +767,15 @@ namespace Microsoft.Build.Evaluation.Expander
         /// <summary>
         /// Executes the <see cref="File"/> functions that have an <see cref="IFileSystem"/> equivalent through
         /// <paramref name="fileSystem"/>, so that a file system passed to an evaluation context observes and answers them.
+        /// That file system expects full, normalized paths, so a relative path is resolved against the current directory
+        /// first, as <see cref="File"/> would have resolved it.
         /// Returns false for any other function, overload or argument, which then binds to <see cref="File"/> as before.
         /// </summary>
         private static bool TryExecuteFileFunction(string methodName, out object? returnVal, IFileSystem fileSystem, object[] args)
         {
             returnVal = null;
 
-            if (EvaluationFileSystemOrNull(fileSystem) is null || !ParseArgs.TryGetArg(args, out string? path) || string.IsNullOrEmpty(path))
+            if (EvaluationFileSystemOrNull(fileSystem) is null || !ParseArgs.TryGetArg(args, out string? path) || path is not { Length: > 0 })
             {
                 return false;
             }
@@ -783,7 +785,7 @@ namespace Microsoft.Build.Evaluation.Expander
                 // File.Exists returns false instead of throwing for an invalid or inaccessible path.
                 try
                 {
-                    returnVal = fileSystem.FileExists(path);
+                    returnVal = fileSystem.FileExists(FileUtilities.NormalizePath(path));
                 }
                 catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
                 {
@@ -794,12 +796,12 @@ namespace Microsoft.Build.Evaluation.Expander
             }
             else if (string.Equals(methodName, nameof(File.ReadAllText), StringComparison.OrdinalIgnoreCase))
             {
-                returnVal = fileSystem.ReadFileAllText(path);
+                returnVal = fileSystem.ReadFileAllText(FileUtilities.NormalizePath(path));
                 return true;
             }
             else if (string.Equals(methodName, nameof(File.ReadAllBytes), StringComparison.OrdinalIgnoreCase))
             {
-                returnVal = fileSystem.ReadFileAllBytes(path);
+                returnVal = fileSystem.ReadFileAllBytes(FileUtilities.NormalizePath(path));
                 return true;
             }
 
@@ -823,7 +825,7 @@ namespace Microsoft.Build.Evaluation.Expander
                 // Directory.Exists returns false instead of throwing for an invalid or inaccessible path.
                 try
                 {
-                    returnVal = fileSystem.DirectoryExists(path);
+                    returnVal = fileSystem.DirectoryExists(FileUtilities.NormalizePath(path));
                 }
                 catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
                 {

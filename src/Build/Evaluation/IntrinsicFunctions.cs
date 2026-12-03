@@ -539,7 +539,11 @@ namespace Microsoft.Build.Evaluation
 
         internal static bool FileExists(string path, IFileSystem fileSystem)
         {
-            return FileUtilities.FileExistsNoThrow(FixSeparatorsAndResolveAgainstThreadWorkingDirectory(path), fileSystem);
+            path = FixSeparatorsAndResolveAgainstThreadWorkingDirectory(path);
+
+            return fileSystem is null
+                ? FileUtilities.FileExistsNoThrow(path)
+                : TryGetFullPathForFileSystem(path, out string fullPath) && FileUtilities.FileExistsNoThrow(fullPath, fileSystem);
         }
 
         /// <summary>
@@ -554,7 +558,36 @@ namespace Microsoft.Build.Evaluation
 
         internal static bool DirectoryExists(string path, IFileSystem fileSystem)
         {
-            return FileUtilities.DirectoryExistsNoThrow(FixSeparatorsAndResolveAgainstThreadWorkingDirectory(path), fileSystem);
+            path = FixSeparatorsAndResolveAgainstThreadWorkingDirectory(path);
+
+            return fileSystem is null
+                ? FileUtilities.DirectoryExistsNoThrow(path)
+                : TryGetFullPathForFileSystem(path, out string fullPath) && FileUtilities.DirectoryExistsNoThrow(fullPath, fileSystem);
+        }
+
+        /// <summary>
+        /// An <see cref="IFileSystem"/> passed to an evaluation context, and any <c>IDirectoryCache</c> behind it, expects
+        /// full, normalized paths, so resolve a relative path against the current directory first, as the machine's
+        /// file system would have. Returns false for a path that cannot be resolved, which cannot exist.
+        /// </summary>
+        private static bool TryGetFullPathForFileSystem(string path, out string fullPath)
+        {
+            fullPath = null;
+
+            if (string.IsNullOrEmpty(path))
+            {
+                return false;
+            }
+
+            try
+            {
+                fullPath = FileUtilities.NormalizePath(path);
+                return true;
+            }
+            catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
+            {
+                return false;
+            }
         }
 
         /// <summary>

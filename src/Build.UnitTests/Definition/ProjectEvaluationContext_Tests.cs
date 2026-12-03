@@ -158,6 +158,57 @@ namespace Microsoft.Build.UnitTests.Definition
             project.GetPropertyValue("ByteCount").ShouldBe(VirtualFileSystem.Content.Length.ToString());
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PassedInFileSystemShouldSeeFullPathsForRelativeFilePropertyFunctionArguments(bool multiThreaded)
+        {
+            // A passed-in file system, and any IDirectoryCache behind it, expects full paths, so relative arguments
+            // must be resolved as the machine's file system would have: against the thread working directory in -mt
+            // and against the process current directory otherwise.
+            TransientTestFolder workingDirectory = _env.CreateFolder(createFolder: true);
+            string virtualFile = Path.Combine(workingDirectory.Path, "virtual.file");
+            string virtualDirectory = Path.Combine(workingDirectory.Path, "virtualDirectory");
+
+            string originalThreadWorkingDirectory = FileUtilities.CurrentThreadWorkingDirectory;
+            if (multiThreaded)
+            {
+                _env.SetCurrentDirectory(_env.CreateFolder(createFolder: true).Path);
+                FileUtilities.CurrentThreadWorkingDirectory = workingDirectory.Path;
+            }
+            else
+            {
+                _env.SetCurrentDirectory(workingDirectory.Path);
+            }
+
+            try
+            {
+                Project project = EvaluateWithFileSystem(
+                    """
+                    <Project>
+                      <PropertyGroup>
+                        <FileExists>$([System.IO.File]::Exists('virtual.file'))</FileExists>
+                        <MSBuildFileExists>$([MSBuild]::FileExists('virtual.file'))</MSBuildFileExists>
+                        <DirectoryExists>$([System.IO.Directory]::Exists('virtualDirectory'))</DirectoryExists>
+                        <MSBuildDirectoryExists>$([MSBuild]::DirectoryExists('virtualDirectory'))</MSBuildDirectoryExists>
+                        <Text>$([System.IO.File]::ReadAllText('virtual.file'))</Text>
+                      </PropertyGroup>
+                    </Project>
+                    """,
+                    new VirtualFileSystem(virtualFile, virtualDirectory));
+
+                project.GetPropertyValue("FileExists").ShouldBe("True");
+                project.GetPropertyValue("MSBuildFileExists").ShouldBe("True");
+                project.GetPropertyValue("DirectoryExists").ShouldBe("True");
+                project.GetPropertyValue("MSBuildDirectoryExists").ShouldBe("True");
+                project.GetPropertyValue("Text").ShouldBe(VirtualFileSystem.Content);
+            }
+            finally
+            {
+                FileUtilities.CurrentThreadWorkingDirectory = originalThreadWorkingDirectory;
+            }
+        }
+
         [Fact]
         public void FilePropertyFunctionsBypassPassedInFileSystemWhenChangeWaveIsDisabled()
         {
