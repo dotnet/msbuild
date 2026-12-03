@@ -14,8 +14,9 @@ namespace Microsoft.Build.Tasks
     /// </summary>
     /// <remarks>
     /// This task uses the <see cref="System.Formats.Tar"/> APIs which are only available when MSBuild
-    /// runs on .NET (not .NET Framework). It is therefore registered to run only on the .NET runtime and
-    /// is unavailable in Visual Studio / MSBuild.exe.
+    /// runs on .NET (not .NET Framework), so it is only part of the .NET build of Microsoft.Build.Tasks.Core.
+    /// .NET Framework MSBuild (Visual Studio / MSBuild.exe) runs it in the .NET TaskHost when the project uses
+    /// a .NET 11 or later SDK.
     /// </remarks>
     [MSBuildMultiThreadableTask]
     public sealed class TarDirectory : TarTaskBase
@@ -71,12 +72,12 @@ namespace Microsoft.Build.Tasks
 
             List<ArchiveEntry> entries = [];
 
-            // When links are followed, track the locations of the directories being enumerated, so that a link back to one of
-            // them (which would never end) is detected.
+            // When links are followed, track the locations of the directories being enumerated, with links resolved, so that a
+            // link back to one of them (which would never end) is detected.
             List<string>? enumeratedLocations = null;
             if (FollowSymbolicLinks)
             {
-                enumeratedLocations = [_sourceDirectory.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? _sourceDirectory.FullName];
+                enumeratedLocations = [GetResolvedDirectoryPath(_sourceDirectory)];
             }
 
             CollectEntries(_sourceDirectory, basePath, ownership, enumeratedLocations, entries);

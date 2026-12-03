@@ -21,8 +21,9 @@ namespace Microsoft.Build.Tasks
     /// </summary>
     /// <remarks>
     /// These tasks use the <see cref="System.Formats.Tar"/> APIs which are only available when MSBuild
-    /// runs on .NET (not .NET Framework). They are therefore registered to run only on the .NET runtime and
-    /// are unavailable in Visual Studio / MSBuild.exe.
+    /// runs on .NET (not .NET Framework), so they are only part of the .NET build of Microsoft.Build.Tasks.Core.
+    /// .NET Framework MSBuild (Visual Studio / MSBuild.exe) runs them in the .NET TaskHost when the project uses
+    /// a .NET 11 or later SDK.
     /// </remarks>
     public abstract class TarTaskBase : TaskExtension, ICancelableTask, IIncrementalTask, IMultiThreadableTask
     {
@@ -344,19 +345,35 @@ namespace Microsoft.Build.Tasks
             target = link;
 
             string? targetPath;
-            try
+            if (!NativeMethodsShared.IsWindows)
             {
-                targetPath = link.ResolveLinkTarget(returnFinalTarget: true)?.FullName;
+                // On Unix, ".." in a relative link target refers to the parent of the link's real location, which differs from
+                // its parent as written when the link is reached through another link. ResolveLinkTarget joins the target to the
+                // path as written, so let the operating system resolve the link instead.
+                targetPath = NativeMethodsShared.RealPath(link.FullName);
+                if (targetPath is null)
+                {
+                    // The link can't be followed. Don't fall back to the path as written, which may lead to a different file.
+                    LogUnresolvableLink(link);
+                    return false;
+                }
             }
-            catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
+            else
             {
-                LogCannotAddEntry(link.FullName, "TarTask.ReasonSymbolicLinkCannotBeResolved", link.LinkTarget, e.Message);
-                return false;
-            }
+                try
+                {
+                    targetPath = link.ResolveLinkTarget(returnFinalTarget: true)?.FullName;
+                }
+                catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
+                {
+                    LogCannotAddEntry(link.FullName, "TarTask.ReasonSymbolicLinkCannotBeResolved", link.LinkTarget, e.Message);
+                    return false;
+                }
 
-            if (targetPath is null)
-            {
-                return true;
+                if (targetPath is null)
+                {
+                    return true;
+                }
             }
 
             if (Directory.Exists(targetPath))
@@ -374,6 +391,33 @@ namespace Microsoft.Build.Tasks
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Gets the location of a directory with links resolved, as the operating system resolves them.
+        /// </summary>
+        private protected static string GetResolvedDirectoryPath(DirectoryInfo directory)
+            => (NativeMethodsShared.IsWindows ? directory.ResolveLinkTarget(returnFinalTarget: true)?.FullName : NativeMethodsShared.RealPath(directory.FullName))
+                ?? directory.FullName;
+
+        /// <summary>
+        /// Logs why a link that <c>realpath</c> couldn't resolve can't be followed: either its target doesn't exist, or it is part
+        /// of a cycle of links.
+        /// </summary>
+        private void LogUnresolvableLink(FileSystemInfo link)
+        {
+            try
+            {
+                // Only used to choose the message; the path it returns is never archived.
+                link.ResolveLinkTarget(returnFinalTarget: true);
+            }
+            catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
+            {
+                LogCannotAddEntry(link.FullName, "TarTask.ReasonSymbolicLinkCannotBeResolved", link.LinkTarget, e.Message);
+                return;
+            }
+
+            LogCannotAddEntry(link.FullName, "TarTask.ReasonSymbolicLinkTargetDoesNotExist", link.LinkTarget);
         }
 
         /// <summary>

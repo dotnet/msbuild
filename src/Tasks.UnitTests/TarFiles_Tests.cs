@@ -168,24 +168,29 @@ namespace Microsoft.Build.Tasks.UnitTests
             File.Exists(tarFilePath).ShouldBeFalse();
         }
 
-        [Fact]
-        public void DuplicateArchivePathLogsError()
+        [Theory]
+        [InlineData("TwoFiles")]
+        [InlineData("FileAndDirectory")]
+        public void DuplicateArchivePathLogsError(string scenario)
         {
             using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
 
             TransientTestFile first = testEnvironment.CreateFile(testEnvironment.CreateFolder(createFolder: true), "first.txt", "first");
-            TransientTestFile second = testEnvironment.CreateFile(testEnvironment.CreateFolder(createFolder: true), "second.txt", "second");
+            string secondPath = scenario == "FileAndDirectory"
+                ? testEnvironment.CreateFolder(createFolder: true).Path
+                : testEnvironment.CreateFile(testEnvironment.CreateFolder(createFolder: true), "second.txt", "second").Path;
 
             string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
 
+            // A file and a directory at the same path are entries "same" and "same/", but extracting one replaces the other.
             TarFiles tarFiles = new TarFiles
             {
                 BuildEngine = _mockEngine,
                 DestinationFile = new TaskItem(tarFilePath),
                 SourceFiles =
                 [
-                    new TaskItem(first.Path, new Dictionary<string, string> { ["ArchivePath"] = "same.txt" }),
-                    new TaskItem(second.Path, new Dictionary<string, string> { ["ArchivePath"] = "same.txt" }),
+                    new TaskItem(first.Path, new Dictionary<string, string> { ["ArchivePath"] = "same" }),
+                    new TaskItem(secondPath, new Dictionary<string, string> { ["ArchivePath"] = "same" }),
                 ],
                 TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
             };

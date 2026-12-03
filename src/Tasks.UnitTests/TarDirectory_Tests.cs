@@ -680,7 +680,7 @@ namespace Microsoft.Build.Tasks.UnitTests
             File.CreateSymbolicLink(Path.Combine(sourceFolder.Path, "file-link.txt"), Path.Combine("real", "file.txt"));
             Directory.CreateSymbolicLink(Path.Combine(sourceFolder.Path, "dir-link"), "real");
 
-            List<TarEntry> CreateArchive(bool followSymbolicLinks)
+            List<TarEntry> CreateArchive(bool followSymbolicLinks, string? ownerId = null)
             {
                 string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
 
@@ -690,6 +690,7 @@ namespace Microsoft.Build.Tasks.UnitTests
                     DestinationFile = new TaskItem(tarFilePath),
                     SourceDirectory = new TaskItem(sourceFolder.Path),
                     FollowSymbolicLinks = followSymbolicLinks,
+                    OwnerId = ownerId,
                     TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
                 };
 
@@ -716,6 +717,52 @@ namespace Microsoft.Build.Tasks.UnitTests
                 ("real/file.txt", TarEntryType.RegularFile),
             ]);
             ReadContent(followed[2]).ShouldBe("content");
+
+            // Overriding the ownership constructs the entries manually, which must follow the links the same way.
+            List<TarEntry> followedWithOwnership = CreateArchive(followSymbolicLinks: true, ownerId: "2001");
+            followedWithOwnership.Select(entry => (entry.Name, entry.EntryType, entry.Uid)).ShouldBe(
+            [
+                ("dir-link/", TarEntryType.Directory, 2001),
+                ("dir-link/file.txt", TarEntryType.RegularFile, 2001),
+                ("file-link.txt", TarEntryType.RegularFile, 2001),
+                ("real/", TarEntryType.Directory, 2001),
+                ("real/file.txt", TarEntryType.RegularFile, 2001),
+            ]);
+            ReadContent(followedWithOwnership[2]).ShouldBe("content");
+        }
+
+        [UnixOnlyFact]
+        public void FollowSymbolicLinksResolvesRelativeTargetsFromTheRealLocation()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            // "source" is a link to "outside/bin", where "tool -> ../lib/tool.txt" leads to "outside/lib/tool.txt". Removing
+            // "source/.." textually would lead to "lib/tool.txt" next to "source" instead.
+            TransientTestFolder root = testEnvironment.CreateFolder(createFolder: true);
+            TransientTestFolder binFolder = testEnvironment.CreateFolder(Path.Combine(root.Path, "outside", "bin"));
+            TransientTestFolder libFolder = testEnvironment.CreateFolder(Path.Combine(root.Path, "outside", "lib"));
+            testEnvironment.CreateFile(libFolder, "tool.txt", "real");
+            testEnvironment.CreateFile(testEnvironment.CreateFolder(Path.Combine(root.Path, "lib")), "tool.txt", "decoy");
+            File.CreateSymbolicLink(Path.Combine(binFolder.Path, "tool"), Path.Combine("..", "lib", "tool.txt"));
+            string sourceLinkPath = Path.Combine(root.Path, "source");
+            Directory.CreateSymbolicLink(sourceLinkPath, binFolder.Path);
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceLinkPath),
+                FollowSymbolicLinks = true,
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            List<TarEntry> entries = ReadTarEntries(tarFilePath);
+            entries.Select(entry => (entry.Name, entry.EntryType)).ShouldBe([("tool", TarEntryType.RegularFile)]);
+            ReadContent(entries[0]).ShouldBe("real");
         }
 
         [RequiresSymbolicLinksFact]

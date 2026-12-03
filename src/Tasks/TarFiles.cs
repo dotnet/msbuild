@@ -15,8 +15,9 @@ namespace Microsoft.Build.Tasks
     /// </summary>
     /// <remarks>
     /// This task uses the <see cref="System.Formats.Tar"/> APIs which are only available when MSBuild
-    /// runs on .NET (not .NET Framework). It is therefore registered to run only on the .NET runtime and
-    /// is unavailable in Visual Studio / MSBuild.exe.
+    /// runs on .NET (not .NET Framework), so it is only part of the .NET build of Microsoft.Build.Tasks.Core.
+    /// .NET Framework MSBuild (Visual Studio / MSBuild.exe) runs it in the .NET TaskHost when the project uses
+    /// a .NET 11 or later SDK.
     /// </remarks>
     [MSBuildMultiThreadableTask]
     public sealed class TarFiles : TarTaskBase
@@ -188,21 +189,25 @@ namespace Microsoft.Build.Tasks
             entries.Sort(static (left, right) => string.CompareOrdinal(left.EntryName, right.EntryName));
 
             // An item list can contain the same item more than once, for example when it's built from overlapping globs. Only
-            // different sources at the same path in the archive are ambiguous.
+            // different sources at the same path in the archive are ambiguous, including a file and a directory: the trailing
+            // '/' of directory names is ignored, because extracting both would replace one with the other. Sorting doesn't
+            // keep "lib" and "lib/" next to each other ("lib-x" sorts between them), so look the paths up instead.
+            Dictionary<string, ArchiveEntry> entriesByPath = new(entries.Count, StringComparer.Ordinal);
             List<ArchiveEntry> uniqueEntries = new(entries.Count);
             foreach (ArchiveEntry entry in entries)
             {
-                if (uniqueEntries.Count > 0 && string.Equals(uniqueEntries[^1].EntryName, entry.EntryName, StringComparison.Ordinal))
+                string path = entry.EntryName.TrimEnd('/');
+                if (entriesByPath.TryGetValue(path, out ArchiveEntry previous))
                 {
-                    ArchiveEntry previous = uniqueEntries[^1];
                     if (!string.Equals(previous.SourcePath, entry.SourcePath, FileUtilities.PathComparison) || previous.Ownership != entry.Ownership || previous.Mode != entry.Mode)
                     {
-                        Log.LogErrorWithCodeFromResources("TarFiles.ErrorDuplicateArchivePath", entry.EntryName, previous.SourcePath, entry.SourcePath);
+                        Log.LogErrorWithCodeFromResources("TarFiles.ErrorDuplicateArchivePath", path, previous.SourcePath, entry.SourcePath);
                     }
 
                     continue;
                 }
 
+                entriesByPath.Add(path, entry);
                 uniqueEntries.Add(entry);
             }
 
