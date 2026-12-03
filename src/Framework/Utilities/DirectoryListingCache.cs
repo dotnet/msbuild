@@ -374,7 +374,8 @@ internal sealed class DirectoryListingCache
         => _listings.TryGetValue((directory, kind), out Listing? listing) && listing.Version == version ? listing.Entries : null;
 
     /// <summary>
-    /// Checks that the stored listing with <paramref name="version"/> is still current, and gets its entries.
+    /// Checks that the stored listing with <paramref name="version"/> is still current, and gets its entries. A glob's check
+    /// of its dependency isn't a listing lookup, so it isn't counted like <see cref="TryGet"/>.
     /// </summary>
     internal DirectorySnapshotStatus ValidateListing(string directory, FileMatcher.FileSystemEntity kind, long version, out IReadOnlyList<string>? entries)
     {

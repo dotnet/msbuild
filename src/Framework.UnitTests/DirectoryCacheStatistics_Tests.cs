@@ -51,7 +51,10 @@ public sealed class DirectoryCacheStatistics_Tests(ITestOutputHelper output)
         statistics.Increment(DirectoryCacheCounter.ListingHits);
         statistics.TakeSnapshot().ShouldNotBeNull()[(int)DirectoryCacheCounter.ListingHits].ShouldBe(1);
         statistics.Peek(DirectoryCacheCounter.ListingHits).ShouldBe(4001);
-        new DirectoryCacheStatistics().Peek(DirectoryCacheCounter.ListingHits).ShouldBe(0, "Each cache counts only its own outcomes.");
+        var other = new DirectoryCacheStatistics();
+        other.Increment(DirectoryCacheCounter.ListingHits);
+        other.Peek(DirectoryCacheCounter.ListingHits).ShouldBe(1, "Each cache counts only its own outcomes, even on one thread.");
+        statistics.Peek(DirectoryCacheCounter.ListingHits).ShouldBe(4001);
     }
 
     [Fact]
@@ -101,11 +104,11 @@ public sealed class DirectoryCacheStatistics_Tests(ITestOutputHelper output)
         cache.TryRecordProbedMissingPath(missing, FileSystems.Default).ShouldBeFalse();
         Count(DirectoryCacheCounter.MissingPathNotRecordedExists).ShouldBe(1);
         cache.TryRecordMissingPath(missing, FileSystems.Default).ShouldBeFalse();
-        Count(DirectoryCacheCounter.MissingPathNotRecordedExists).ShouldBe(1, "Only existence probes count as records.");
+        Count(DirectoryCacheCounter.MissingPathNotRecordedExists).ShouldBe(1, "Globs record missing paths without counting; only existence probes count.");
     }
 
     [WindowsOnlyFact]
-    public void ProbesInADirectoryThatCannotBeCachedCountItsReasonOncePerEvaluation()
+    public void ProbesInADirectoryThatCannotBeCachedCountTheirReason()
     {
         var cache = new DirectoryListingCache();
         DirectoryListingCache evaluation = cache.CreateEvaluationCache();
@@ -113,8 +116,11 @@ public sealed class DirectoryCacheStatistics_Tests(ITestOutputHelper output)
 
         evaluation.TryRecordProbedMissingPath(unc, FileSystems.Default).ShouldBeFalse();
         evaluation.TryRecordProbedMissingPath(unc, FileSystems.Default).ShouldBeFalse();
-        cache.Statistics.Peek(DirectoryCacheCounter.StampUnavailableNoDriveLetter).ShouldBe(1);
+        cache.Statistics.Peek(DirectoryCacheCounter.StampUnavailableNoDriveLetter).ShouldBe(2, "Recording a missing path reads the folder's current stamp.");
         cache.Statistics.Peek(DirectoryCacheCounter.MissingPathNotRecordedNoStamp).ShouldBe(2);
+
+        cache.CreateEvaluationCache().TryRecordProbedMissingPath(unc, FileSystems.Default).ShouldBeFalse();
+        cache.Statistics.Peek(DirectoryCacheCounter.StampUnavailableNoDriveLetter).ShouldBe(3);
     }
 
     [Fact]
@@ -168,6 +174,7 @@ public sealed class DirectoryCacheStatistics_Tests(ITestOutputHelper output)
         Evaluate();
         cache.Statistics.Peek(DirectoryCacheCounter.GlobHits).ShouldBe(1);
         cache.Statistics.Peek(DirectoryCacheCounter.MissingPathRecords).ShouldBe(1);
+        cache.Statistics.Peek(DirectoryCacheCounter.MissingPathHits).ShouldBe(0, "Checking a glob's dependency is not an existence probe.");
     }
 
     [Fact]

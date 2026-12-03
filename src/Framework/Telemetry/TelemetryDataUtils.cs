@@ -110,9 +110,9 @@ namespace Microsoft.Build.Framework.Telemetry
 
             // Evaluations that read no directory stamp through the cache didn't use it.
             bool used = nonzero.ContainsKey(nameof(DirectoryCacheCounter.EvaluationsUsingCache)) && (available != 0 || unavailable != 0);
-            string status = !used ? "NotUsed" : unavailable == 0 ? "Active" : available == 0 ? "Unavailable" : "PartiallyAvailable";
-
-            return new DirectoryCacheInfo(status, primaryUnavailableReason, nonzero);
+            return used
+                ? new DirectoryCacheInfo(unavailable == 0 ? "Active" : available == 0 ? "Unavailable" : "PartiallyAvailable", primaryUnavailableReason, nonzero)
+                : new DirectoryCacheInfo("NotUsed", PrimaryUnavailableReason: null, nonzero);
         }
 
         /// <summary>

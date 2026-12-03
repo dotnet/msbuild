@@ -107,7 +107,7 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         GlobResultCache globs = new GlobResultCache(new DirectoryListingCache());
         var collector = new GlobResultCache.Collector();
         globs.RecordExistence(collector, "C:\\a\0b", false, FileSystems.Default);
-        collector.Rejection.ShouldNotBeNull();
+        collector.Rejection.ShouldBe(DirectoryCacheCounter.GlobNotStoredUnsupportedPath);
     }
 
     [Fact]

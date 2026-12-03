@@ -36,6 +36,7 @@ namespace Microsoft.Build.Framework.UnitTests
                 skippedDueToUpToDateCount: 2,
                 skippedDueToConditionCount: 1,
                 skippedDueToPreviouslyBuiltCount: 2);
+            // Counts by DirectoryCacheCounter position; their meaning doesn't matter for serialization.
             td.AddDirectoryCacheCounters([0, 3, 0, 9]);
 
             WorkerNodeTelemetryEventArgs args = new WorkerNodeTelemetryEventArgs(td);

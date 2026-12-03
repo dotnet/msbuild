@@ -80,6 +80,7 @@ namespace Microsoft.Build.Evaluation.Context
             SharedDirectoryListingCache = directoryListingCache?.Shared;
             DirectoryListingCache evaluationCache = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)
                 ? SharedDirectoryListingCache?.CreateEvaluationCache() : null;
+            evaluationCache?.Statistics.Increment(DirectoryCacheCounter.EvaluationsUsingCache);
             FileSystem = fileSystem ?? new CachingFileSystemWrapper(FileSystems.Default, evaluationCache);
             FileMatcher = new FileMatcher(FileSystem, FileEntryExpansionCache, directoryListingCache: evaluationCache);
         }

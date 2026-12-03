@@ -123,7 +123,8 @@ internal sealed class BuildInsights
     /// or how many directory stamps could be read: <c>Unavailable</c> (none), <c>PartiallyAvailable</c> (some) or
     /// <c>Active</c> (all).
     /// </param>
-    /// <param name="PrimaryUnavailableReason">The most frequent reason a directory could not be cached, or null when none.</param>
+    /// <param name="PrimaryUnavailableReason">The most frequent <c>StampUnavailable</c> counter, or null when every stamp read
+    /// succeeded or the cache wasn't used.</param>
     /// <param name="Counters">Nonzero outcome counters, keyed by <see cref="Microsoft.Build.Shared.DirectoryCacheCounter"/> name.</param>
     internal record DirectoryCacheInfo(string Status, string? PrimaryUnavailableReason, Dictionary<string, long> Counters);
 }
