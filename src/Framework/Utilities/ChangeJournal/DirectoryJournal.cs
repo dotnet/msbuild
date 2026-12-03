@@ -52,8 +52,9 @@ internal sealed class DirectoryJournal
     private readonly ConcurrentDictionary<char, DriveRejection> _rejectedDrives = new();
 
     // Reusing an entry skips opening the folder, so it must match the exact spelling: in the rare folder where case matters,
-    // names that differ only by case are different folders. (Tracking itself compares paths without regard to case; that is
-    // safe because it also checks file IDs.)
+    // names that differ only by case are different folders. (Tracking itself compares paths without regard to case. That is
+    // safe because a path is tracked only after IsRealPath accepted it, so two spellings that share a node either name the
+    // same folder or are told apart by file ID.)
     private readonly Dictionary<string, CheckedFolder> _checkedFolders = new(StringComparer.Ordinal);
     private long _foldersOpened;
     private long _ancestorWalks;
@@ -374,7 +375,7 @@ internal sealed class DirectoryJournal
 
         try
         {
-            if (!NativeFolder.IsRealPath(folder, path, out Guid volumeId))
+            if (!NativeFolder.IsRealPath(folder, path, out Guid volumeId, out string realPath))
             {
                 // A network drive fails here on every folder, so find out whether the drive can be used at all.
                 RejectUnlessFixedDrive(driveLetter);
@@ -418,9 +419,8 @@ internal sealed class DirectoryJournal
                 // (3) the rename's records were applied before this read tracked the folder (by another read, or because the
                 // identity's USN already covers them), (4) this read tracked the old folder's ID at the path.
                 // Tracking is in place now, so checking the path again catches a rename before this point, and the journal
-                // reports any later one. (The check ignores case, so a rename that only changes case, in one of the rare
-                // folders where case matters, isn't caught here.)
-                if (!NativeFolder.IsStillAt(folder, path))
+                // reports any later one. The check compares names exactly, so it also catches a rename that only changes case.
+                if (!NativeFolder.IsStillAt(folder, realPath))
                 {
                     volume.State.Folders.Untrack(path);
                     _checkedFolders.Remove(path);

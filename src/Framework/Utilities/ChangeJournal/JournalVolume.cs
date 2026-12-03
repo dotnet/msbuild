@@ -74,7 +74,7 @@ internal sealed unsafe class JournalVolume : IJournalReader, IDisposable
     /// <summary>
     /// Opens the journal of the volume <paramref name="volume"/>.
     /// </summary>
-    /// <param name="volume">The volume, as found by <see cref="NativeFolder.IsRealPath(HANDLE, string, out Guid)"/>.</param>
+    /// <param name="volume">The volume, as found by <see cref="NativeFolder.IsRealPath(HANDLE, string, out Guid, out string)"/>.</param>
     /// <param name="folderOnVolume">An open folder on the volume, used to identify its filesystem.</param>
     /// <param name="rejection">Why the drive can't be used, or <see cref="DriveRejection.None"/> when the failure may be
     /// temporary.</param>
