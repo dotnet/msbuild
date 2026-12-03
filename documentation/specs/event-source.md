@@ -26,16 +26,16 @@ MSBuild defines four keywords:
 | Event tracing tooling such as PerfView | Full `Microsoft-Build` provider events. On Windows this is the normal way to inspect traces. |
 | `DOTNET_PERFLOG_DIR` environment variable | A text file written by `PerformanceLogEventListener` containing only events marked with the `PerformanceLog` keyword. |
 
-Example PerfView collection:
+Example PerfView collection for a performance trace. Without a keyword mask, `*Microsoft-Build` enables every keyword at `Verbose` level, including the high-volume `DirectoryCache` decision events, so the mask `0x7` selects only `All`, `PerformanceLog` and `EvaluationMeasurements`:
 
 ```text
-PerfView /OnlyProviders=*Microsoft-Build run MSBuild.exe <project-or-solution>
+PerfView /OnlyProviders=*Microsoft-Build:0x7:Verbose run MSBuild.exe <project-or-solution>
 ```
 
 Example:
 
 ```text
-..\PerfView /OnlyProviders=*Microsoft-Build run .\MSBuild.exe .\MSBuild.slnx
+..\PerfView /OnlyProviders=*Microsoft-Build:0x7:Verbose run .\MSBuild.exe .\MSBuild.slnx
 ```
 
 To collect only the opt-in evaluation measurements with PerfView:
@@ -58,7 +58,7 @@ To see why the shared directory cache hit or missed, collect `DirectoryCache` at
 dotnet-trace collect --providers Microsoft-Build:0x8:Verbose -- dotnet build <project-or-solution>
 ```
 
-When no session enables the keyword, a decision costs a counter increment and an `IsEnabled` check; no event payload is built. A session that enables every keyword at `Verbose` level also receives the decision events, which number in the hundreds or thousands per evaluation.
+When no session enables the keyword, a decision costs a counter increment and an `IsEnabled` check; no event payload is built. A session that enables every keyword at `Verbose` level, such as a provider without a keyword mask, also receives the decision events, which number in the hundreds or thousands per evaluation. Leave `0x8` out of the mask for performance traces.
 
 ## How to read an MSBuild trace quickly
 
