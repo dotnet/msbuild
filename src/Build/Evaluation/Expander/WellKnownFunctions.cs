@@ -2,12 +2,12 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Microsoft.Build.BackEnd.Logging;
-using Microsoft.Build.FileSystem;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared.FileSystem;
 using ParseArgs = Microsoft.Build.Evaluation.Expander.ArgumentParser;
@@ -748,17 +748,27 @@ namespace Microsoft.Build.Evaluation.Expander
             }
             else if (string.Equals(methodName, nameof(IntrinsicFunctions.FileExists), StringComparison.OrdinalIgnoreCase))
             {
-                if (ParseArgs.TryGetArg(args, out string? arg0))
+                if (TryGetEvaluationFileSystemPath(args, out string? fullPath))
                 {
-                    returnVal = IntrinsicFunctions.FileExists(arg0, EvaluationFileSystemOrNull(fileSystem));
+                    returnVal = FileUtilities.FileExistsNoThrow(fullPath, fileSystem);
+                    return true;
+                }
+                else if (ParseArgs.TryGetArg(args, out string? arg0))
+                {
+                    returnVal = IntrinsicFunctions.FileExists(arg0);
                     return true;
                 }
             }
             else if (string.Equals(methodName, nameof(IntrinsicFunctions.DirectoryExists), StringComparison.OrdinalIgnoreCase))
             {
-                if (ParseArgs.TryGetArg(args, out string? arg0))
+                if (TryGetEvaluationFileSystemPath(args, out string? fullPath))
                 {
-                    returnVal = IntrinsicFunctions.DirectoryExists(arg0, EvaluationFileSystemOrNull(fileSystem));
+                    returnVal = FileUtilities.DirectoryExistsNoThrow(fullPath, fileSystem);
+                    return true;
+                }
+                else if (ParseArgs.TryGetArg(args, out string? arg0))
+                {
+                    returnVal = IntrinsicFunctions.DirectoryExists(arg0);
                     return true;
                 }
             }
@@ -766,91 +776,30 @@ namespace Microsoft.Build.Evaluation.Expander
         }
 
         /// <summary>
-        /// Executes the <see cref="File"/> functions that have an <see cref="IFileSystem"/> equivalent through
-        /// <paramref name="fileSystem"/>, so that a file system passed to an evaluation context observes and answers them.
-        /// That file system expects full paths, so a relative path is resolved against the current directory first with
-        /// <see cref="Path.GetFullPath(string)"/>, exactly as <see cref="File"/> resolves it.
-        /// Returns false for any other function, overload or argument, which then binds to <see cref="File"/> as before.
+        /// With change wave 18.15, the functions that check for or read a file or directory go through the evaluation's
+        /// file system, as <c>Exists()</c> conditions do. It expects full paths, so this resolves the single path argument
+        /// the way System.IO would: against the thread working directory in multithreaded mode, otherwise the current directory.
+        /// Returns false, leaving the function to run as before, when the wave is disabled or there is no such path.
         /// </summary>
-        private static bool TryExecuteFileFunction(string methodName, out object? returnVal, IFileSystem fileSystem, object[] args)
+        private static bool TryGetEvaluationFileSystemPath(object[] args, [NotNullWhen(true)] out string? fullPath)
         {
-            returnVal = null;
+            fullPath = null;
 
-            if (EvaluationFileSystemOrNull(fileSystem) is null || !ParseArgs.TryGetArg(args, out string? path) || path is not { Length: > 0 })
+            if (args is not [string { Length: > 0 } path] || !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
             {
                 return false;
             }
 
-            if (string.Equals(methodName, nameof(File.Exists), StringComparison.OrdinalIgnoreCase))
+            try
             {
-                // File.Exists returns false instead of throwing for an invalid or inaccessible path.
-                try
-                {
-                    returnVal = fileSystem.FileExists(Path.GetFullPath(path));
-                }
-                catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
-                {
-                    returnVal = false;
-                }
-
+                fullPath = IntrinsicFunctions.NormalizePath(FileUtilities.FixFilePath(path));
                 return true;
             }
-            else if (string.Equals(methodName, nameof(File.ReadAllText), StringComparison.OrdinalIgnoreCase))
-            {
-                returnVal = fileSystem.ReadFileAllText(Path.GetFullPath(path));
-                return true;
-            }
-            else if (string.Equals(methodName, nameof(File.ReadAllBytes), StringComparison.OrdinalIgnoreCase))
-            {
-                returnVal = fileSystem.ReadFileAllBytes(Path.GetFullPath(path));
-                return true;
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// As <see cref="TryExecuteFileFunction"/>, for <see cref="Directory"/> functions.
-        /// </summary>
-        private static bool TryExecuteDirectoryFunction(string methodName, out object? returnVal, IFileSystem fileSystem, object[] args)
-        {
-            returnVal = null;
-
-            if (EvaluationFileSystemOrNull(fileSystem) is null || args.Length == 0 || args[0] is not string path || path.Length == 0)
+            catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
             {
                 return false;
             }
-
-            if (string.Equals(methodName, nameof(Directory.Exists), StringComparison.OrdinalIgnoreCase) && args.Length == 1)
-            {
-                // Directory.Exists returns false instead of throwing for an invalid or inaccessible path.
-                try
-                {
-                    returnVal = fileSystem.DirectoryExists(Path.GetFullPath(path));
-                }
-                catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
-                {
-                    returnVal = false;
-                }
-
-                return true;
-            }
-
-            return false;
         }
-
-        /// <summary>
-        /// Returns the file system that file property functions should use, which is the one a host supplied for this
-        /// evaluation, through <see cref="Context.EvaluationContext.Create(Context.EvaluationContext.SharingPolicy, MSBuildFileSystemBase)"/>
-        /// or an <see cref="IDirectoryCache"/>, so that it observes and answers them. Returns null when no host supplied one,
-        /// or change wave 18.15 is disabled, and they call <see cref="File"/> and <see cref="Directory"/> directly as before.
-        /// MSBuild's own file system is not used in their place: it does not answer exactly as <see cref="Directory"/> does,
-        /// for example for long directory paths on Windows, and a shared context would cache its answers.
-        /// </summary>
-        private static IFileSystem? EvaluationFileSystemOrNull(IFileSystem fileSystem)
-            => (fileSystem is MSBuildFileSystemBase or DirectoryCacheFileSystemWrapper) && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)
-                ? fileSystem
-                : null;
 
         /// <summary>
         /// Shortcut to avoid calling into binding if we recognize some most common functions.
@@ -940,11 +889,41 @@ namespace Microsoft.Build.Evaluation.Expander
                 }
                 else if (receiverType == typeof(File))
                 {
-                    return TryExecuteFileFunction(methodName, out returnVal, fileSystem, args);
+                    if (string.Equals(methodName, nameof(File.Exists), StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (TryGetEvaluationFileSystemPath(args, out string? fullPath))
+                        {
+                            returnVal = FileUtilities.FileExistsNoThrow(fullPath, fileSystem);
+                            return true;
+                        }
+                    }
+                    else if (string.Equals(methodName, nameof(File.ReadAllText), StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (TryGetEvaluationFileSystemPath(args, out string? fullPath))
+                        {
+                            returnVal = fileSystem.ReadFileAllText(fullPath);
+                            return true;
+                        }
+                    }
+                    else if (string.Equals(methodName, nameof(File.ReadAllBytes), StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (TryGetEvaluationFileSystemPath(args, out string? fullPath))
+                        {
+                            returnVal = fileSystem.ReadFileAllBytes(fullPath);
+                            return true;
+                        }
+                    }
                 }
                 else if (receiverType == typeof(Directory))
                 {
-                    return TryExecuteDirectoryFunction(methodName, out returnVal, fileSystem, args);
+                    if (string.Equals(methodName, nameof(Directory.Exists), StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (TryGetEvaluationFileSystemPath(args, out string? fullPath))
+                        {
+                            returnVal = FileUtilities.DirectoryExistsNoThrow(fullPath, fileSystem);
+                            return true;
+                        }
+                    }
                 }
                 else if (receiverType == typeof(Path))
                 {
