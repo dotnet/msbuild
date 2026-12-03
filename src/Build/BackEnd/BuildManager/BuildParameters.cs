@@ -840,7 +840,7 @@ namespace Microsoft.Build.Execution
         /// Whether the build's evaluations may share a directory cache. A shared cache answers some evaluations without
         /// touching the disk, so file access reporting, which must see each project's own accesses, turns it off.
         /// </summary>
-        internal bool CanShareDirectoryCache => ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_13)
+        internal bool CanShareDirectoryCache => ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14)
 #if FEATURE_REPORTFILEACCESSES
             && !ReportFileAccesses
 #endif

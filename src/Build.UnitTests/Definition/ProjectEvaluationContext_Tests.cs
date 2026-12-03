@@ -1009,7 +1009,7 @@ namespace Microsoft.Build.UnitTests.Definition
         [InlineData(true)]
         public void ExistencePropertyFunctionsReuseTheEvaluationLocalFileSystem(bool enableWave)
         {
-            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", enableWave ? null : "18.13");
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", enableWave ? null : ChangeWaves.Wave18_14.ToString());
             ChangeWaves.ResetStateForTests();
             string root = _env.CreateFolder().Path;
             string file = Path.Combine(root, "present");
@@ -1081,7 +1081,7 @@ namespace Microsoft.Build.UnitTests.Definition
         [InlineData(true)]
         public void BclExistenceFunctionsDeferEmbeddedNullPathsToBinding(bool enableWave)
         {
-            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", enableWave ? null : "18.13");
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", enableWave ? null : ChangeWaves.Wave18_14.ToString());
             ChangeWaves.ResetStateForTests();
             string directory = _env.CreateFolder().Path;
             string file = Path.Combine(directory, "present");
@@ -1106,7 +1106,7 @@ namespace Microsoft.Build.UnitTests.Definition
         [InlineData(true)]
         public void BclExistenceFunctionsPreserveLongPathBindingBehavior(bool enableWave)
         {
-            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", enableWave ? null : "18.13");
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", enableWave ? null : ChangeWaves.Wave18_14.ToString());
             ChangeWaves.ResetStateForTests();
             string segment = new('a', 100);
             string root = _env.CreateFolder().Path;
@@ -1134,7 +1134,7 @@ namespace Microsoft.Build.UnitTests.Definition
         [InlineData(true)]
         public void BclExistenceFunctionsDeferExpectedFileSystemFailuresToBinding(bool enableWave)
         {
-            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", enableWave ? null : "18.13");
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", enableWave ? null : ChangeWaves.Wave18_14.ToString());
             ChangeWaves.ResetStateForTests();
             string directory = _env.CreateFolder().Path;
             string file = Path.Combine(directory, "present");
