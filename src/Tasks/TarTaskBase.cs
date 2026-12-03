@@ -80,7 +80,8 @@ namespace Microsoft.Build.Tasks
         /// <summary>
         /// Gets or sets the tar entry format to use for the archive. Supported values are <c>Pax</c> (the default),
         /// <c>Ustar</c>, <c>V7</c> and <c>Gnu</c>, matched case-insensitively.
-        /// This parameter is optional; when empty, <see cref="TarEntryFormat.Pax"/> is used.
+        /// This parameter is optional; when empty, <see cref="TarEntryFormat.Pax"/> is used. <c>Pax</c> archives aren't
+        /// byte-for-byte reproducible across runs; see <see cref="DeterministicTimestamp"/>.
         /// </summary>
         /// <remarks>
         /// This is deliberately typed as <see cref="string"/> rather than <see cref="TarEntryFormat"/>. When .NET
@@ -94,7 +95,7 @@ namespace Microsoft.Build.Tasks
 
         /// <summary>
         /// Gets or sets an optional timestamp to stamp on every entry in the archive in place of the source files'
-        /// last-write times. Supplying this value makes the produced archive reproducible across machines and runs.
+        /// last-write times, so that the archive doesn't depend on when its sources were written.
         /// The value may be an RFC 3339 date-time (for example, <c>2024-01-01T00:00:00Z</c>) or an integer number of
         /// seconds since the Unix epoch (for example, <c>1704067200</c>, which is also the form of <c>SOURCE_DATE_EPOCH</c>).
         /// When empty, each entry keeps its source file's last-write time (entries are always written in a
@@ -104,6 +105,9 @@ namespace Microsoft.Build.Tasks
         /// <remarks>
         /// When specified, the task constructs each entry itself: entries record owner and group ID <c>0</c> with empty names
         /// unless ownership is specified (see <see cref="OwnerId"/>), and hard-linked files are stored as separate regular files.
+        /// For an archive that is byte-for-byte identical across runs, also use the <c>Gnu</c> or <c>Ustar</c>
+        /// <see cref="Format"/>: System.Formats.Tar writes an extended attributes header before every <c>Pax</c> entry and
+        /// includes the current process ID in its name.
         /// </remarks>
         public string? DeterministicTimestamp { get; set; }
 
