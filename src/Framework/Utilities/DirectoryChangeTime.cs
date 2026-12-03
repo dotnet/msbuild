@@ -29,6 +29,15 @@ internal static partial class DirectoryChangeTime
 #endif
 
     /// <summary>
+    /// Whether this process stopped reading stamps because the system can't give them.
+    /// </summary>
+#if NET
+    internal static bool IsTurnedOff => s_unavailable;
+#else
+    internal static bool IsTurnedOff => false;
+#endif
+
+    /// <summary>
     /// Reads the stamp of the folder at <paramref name="path"/>.
     /// </summary>
     /// <param name="path">The folder.</param>
