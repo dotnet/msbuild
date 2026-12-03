@@ -267,12 +267,15 @@ namespace Microsoft.Build.Tasks
     /// <remarks>Xaml is not supported on .NET Core so this task factory simply logs an error that it isn't supported.
     /// If we don't compile this class, then the user will get an error that the class doesn't exist which is a bad experience.</remarks>
     [Obsolete("The XamlTaskFactory is not supported on .NET Core.  This class is included so that users receive run-time errors and should not be used for any other purpose.", error: true)]
-    public sealed class XamlTaskFactory : ITaskFactory
+    public sealed class XamlTaskFactory : ITaskFactory, IOutOfProcTaskFactory
     {
         public string FactoryName => "XamlTaskFactory";
 
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)]
         public Type TaskType { get; } = null;
+
+        // Implements IOutOfProcTaskFactory so multithreaded mode lets Initialize() report MSB4801 instead of MSB4291.
+        string IOutOfProcTaskFactory.GetAssemblyPath() => throw new NotSupportedException();
 
         [RequiresUnreferencedCode("The XamlTaskFactory is not supported on .NET Core.")]
         public bool Initialize(string taskName, IDictionary<string, TaskPropertyInfo> parameterGroup, string taskBody, IBuildEngine taskFactoryLoggingHost)
