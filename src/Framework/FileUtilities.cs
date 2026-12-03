@@ -1669,6 +1669,14 @@ namespace Microsoft.Build.Framework
             // Canonicalize our starting location
             string? lookInDirectory = NewPath.GetFullPath(startingDirectory);
 
+            // An evaluation's file system remembers earlier searches by their full starting directory.
+            string fullStartingDirectory = lookInDirectory;
+            var cache = fileSystem as CachingFileSystemWrapper;
+            if (cache is not null && cache.TryGetUpwardSearch(fullStartingDirectory, fileName, out string? cached))
+            {
+                return cached;
+            }
+
             do
             {
                 // Construct the path that we will use to test against
@@ -1680,7 +1688,7 @@ namespace Microsoft.Build.Framework
                 if (fileSystem.FileExists(possibleFileDirectory))
                 {
                     // We've found the file, return the directory we found it in
-                    return lookInDirectory;
+                    return cache?.CacheUpwardSearch(fullStartingDirectory, fileName, lookInDirectory) ?? lookInDirectory;
                 }
                 else
                 {
@@ -1692,7 +1700,7 @@ namespace Microsoft.Build.Framework
             while (lookInDirectory != null);
 
             // When we didn't find the location, then return an empty string
-            return string.Empty;
+            return cache?.CacheUpwardSearch(fullStartingDirectory, fileName, string.Empty) ?? string.Empty;
         }
 
         /// <summary>
