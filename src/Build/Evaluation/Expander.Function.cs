@@ -1142,6 +1142,11 @@ internal partial class Expander<P, I>
                 return true;
             }
 
+            if (AvailableStaticMethods.GetTypeInformationFromTypeCache(receiverType.FullName, methodName) != null)
+            {
+                return true;
+            }
+
             // The escape hatch opens everything. The feature switch also preserves the legacy
             // MSBUILDENABLEALLPROPERTYFUNCTIONS environment-variable behavior in untrimmed builds; under
             // trimming it is substituted false, so this wide gate is removed.
@@ -1151,7 +1156,7 @@ internal partial class Expander<P, I>
                 return true;
             }
 
-            return AvailableStaticMethods.GetTypeInformationFromTypeCache(receiverType.FullName, methodName) != null;
+            return false;
         }
 
         /// <summary>
@@ -1165,33 +1170,13 @@ internal partial class Expander<P, I>
 
         private static bool IsInstanceMethodAvailable(Type receiverType, string methodName)
         {
-            // The escape hatch opens everything (this preserves the historical behavior, including
-            // allowing GetType). The feature switch also preserves the legacy
-            // MSBUILDENABLEALLPROPERTYFUNCTIONS environment-variable behavior in untrimmed builds; under
-            // trimming it is substituted false, so this wide gate is removed.
-            if (FeatureSwitches.EnableAllPropertyFunctions)
+            if (!string.Equals("GetType", methodName, StringComparison.OrdinalIgnoreCase)
+                && (!FeatureSwitches.RestrictPropertyFunctionReceivers || PropertyFunctionReceiver.IsAllowed(receiverType, methodName)))
             {
                 return true;
             }
 
-            // GetType is excluded outside the escape hatch: it returns an open-ended Type that would
-            // make the reachable member surface unpredictable.
-            if (string.Equals("GetType", methodName, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            // When restriction is on - the default under trimming, opt-in otherwise - instance
-            // "dotting in" is limited to a curated set of receiver types so the members reachable by
-            // reflection are predictable and statically known. Under trimming
-            // RestrictPropertyFunctionReceivers is substituted true, so the unrestricted 'return true'
-            // below is removed, keeping the property-function path trim compatible.
-            if (FeatureSwitches.RestrictPropertyFunctionReceivers)
-            {
-                return PropertyFunctionReceiver.IsAllowed(receiverType, methodName);
-            }
-
-            return true;
+            return FeatureSwitches.EnableAllPropertyFunctions;
         }
 
         /// <summary>
