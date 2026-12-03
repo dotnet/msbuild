@@ -58,7 +58,7 @@ To see why the shared directory cache hit or missed, collect `DirectoryCache` at
 dotnet-trace collect --providers Microsoft-Build:0x8:Verbose -- dotnet build <project-or-solution>
 ```
 
-When no session enables the keyword, a decision costs a counter increment and an `IsEnabled` check; no event payload is built. A session that enables every keyword at `Verbose` level also receives the decision events, which number in the hundreds per evaluation.
+When no session enables the keyword, a decision costs a counter increment and an `IsEnabled` check; no event payload is built. A session that enables every keyword at `Verbose` level also receives the decision events, which number in the hundreds or thousands per evaluation.
 
 ## How to read an MSBuild trace quickly
 
@@ -169,8 +169,8 @@ Only rows marked **PerfLog = Yes** are included in the `DOTNET_PERFLOG_DIR` text
 | `ParseStart` (33)<br/>`ParseStop` (34) | No | Around `ProjectParser.Parse`, which turns already-loaded XML into `ProjectRootElement` objects. | `projectFileName`: project file being parsed. |
 | `LoadDocumentStart` (29)<br/>`LoadDocumentStop` (30) | Yes | Around loading an XML project document from disk into `XmlDocumentWithLocation`. | `fullPath`: full path of the file being loaded. |
 | `SaveStart` (39)<br/>`SaveStop` (40) | No | Around saving a `ProjectRootElement` back to disk. | `fileLocation`: target file location being saved. |
-| `DirectoryCacheDecision` (117) | No | One event per shared directory cache decision while `DirectoryCache` is enabled at `Verbose` level: a listing, glob or missing-path lookup, a store or the reason it was not stored, and each directory stamp read with the reason it was unavailable. High volume. | `decision` (`string`): a `DirectoryCacheCounter` name such as `ListingHits`, `ListingMissesChanged`, `GlobNotStoredListingNotCached` or `StampUnavailableUnsupportedFileSystemOverlay`. The names are listed in [VS-Telemetry-Data.md](../VS-Telemetry-Data.md#5-shared-directory-cache-telemetry).<br/>`path` (`string`): the directory, probed path or glob key. |
-| `DirectoryCacheStatistics` (118) | No | One event per node at the end of each build while `DirectoryCache` is enabled at `Informational` level. Omitted when the node counted nothing. | `counters` (`string`): nonzero counters as semicolon-separated `name=value` pairs. |
+| `DirectoryCacheDecision` (117) | No | One event per shared directory cache decision while `DirectoryCache` is enabled at `Verbose` level: a listing, glob or missing-path lookup, a store or the reason it was not stored, and each directory stamp read with the reason it was unavailable. High volume. | `decision` (`string`): a `DirectoryCacheCounter` name such as `ListingHits`, `ListingMissesChanged`, `GlobNotStoredListingNotCached` or `StampUnavailableUnsupportedFileSystemOverlay`. Every name is listed in [VS-Telemetry-Data.md](../VS-Telemetry-Data.md#5-shared-directory-cache-telemetry).<br/>`path` (`string`): the directory, probed path or glob key. |
+| `DirectoryCacheStatistics` (118) | No | At the end of each build, while `DirectoryCache` is enabled at `Informational` level, the build manager and each worker node write the outcomes their cache counted since its previous event. In-proc nodes share the build manager's cache, so each outcome appears once. Omitted when there are none. | `counters` (`string`): nonzero counters as semicolon-separated `name=value` pairs. |
 
 ### Target and task execution
 

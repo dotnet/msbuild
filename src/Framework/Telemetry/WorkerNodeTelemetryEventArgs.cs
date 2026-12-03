@@ -10,6 +10,9 @@ namespace Microsoft.Build.Framework.Telemetry;
 internal sealed class WorkerNodeTelemetryEventArgs(IWorkerNodeTelemetryData workerNodeTelemetryData) : BuildEventArgs
 {
     private const int PayloadMarker = int.MaxValue;
+
+    // 1: task and target details, without the marker. 2: adds the marker, the version and target outcome counts.
+    // 3: adds the directory cache counters. A reader accepts every earlier version.
     private const int CurrentPayloadVersion = 3;
 
     public WorkerNodeTelemetryEventArgs()

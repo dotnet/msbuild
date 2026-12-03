@@ -256,7 +256,7 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
         bool WalkParent(string path) => DirectoryJournal.TrackAncestors(path, new(20), state.Folders, ReadAncestor);
         bool WalkChild(string path) => DirectoryJournal.TrackAncestors(path, new(30), state.Folders, ReadAncestor);
 
-        journal.TryTrackWithAncestors(parent, Guid.Empty, new(30), state, reader, WalkParent, out _, usn: 0)
+        journal.TryTrackWithAncestors(parent, Guid.Empty, new(30), state, reader, WalkParent, out _, out _, usn: 0)
             .ShouldBeFalse();
         state.Folders.IsTrackedToRoot(parent, new(30)).ShouldBeFalse();
         state.Folders.IsTrackedToRoot(@"C:\r", new(20)).ShouldBeFalse();
@@ -264,7 +264,7 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
         visited.Clear();
         reader.QuerySucceeds = _ => true;
         failAtRoot = false;
-        journal.TryTrackWithAncestors(child, Guid.Empty, new(40), state, reader, WalkChild, out _, usn: 0)
+        journal.TryTrackWithAncestors(child, Guid.Empty, new(40), state, reader, WalkChild, out _, out _, usn: 0)
             .ShouldBeTrue();
         visited.ShouldBe([parent, @"C:\r", @"C:\"]);
         state.Folders.IsTrackedToRoot(parent, new(30)).ShouldBeTrue();
@@ -297,7 +297,7 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
         var reader = new FakeReader { Head = _ => new() { UsnJournalID = 1, NextUsn = state.Cursor } };
         int walks = 0;
         bool Walk(string _) { walks++; return true; }
-        bool Check() => journal.TryTrackWithAncestors(@"C:\fixture", Guid.Empty, new(10), state, reader, Walk, out _);
+        bool Check() => journal.TryTrackWithAncestors(@"C:\fixture", Guid.Empty, new(10), state, reader, Walk, out _, out _);
 
         Check().ShouldBeTrue();
         Check().ShouldBeTrue();
@@ -333,7 +333,7 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
 
             return true;
         }
-        bool Check() => journal.TryTrackWithAncestors(@"C:\fixture", Guid.Empty, new(10), state, reader, Walk, out _);
+        bool Check() => journal.TryTrackWithAncestors(@"C:\fixture", Guid.Empty, new(10), state, reader, Walk, out _, out _);
 
         Check().ShouldBeFalse("The catch-up after the walk must see that the folder was invalidated meanwhile.");
         Check().ShouldBeTrue();
@@ -350,7 +350,7 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
         var reader = new FakeReader();
         int walks = 0;
         bool Walk(string _) => ++walks > 1;
-        bool Check() => journal.TryTrackWithAncestors(@"C:\fixture", Guid.Empty, new(10), state, reader, Walk, out _);
+        bool Check() => journal.TryTrackWithAncestors(@"C:\fixture", Guid.Empty, new(10), state, reader, Walk, out _, out _);
         Check().ShouldBeFalse();
         Check().ShouldBeTrue();
         walks.ShouldBe(2);
@@ -372,7 +372,7 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
         };
         int walks = 0;
         bool Walk(string _) { walks++; return true; }
-        bool Check() => journal.TryTrackWithAncestors(@"C:\fixture", Guid.Empty, new(10), state, reader, Walk, out _);
+        bool Check() => journal.TryTrackWithAncestors(@"C:\fixture", Guid.Empty, new(10), state, reader, Walk, out _, out _);
 
         Check().ShouldBeTrue();
         Check().ShouldBeTrue();

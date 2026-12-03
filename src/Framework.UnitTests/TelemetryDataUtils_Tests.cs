@@ -60,8 +60,6 @@ public class TelemetryDataUtils_Tests
 
         TelemetryDataUtils.GetDirectoryCacheInfo(null, enabled: false).Status.ShouldBe("DisabledByChangeWave");
         TelemetryDataUtils.GetDirectoryCacheInfo(null, enabled: true).Status.ShouldBe("NotUsed");
-        TelemetryDataUtils.GetDirectoryCacheInfo(Counters((DirectoryCacheCounter.EvaluationsWithCallerContext, 2)), enabled: true)
-            .Status.ShouldBe("NotUsedCallerContext");
 
         var active = TelemetryDataUtils.GetDirectoryCacheInfo(Counters(
             (DirectoryCacheCounter.EvaluationsUsingCache, 3),

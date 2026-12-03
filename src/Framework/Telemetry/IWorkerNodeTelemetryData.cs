@@ -53,7 +53,8 @@ internal interface IWorkerNodeTelemetryData
     int ExecutedInputOutputTargetsCount { get; }
 
     /// <summary>
-    /// Gets the shared directory cache outcomes, indexed by <c>DirectoryCacheCounter</c>, or <see langword="null"/> when none were reported.
+    /// Gets the shared directory cache outcomes, indexed by <see cref="Microsoft.Build.Shared.DirectoryCacheCounter"/>, or <see langword="null"/>
+    /// when none were reported. A list rather than a dictionary, so nodes send and sum the counts without names.
     /// </summary>
     IReadOnlyList<long>? DirectoryCacheCounters { get; }
 }

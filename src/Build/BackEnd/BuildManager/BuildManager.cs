@@ -1386,6 +1386,10 @@ namespace Microsoft.Build.Execution
                 {
                     ILoggingService? loggingService = ((IBuildComponentHost)this).LoggingService;
 
+                    // Graph builds evaluate projects here; without an in-proc node, no build request engine reports those outcomes.
+                    // LogBuildFinished waits until loggers have processed every event, so the summary below includes these.
+                    ReportDirectoryCacheCounters(loggingService);
+
                     if (loggingService != null)
                     {
                         // Override the build success if the user specified /warnaserror and any errors were logged outside of a build submission.
@@ -1394,9 +1398,6 @@ namespace Microsoft.Build.Execution
                         {
                             _overallBuildSuccess = false;
                         }
-
-                        // Graph builds evaluate projects here; without an in-proc node, no build request engine reports those outcomes.
-                        ReportDirectoryCacheCounters(loggingService);
 
                         loggingService.LogBuildFinished(_overallBuildSuccess);
 
@@ -1515,7 +1516,7 @@ namespace Microsoft.Build.Execution
         /// A snapshot returns only outcomes not yet reported, so counts the in-proc node already sent are not repeated.
         /// It is taken even without telemetry, so the next build doesn't report this build's outcomes.
         /// </remarks>
-        private void ReportDirectoryCacheCounters(ILoggingService loggingService)
+        private void ReportDirectoryCacheCounters(ILoggingService? loggingService)
         {
             if (_directoryListingCache?.Statistics.TakeSnapshot() is not long[] counters)
             {
@@ -1523,7 +1524,7 @@ namespace Microsoft.Build.Execution
             }
 
             DirectoryCacheStatistics.Report(counters);
-            if (_telemetryConsumingLogger is not null)
+            if (loggingService is not null && _telemetryConsumingLogger is not null)
             {
                 WorkerNodeTelemetryData data = new();
                 data.AddDirectoryCacheCounters(counters);
@@ -1541,8 +1542,7 @@ namespace Microsoft.Build.Execution
                 ?.SetTags(_buildTelemetry)
                 .SetTags(_telemetryConsumingLogger?.WorkerNodeTelemetryData.AsActivityDataHolder(
                     includeTasksDetails: !Traits.Instance.ExcludeTasksDetailsFromTelemetry,
-                    includeTargetDetails: false,
-                    directoryCacheEnabled: ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_13)));
+                    includeTargetDetails: false));
 
             if (_buildTelemetry?.BuildSuccess == false)
             {
@@ -3609,6 +3609,8 @@ namespace Microsoft.Build.Execution
                 forwardingLoggers = forwardingLoggers?.Concat(forwardingLogger) ?? forwardingLogger;
             }
 
+            // A logger from an earlier build must not collect this build's telemetry.
+            _telemetryConsumingLogger = null;
             if (_buildParameters.IsTelemetryEnabled)
             {
                 // We do want to dictate our own forwarding logger (otherwise CentralForwardingLogger with minimum transferred importance MessageImportance.Low is used)

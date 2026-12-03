@@ -217,8 +217,14 @@ internal sealed class DirectoryListingCache
     {
         entry.LastUsedBuild = _retention.Build;
         long size = SizeOf(key) + entry.Size;
-        // A result that is already stored is kept; see above.
-        if (_globResults.ContainsKey(key) || !_retention.TryReserve(size))
+
+        // A result that is already stored is kept; its store was counted when it was added.
+        if (_globResults.ContainsKey(key))
+        {
+            return false;
+        }
+
+        if (!_retention.TryReserve(size))
         {
             _statistics.Record(DirectoryCacheCounter.GlobNotStoredCapacity, key);
             return false;
@@ -226,9 +232,11 @@ internal sealed class DirectoryListingCache
 
         if (_globResults.TryAdd(key, entry))
         {
+            _statistics.Record(DirectoryCacheCounter.GlobStores, key);
             return true;
         }
 
+        // Another evaluation stored a result for the key meanwhile.
         _retention.Release(size);
         return false;
     }
@@ -397,7 +405,9 @@ internal sealed class DirectoryListingCache
     internal DirectorySnapshotStatus ValidateMissingPath(string path) => ValidateMissingPath(path, count: false);
 
     /// <summary>
-    /// <see cref="ValidateMissingPath(string)"/> for an existence probe, which also counts the outcome.
+    /// <see cref="ValidateMissingPath(string)"/> for an existence probe, which also counts the outcome. Only probes count, so
+    /// a glob that checks the same path again doesn't count it twice. A path without a record isn't counted: most probed
+    /// paths exist.
     /// </summary>
     internal DirectorySnapshotStatus ProbeMissingPath(string path) => ValidateMissingPath(path, count: true);
 
@@ -447,30 +457,24 @@ internal sealed class DirectoryListingCache
     /// The proof is the stamp of the nearest folder above the path that exists: while that folder is unchanged, its missing
     /// child, and so the path, can't appear.
     /// </remarks>
-    internal bool TryRecordMissingPath(string path, IFileSystem fileSystem) => TryRecordMissingPath(path, fileSystem, count: true);
+    internal bool TryRecordMissingPath(string path, IFileSystem fileSystem)
+        => RecordMissingPath(path, fileSystem) == DirectoryCacheCounter.MissingPathRecords;
 
-    /// <inheritdoc cref="TryRecordMissingPath(string, IFileSystem)"/>
-    /// <param name="path">The path found missing.</param>
-    /// <param name="fileSystem">The file system that found it missing.</param>
-    /// <param name="count">Whether to count the outcome; <see langword="false"/> when the probe that found the path missing
-    /// already counted it.</param>
-    internal bool TryRecordMissingPath(string path, IFileSystem fileSystem, bool count)
+    /// <summary>
+    /// <see cref="TryRecordMissingPath"/> for a path an existence probe just found missing, which also counts the outcome.
+    /// </summary>
+    internal bool TryRecordProbedMissingPath(string path, IFileSystem fileSystem)
     {
         DirectoryCacheCounter outcome = RecordMissingPath(path, fileSystem);
-        if (count)
-        {
-            _statistics.Record(outcome, path);
-        }
-
+        _statistics.Record(outcome, path);
         return outcome == DirectoryCacheCounter.MissingPathRecords;
     }
 
     private DirectoryCacheCounter RecordMissingPath(string path, IFileSystem fileSystem)
     {
-        if (!TryNormalizeProbePath(path, out string fullPath, out DirectoryCacheCounter? blocker))
+        if (!TryNormalizeProbePath(path, out string fullPath))
         {
-            // A blocked path reports why it can't be cached, as reading its stamp would.
-            return blocker ?? DirectoryCacheCounter.MissingPathNotRecordedUnsupportedPath;
+            return DirectoryCacheCounter.MissingPathNotRecordedUnsupportedPath;
         }
 
         try
@@ -563,17 +567,14 @@ internal sealed class DirectoryListingCache
     /// <summary>
     /// Brings an existence probe's path to the full form missing paths are recorded under.
     /// </summary>
-    /// <returns><see langword="false"/> for a path that can't be recorded.</returns>
-    private bool TryNormalizeProbePath(string path, out string fullPath) => TryNormalizeProbePath(path, out fullPath, out _);
-
-    /// <inheritdoc cref="TryNormalizeProbePath(string, out string)"/>
-    /// <param name="path">The probed path.</param>
-    /// <param name="fullPath">The full form of <paramref name="path"/>.</param>
-    /// <param name="blocker">Why stamps of the path can't be read, when that is why it can't be recorded.</param>
-    private bool TryNormalizeProbePath(string path, out string fullPath, out DirectoryCacheCounter? blocker)
+    /// <remarks>
+    /// A path in a directory the cache can't stamp, such as a UNC path, passes: recording it fails when its parent's stamp is
+    /// read, which counts the reason once per directory in an evaluation.
+    /// </remarks>
+    /// <returns><see langword="false"/> for a path that no folder's stamp covers.</returns>
+    private static bool TryNormalizeProbePath(string path, out string fullPath)
     {
         fullPath = string.Empty;
-        blocker = null;
         try
         {
             fullPath = Path.GetFullPath(path);
@@ -581,13 +582,7 @@ internal sealed class DirectoryListingCache
             // A short 8.3 name ("~") is another spelling of a folder, and an alternate stream (a ":" after the drive's "C:\")
             // isn't an entry of a folder; neither is covered by a folder's stamp.
             const int DriveRootLength = 3;
-            if (NativeMethods.IsWindows && (fullPath.IndexOf('~') >= 0 || fullPath.IndexOf(':', DriveRootLength) >= 0))
-            {
-                return false;
-            }
-
-            blocker = GetBlocker(fullPath);
-            return blocker is null;
+            return !(NativeMethods.IsWindows && (fullPath.IndexOf('~') >= 0 || fullPath.IndexOf(':', DriveRootLength) >= 0));
         }
         catch (Exception ex) when (ExceptionHandling.IsIoRelatedException(ex))
         {
@@ -692,8 +687,8 @@ internal sealed class DirectoryListingCache
                 return _journal.ReadStamp(directory, out stamp, _driveLetters);
             }
 #endif
-            DirectoryStampStatus status = DirectoryChangeTime.Read(directory, out stamp, out DirectoryCacheCounter? unsupportedFileSystem);
-            if (unsupportedFileSystem is DirectoryCacheCounter reason)
+            DirectoryStampStatus status = DirectoryChangeTime.Read(directory, out stamp, out DirectoryCacheCounter? unsupportedFileSystemKind);
+            if (unsupportedFileSystemKind is DirectoryCacheCounter reason)
             {
                 // A relative path names another directory once the current directory changes, so only full paths are remembered.
                 if (Path.IsPathRooted(directory) && _unsupportedDirectories.Count < MaximumUnsupportedDirectories)

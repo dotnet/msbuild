@@ -48,7 +48,7 @@ internal interface ITelemetryCollector
         string? taskHostRuntime);
 
     /// <summary>
-    /// Adds shared directory cache outcomes counted by this node, indexed by <c>DirectoryCacheCounter</c>.
+    /// Adds shared directory cache outcomes counted by this node, indexed by <see cref="Microsoft.Build.Shared.DirectoryCacheCounter"/>.
     /// </summary>
     void AddDirectoryCacheCounters(IReadOnlyList<long> counters);
 

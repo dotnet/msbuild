@@ -70,9 +70,6 @@ internal sealed class DirectoryJournal
     // that later reads don't open them only to reject them again; a path that stops being one stays uncached until then.
     private readonly ConcurrentDictionary<string, byte> _linkedPaths = new(StringComparer.Ordinal);
     private readonly DirectoryCacheStatistics _statistics;
-
-    // Why the last TryTrackWithAncestors call failed, so the read that called it can report it. Written and read under _lock.
-    private DirectoryCacheCounter _trackFailure;
     private long _foldersOpened;
     private long _ancestorWalks;
 
@@ -203,21 +200,30 @@ internal sealed class DirectoryJournal
     /// <param name="reader">The volume's journal.</param>
     /// <param name="walkAncestors">Tracks the folders above; tests replace it. Defaults to <see cref="TrackAncestors"/>.</param>
     /// <param name="version">The folder's version, when this returns <see langword="true"/>.</param>
+    /// <param name="failure">Why the folder can't be stamped, when this returns <see langword="false"/>.</param>
     /// <param name="usn">The USN of the folder's latest change when it was opened; see <see cref="TrackedFolders.Track"/>.</param>
     /// <param name="parentId">The file ID of the folder's parent, used by the default walk to confirm the folders above.</param>
     internal bool TryTrackWithAncestors(string path, Guid volumeId, FileId id, JournalState state, IJournalReader reader,
-        Func<string, bool>? walkAncestors, out long version, long usn = TrackedFolders.UnknownUsn, FileId parentId = default)
+        Func<string, bool>? walkAncestors, out long version, out DirectoryCacheCounter failure, long usn = TrackedFolders.UnknownUsn,
+        FileId parentId = default)
     {
+        // Unless a step below says otherwise, the read fails because the folder changed while it was checked.
+        failure = DirectoryCacheCounter.StampUnavailableOther;
         int remainingBytes = JournalState.MaximumCatchUpBytes;
         try
         {
             // Track before catching up, so every record from now on applies to the folder, including changes made after it
             // was opened.
             state.Folders.Track(path, id, usn);
-            if (!state.CatchUp(reader, ref remainingBytes) || !state.Folders.TryGetVersion(path, id, out version))
+            if (!state.CatchUp(reader, ref remainingBytes))
             {
                 version = 0;
-                _trackFailure = DirectoryCacheCounter.StampUnavailableJournalCatchUp;
+                failure = DirectoryCacheCounter.StampUnavailableJournalCatchUp;
+                return false;
+            }
+
+            if (!state.Folders.TryGetVersion(path, id, out version))
+            {
                 return false;
             }
 
@@ -230,19 +236,24 @@ internal sealed class DirectoryJournal
             }
 
             Interlocked.Increment(ref _ancestorWalks);
-            bool ancestorsTracked = walkAncestors is not null ? walkAncestors(path) : TrackAncestors(path, parentId, state.Folders);
+            if (!(walkAncestors is not null ? walkAncestors(path) : TrackAncestors(path, parentId, state.Folders)))
+            {
+                // A folder above isn't a plain folder that the folder below is in, which most often means it is a link.
+                failure = DirectoryCacheCounter.StampUnavailableLinkedPath;
+                return false;
+            }
 
             // Opening the folders above took time. Catch up again, and trust the result only if nothing changed meanwhile: the
             // epoch changes if tracking started over (tracking a new path does that when tracking is full), and the version if
             // the folder's entries changed. Rather than reason about such a change, the read fails and the next one starts over.
-            if (!ancestorsTracked
-                || !state.CatchUp(reader, ref remainingBytes)
-                || state.Folders.Epoch != checkedFolder.Epoch
-                || !state.Folders.TryGetVersion(path, id, out long current)
-                || current != version)
+            if (!state.CatchUp(reader, ref remainingBytes))
             {
-                version = 0;
-                _trackFailure = ancestorsTracked ? DirectoryCacheCounter.StampUnavailableJournalCatchUp : DirectoryCacheCounter.StampUnavailableLinkedPath;
+                failure = DirectoryCacheCounter.StampUnavailableJournalCatchUp;
+                return false;
+            }
+
+            if (state.Folders.Epoch != checkedFolder.Epoch || !state.Folders.TryGetVersion(path, id, out long current) || current != version)
+            {
                 return false;
             }
 
@@ -362,7 +373,13 @@ internal sealed class DirectoryJournal
     /// Counts the journal data a stamp read processed: its budget minus what is left.
     /// </summary>
     private void CountJournalBytesRead(int remainingBytes)
-        => _statistics.Add(DirectoryCacheCounter.JournalBytesRead, JournalState.MaximumCatchUpBytes - remainingBytes);
+    {
+        int read = JournalState.MaximumCatchUpBytes - remainingBytes;
+        if (read != 0)
+        {
+            _statistics.Add(DirectoryCacheCounter.JournalBytesRead, read);
+        }
+    }
 
     /// <summary>
     /// What <see cref="ReuseCheckedFolder"/> found.
@@ -513,7 +530,8 @@ internal sealed class DirectoryJournal
                     return Unavailable(DirectoryCacheCounter.StampUnavailableOther, path);
                 }
 
-                if (!TryTrackWithAncestors(path, volumeId, identity.Id, volume.State, volume, walkAncestors: null, out long version, identity.Usn, identity.ParentId))
+                if (!TryTrackWithAncestors(path, volumeId, identity.Id, volume.State, volume, walkAncestors: null, out long version,
+                    out DirectoryCacheCounter failure, identity.Usn, identity.ParentId))
                 {
                     if (volume.State.Disabled)
                     {
@@ -521,7 +539,7 @@ internal sealed class DirectoryJournal
                         return Unavailable(DirectoryCacheCounter.StampUnavailableInvalidJournal, path);
                     }
 
-                    return Unavailable(_trackFailure, path);
+                    return Unavailable(failure, path);
                 }
 
                 // Race: (1) the folder's path was checked, (2) the folder was renamed and another folder created at the path,

@@ -88,14 +88,16 @@ internal sealed class InternalTelemetryConsumingLogger : ILogger
             Console.WriteLine($"{task.Key} - {task.Value.ExecutionsCount}");
         }
 
-        Console.WriteLine("==========================================");
-        Console.WriteLine("Directory cache:");
-        IReadOnlyList<long>? directoryCacheCounters = _workerNodeTelemetryData.DirectoryCacheCounters;
-        for (int i = 0; directoryCacheCounters is not null && i < directoryCacheCounters.Count && i < DirectoryCacheStatistics.CounterCount; i++)
+        if (_workerNodeTelemetryData.DirectoryCacheCounters is IReadOnlyList<long> directoryCacheCounters)
         {
-            if (directoryCacheCounters[i] != 0)
+            Console.WriteLine("==========================================");
+            Console.WriteLine("Directory cache:");
+            for (int i = 0; i < directoryCacheCounters.Count && i < DirectoryCacheStatistics.CounterCount; i++)
             {
-                Console.WriteLine($"{DirectoryCacheStatistics.GetName(i)} - {directoryCacheCounters[i]}");
+                if (directoryCacheCounters[i] != 0)
+                {
+                    Console.WriteLine($"{DirectoryCacheStatistics.GetName(i)} - {directoryCacheCounters[i]}");
+                }
             }
         }
 

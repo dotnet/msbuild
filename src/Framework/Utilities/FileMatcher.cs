@@ -300,8 +300,8 @@ namespace Microsoft.Build.Shared
                 : !listed ? DirectoryCacheCounter.ListingNotStoredEnumerationFailed
                 // Unix lists a symbolic link as a file or folder according to its target, which the directory's stamp doesn't cover.
                 : !NativeMethods.IsWindows && cache.ContainsSymbolicLink(path, before) ? DirectoryCacheCounter.ListingNotStoredSymbolicLink
-                : !cache.TryReadStampAfterEnumeration(path, out DirectoryChangeStamp after) || before != after
-                    ? DirectoryCacheCounter.ListingNotStoredChangedDuringEnumeration
+                : !cache.TryReadStampAfterEnumeration(path, out DirectoryChangeStamp after) ? DirectoryCacheCounter.ListingNotStoredNoStamp
+                : before != after ? DirectoryCacheCounter.ListingNotStoredChangedDuringEnumeration
                 : DirectoryCacheCounter.ListingStores;
 
             if (outcome == DirectoryCacheCounter.ListingStores && !cache.TryStore(path, type, entries, before, out entries))
@@ -1916,6 +1916,7 @@ namespace Microsoft.Build.Shared
                                 (_) =>
                                 {
                                     bool share = CanShareGlob(projectDirectoryUnescaped, filespecUnescaped);
+                                    // Not shareable: the glob starts in a directory the cache can't stamp, or has no project directory.
                                     if (!share && _globResultCache is not null)
                                     {
                                         _globResultCache.Statistics.Record(DirectoryCacheCounter.GlobNotShareable, enumerationKey);

@@ -363,7 +363,7 @@ namespace Microsoft.Build.Engine.UnitTests
 
             IReadOnlyList<long> counters = workerNodeTelemetryData.ShouldNotBeNull().DirectoryCacheCounters.ShouldNotBeNull();
             counters[(int)DirectoryCacheCounter.EvaluationsUsingCache].ShouldBe(1);
-            Enumerable.Range((int)DirectoryCacheCounter.ListingHits, DirectoryCacheCounter.ListingNotStoredChangedDuringEnumeration - DirectoryCacheCounter.ListingHits + 1)
+            Enumerable.Range((int)DirectoryCacheCounter.ListingHits, DirectoryCacheCounter.ListingNotStoredCapacity - DirectoryCacheCounter.ListingHits + 1)
                 .Sum(i => counters[i]).ShouldBeGreaterThan(0, "The glob's directory listings must be counted.");
 
             var properties = workerNodeTelemetryData!.AsActivityDataHolder(includeTasksDetails: false, includeTargetDetails: false)!.GetActivityProperties();

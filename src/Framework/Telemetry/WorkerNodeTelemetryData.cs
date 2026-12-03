@@ -8,6 +8,8 @@ namespace Microsoft.Build.Framework.Telemetry;
 
 internal class WorkerNodeTelemetryData : IWorkerNodeTelemetryData
 {
+    private long[]? _directoryCacheCounters;
+
     public WorkerNodeTelemetryData(
         Dictionary<TaskOrTargetTelemetryKey, TaskExecutionStats> tasksExecutionData,
         Dictionary<TaskOrTargetTelemetryKey, TargetExecutionStats> targetsExecutionData,
@@ -60,10 +62,16 @@ internal class WorkerNodeTelemetryData : IWorkerNodeTelemetryData
     }
 
     /// <summary>
-    /// Adds shared directory cache outcomes, indexed by <c>DirectoryCacheCounter</c>.
+    /// Adds shared directory cache outcomes, indexed by <see cref="Microsoft.Build.Shared.DirectoryCacheCounter"/>.
     /// </summary>
     public void AddDirectoryCacheCounters(IReadOnlyList<long> counters)
     {
+        if (counters.Count == 0)
+        {
+            return;
+        }
+
+        // Grows to the longest list added, so that no count is dropped.
         if (_directoryCacheCounters is null || _directoryCacheCounters.Length < counters.Count)
         {
             var resized = new long[counters.Count];
@@ -183,8 +191,6 @@ internal class WorkerNodeTelemetryData : IWorkerNodeTelemetryData
         UpToDateInputOutputTargetsCount == 0 &&
         ExecutedInputOutputTargetsCount == 0 &&
         _directoryCacheCounters is null;
-
-    private long[]? _directoryCacheCounters;
 
     public IReadOnlyList<long>? DirectoryCacheCounters => _directoryCacheCounters;
 

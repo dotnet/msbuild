@@ -26,7 +26,8 @@ namespace Microsoft.Build.Shared;
 /// </para>
 /// <para>
 /// The <c>ClassifyUnsupportedOn*</c> methods only name the kind of a rejected filesystem for telemetry; they don't change
-/// what is allowed.
+/// what is allowed. Windows doesn't classify: every filesystem it rejects is reported as
+/// <see cref="DirectoryCacheCounter.StampUnavailableUnsupportedFileSystem"/>.
 /// </para>
 /// </remarks>
 internal static class SupportedFileSystems
@@ -91,11 +92,16 @@ internal static class SupportedFileSystems
         0x794C7630 => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemOverlay, // OVERLAYFS_SUPER_MAGIC
         0x01021997 => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemPlan9, // V9FS_MAGIC
         0x65735546 => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemFuse, // FUSE_SUPER_MAGIC
-        // MSDOS_SUPER_MAGIC, EXFAT_SUPER_MAGIC
-        0x4D44 or 0x2011BAB0 => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemFat,
-        // NFS_SUPER_MAGIC, SMB2_SUPER_MAGIC, CIFS_SUPER_MAGIC, SMB_SUPER_MAGIC, CEPH_SUPER_MAGIC,
-        // AFS_SUPER_MAGIC, AFS_FS_MAGIC
-        0x6969 or 0xFE534D42 or 0xFF534D42 or 0x517B or 0x00C36400 or 0x5346414F or 0x6B414653
+        0x4D44 // MSDOS_SUPER_MAGIC
+            or 0x2011BAB0 // EXFAT_SUPER_MAGIC
+            => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemFat,
+        0x6969 // NFS_SUPER_MAGIC
+            or 0xFE534D42 // SMB2_SUPER_MAGIC
+            or 0xFF534D42 // CIFS_SUPER_MAGIC
+            or 0x517B // SMB_SUPER_MAGIC
+            or 0x00C36400 // CEPH_SUPER_MAGIC
+            or 0x5346414F // AFS_SUPER_MAGIC
+            or 0x6B414653 // AFS_FS_MAGIC
             => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemNetwork,
         _ => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystem,
     };

@@ -39,9 +39,8 @@ namespace Microsoft.Build.Framework.Telemetry
         /// <param name="telemetryData">Data about tasks and target forwarded from nodes.</param>
         /// <param name="includeTasksDetails">Controls whether Task details should attached to the telemetry.</param>
         /// <param name="includeTargetDetails">Controls whether Target details should be attached to the telemetry.</param>
-        /// <param name="directoryCacheEnabled">Whether the change wave that enables the shared directory cache is enabled.</param>
         /// <returns>Node Telemetry data wrapped in <see cref="IActivityTelemetryDataHolder"/> a list of properties that can be attached as tags to a <see cref="IActivity"/>.</returns>
-        public static IActivityTelemetryDataHolder? AsActivityDataHolder(this IWorkerNodeTelemetryData? telemetryData, bool includeTasksDetails, bool includeTargetDetails, bool directoryCacheEnabled = true)
+        public static IActivityTelemetryDataHolder? AsActivityDataHolder(this IWorkerNodeTelemetryData? telemetryData, bool includeTasksDetails, bool includeTargetDetails)
         {
             if (telemetryData == null)
             {
@@ -62,7 +61,7 @@ namespace Microsoft.Build.Framework.Telemetry
                 GetTargetsSummary(targetsSummary),
                 GetTasksSummary(tasksSummary),
                 incrementality,
-                GetDirectoryCacheInfo(telemetryData.DirectoryCacheCounters, directoryCacheEnabled));
+                GetDirectoryCacheInfo(telemetryData.DirectoryCacheCounters, ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_13)));
 
             return new NodeTelemetry(buildInsights);
         }
@@ -70,8 +69,15 @@ namespace Microsoft.Build.Framework.Telemetry
         /// <summary>
         /// Summarizes the shared directory cache outcomes reported by the nodes of a build.
         /// </summary>
+        /// <param name="counters">The outcomes, indexed by <see cref="DirectoryCacheCounter"/>.</param>
+        /// <param name="enabled">Whether the change wave that enables the shared directory cache is enabled.</param>
         internal static DirectoryCacheInfo GetDirectoryCacheInfo(IReadOnlyList<long>? counters, bool enabled)
         {
+            if (!enabled)
+            {
+                return new DirectoryCacheInfo("DisabledByChangeWave", PrimaryUnavailableReason: null, []);
+            }
+
             var nonzero = new Dictionary<string, long>();
             string? primaryUnavailableReason = null;
             long available = 0;
@@ -102,23 +108,9 @@ namespace Microsoft.Build.Framework.Telemetry
                 }
             }
 
-            string status;
-            if (!enabled)
-            {
-                status = "DisabledByChangeWave";
-            }
-            else if (!nonzero.ContainsKey(nameof(DirectoryCacheCounter.EvaluationsUsingCache)))
-            {
-                status = nonzero.ContainsKey(nameof(DirectoryCacheCounter.EvaluationsWithCallerContext)) ? "NotUsedCallerContext" : "NotUsed";
-            }
-            else if (available == 0 && unavailable == 0)
-            {
-                status = "NotUsed";
-            }
-            else
-            {
-                status = unavailable == 0 ? "Active" : available == 0 ? "Unavailable" : "PartiallyAvailable";
-            }
+            // Evaluations that read no directory stamp through the cache didn't use it.
+            bool used = nonzero.ContainsKey(nameof(DirectoryCacheCounter.EvaluationsUsingCache)) && (available != 0 || unavailable != 0);
+            string status = !used ? "NotUsed" : unavailable == 0 ? "Active" : available == 0 ? "Unavailable" : "PartiallyAvailable";
 
             return new DirectoryCacheInfo(status, primaryUnavailableReason, nonzero);
         }
@@ -464,7 +456,7 @@ namespace Microsoft.Build.Framework.Telemetry
         {
             Dictionary<string, object> IActivityTelemetryDataHolder.GetActivityProperties()
             {
-                Dictionary<string, object> properties = new(6)
+                Dictionary<string, object> properties = new(7)
                 {
                     [BuildInsightsSchemaVersionPropertyName] = CurrentBuildInsightsSchemaVersion,
                     [nameof(BuildInsights.TargetsSummary)] = insights.TargetsSummary,
