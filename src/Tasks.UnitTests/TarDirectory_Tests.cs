@@ -669,6 +669,30 @@ namespace Microsoft.Build.Tasks.UnitTests
             File.Exists(tarFilePath).ShouldBeFalse();
         }
 
+        [Fact]
+        public void DoesNotAddTheArchiveToItself()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            // The archive is written into the directory that is archived, where the archive of a previous build already exists.
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+            TransientTestFile previousArchive = testEnvironment.CreateFile(sourceFolder, "archive.tar", "previous archive");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(previousArchive.Path),
+                Overwrite = true,
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            ReadTarEntries(previousArchive.Path).Select(entry => entry.Name).ShouldBe(["file.txt"]);
+        }
+
         [RequiresSymbolicLinksFact]
         public void FollowSymbolicLinksStoresLinkTargets()
         {

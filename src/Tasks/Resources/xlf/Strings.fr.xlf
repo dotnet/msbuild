@@ -2646,6 +2646,11 @@
         <target state="new">Creating tar archive "{0}" with {1} entries.</target>
         <note>{0} is the path of the archive. {1} is the number of entries.</note>
       </trans-unit>
+      <trans-unit id="TarFiles.DidNotAddDestinationFile">
+        <source>Did not add "{0}" to the tar archive because it is the archive itself.</source>
+        <target state="new">Did not add "{0}" to the tar archive because it is the archive itself.</target>
+        <note>{0} is the path of the archive.</note>
+      </trans-unit>
       <trans-unit id="TarFiles.ErrorDuplicateArchivePath">
         <source>MSB4343: Failed to create the tar archive because more than one item would be stored as "{0}": "{1}" and "{2}". Set different ArchivePath metadata on one of the items, or remove the duplicate.</source>
         <target state="new">MSB4343: Failed to create the tar archive because more than one item would be stored as "{0}": "{1}" and "{2}". Set different ArchivePath metadata on one of the items, or remove the duplicate.</target>

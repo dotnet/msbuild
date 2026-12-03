@@ -52,7 +52,8 @@ namespace Microsoft.Build.Tasks
         /// for example <c>755</c>.
         /// </para>
         /// <para>
-        /// The list must not be empty: like tar refusing to create an empty archive, the task reports an error.
+        /// The list must not be empty: like tar refusing to create an empty archive, the task reports an error. An item that is
+        /// the archive itself, for example from a glob that matches the archive of a previous build, is skipped.
         /// </para>
         /// </remarks>
         [Required]
@@ -105,6 +106,14 @@ namespace Microsoft.Build.Tasks
             foreach (ITaskItem item in SourceFiles)
             {
                 string sourcePath = Path.TrimEndingDirectorySeparator(TaskEnvironment.GetAbsolutePath(item.ItemSpec).GetCanonicalForm());
+
+                // Like TarDirectory, which lists its sources before it creates the archive, never add the archive to itself. This
+                // can happen when the items come from a glob that also matches the archive of a previous build.
+                if (string.Equals(sourcePath, DestinationFileInfo.FullName, FileUtilities.PathComparison))
+                {
+                    Log.LogMessageFromResources(MessageImportance.Low, "TarFiles.DidNotAddDestinationFile", sourcePath);
+                    continue;
+                }
 
                 string? entryName;
                 string archivePath = item.GetMetadata(ArchivePathMetadataName);

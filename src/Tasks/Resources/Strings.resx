@@ -3096,6 +3096,10 @@
     <value>Creating tar archive "{0}" with {1} entries.</value>
     <comment>{0} is the path of the archive. {1} is the number of entries.</comment>
   </data>
+  <data name="TarFiles.DidNotAddDestinationFile">
+    <value>Did not add "{0}" to the tar archive because it is the archive itself.</value>
+    <comment>{0} is the path of the archive.</comment>
+  </data>
 
   <!--
         MSB4341 - MSB4350   Tasks: TarDirectory and TarFiles (continued)

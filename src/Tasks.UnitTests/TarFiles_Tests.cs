@@ -202,6 +202,31 @@ namespace Microsoft.Build.Tasks.UnitTests
         }
 
         [Fact]
+        public void DoesNotAddTheArchiveToItself()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            // A glob over the folder that the archive is written to also matches the archive of a previous build.
+            TransientTestFolder root = testEnvironment.CreateFolder(createFolder: true);
+            TransientTestFile file = testEnvironment.CreateFile(root, "file.txt", "content");
+            TransientTestFile previousArchive = testEnvironment.CreateFile(root, "archive.tar", "previous archive");
+
+            TarFiles tarFiles = new TarFiles
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(previousArchive.Path),
+                Overwrite = true,
+                SourceFiles = [new TaskItem(previousArchive.Path), new TaskItem(file.Path)],
+                SourceFilesRoot = new TaskItem(root.Path),
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarFiles.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            TarDirectory_Tests.ReadTarEntries(previousArchive.Path).Select(entry => entry.Name).ShouldBe(["file.txt"]);
+        }
+
+        [Fact]
         public void ItemMetadataOverridesOwnershipAndMode()
         {
             using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
