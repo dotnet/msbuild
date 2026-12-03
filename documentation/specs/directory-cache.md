@@ -45,7 +45,7 @@ No other state of the process changes these answers. A stamp identifies the fold
 
 ## Telemetry and diagnostics
 
-Each cache owner (the build manager and each worker node) counts cache hits, misses with their reasons, and why directories couldn't be cached. Builds report the totals in the `DirectoryCache` build telemetry property; see [VS telemetry data](../VS-Telemetry-Data.md#5-shared-directory-cache-telemetry). The opt-in `DirectoryCache` EventSource keyword writes each decision; see [MSBuild EventSource tracing](event-source.md).
+Each cache owner (the build manager and each worker node) counts cache hits, misses with their reasons, and why directories couldn't be cached. Builds report the totals in the `DirectoryCache` build telemetry property, and as strings on the `build` event for the CLI and SDK; see [VS telemetry data](../VS-Telemetry-Data.md#5-shared-directory-cache-telemetry). The opt-in `DirectoryCache` EventSource keyword writes each decision at `Verbose` level and each build's counters at `Informational` level; see [MSBuild EventSource tracing](event-source.md).
 
 ## Testing on real filesystems
 

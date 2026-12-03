@@ -92,6 +92,10 @@ public class TelemetryDataUtils_Tests
             (DirectoryCacheCounter.EvaluationsUsingCache, 2),
             (DirectoryCacheCounter.MissingPathNotRecordedUnsupportedPath, 3)), enabled: true)
             .Status.ShouldBe("NotUsed", "No directory stamp was read, so nothing could be cached.");
+
+        var notUsed = TelemetryDataUtils.GetDirectoryCacheInfo(Counters((DirectoryCacheCounter.StampUnavailableNoDriveLetter, 3)), enabled: true);
+        notUsed.Status.ShouldBe("NotUsed", "Stamps read outside an evaluation that used the cache don't count as use.");
+        notUsed.PrimaryUnavailableReason.ShouldBeNull();
     }
 
     [Fact]

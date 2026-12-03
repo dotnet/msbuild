@@ -1916,7 +1916,7 @@ namespace Microsoft.Build.Shared
                                 (_) =>
                                 {
                                     bool share = CanShareGlob(projectDirectoryUnescaped, filespecUnescaped);
-                                    // Not shareable: the glob starts in a directory the cache can't stamp, or has no project directory.
+                                    // Not shareable: the glob starts in a directory the cache can't stamp.
                                     if (!share && _globResultCache is not null)
                                     {
                                         _globResultCache.Statistics.Record(DirectoryCacheCounter.GlobNotShareable, enumerationKey);

@@ -363,11 +363,13 @@ namespace Microsoft.Build.Engine.UnitTests
 
             IReadOnlyList<long> counters = workerNodeTelemetryData.ShouldNotBeNull().DirectoryCacheCounters.ShouldNotBeNull();
             counters[(int)DirectoryCacheCounter.EvaluationsUsingCache].ShouldBe(1);
-            Enumerable.Range((int)DirectoryCacheCounter.ListingHits, DirectoryCacheCounter.ListingNotStoredCapacity - DirectoryCacheCounter.ListingHits + 1)
-                .Sum(i => counters[i]).ShouldBeGreaterThan(0, "The glob's directory listings must be counted.");
+            (counters[(int)DirectoryCacheCounter.ListingHits] + counters[(int)DirectoryCacheCounter.ListingMissesNotCached]
+                + counters[(int)DirectoryCacheCounter.ListingMissesChanged] + counters[(int)DirectoryCacheCounter.ListingMissesUnavailable])
+                .ShouldBeGreaterThan(0, "The glob's directory listing lookups must be counted.");
 
             var properties = workerNodeTelemetryData!.AsActivityDataHolder(includeTasksDetails: false, includeTargetDetails: false)!.GetActivityProperties();
             var directoryCache = properties[nameof(BuildInsights.DirectoryCache)].ShouldBeOfType<DirectoryCacheInfo>();
+            // Which stamps can be read depends on the machine's temporary folder; any of these shows the cache was used.
             directoryCache.Status.ShouldBeOneOf("Active", "PartiallyAvailable", "Unavailable");
             directoryCache.Counters[nameof(DirectoryCacheCounter.EvaluationsUsingCache)].ShouldBe(1);
 

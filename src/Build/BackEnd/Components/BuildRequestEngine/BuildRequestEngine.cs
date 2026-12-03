@@ -322,8 +322,9 @@ namespace Microsoft.Build.BackEnd
                     IBuildCheckManagerProvider buildCheckProvider = (_componentHost.GetComponent(BuildComponentType.BuildCheckManagerProvider) as IBuildCheckManagerProvider);
                     var buildCheckManager = buildCheckProvider!.Instance;
                     buildCheckManager.FinalizeProcessing(_nodeLoggingContext);
-                    // Snapshot the directory cache outcomes even without telemetry, so each build reports only its own. In-proc
-                    // nodes share the build manager's cache; a snapshot takes only outcomes not yet reported, so none is repeated.
+                    // Snapshot the directory cache outcomes even without telemetry, so each build reports only its own, and an
+                    // EventSource listener gets them. In-proc nodes share the build manager's cache; a snapshot takes only outcomes
+                    // not yet reported, so none is repeated. The counts must reach the collector before it sends its data below.
                     if (_componentHost.BuildParameters.DirectoryListingCache?.Statistics.TakeSnapshot() is long[] directoryCacheCounters)
                     {
                         DirectoryCacheStatistics.Report(directoryCacheCounters);

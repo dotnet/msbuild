@@ -1386,8 +1386,9 @@ namespace Microsoft.Build.Execution
                 {
                     ILoggingService? loggingService = ((IBuildComponentHost)this).LoggingService;
 
-                    // Graph builds evaluate projects here; without an in-proc node, no build request engine reports those outcomes.
-                    // LogBuildFinished waits until loggers have processed every event, so the summary below includes these.
+                    // Outcomes of this process's cache that no in-proc node reported, such as those of graph evaluations or of
+                    // dropping idle entries. They go through the logging service like the nodes' counts, and LogBuildFinished
+                    // waits until loggers have processed every event, so the summary below includes them.
                     ReportDirectoryCacheCounters(loggingService);
 
                     if (loggingService != null)
