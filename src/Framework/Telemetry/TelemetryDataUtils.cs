@@ -61,7 +61,7 @@ namespace Microsoft.Build.Framework.Telemetry
                 GetTargetsSummary(targetsSummary),
                 GetTasksSummary(tasksSummary),
                 incrementality,
-                GetDirectoryCacheInfo(telemetryData.DirectoryCacheCounters, ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_13)));
+                GetDirectoryCacheInfo(telemetryData.DirectoryCacheCounters, ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14)));
 
             return new NodeTelemetry(buildInsights);
         }
