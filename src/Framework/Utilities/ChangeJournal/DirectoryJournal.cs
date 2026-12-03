@@ -44,6 +44,11 @@ internal sealed class DirectoryJournal
     /// </summary>
     private const int MaximumCheckedFolders = 65536;
 
+    /// <summary>
+    /// The most paths remembered as going through a link. Others are just opened again.
+    /// </summary>
+    private const int MaximumLinkedPaths = 65536;
+
     // Serializes everything that reads a journal or changes tracking or the memos: the volumes' states, _checkedFolders, and
     // changes to _volumes or _rejectedDrives. The two dictionaries are concurrent so they can also be read without the lock,
     // on the paths that only need to know whether a volume is open or a drive is rejected.
@@ -56,6 +61,10 @@ internal sealed class DirectoryJournal
     // safe because a path is tracked only after IsRealPath accepted it, so two spellings that share a node either name the
     // same folder or are told apart by file ID.)
     private readonly Dictionary<string, CheckedFolder> _checkedFolders = new(StringComparer.Ordinal);
+
+    // Paths that go through a link, a subst drive mapped to a folder or an 8.3 name, or name a link. Remembered until Clear, so
+    // that later reads don't open them only to reject them again; a path that stops being one stays uncached until then.
+    private readonly ConcurrentDictionary<string, byte> _linkedPaths = new(StringComparer.Ordinal);
     private long _foldersOpened;
     private long _ancestorWalks;
 
@@ -100,7 +109,8 @@ internal sealed class DirectoryJournal
     {
         stamp = default;
         string fullPath = TrackedFolders.Normalize(Path.GetFullPath(path));
-        if (!TryGetDriveLetter(fullPath, out char driveLetter) || _rejectedDrives.ContainsKey(driveLetter))
+        if (!TryGetDriveLetter(fullPath, out char driveLetter) || _rejectedDrives.ContainsKey(driveLetter)
+            || _linkedPaths.ContainsKey(fullPath))
         {
             return DirectoryStampStatus.Unavailable;
         }
@@ -245,6 +255,7 @@ internal sealed class DirectoryJournal
             _volumes.Clear();
             _rejectedDrives.Clear();
             _checkedFolders.Clear();
+            _linkedPaths.Clear();
             Interlocked.Exchange(ref _foldersOpened, 0);
             Interlocked.Exchange(ref _ancestorWalks, 0);
         }
@@ -378,7 +389,11 @@ internal sealed class DirectoryJournal
             if (!NativeFolder.IsRealPath(folder, path, out Guid volumeId, out string realPath))
             {
                 // A network drive fails here on every folder, so find out whether the drive can be used at all.
-                RejectUnlessFixedDrive(driveLetter);
+                if (RejectUnlessFixedDrive(driveLetter))
+                {
+                    RememberLinkedPath(path);
+                }
+
                 return DirectoryStampStatus.Unavailable;
             }
 
@@ -394,6 +409,12 @@ internal sealed class DirectoryJournal
             AfterPathCheck?.Invoke(path);
             if (!NativeFolder.TryReadIdentity(folder, out JournalRecord identity))
             {
+                // A link opens as itself, so it passes the path check but isn't a plain folder.
+                if ((identity.Attributes & (uint)FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+                {
+                    RememberLinkedPath(path);
+                }
+
                 return DirectoryStampStatus.Unavailable;
             }
 
@@ -487,6 +508,14 @@ internal sealed class DirectoryJournal
 
         RejectDrive(driveLetter, DriveRejection.NotFixedDrive);
         return false;
+    }
+
+    private void RememberLinkedPath(string path)
+    {
+        if (_linkedPaths.Count < MaximumLinkedPaths)
+        {
+            _linkedPaths.TryAdd(path, 0);
+        }
     }
 
     /// <summary>
