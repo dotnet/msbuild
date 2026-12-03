@@ -1040,6 +1040,58 @@ namespace Microsoft.Build.UnitTests.Definition
             project.ExpandString($"$([System.IO.Directory]::Exists('{directory}'))").ShouldBe("False");
         }
 
+        [Fact]
+        public void ExistencePropertyFunctionsAnswerCorrectlyAcrossBuildEvaluations()
+        {
+            string root = _env.CreateFolder().Path;
+            string file = Path.Combine(root, "present");
+            string missing = Path.Combine(root, "missing");
+            string directory = Directory.CreateDirectory(Path.Combine(root, "directory")).FullName;
+            File.WriteAllText(file, "");
+            string xml = $"""
+                <Project>
+                  <PropertyGroup>
+                    <File>$([MSBuild]::FileExists('{file}'))</File>
+                    <Missing>$([System.IO.File]::Exists('{missing}'))</Missing>
+                    <Directory>$([System.IO.Directory]::Exists('{directory}'))</Directory>
+                    <MissingDirectory>$([MSBuild]::DirectoryExists('{missing}'))</MissingDirectory>
+                  </PropertyGroup>
+                </Project>
+                """;
+            var cache = new DirectoryListingCache();
+            Project Evaluate()
+            {
+                using XmlReader reader = XmlReader.Create(new StringReader(xml));
+                return Project.FromXmlReader(reader, new ProjectOptions
+                {
+                    ProjectCollection = _env.CreateProjectCollection().Collection,
+                    EvaluationContext = EvaluationContext.CreateForBuild(cache),
+                });
+            }
+
+            Project first = Evaluate();
+            try
+            {
+                first.GetPropertyValue("File").ShouldBe("True");
+                first.GetPropertyValue("Missing").ShouldBe("False");
+                first.GetPropertyValue("Directory").ShouldBe("True");
+                first.GetPropertyValue("MissingDirectory").ShouldBe("False");
+
+                File.Delete(file);
+                File.WriteAllText(missing, "");
+                Directory.Delete(directory);
+                Project second = Evaluate();
+                second.GetPropertyValue("File").ShouldBe("False");
+                second.GetPropertyValue("Missing").ShouldBe("True");
+                second.GetPropertyValue("Directory").ShouldBe("False");
+                second.GetPropertyValue("MissingDirectory").ShouldBe("False");
+            }
+            finally
+            {
+                cache.Clear();
+            }
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
