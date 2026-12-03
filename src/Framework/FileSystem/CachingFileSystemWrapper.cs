@@ -40,7 +40,7 @@ namespace Microsoft.Build.Shared.FileSystem
 
             // Directory stamps vouch only for the real file system's answers.
             _directoryListingCache = directoryListingCache is not null
-                && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_13)
+                && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14)
                 && FileSystems.SupportsDirectoryCache(fileSystem)
                     ? directoryListingCache.ForEvaluation() : null;
             Func<string, bool> directoryExists = fileSystem.DirectoryExists;

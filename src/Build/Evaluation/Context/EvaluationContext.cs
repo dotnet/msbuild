@@ -78,7 +78,7 @@ namespace Microsoft.Build.Evaluation.Context
             SdkResolverService = sdkResolverService ?? new CachingSdkResolverService();
             FileEntryExpansionCache = fileEntryExpansionCache ?? new ConcurrentDictionary<string, IReadOnlyList<string>>();
             SharedDirectoryListingCache = directoryListingCache?.Shared;
-            DirectoryListingCache evaluationCache = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_13)
+            DirectoryListingCache evaluationCache = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14)
                 ? SharedDirectoryListingCache?.CreateEvaluationCache() : null;
             FileSystem = fileSystem ?? new CachingFileSystemWrapper(FileSystems.Default, evaluationCache);
             FileMatcher = new FileMatcher(FileSystem, FileEntryExpansionCache, directoryListingCache: evaluationCache);
