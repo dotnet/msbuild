@@ -2,8 +2,11 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Runtime.Versioning;
+using Microsoft.Win32;
 using Shouldly;
 using Xunit;
+using Xunit.NetCore.Extensions;
 
 namespace Microsoft.Build.UnitTests;
 
@@ -45,5 +48,31 @@ public class TestEnvironment_Tests(ITestOutputHelper output)
         }
 
         AppContext.TryGetSwitch(SwitchName, out _).ShouldBeFalse();
+    }
+
+    [WindowsOnlyFact]
+    [SupportedOSPlatform("windows")]
+    public void CreateRegistryKeyDeletesKeyTreeOnDispose()
+    {
+        string name;
+
+        using (TestEnvironment env = TestEnvironment.Create(_output))
+        {
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
+            name = registryKey.Name;
+
+            registryKey.Key.SetValue("Value", "String");
+            using (RegistryKey subKey = registryKey.Key.CreateSubKey("SubKey"))
+            {
+                subKey.SetValue("Value", "String");
+            }
+
+            Registry.GetValue(name, "Value", null).ShouldBe("String");
+            Registry.GetValue($@"{name}\SubKey", "Value", null).ShouldBe("String");
+        }
+
+        // Registry.GetValue returns null only when the key does not exist.
+        Registry.GetValue(name, "Value", string.Empty).ShouldBeNull();
+        Registry.GetValue($@"{name}\SubKey", "Value", string.Empty).ShouldBeNull();
     }
 }

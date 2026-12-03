@@ -9,6 +9,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.Versioning;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Build.Framework;
@@ -17,6 +18,7 @@ using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.Debugging;
 using Microsoft.Build.Shared.FileSystem;
 using Microsoft.Build.UnitTests.Shared;
+using Microsoft.Win32;
 using Shouldly;
 using Xunit;
 using CommonWriterType = System.Action<string, string, System.Collections.Generic.IEnumerable<string>>;
@@ -320,6 +322,17 @@ namespace Microsoft.Build.UnitTests
         {
             return CreateFolder(null, createFolder);
         }
+
+        /// <summary>
+        ///  Creates a uniquely named registry key under <c>HKEY_CURRENT_USER</c> that is deleted, along with its
+        ///  subkeys and values, when this test environment is disposed.
+        /// </summary>
+        /// <returns>
+        ///  The created registry key.
+        /// </returns>
+        [SupportedOSPlatform("windows")]
+        public TransientTestRegistryKey CreateRegistryKey()
+            => WithTransientTestState(new TransientTestRegistryKey());
 
         /// <summary>
         /// Creates a debugger which can be used to write to from anywhere in the msbuild code base
@@ -752,7 +765,7 @@ namespace Microsoft.Build.UnitTests
             Directory.CreateDirectory(tempPath);
 
             _oldtempPaths = SetTempPath(tempPath);
-            
+
             // Clear the cached temp directory so FileUtilities picks up the new TMPDIR/TMP/TEMP
             FileUtilities.ClearTempFileDirectory();
         }
@@ -800,7 +813,7 @@ namespace Microsoft.Build.UnitTests
         public override void Revert()
         {
             SetTempPaths(_oldtempPaths);
-            
+
             // Clear the cached temp directory so FileUtilities picks up the restored TMPDIR/TMP/TEMP
             FileUtilities.ClearTempFileDirectory();
 
@@ -967,7 +980,46 @@ namespace Microsoft.Build.UnitTests
 
         public string OriginalValue => _originalValue;
 
-        public override void Revert() => Environment.SetEnvironmentVariable(_environmentVariableName, _originalValue);
+        public override void Revert()
+            => Environment.SetEnvironmentVariable(_environmentVariableName, _originalValue);
+    }
+
+    /// <summary>
+    ///  A uniquely named registry key under <c>HKEY_CURRENT_USER</c> that is deleted, along with its subkeys and values,
+    ///  when reverted.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    public sealed class TransientTestRegistryKey : TransientTestState
+    {
+        internal TransientTestRegistryKey()
+        {
+            // A unique name keeps test processes that run at the same time, such as the .NET and .NET Framework
+            // runs, from creating or deleting each other's keys.
+            SubKeyPath = $@"Software\Microsoft\MSBuild_test_{Guid.NewGuid():N}";
+            Key = Registry.CurrentUser.CreateSubKey(SubKeyPath);
+            Name = Key.Name;
+        }
+
+        /// <summary>
+        ///  Gets the open, writable registry key.
+        /// </summary>
+        public RegistryKey Key { get; }
+
+        /// <summary>
+        ///  Gets the full name of the registry key, starting with <c>HKEY_CURRENT_USER</c>.
+        /// </summary>
+        public string Name { get; }
+
+        /// <summary>
+        ///  Gets the path of the registry key relative to <c>HKEY_CURRENT_USER</c>.
+        /// </summary>
+        public string SubKeyPath { get; }
+
+        public override void Revert()
+        {
+            Key.Dispose();
+            Registry.CurrentUser.DeleteSubKeyTree(SubKeyPath, throwOnMissingSubKey: false);
+        }
     }
 
     public class TransientWorkingDirectory : TransientTestState

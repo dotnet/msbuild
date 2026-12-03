@@ -2025,136 +2025,123 @@ namespace Microsoft.Build.UnitTests.Evaluation
         [SupportedOSPlatform("windows")]
         public void RegistryPropertyString()
         {
-            try
-            {
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                key.SetValue("Value", "String", RegistryValueKind.String);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$(Registry:HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test@Value)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            registryKey.Key.SetValue("Value", "String", RegistryValueKind.String);
 
-                Assert.Equal("String", result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$(Registry:{registryKey.Name}@Value)",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal("String", result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void RegistryPropertyBinary()
         {
-            try
-            {
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                UTF8Encoding enc = new UTF8Encoding();
-                byte[] utfText = enc.GetBytes("String".ToCharArray());
+            byte[] utfText = Encoding.UTF8.GetBytes("String");
 
-                key.SetValue("Value", utfText, RegistryValueKind.Binary);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$(Registry:HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test@Value)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            registryKey.Key.SetValue("Value", utfText, RegistryValueKind.Binary);
 
-                Assert.Equal("83;116;114;105;110;103", result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$(Registry:{registryKey.Name}@Value)",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal("83;116;114;105;110;103", result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void RegistryPropertyDWord()
         {
-            try
-            {
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                key.SetValue("Value", 123456, RegistryValueKind.DWord);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$(Registry:HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test@Value)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            registryKey.Key.SetValue("Value", 123456, RegistryValueKind.DWord);
 
-                Assert.Equal("123456", result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$(Registry:{registryKey.Name}@Value)",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal("123456", result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void RegistryPropertyExpandString()
         {
-            try
-            {
-                string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                key.SetValue("Value", "%" + envVar + "%", RegistryValueKind.ExpandString);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$(Registry:HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test@Value)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            registryKey.Key.SetValue("Value", $"%{envVar}%", RegistryValueKind.ExpandString);
 
-                Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$(Registry:{registryKey.Name}@Value)",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void RegistryPropertyQWord()
         {
-            try
-            {
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                key.SetValue("Value", (long)123456789123456789, RegistryValueKind.QWord);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$(Registry:HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test@Value)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            registryKey.Key.SetValue("Value", 123456789123456789L, RegistryValueKind.QWord);
 
-                Assert.Equal("123456789123456789", result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$(Registry:{registryKey.Name}@Value)",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal("123456789123456789", result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void RegistryPropertyMultiString()
         {
-            try
-            {
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                key.SetValue("Value", new string[] { "A", "B", "C", "D" }, RegistryValueKind.MultiString);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$(Registry:HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test@Value)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            registryKey.Key.SetValue("Value", new[] { "A", "B", "C", "D" }, RegistryValueKind.MultiString);
 
-                Assert.Equal("A;B;C;D", result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$(Registry:{registryKey.Name}@Value)",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal("A;B;C;D", result);
         }
 
         [Fact]
@@ -4131,96 +4118,92 @@ namespace Microsoft.Build.UnitTests.Evaluation
         [SupportedOSPlatform("windows")]
         public void PropertyFunctionGetRegitryValue()
         {
-            try
-            {
-                string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
-                pg.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            properties.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
 
-                key.SetValue("Value", "%" + envVar + "%", RegistryValueKind.ExpandString);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$([MSBuild]::GetRegistryValue('HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test', '$(SomeProperty)'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            registryKey.Key.SetValue("Value", $"%{envVar}%", RegistryValueKind.ExpandString);
+
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$([MSBuild]::GetRegistryValue('{registryKey.Name}', '$(SomeProperty)'))",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void PropertyFunctionGetRegitryValueDefault()
         {
-            try
-            {
-                string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
-                pg.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            properties.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
 
-                key.SetValue(String.Empty, "%" + envVar + "%", RegistryValueKind.ExpandString);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$([MSBuild]::GetRegistryValue('HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test', null))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            registryKey.Key.SetValue(string.Empty, $"%{envVar}%", RegistryValueKind.ExpandString);
+
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$([MSBuild]::GetRegistryValue('{registryKey.Name}', null))",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void PropertyFunctionGetRegistryValueFromView1()
         {
-            try
-            {
-                string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
-                pg.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            properties.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
 
-                key.SetValue(String.Empty, "%" + envVar + "%", RegistryValueKind.ExpandString);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$([MSBuild]::GetRegistryValueFromView('HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test', null, null, RegistryView.Default, RegistryView.Default))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            registryKey.Key.SetValue(string.Empty, $"%{envVar}%", RegistryValueKind.ExpandString);
+
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$([MSBuild]::GetRegistryValueFromView('{registryKey.Name}', null, null, RegistryView.Default, RegistryView.Default))",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void PropertyFunctionGetRegistryValueFromView2()
         {
-            try
-            {
-                string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
-                pg.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            properties.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
 
-                key.SetValue(String.Empty, "%" + envVar + "%", RegistryValueKind.ExpandString);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$([MSBuild]::GetRegistryValueFromView('HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test', null, null, Microsoft.Win32.RegistryView.Default))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            registryKey.Key.SetValue(string.Empty, $"%{envVar}%", RegistryValueKind.ExpandString);
+
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$([MSBuild]::GetRegistryValueFromView('{registryKey.Name}', null, null, Microsoft.Win32.RegistryView.Default))",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
         }
 
         /// <summary>

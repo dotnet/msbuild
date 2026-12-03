@@ -461,22 +461,15 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
         env.SetAppContextSwitch(RestrictSwitch, true);
+        TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-        try
-        {
-            RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test_rpf");
-            key.SetValue("Value", "RegistryString", RegistryValueKind.String);
+        registryKey.Key.SetValue("Value", "RegistryString", RegistryValueKind.String);
 
-            // Both registry read paths - the [MSBuild]::GetRegistryValue function and the
-            // $(Registry:...) prefix - are read-only and unaffected by the receiver restriction.
-            Evaluate(@"$([MSBuild]::GetRegistryValue('HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test_rpf', 'Value'))")
-                .ShouldBe("RegistryString");
-            Evaluate(@"$(Registry:HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test_rpf@Value)")
-                .ShouldBe("RegistryString");
-        }
-        finally
-        {
-            Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test_rpf");
-        }
+        // Both registry read paths - the [MSBuild]::GetRegistryValue function and the
+        // $(Registry:...) prefix - are read-only and unaffected by the receiver restriction.
+        Evaluate($"$([MSBuild]::GetRegistryValue('{registryKey.Name}', 'Value'))")
+            .ShouldBe("RegistryString");
+        Evaluate($"$(Registry:{registryKey.Name}@Value)")
+            .ShouldBe("RegistryString");
     }
 }

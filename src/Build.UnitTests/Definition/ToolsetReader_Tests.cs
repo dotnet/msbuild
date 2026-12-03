@@ -34,36 +34,33 @@ namespace Microsoft.Build.UnitTests.Definition
     /// </summary>
     public class ToolsetReaderTests : IDisposable
     {
+        private readonly TestEnvironment _env;
+
         // The registry key that is passed as the baseKey parameter to the ToolsetRegistryReader class
-        private RegistryKey _testRegistryKey = null;
+        private readonly TransientTestRegistryKey _testRegistry;
+
         // Subkey "4.0"
-        private RegistryKey _currentVersionRegistryKey = null;
+        private readonly RegistryKey _currentVersionRegistryKey;
+
         // Subkey "ToolsVersions"
-        private RegistryKey _toolsVersionsRegistryKey = null;
-
-        // Path to the registry key under HKCU
-        // Note that this is a test registry key created solely for unit testing.
-        private const string testRegistryPath = @"msbuildUnitTests";
+        private readonly RegistryKey _toolsVersionsRegistryKey;
 
         /// <summary>
-        /// Store the value of the "VisualStudioVersion" environment variable here so that
-        /// we can unset it for the duration of the test.
+        /// Create the test registry key and unset the "VisualStudioVersion" environment variable for the
+        /// duration of the test.
         /// </summary>
-        private string _oldVisualStudioVersion;
-
-        /// <summary>
-        /// Reset the testRegistryKey
-        /// </summary>
-        public ToolsetReaderTests()
+        public ToolsetReaderTests(ITestOutputHelper output)
         {
-            Dispose();
-            _testRegistryKey = Registry.CurrentUser.CreateSubKey(testRegistryPath);
-            _currentVersionRegistryKey = Registry.CurrentUser.CreateSubKey(testRegistryPath + "\\" + Constants.AssemblyVersion);
-            _toolsVersionsRegistryKey = Registry.CurrentUser.CreateSubKey(testRegistryPath + "\\ToolsVersions");
+#if FEATURE_SYSTEM_CONFIGURATION
+            ToolsetConfigurationReaderTestHelper.CleanUp();
+#endif
 
-            _oldVisualStudioVersion = Environment.GetEnvironmentVariable("VisualStudioVersion");
+            _env = TestEnvironment.Create(output);
+            _testRegistry = _env.CreateRegistryKey();
+            _currentVersionRegistryKey = _testRegistry.Key.CreateSubKey(Constants.AssemblyVersion);
+            _toolsVersionsRegistryKey = _testRegistry.Key.CreateSubKey("ToolsVersions");
 
-            Environment.SetEnvironmentVariable("VisualStudioVersion", null);
+            _env.SetEnvironmentVariable("VisualStudioVersion", null);
         }
 
         public void Dispose()
@@ -72,20 +69,7 @@ namespace Microsoft.Build.UnitTests.Definition
             ToolsetConfigurationReaderTestHelper.CleanUp();
 #endif
 
-            DeleteTestRegistryKey();
-
-            Environment.SetEnvironmentVariable("VisualStudioVersion", _oldVisualStudioVersion);
-        }
-
-        /// <summary>
-        /// Helper class to delete the testRegistryKey tree.
-        /// </summary>
-        private void DeleteTestRegistryKey()
-        {
-            if (Registry.CurrentUser.OpenSubKey(testRegistryPath) != null)
-            {
-                Registry.CurrentUser.DeleteSubKeyTree(testRegistryPath);
-            }
+            _env.Dispose();
         }
 
 #if FEATURE_SYSTEM_CONFIGURATION
@@ -1037,7 +1021,7 @@ namespace Microsoft.Build.UnitTests.Definition
             _currentVersionRegistryKey.SetValue("DefaultToolsVersion", "22.0");
             RegistryKey key1 = _toolsVersionsRegistryKey.CreateSubKey("33.0");
             key1.SetValue("MSBuildBinPath", @"D:\somepath");
-            RegistryKey key2 = _testRegistryKey.CreateSubKey("55.0");
+            RegistryKey key2 = _testRegistry.Key.CreateSubKey("55.0");
             key2.SetValue("MSBuildBinPath", @"D:\somepath2");
 
 #if FEATURE_SYSTEM_CONFIGURATION
@@ -1309,48 +1293,48 @@ namespace Microsoft.Build.UnitTests.Definition
         public void PropertyInConfigurationFileReferencesRegistryLocation()
         {
             // Registry Read
-            RegistryKey key1 = Registry.CurrentUser.CreateSubKey(@"Software\Vendor\Tools");
+            TransientTestRegistryKey toolsKey = _env.CreateRegistryKey();
+            RegistryKey key1 = toolsKey.Key;
             key1.SetValue("TaskLocation", @"somePathToTasks");
             key1.SetValue("TargetsLocation", @"D:\somePathToTargets");
             key1.SetValue("SchemaLocation", @"Schemas");
             key1.SetValue(null, @"D:\somePathToDefault");  // this sets the default value for this key
 
 #if FEATURE_SYSTEM_CONFIGURATION
-            ToolsetConfigurationReaderTestHelper.WriteConfigFile(@"
-                 <configuration>
-                   <configSections>
-                     <section name=""msbuildToolsets"" type=""Microsoft.Build.Evaluation.ToolsetConfigurationSection, Microsoft.Build"" />
-                   </configSections>
-                   <msbuildToolsets default=""2.0"">
-                     <toolset toolsVersion=""2.0"">
-                       <property name=""MSBuildBinPath"" value=""D:\$(Registry:HKEY_CURRENT_USER\Software\Vendor\Tools@TaskLocation)""/>
-                       <property name=""p1"" value=""$(p2)$(REGISTRY:HKEY_CURRENT_USER\Software\Vendor\Tools)""/>
-                       <property name=""p2"" value=""$(p1)\$(Registry:hkey_current_user\Software\Vendor\Tools@TaskLocation)\$(Registry:HKEY_CURRENT_USER\Software\Vendor\Tools@SchemaLocation)\2.0""/>
-                     </toolset>
-                   </msbuildToolsets>
-                 </configuration>");
+            ToolsetConfigurationReaderTestHelper.WriteConfigFile($"""
+                <configuration>
+                    <configSections>
+                        <section name="msbuildToolsets" type="Microsoft.Build.Evaluation.ToolsetConfigurationSection, Microsoft.Build" />
+                    </configSections>
+                    <msbuildToolsets default="2.0">
+                        <toolset toolsVersion="2.0">
+                            <property name="MSBuildBinPath" value="D:\$(Registry:HKEY_CURRENT_USER\{toolsKey.SubKeyPath}@TaskLocation)"/>
+                            <property name="p1" value="$(p2)$(REGISTRY:HKEY_CURRENT_USER\{toolsKey.SubKeyPath})"/>
+                            <property name="p2" value="$(p1)\$(Registry:hkey_current_user\{toolsKey.SubKeyPath}@TaskLocation)\$(Registry:HKEY_CURRENT_USER\{toolsKey.SubKeyPath}@SchemaLocation)\2.0"/>
+                        </toolset>
+                    </msbuildToolsets>
+                </configuration>
+                """);
 #endif
 
-            Dictionary<string, Toolset> values = new Dictionary<string, Toolset>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, Toolset> values = [with(StringComparer.OrdinalIgnoreCase)];
 
             using var collection = new ProjectCollection();
             ToolsetReader.ReadAllToolsets(
-                                                           values,
-                                                           GetStandardRegistryReader(),
+                values,
+                GetStandardRegistryReader(),
 #if FEATURE_SYSTEM_CONFIGURATION
-                                                           GetStandardConfigurationReader(),
+                GetStandardConfigurationReader(),
 #endif
-                                                           collection.EnvironmentProperties,
-                                                           new PropertyDictionary<ProjectPropertyInstance>(),
-                                                           ToolsetDefinitionLocations.Default);
+                collection.EnvironmentProperties,
+                new PropertyDictionary<ProjectPropertyInstance>(),
+                ToolsetDefinitionLocations.Default);
 
             Assert.Single(values);
             Assert.Equal(@"D:\somePathToTasks", values["2.0"].ToolsPath);
             Assert.Equal(2, values["2.0"].Properties.Count);
             Assert.Equal(@"D:\somePathToDefault", values["2.0"].Properties["p1"].EvaluatedValue);
             Assert.Equal(@"D:\somePathToDefault\somePathToTasks\Schemas\2.0", values["2.0"].Properties["p2"].EvaluatedValue);
-
-            Registry.CurrentUser.DeleteSubKeyTree(@"Software\Vendor");
         }
 
         [WindowsOnlyFact]
@@ -2188,7 +2172,7 @@ namespace Microsoft.Build.UnitTests.Definition
             Assert.Throws<InvalidToolsetDefinitionException>(() =>
             {
                 RegistryKeyWrapper mockRegistryKey =
-                    new MockRegistryKey(testRegistryPath, MockRegistryKey.WhereToThrow.OpenSubKey);
+                    new MockRegistryKey(_testRegistry.SubKeyPath, MockRegistryKey.WhereToThrow.OpenSubKey);
 
 #if FEATURE_SYSTEM_CONFIGURATION
                 ToolsetConfigurationReaderTestHelper.WriteConfigFile(@"
@@ -2725,7 +2709,7 @@ namespace Microsoft.Build.UnitTests.Definition
         {
             using var collection = new ProjectCollection();
 #pragma warning disable CA2000 // The return object depends on the registry key that should not be disposed in this scope.
-            var registryKey = new MockRegistryKey(testRegistryPath);
+            var registryKey = new MockRegistryKey(_testRegistry.SubKeyPath);
 #pragma warning restore CA2000 // The return object depends on the registry key that should not be disposed in this scope.
             return new ToolsetRegistryReader(collection.EnvironmentProperties, new PropertyDictionary<ProjectPropertyInstance>(), registryKey);
         }
