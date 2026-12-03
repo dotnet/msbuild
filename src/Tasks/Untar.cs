@@ -21,11 +21,7 @@ namespace Microsoft.Build.Tasks
     /// <summary>
     /// Represents a task that can extract a tar archive, optionally compressed with GZip or ZStandard.
     /// </summary>
-    /// <remarks>
-    /// This task uses the <see cref="System.Formats.Tar"/> APIs which are only available when MSBuild
-    /// runs on .NET (not .NET Framework). It is therefore registered to run only on the .NET runtime and
-    /// is unavailable in Visual Studio / MSBuild.exe.
-    /// </remarks>
+    /// <include file="TaskDocumentation.xml" path="doc/TarTaskRuntime/remarks" />
     [MSBuildMultiThreadableTask]
     public sealed class Untar : TaskExtension, ICancelableTask, IIncrementalTask, IMultiThreadableTask
     {

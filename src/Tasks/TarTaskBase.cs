@@ -19,12 +19,7 @@ namespace Microsoft.Build.Tasks
     /// Provides the parameters and the archive writing that are shared by the tasks that create tar archives,
     /// <see cref="TarDirectory"/> and <see cref="TarFiles"/>.
     /// </summary>
-    /// <remarks>
-    /// These tasks use the <see cref="System.Formats.Tar"/> APIs which are only available when MSBuild
-    /// runs on .NET (not .NET Framework), so they are only part of the .NET build of Microsoft.Build.Tasks.Core.
-    /// .NET Framework MSBuild (Visual Studio / MSBuild.exe) runs them in the .NET TaskHost when the project uses
-    /// a .NET 11 or later SDK.
-    /// </remarks>
+    /// <include file="TaskDocumentation.xml" path="doc/TarTaskRuntime/remarks" />
     public abstract class TarTaskBase : TaskExtension, ICancelableTask, IIncrementalTask, IMultiThreadableTask
     {
         /// <summary>
