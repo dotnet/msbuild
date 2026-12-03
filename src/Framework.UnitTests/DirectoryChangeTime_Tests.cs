@@ -141,15 +141,7 @@ public sealed class DirectoryChangeTime_Tests(ITestOutputHelper output)
         {
             Assert.Skip($"Requires a native {fileSystem} filesystem.");
         }
-        string variable = $"MSBUILD_DIRECTORY_CACHE_TEST_{fileSystem.ToUpperInvariant()}_ROOT";
-        string? configured = Environment.GetEnvironmentVariable(variable);
-        if (string.IsNullOrEmpty(configured))
-        {
-            Assert.Skip($"Set {variable} to an existing {fileSystem} fixture directory.");
-        }
-        string fixtureRoot = Path.GetFullPath(configured!);
-        string actual = macOS ? new DriveInfo(fixtureRoot).DriveFormat : LinuxFileSystemAt(fixtureRoot);
-        actual.ShouldBe(fileSystem, "Native coverage must run on the named filesystem, not just another supported provider.");
+        string fixtureRoot = NativeFileSystemFixture.GetRoot(fileSystem);
         using TestEnvironment env = TestEnvironment.Create(_output);
         string root = env.CreateFolder(Path.Combine(fixtureRoot, "msbuild-metadata-" + Guid.NewGuid().ToString("N"))).Path;
         string input = Path.Combine(root, "input");
@@ -241,26 +233,6 @@ public sealed class DirectoryChangeTime_Tests(ITestOutputHelper output)
 
         File.WriteAllText(Path.Combine(root, "second.cs"), "");
         Query().ShouldBe(["first.cs", "second.cs"]);
-    }
-
-    private static string LinuxFileSystemAt(string path)
-    {
-        string result = "";
-        int longest = -1;
-        foreach (string line in File.ReadLines("/proc/self/mountinfo"))
-        {
-            string[] fields = line.Split(' ');
-            string mount = fields[4].Replace("\\040", " ").Replace("\\011", "\t").Replace("\\134", "\\");
-            if (mount.Length <= longest || !(path == mount || mount == "/" || path.StartsWith(mount + "/", StringComparison.Ordinal)))
-            {
-                continue;
-            }
-            int separator = Array.IndexOf(fields, "-");
-            if (separator < 0 || separator + 1 >= fields.Length) { continue; }
-            longest = mount.Length;
-            result = fields[separator + 1];
-        }
-        return result;
     }
 
     private static void AssertListingInvalidated(DirectoryChangeStamp before, DirectoryChangeStamp after)
