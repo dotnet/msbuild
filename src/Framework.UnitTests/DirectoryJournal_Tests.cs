@@ -865,6 +865,100 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
     }
 
     [Fact(Skip = "Requires an accessible NTFS or ReFS change journal.", SkipType = typeof(DirectoryJournal_Tests), SkipUnless = nameof(WindowsJournalAvailable))]
+    public void NativeHardLinksChangeTheStampOfTheFolderTheyAreIn()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        string source = Directory.CreateDirectory(Path.Combine(root, "source")).FullName;
+        string target = Directory.CreateDirectory(Path.Combine(root, "target")).FullName;
+        string file = Path.Combine(source, "a.cs");
+        string link = Path.Combine(target, "a.cs");
+        File.WriteAllText(file, "");
+        var journal = new DirectoryJournal();
+        try
+        {
+            journal.ReadStamp(target, out DirectoryChangeStamp before).ShouldBe(DirectoryStampStatus.Available);
+
+            // The Copy task creates hard links this way.
+            ((bool)PInvoke.CreateHardLink(link, file)).ShouldBeTrue();
+            journal.ReadStamp(target, out DirectoryChangeStamp linked).ShouldBe(DirectoryStampStatus.Available);
+            linked.ShouldNotBe(before, "A new hard link adds an entry to its folder.");
+
+            File.Delete(link);
+            journal.ReadStamp(target, out DirectoryChangeStamp unlinked).ShouldBe(DirectoryStampStatus.Available);
+            unlinked.ShouldNotBe(linked, "Deleting one of two hard links removes an entry from its folder.");
+        }
+        finally
+        {
+            journal.Clear();
+        }
+    }
+
+    [Fact(Skip = "Requires an accessible NTFS or ReFS change journal.", SkipType = typeof(DirectoryJournal_Tests), SkipUnless = nameof(WindowsJournalAvailable))]
+    public void NativeRenamesThroughOneHandleChangeEveryFolderInvolved()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        string first = Directory.CreateDirectory(Path.Combine(root, "first")).FullName;
+        string second = Directory.CreateDirectory(Path.Combine(root, "second")).FullName;
+        string third = Directory.CreateDirectory(Path.Combine(root, "third")).FullName;
+        string file = Path.Combine(first, "a.cs");
+        File.WriteAllText(file, "");
+        var journal = new DirectoryJournal();
+
+        // Windows writes a journal record when a change adds a new reason to the file's open, so renaming twice through one
+        // handle is the case where a second record could be left out.
+        using Microsoft.Win32.SafeHandles.SafeFileHandle handle = CreateFileW(file, Delete | Synchronize, 7, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        handle.IsInvalid.ShouldBeFalse();
+        try
+        {
+            journal.ReadStamp(second, out DirectoryChangeStamp secondBefore).ShouldBe(DirectoryStampStatus.Available);
+            journal.ReadStamp(third, out DirectoryChangeStamp thirdBefore).ShouldBe(DirectoryStampStatus.Available);
+
+            Rename(handle, Path.Combine(second, "b.cs"));
+            journal.ReadStamp(second, out DirectoryChangeStamp secondAfterFirst).ShouldBe(DirectoryStampStatus.Available);
+            secondAfterFirst.ShouldNotBe(secondBefore);
+
+            Rename(handle, Path.Combine(third, "c.cs"));
+            journal.ReadStamp(second, out DirectoryChangeStamp secondAfterSecond).ShouldBe(DirectoryStampStatus.Available);
+            journal.ReadStamp(third, out DirectoryChangeStamp thirdAfter).ShouldBe(DirectoryStampStatus.Available);
+            secondAfterSecond.ShouldNotBe(secondAfterFirst, "The second rename through the same handle removes the entry again.");
+            thirdAfter.ShouldNotBe(thirdBefore, "The second rename through the same handle adds an entry.");
+        }
+        finally
+        {
+            journal.Clear();
+        }
+
+        static void Rename(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string target)
+        {
+            // FILE_RENAME_INFO: a 4-byte flag, the root directory handle (pointer-aligned), the name's length in bytes, the name.
+            int rootOffset = IntPtr.Size;
+            int lengthOffset = rootOffset + IntPtr.Size;
+            int nameOffset = lengthOffset + sizeof(int);
+            byte[] info = new byte[nameOffset + ((target.Length + 1) * sizeof(char))];
+            BinaryPrimitives.WriteInt32LittleEndian(info.AsSpan(lengthOffset), target.Length * sizeof(char));
+            for (int i = 0; i < target.Length; i++)
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(info.AsSpan(nameOffset + (i * sizeof(char))), target[i]);
+            }
+
+            SetFileInformationByHandle(handle, FileRenameInfo, info, info.Length).ShouldBeTrue();
+        }
+    }
+
+    private const uint Delete = 0x00010000;
+    private const uint Synchronize = 0x00100000;
+    private const int FileRenameInfo = 3;
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle, int informationClass, byte[] information, int size);
+
+    [Fact(Skip = "Requires an accessible NTFS or ReFS change journal.", SkipType = typeof(DirectoryJournal_Tests), SkipUnless = nameof(WindowsJournalAvailable))]
     public void NativeReadsRejectALinkSpelledLikeATrackedFolderInACaseSensitiveFolder()
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
