@@ -167,19 +167,26 @@ namespace Microsoft.Build.UnitTests.Definition
             // must be resolved as the machine's file system would have: against the thread working directory in -mt
             // and against the process current directory otherwise.
             TransientTestFolder workingDirectory = _env.CreateFolder(createFolder: true);
-            string virtualFile = Path.Combine(workingDirectory.Path, "virtual.file");
-            string virtualDirectory = Path.Combine(workingDirectory.Path, "virtualDirectory");
 
             string originalThreadWorkingDirectory = FileUtilities.CurrentThreadWorkingDirectory;
+            string resolvingDirectory;
             if (multiThreaded)
             {
                 _env.SetCurrentDirectory(_env.CreateFolder(createFolder: true).Path);
                 FileUtilities.CurrentThreadWorkingDirectory = workingDirectory.Path;
+                resolvingDirectory = workingDirectory.Path;
             }
             else
             {
                 _env.SetCurrentDirectory(workingDirectory.Path);
+
+                // The OS may report the current directory with symbolic links resolved (on macOS /var is /private/var),
+                // and that reported directory is what relative paths resolve against.
+                resolvingDirectory = Directory.GetCurrentDirectory();
             }
+
+            string virtualFile = Path.Combine(resolvingDirectory, "virtual.file");
+            string virtualDirectory = Path.Combine(resolvingDirectory, "virtualDirectory");
 
             try
             {
