@@ -53,7 +53,7 @@ In [`azure-pipelines/vs-insertion.yml`](../azure-pipelines/vs-insertion.yml), th
 
 ## OptProf inputs
 
-Official `main` builds use centrally collected VS `main` profiles. Before cutting a release branch, select a compatible `OptProfBaselineDrop` and ensure it remains retained for the release's support and rebuild lifetime. Release branches keep that fixed baseline during servicing. `OptProfDropName` can override either default.
+Official `main` builds use the current centrally collected VS `main` profile and record the drop they consumed in the `VSSetup/Metadata.json` artifact. Before cutting a release branch, pin `OptProfBaselineDrop` to a central VS profile (`OptimizationInputs/DevDiv/VS/...`) consumed by a successful official `main` build; an MSBuild-owned `OptimizationData/...` drop is not required. Central drops expire, so ensure the pinned drop remains retained for the release's support and rebuild lifetime. Release branches keep that fixed baseline during servicing. `OptProfDropName` can override either default. See [release checklist step 1.0a](./release-checklist.md).
 
 ## Public API
 

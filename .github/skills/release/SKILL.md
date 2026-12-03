@@ -85,7 +85,7 @@ It computes `git merge-base origin/main origin/vs{{THIS_RELEASE_VERSION}}`, find
 | Phase | Trigger | Key Actions |
 |---|---|---|
 | **0: Instantiate** | User-initiated | Validate inputs, create GitHub tracking issue |
-| **1: Branch & Prepare** | `BRANCH_SNAP_DATE` | Verify and freeze the release OptProf pin, create `vs*` branch, DARC setup, **audit all `vs*` branches for retirement** |
+| **1: Branch & Prepare** | `BRANCH_SNAP_DATE` | Select, verify, and freeze the release central VS OptProf pin, create `vs*` branch, DARC setup, **audit all `vs*` branches for retirement** |
 | **2: DARC Subscription Updates** | Phase 1 branch exists (`vs*` created) | Retarget `main`-targeting subs + VMR backflow to next channel, retired-branch cleanup (batched PR), Arcade verify |
 | **3: Bump Main** | Phase 2 ingested and verified | Branding PR in `main` (`VersionPrefix` → next, ApiCompat baseline, verify future-cut OptProf baseline) |
 | **4: Final Branding** | 7 days before `INSIDERS_SNAP_DATE` | Telemetry, API compatibility, frozen OptProf coverage, VS insertion before Insiders snap |
@@ -166,7 +166,7 @@ When asked to execute a specific phase:
 | [`azure-pipelines/vs-insertion.yml`](../../../azure-pipelines/vs-insertion.yml) | VS insertion pipeline — `TargetBranch` parameter and `InsertTargetBranch` routing |
 | [`azure-pipelines/vs-insertion-experimental.yml`](../../../azure-pipelines/vs-insertion-experimental.yml) | Experimental insertion — `TargetBranch` parameter values |
 | [`scripts/Get-PackageValidationBaseline.ps1`](../../../scripts/Get-PackageValidationBaseline.ps1) | Phase 3.3 — resolves `PackageValidationBaselineVersion` deterministically (merge-base → pipeline 9434 → dotnet-tools feed) |
-| [`scripts/Get-LatestOptProfDrop.ps1`](../../../scripts/Get-LatestOptProfDrop.ps1) | Phase 3.4 discovery aid — reports a historical consumed input that may be stale; never a fresh-production dependency |
+| [`scripts/Get-LatestOptProfDrop.ps1`](../../../scripts/Get-LatestOptProfDrop.ps1) | Phase 1.0a/3.4 discovery aid — reports the central VS OptProf drop consumed by a successful official build; never a fresh-production dependency |
 | [`.vsts-dotnet.yml`](../../../.vsts-dotnet.yml) | Build entry point — future cuts inherit `OptProfBaselineDrop`; each release branch keeps its exact pin fixed through servicing |
 | [`azure-pipelines/.vsts-dotnet-build-jobs.yml`](../../../azure-pipelines/.vsts-dotnet-build-jobs.yml) | Build jobs — `VisualStudio.ChannelName` is release-agnostic (`int.main`); no per-release edit |
 
