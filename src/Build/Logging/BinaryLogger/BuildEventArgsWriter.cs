@@ -35,7 +35,12 @@ namespace Microsoft.Build.Logging
         private const int MaxCachedStringLength = 4096;
         private const int LargeStringReferenceCacheSize = 4; // Must remain a power of two.
         private const int MaxCachedLargeStringLength = 131072;
-        internal const int MetadataReferenceCacheSetCount = 2048; // Must remain a power of two; 2-way set-associative (4096 entries).
+        // Must remain a power of two; 2-way set-associative (4,096 entries, 48 KiB SOH < 85 KB LOH).
+        // Hit-rate knee measured on OrchardCore/MSBuild /mt builds (~60% vs ~70-75% unbounded).
+        internal const int MetadataReferenceCacheSetCount = 2048;
+
+        // Heuristic retention caps (~32 KiB UTF-16) to avoid pinning huge dictionaries across events;
+        // oversized shared dicts are still reused within a single item list via listMetadataCache.
         internal const int MaxCachedMetadataCount = 256;
         internal const int MaxCachedMetadataLength = 16384;
 
