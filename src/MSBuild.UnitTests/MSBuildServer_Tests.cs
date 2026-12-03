@@ -817,7 +817,7 @@ namespace Microsoft.Build.Engine.UnitTests
             output.ShouldContain($@":MSBuildStartupDirectory:{Environment.CurrentDirectory}:");
 
             // Start on transient project directory
-            _env.SetCurrentDirectory(Path.GetDirectoryName(project.Path));
+            _env.SetCurrentDirectory(_env.DefaultTestDirectory.Path);
             output = RunnerUtilities.ExecMSBuild(BuildEnvironmentHelper.Instance.CurrentMSBuildExePath, $"/t:DisplayMessages {project.Path}", out success, false, _output);
             int pidOfNewServerProcess = ParseNumber(output, "Server ID is ");
             if (pidOfServerProcess != pidOfNewServerProcess)
