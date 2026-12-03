@@ -353,7 +353,7 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         var source = new StampSource();
         var cache = new DirectoryListingCache(source.Read);
         WeakReference replaced = StoreGlobOverListing(cache, source);
-        source.Version++;
+        source.Change(DirectoryPath);
         source.Read(DirectoryPath, out DirectoryChangeStamp newer);
         cache.Store(DirectoryPath, FileMatcher.FileSystemEntity.Files, ["New.cs"], newer);
 
@@ -412,7 +412,7 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         cache.GlobResults.Values.Single().ShouldBeSameAs(stored, "Temporary deferral must retain the old shared glob.");
 
         File.WriteAllText(Path.Combine(root, "New.cs"), "");
-        source.Version++;
+        source.Change(root);
         Query().ShouldBe(["New.cs", "Old.cs"]);
         cache.TryGetVersion(root, FileMatcher.FileSystemEntity.Files, snapshot!, out _).ShouldBeFalse();
 
@@ -459,7 +459,7 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         matcher.GetFiles(root, "*.cs").FileList.Length.ShouldBe(1);
 
         File.WriteAllText(Path.Combine(root, "New.cs"), "");
-        source.Version++;
+        source.Change(root);
         matcher.GetFiles(root, "*.cs").FileList.Length.ShouldBe(2);
     }
 
@@ -500,34 +500,28 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         string root = env.CreateFolder().Path;
         string parent = Path.Combine(root, "missing");
         string path = Path.Combine(parent, "marker");
-        long version = 1;
-        int reads = 0;
-        bool unavailable = false;
-        DirectoryStampStatus Read(string directory, out DirectoryChangeStamp stamp)
-        {
-            reads++;
-            stamp = new(1, 2, 3, version);
-            return unavailable ? DirectoryStampStatus.Unavailable
-                : Directory.Exists(directory) ? DirectoryStampStatus.Available : DirectoryStampStatus.Missing;
-        }
-        var cache = new DirectoryListingCache(Read);
+        var source = new StampSource { MissingWhenAbsent = true };
+        var cache = new DirectoryListingCache(source.Read);
         var first = new CachingFileSystemWrapper(FileSystems.Default, cache.CreateEvaluationCache());
         first.FileExists(path).ShouldBeFalse();
-        int firstReads = reads;
+        int firstReads = source.Reads;
 
         var second = new CachingFileSystemWrapper(FileSystems.Default, cache.CreateEvaluationCache());
         second.FileOrDirectoryExists(path).ShouldBeFalse();
         second.DirectoryExists(path).ShouldBeFalse();
-        reads.ShouldBe(firstReads + 1, "The nearest existing ancestor needs only one validation in the new evaluation.");
+        source.Reads.ShouldBe(firstReads + 1, "The nearest existing ancestor needs only one validation in the new evaluation.");
 
-        unavailable = true;
+        source.Status = DirectoryStampStatus.Unavailable;
         cache.CreateEvaluationCache().ValidateMissingPath(path).ShouldBe(DirectorySnapshotStatus.Unavailable);
-        unavailable = false;
+        source.Status = DirectoryStampStatus.Available;
         cache.CreateEvaluationCache().ValidateMissingPath(path).ShouldBe(DirectorySnapshotStatus.Valid);
 
+        // One folder changes per step. Probing in between proves the path missing by the new nearest ancestor.
         Directory.CreateDirectory(parent);
+        source.Change(root);
+        new CachingFileSystemWrapper(FileSystems.Default, cache.CreateEvaluationCache()).FileExists(path).ShouldBeFalse();
         File.WriteAllText(path, "");
-        version++;
+        source.Change(parent);
         var third = new CachingFileSystemWrapper(FileSystems.Default, cache.CreateEvaluationCache());
         third.FileExists(path).ShouldBeTrue();
         third.FileOrDirectoryExists(path).ShouldBeTrue();
@@ -549,7 +543,7 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
             if (++enumerations == 1)
             {
                 oldEvaluation.TryReadStamp(path, out _).ShouldBeTrue();
-                source.Version++;
+                source.Change(path);
             }
             return Directory.GetFiles(path);
         }
@@ -579,9 +573,9 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         evaluation.TryReadStamp(root, out _).ShouldBeTrue();
 
         File.WriteAllText(path, "");
-        source.Version++;
+        source.Change(root);
         File.Delete(path);
-        source.Version++;
+        source.Change(root);
         evaluation.TryRecordMissingPath(path, FileSystems.Default).ShouldBeTrue();
         evaluation.ValidateMissingPath(path).ShouldBe(DirectorySnapshotStatus.Valid);
         cache.CreateEvaluationCache().ValidateMissingPath(path).ShouldBe(DirectorySnapshotStatus.Mismatch);
@@ -613,15 +607,8 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         using TestEnvironment env = TestEnvironment.Create(_output);
         string root = env.CreateFolder().Path;
         string imports = Path.Combine(root, "imports");
-        long version = 1;
-        bool unavailable = false;
-        DirectoryStampStatus Read(string directory, out DirectoryChangeStamp stamp)
-        {
-            stamp = new(1, 2, 3, version);
-            return unavailable ? DirectoryStampStatus.Unavailable
-                : Directory.Exists(directory) ? DirectoryStampStatus.Available : DirectoryStampStatus.Missing;
-        }
-        var cache = new DirectoryListingCache(Read);
+        var source = new StampSource { MissingWhenAbsent = true };
+        var cache = new DirectoryListingCache(source.Read);
         string[] Query()
         {
             DirectoryListingCache evaluation = cache.CreateEvaluationCache();
@@ -636,30 +623,46 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         Query().ShouldBeEmpty();
         cache.GlobResults.Values.Single().ShouldBeSameAs(stored);
 
-        unavailable = true;
+        source.Status = DirectoryStampStatus.Unavailable;
         Query().ShouldBeEmpty();
-        unavailable = false;
+        source.Status = DirectoryStampStatus.Available;
         Query().ShouldBeEmpty();
         cache.GlobResults.Values.Single().ShouldBeSameAs(stored, "Temporary deferral must retain the shared glob.");
 
+        // One folder changes per step. Querying in between makes the glob depend on the new folder's listing.
         Directory.CreateDirectory(imports);
+        source.Change(root);
+        Query().ShouldBeEmpty();
         File.WriteAllText(Path.Combine(imports, "New.props"), "<Project />");
-        version++;
+        source.Change(imports);
         Query().Select(Path.GetFileName).ShouldBe(["New.props"]);
     }
 
+    /// <summary>
+    /// Gives each folder its own version, so changing one folder can't invalidate what was recorded against another.
+    /// </summary>
     private sealed class StampSource
     {
+        private readonly Dictionary<string, long> _versions = new(StringComparer.Ordinal);
         internal DirectoryStampStatus Status = DirectoryStampStatus.Available;
-        internal long Version = 1;
+
+        /// <summary>Reports folders that don't exist as <see cref="DirectoryStampStatus.Missing"/>.</summary>
+        internal bool MissingWhenAbsent;
         internal int Reads;
+
+        internal void Change(string directory) => _versions[Key(directory)] = Version(directory) + 1;
 
         internal DirectoryStampStatus Read(string path, out DirectoryChangeStamp stamp)
         {
             Reads++;
-            stamp = new(1, 2, 3, Version);
-            return Status;
+            stamp = new(1, 2, 3, Version(path));
+            return Status == DirectoryStampStatus.Available && MissingWhenAbsent && !Directory.Exists(path)
+                ? DirectoryStampStatus.Missing : Status;
         }
+
+        private long Version(string directory) => _versions.TryGetValue(Key(directory), out long version) ? version : 1;
+
+        private static string Key(string directory) => directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     }
 
     private static GlobResultCache CreateCachedGlob()
