@@ -209,24 +209,30 @@ internal enum NodePacketType : byte
 
 
     /// Notifies the RAR node to set a configuration for a particular build.
-    RarNodeEndpointConfiguration,
+    RarNodeEndpointConfiguration, // 0x14
 
     /// <summary>
     /// A request contains the inputs to the RAR task.
     /// </summary>
-    RarNodeExecuteRequest, // 0x14
+    RarNodeExecuteRequest, // 0x15
 
     /// <summary>
     /// A request contains the outputs and log events of a completed RAR task.
     /// </summary>
-    RarNodeExecuteResponse, // 0x15
+    RarNodeExecuteResponse, // 0x16
 
     /// <summary>
     /// A batch of log events emitted while the RAR task is executing.
     /// </summary>
-    RarNodeBufferedLogEvents, // 0x16
+    RarNodeBufferedLogEvents, // 0x17
 
-    // Packet types 0x17-0x1F reserved for future core functionality
+    /// <summary>
+    /// Message sent from a node to the build manager, as the node shuts down at the end of a build, with the outcomes of its
+    /// shared directory cache during the build.
+    /// </summary>
+    DirectoryCacheReport, // 0x18
+
+    // Packet types 0x19-0x1F reserved for future core functionality
 
     #region TaskHost callback packets (0x20-0x27)
     // These support bidirectional callbacks from TaskHost to parent for IBuildEngine implementations

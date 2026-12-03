@@ -193,7 +193,7 @@ namespace Microsoft.Build.Framework.Telemetry
         /// <summary>
         /// Whether and how the shared directory cache was used. Only <see cref="GetProperties"/> reports it: hosts of the CLI
         /// and SDK telemetry channel receive only this event's string properties, while activities get the same summary as
-        /// <see cref="BuildInsights.DirectoryCache"/>.
+        /// <see cref="BuildInsights.DirectoryCache"/> where node telemetry is collected.
         /// </summary>
         public DirectoryCacheInfo? DirectoryCache { get; set; }
 

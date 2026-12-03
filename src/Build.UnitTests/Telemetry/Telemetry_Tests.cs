@@ -417,6 +417,57 @@ namespace Microsoft.Build.Engine.UnitTests
             counters[(int)DirectoryCacheCounter.EvaluationsUsingCache].ShouldBe(2);
         }
 
+        /// <summary>
+        /// The CLI and SDK run MSBuild on .NET, which doesn't collect node telemetry, and receive the string properties of the
+        /// "build" event. Worker nodes send their directory cache counts to the build manager without node telemetry.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void BuildTelemetry_ReportsDirectoryCacheWithoutNodeTelemetry(bool outOfProcNode)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFile project = env.CreateFile("project.proj", """
+                <Project>
+                  <ItemGroup>
+                    <Source Include="**/*.cs" />
+                  </ItemGroup>
+                  <Target Name="Build" />
+                </Project>
+                """);
+            bool nodeTelemetryCollected = false;
+            void CaptureTelemetry(WorkerNodeTelemetryData data) => nodeTelemetryCollected = true;
+            InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted += CaptureTelemetry;
+            MockLogger logger = new(_output);
+            try
+            {
+                using var buildManager = new BuildManager();
+                var parameters = new BuildParameters
+                {
+                    DisableInProcNode = outOfProcNode,
+                    EnableNodeReuse = false,
+                    Loggers = [logger],
+                };
+
+                // Without an in-proc node, the build manager evaluates the project for the graph, and the worker node evaluates it
+                // again to build it. Otherwise only the in-proc node evaluates it.
+                BuildResultCode result = outOfProcNode
+                    ? buildManager.Build(parameters, new GraphBuildRequestData(project.Path, new Dictionary<string, string>(), ["Build"], null)).OverallResult
+                    : buildManager.Build(parameters, new BuildRequestData(project.Path, new Dictionary<string, string?>(), null, ["Build"], null)).OverallResult;
+                result.ShouldBe(BuildResultCode.Success);
+            }
+            finally
+            {
+                InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted -= CaptureTelemetry;
+            }
+
+            nodeTelemetryCollected.ShouldBeFalse();
+            var build = logger.TelemetryEvents.Where(e => e.EventName == "build").ShouldHaveSingleItem().Properties;
+            build["DirectoryCacheStatus"].ShouldBeOneOf("Active", "PartiallyAvailable", "Unavailable");
+            build["DirectoryCacheCounters"].ShouldNotBeNull().Split(',')
+                .ShouldContain($"{nameof(DirectoryCacheCounter.EvaluationsUsingCache)}={(outOfProcNode ? 2 : 1)}");
+        }
+
         [Fact]
         public void WorkerNodeTelemetryCollection_TracksTargetOutcomes()
         {
