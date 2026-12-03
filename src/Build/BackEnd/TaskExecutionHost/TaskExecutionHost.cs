@@ -1297,7 +1297,9 @@ namespace Microsoft.Build.BackEnd
                             {
                                 _taskLoggingContext.LogError(
                                     _taskLocation,
-                                    "CustomTaskFactoryOutOfProcNotSupported",
+                                    taskFactoryEngineContext.IsMultiThreadedBuild
+                                        ? "CustomTaskFactoryMultiThreadedNotSupported"
+                                        : "CustomTaskFactoryOutOfProcNotSupported",
                                     _taskFactoryWrapper.TaskFactory.FactoryName,
                                     _taskName);
                                 return null;

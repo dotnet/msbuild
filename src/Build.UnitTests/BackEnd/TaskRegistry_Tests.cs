@@ -1256,6 +1256,202 @@ namespace Microsoft.Build.UnitTests.BackEnd
 
             exception.Message.ShouldContain("The task factory must return a value for the \"TaskType\" property.");
         }
+
+        [Theory]
+        [InlineData(typeof(ThrowingConstructorTaskFactory))]
+        [InlineData(typeof(ThrowingInitializeTaskFactory))]
+        [InlineData(typeof(FailingInitializeTaskFactory))]
+        [InlineData(typeof(TrackingAttributedCustomTaskFactory))]
+        public void CustomTaskFactoryRejectedBeforeConstructionInMultiThreadedMode(Type factoryType)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", null);
+            TrackingCustomTaskFactoryBase.ResetCounters();
+
+            TaskRegistry registry = CreateCustomFactoryRegistry("CustomTask1", factoryType);
+
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(() =>
+                registry.GetRegisteredTask(
+                    "CustomTask1",
+                    "none",
+                    TaskHostParameters.Empty,
+                    exactMatchRequired: false,
+                    new TargetLoggingContext(_loggingService, new BuildEventContext(1, 1, BuildEventContext.InvalidProjectContextId, 1)),
+                    ElementLocation.Create("none", 1, 2),
+                    isMultiThreadedBuild: true));
+
+            exception.ErrorCode.ShouldBe("MSB4291");
+            exception.Message.ShouldContain("-mt:false");
+            exception.Message.ShouldContain("Directory.Build.rsp");
+            TrackingCustomTaskFactoryBase.ConstructorCalls.ShouldBe(0);
+            TrackingCustomTaskFactoryBase.InitializeCalls.ShouldBe(0);
+            TrackingCustomTaskFactoryBase.CreateTaskCalls.ShouldBe(0);
+        }
+
+        [Fact]
+        public void CustomTaskFactoryRejectedBeforeConstructionWhenForceTaskFactoryOutOfProc()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", "1");
+            TrackingCustomTaskFactoryBase.ResetCounters();
+
+            TaskRegistry registry = CreateCustomFactoryRegistry("CustomTask1", typeof(ThrowingInitializeTaskFactory));
+
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(() =>
+                registry.GetRegisteredTask(
+                    "CustomTask1",
+                    "none",
+                    TaskHostParameters.Empty,
+                    exactMatchRequired: false,
+                    new TargetLoggingContext(_loggingService, new BuildEventContext(1, 1, BuildEventContext.InvalidProjectContextId, 1)),
+                    ElementLocation.Create("none", 1, 2),
+                    isMultiThreadedBuild: false));
+
+            exception.ErrorCode.ShouldNotBe("MSB4291");
+            exception.BaseMessage.ShouldBe(
+                ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                    "CustomTaskFactoryOutOfProcNotSupported",
+                    typeof(ThrowingInitializeTaskFactory).FullName,
+                    "CustomTask1"));
+            TrackingCustomTaskFactoryBase.ConstructorCalls.ShouldBe(0);
+            TrackingCustomTaskFactoryBase.InitializeCalls.ShouldBe(0);
+        }
+
+        [Fact]
+        public void CustomTaskFactoryRejectionInMultiThreadedModeDoesNotPoisonRegistryCache()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", null);
+            TrackingCustomTaskFactoryBase.ResetCounters();
+
+            TaskRegistry registry = CreateCustomFactoryRegistry("CustomTask1", typeof(TrackingAttributedCustomTaskFactory));
+            var targetContext = new TargetLoggingContext(_loggingService, new BuildEventContext(1, 1, BuildEventContext.InvalidProjectContextId, 1));
+            ElementLocation location = ElementLocation.Create("none", 1, 2);
+
+            InvalidProjectFileException first = Should.Throw<InvalidProjectFileException>(() =>
+                registry.GetRegisteredTask("CustomTask1", "none", TaskHostParameters.Empty, exactMatchRequired: true, targetContext, location, isMultiThreadedBuild: true));
+            first.ErrorCode.ShouldBe("MSB4291");
+
+            // A repeated lookup in -mt mode must still throw MSB4291 instead of returning null from a poisoned cache.
+            InvalidProjectFileException second = Should.Throw<InvalidProjectFileException>(() =>
+                registry.GetRegisteredTask("CustomTask1", "none", TaskHostParameters.Empty, exactMatchRequired: true, targetContext, location, isMultiThreadedBuild: true));
+            second.ErrorCode.ShouldBe("MSB4291");
+            TrackingCustomTaskFactoryBase.ConstructorCalls.ShouldBe(0);
+            TrackingCustomTaskFactoryBase.InitializeCalls.ShouldBe(0);
+
+            // Reusing the same TaskRegistry in non-MT mode must still be able to initialize the factory.
+            TaskFactoryWrapper wrapper = registry.GetRegisteredTask("CustomTask1", "none", TaskHostParameters.Empty, exactMatchRequired: true, targetContext, location, isMultiThreadedBuild: false);
+            wrapper.ShouldNotBeNull();
+            TrackingCustomTaskFactoryBase.ConstructorCalls.ShouldBe(1);
+            TrackingCustomTaskFactoryBase.InitializeCalls.ShouldBe(1);
+        }
+
+        [Fact]
+        public void CachedCustomTaskFactoryStillRejectedInMultiThreadedMode()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", null);
+            TrackingCustomTaskFactoryBase.ResetCounters();
+
+            TaskRegistry registry = CreateCustomFactoryRegistry("CustomTask1", typeof(TrackingAttributedCustomTaskFactory));
+            var targetContext = new TargetLoggingContext(_loggingService, new BuildEventContext(1, 1, BuildEventContext.InvalidProjectContextId, 1));
+            ElementLocation location = ElementLocation.Create("none", 1, 2);
+
+            // Populate cache in non-MT mode first.
+            TaskFactoryWrapper wrapper = registry.GetRegisteredTask("CustomTask1", "none", TaskHostParameters.Empty, exactMatchRequired: true, targetContext, location, isMultiThreadedBuild: false);
+            wrapper.ShouldNotBeNull();
+
+            // Subsequent lookup in -mt mode must still reject the cached custom factory with MSB4291.
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(() =>
+                registry.GetRegisteredTask("CustomTask1", "none", TaskHostParameters.Empty, exactMatchRequired: true, targetContext, location, isMultiThreadedBuild: true));
+            exception.ErrorCode.ShouldBe("MSB4291");
+        }
+
+        [Fact]
+        public void CustomTaskFactoryInMultiThreadedBuildLogsOnlyMSB4291()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", null);
+            TrackingCustomTaskFactoryBase.ResetCounters();
+
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            TransientTestFile projectFile = folder.CreateFile("custom-factory.proj", $"""
+                <Project>
+                    <UsingTask TaskName="CustomTask1"
+                               TaskFactory="{typeof(ThrowingInitializeTaskFactory).FullName}"
+                               AssemblyFile="{typeof(ThrowingInitializeTaskFactory).Assembly.Location}" />
+                    <Target Name="Build">
+                        <CustomTask1 />
+                    </Target>
+                </Project>
+                """);
+
+            MockLogger logger = new(_output);
+            BuildParameters parameters = new()
+            {
+                MultiThreaded = true,
+                EnableNodeReuse = false,
+                Loggers = [logger],
+            };
+
+            using BuildManager manager = new();
+            BuildResult result = manager.Build(
+                parameters,
+                new BuildRequestData(projectFile.Path, new Dictionary<string, string>(), null, ["Build"], null));
+
+            result.ShouldHaveFailed();
+            BuildErrorEventArgs error = logger.Errors.ShouldHaveSingleItem();
+            error.Code.ShouldBe("MSB4291");
+            TrackingCustomTaskFactoryBase.ConstructorCalls.ShouldBe(0);
+            TrackingCustomTaskFactoryBase.InitializeCalls.ShouldBe(0);
+            TrackingCustomTaskFactoryBase.CreateTaskCalls.ShouldBe(0);
+        }
+
+        [Fact]
+        public void UnusedOrSkippedCustomTaskFactorySucceedsInMultiThreadedBuild()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", null);
+            TrackingCustomTaskFactoryBase.ResetCounters();
+
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            TransientTestFile projectFile = folder.CreateFile("unused-custom-factory.proj", $"""
+                <Project>
+                    <UsingTask TaskName="CustomTask1"
+                               TaskFactory="{typeof(ThrowingConstructorTaskFactory).FullName}"
+                               AssemblyFile="{typeof(ThrowingConstructorTaskFactory).Assembly.Location}" />
+                    <Target Name="Build">
+                        <CustomTask1 Condition="false" />
+                        <Message Text="Skipped custom task cleanly" Importance="high" />
+                    </Target>
+                </Project>
+                """);
+
+            MockLogger logger = new(_output);
+            BuildParameters parameters = new()
+            {
+                MultiThreaded = true,
+                EnableNodeReuse = false,
+                Loggers = [logger],
+            };
+
+            using BuildManager manager = new();
+            BuildResult result = manager.Build(
+                parameters,
+                new BuildRequestData(projectFile.Path, new Dictionary<string, string>(), null, ["Build"], null));
+
+            result.ShouldHaveSucceeded();
+            logger.AssertNoErrors();
+            TrackingCustomTaskFactoryBase.ConstructorCalls.ShouldBe(0);
+        }
+
+        private TaskRegistry CreateCustomFactoryRegistry(string taskName, Type factoryType)
+        {
+            ProjectRootElement project = ProjectRootElement.Create();
+            ProjectUsingTaskElement element = project.AddUsingTask(taskName, factoryType.Assembly.Location, null);
+            element.TaskFactory = factoryType.FullName;
+            return CreateTaskRegistryAndRegisterTasks([element]);
+        }
         #endregion
 
         #region ParameterGroupTests
@@ -2314,6 +2510,104 @@ namespace Microsoft.Build.UnitTests.BackEnd
             public ITask CreateTask(IBuildEngine taskFactoryLoggingHost) => null;
 
             public void CleanupTask(ITask task) { }
+        }
+
+        [MSBuildMultiThreadableTask]
+        public sealed class AttributedCustomFactoryTestTask : Task
+        {
+            public override bool Execute() => true;
+        }
+
+        public abstract class TrackingCustomTaskFactoryBase : ITaskFactory
+        {
+            // Stored on AppDomain.CurrentDomain because TaskRegistry loads AssemblyFile factories into a separate
+            // AssemblyLoadContext on .NET Core, which has isolated static fields from the test assembly's context.
+            private const string ConstructorCallsKey = "TaskRegistry_Tests.TrackingCustomTaskFactory.ConstructorCalls";
+            private const string InitializeCallsKey = "TaskRegistry_Tests.TrackingCustomTaskFactory.InitializeCalls";
+            private const string CreateTaskCallsKey = "TaskRegistry_Tests.TrackingCustomTaskFactory.CreateTaskCalls";
+
+            public static int ConstructorCalls => GetCounter(ConstructorCallsKey);
+            public static int InitializeCalls => GetCounter(InitializeCallsKey);
+            public static int CreateTaskCalls => GetCounter(CreateTaskCallsKey);
+
+            public static void ResetCounters()
+            {
+                AppDomain.CurrentDomain.SetData(ConstructorCallsKey, 0);
+                AppDomain.CurrentDomain.SetData(InitializeCallsKey, 0);
+                AppDomain.CurrentDomain.SetData(CreateTaskCallsKey, 0);
+            }
+
+            protected static void IncrementConstructorCalls() => IncrementCounter(ConstructorCallsKey);
+            protected static void IncrementInitializeCalls() => IncrementCounter(InitializeCallsKey);
+            protected static void IncrementCreateTaskCalls() => IncrementCounter(CreateTaskCallsKey);
+
+            private static int GetCounter(string key) => AppDomain.CurrentDomain.GetData(key) is int value ? value : 0;
+
+            private static void IncrementCounter(string key) => AppDomain.CurrentDomain.SetData(key, GetCounter(key) + 1);
+
+            public virtual string FactoryName => GetType().Name;
+            public virtual Type TaskType => typeof(AttributedCustomFactoryTestTask);
+
+            public virtual bool Initialize(string taskName, IDictionary<string, TaskPropertyInfo> parameterGroup, string taskBody, IBuildEngine taskFactoryLoggingHost)
+            {
+                IncrementInitializeCalls();
+                return true;
+            }
+
+            public TaskPropertyInfo[] GetTaskParameters() => [];
+
+            public ITask CreateTask(IBuildEngine taskFactoryLoggingHost)
+            {
+                IncrementCreateTaskCalls();
+                return new AttributedCustomFactoryTestTask();
+            }
+
+            public void CleanupTask(ITask task) { }
+        }
+
+        public sealed class TrackingAttributedCustomTaskFactory : TrackingCustomTaskFactoryBase
+        {
+            public TrackingAttributedCustomTaskFactory()
+            {
+                IncrementConstructorCalls();
+            }
+        }
+
+        public sealed class ThrowingConstructorTaskFactory : TrackingCustomTaskFactoryBase
+        {
+            public ThrowingConstructorTaskFactory()
+            {
+                IncrementConstructorCalls();
+                throw new InvalidOperationException("Custom task factory constructor should not be invoked in multithreaded mode.");
+            }
+        }
+
+        public sealed class ThrowingInitializeTaskFactory : TrackingCustomTaskFactoryBase
+        {
+            public ThrowingInitializeTaskFactory()
+            {
+                IncrementConstructorCalls();
+            }
+
+            public override bool Initialize(string taskName, IDictionary<string, TaskPropertyInfo> parameterGroup, string taskBody, IBuildEngine taskFactoryLoggingHost)
+            {
+                IncrementInitializeCalls();
+                throw new InvalidOperationException("Custom task factory Initialize should not be invoked in multithreaded mode.");
+            }
+        }
+
+        public sealed class FailingInitializeTaskFactory : TrackingCustomTaskFactoryBase
+        {
+            public FailingInitializeTaskFactory()
+            {
+                IncrementConstructorCalls();
+            }
+
+            public override bool Initialize(string taskName, IDictionary<string, TaskPropertyInfo> parameterGroup, string taskBody, IBuildEngine taskFactoryLoggingHost)
+            {
+                IncrementInitializeCalls();
+                return false;
+            }
         }
     }
 }
