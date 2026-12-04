@@ -3,8 +3,6 @@
 
 using System;
 using System.IO;
-using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Framework;
@@ -27,18 +25,6 @@ namespace Microsoft.Build.Evaluation.Expander
             }
 
             return true;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void LogFunctionCall(Type receiverType, string methodName, string fileName, object? objectInstance, object[] args)
-        {
-            var logFile = Path.Combine(Directory.GetCurrentDirectory(), fileName);
-
-            var argSignature = args != null
-                ? string.Join(", ", args.Select(a => a?.GetType().Name ?? "null"))
-                : string.Empty;
-
-            File.AppendAllText(logFile, $"ReceiverType={receiverType?.FullName}; ObjectInstanceType={objectInstance?.GetType().FullName}; MethodName={methodName}({argSignature})\n");
         }
 
         internal static bool TryExecutePathFunction(string methodName, out object? returnVal, object[] args)
@@ -926,10 +912,6 @@ namespace Microsoft.Build.Evaluation.Expander
                     returnVal = i.ToString(arg0);
                     return true;
                 }
-            }
-            if (Traits.Instance.LogPropertyFunctionsRequiringReflection)
-            {
-                LogFunctionCall(receiverType, methodName, "PropertyFunctionsRequiringReflection", objectInstance, args);
             }
 
             return false;
