@@ -44,7 +44,7 @@ public interface IMultiThreadableTask : ITask
 }
 ```
 
-Built-in MSBuild tasks initialize `TaskEnvironment` with a `MultiProcessTaskEnvironmentDriver`-backed default. This ensures tasks have a usable `TaskEnvironment` even when explicitly instantiated outside the engine (e.g., `new Copy()`). Both the engine's in-proc path (`TaskExecutionHost.InitializeForBatch`) and the out-of-proc task host assign the appropriate environment before setting task parameters and calling `Execute()`, so hosted tasks do not need to provide their own default.
+Built-in MSBuild tasks initialize `TaskEnvironment` with a `MultiProcessTaskEnvironmentDriver`-backed default. `TaskEnvironment.Fallback` provides access to the process working directory and environment for multiprocess execution and direct task construction (e.g., `new Copy()`). Both the engine's in-proc path (`TaskExecutionHost.InitializeForBatch`) and the out-of-proc task host assign the appropriate environment before setting task parameters and calling `Execute()`, so hosted tasks do not need to provide their own default.
 
 #### Constructor Injection of `TaskEnvironment`
 

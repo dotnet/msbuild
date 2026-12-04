@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using Microsoft.Build.Internal;
+using Microsoft.Build.Shared;
 
 namespace Microsoft.Build.Framework
 {
@@ -40,6 +41,18 @@ namespace Microsoft.Build.Framework
         /// <inheritdoc/>
         public AbsolutePath GetAbsolutePath(string path)
         {
+            ArgumentException.ThrowIfNullOrEmpty(path);
+
+            if (NativeMethods.IsWindows &&
+                ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_11) &&
+                FileUtilitiesRegex.TryGetDriveRelativePath(path, out string driveRelativePath))
+            {
+                // Preserve the per-drive current directory used by file APIs in multi-process mode.
+                AbsolutePath driveDirectory = new(Path.GetFullPath(driveRelativePath.Substring(0, 2)));
+                AbsolutePath absolutePath = new(driveRelativePath, driveDirectory);
+                return new AbsolutePath(absolutePath.Value, path, ignoreRootedCheck: true);
+            }
+
             return new AbsolutePath(path, ProjectDirectory);
         }
 
