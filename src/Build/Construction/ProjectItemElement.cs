@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Xml;
+using Microsoft.Build.Framework;
 using Microsoft.Build.ObjectModelRemoting;
 using Microsoft.Build.Shared;
 
@@ -85,6 +86,50 @@ namespace Microsoft.Build.Construction
             get => ElementName;
             set => ChangeItemType(value);
         }
+
+        /// <summary>
+        /// Gets or sets the unevaluated phase of an item. Only items inside a target use this value.
+        /// </summary>
+        public string MSBuildPhase
+        {
+            get => GetAttributeValue(XMakeAttributes.msbuildPhase);
+            set
+            {
+                if (!ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14))
+                {
+                    foreach (ProjectMetadataElement metadata in Metadata)
+                    {
+                        if (metadata.ExpressedAsAttribute && string.Equals(metadata.Name, XMakeAttributes.msbuildPhase, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (string.IsNullOrEmpty(value))
+                            {
+                                RemoveChild(metadata);
+                            }
+                            else
+                            {
+                                metadata.Value = value;
+                            }
+
+                            return;
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(value))
+                    {
+                        AddMetadata(XMakeAttributes.msbuildPhase, value, expressAsAttribute: true);
+                    }
+                }
+                else
+                {
+                    SetOrRemoveAttribute(XMakeAttributes.msbuildPhase, value, "Set item MSBuildPhase {0}", value);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Location of the MSBuildPhase attribute, if present.
+        /// </summary>
+        public ElementLocation MSBuildPhaseLocation => GetAttributeLocation(XMakeAttributes.msbuildPhase);
 
         /// <summary>
         /// Gets or sets the Include value.

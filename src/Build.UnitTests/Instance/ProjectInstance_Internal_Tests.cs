@@ -80,6 +80,122 @@ namespace Microsoft.Build.UnitTests.OM.Instance
             }
         }
 
+        [Theory]
+        [InlineData(false, "$(InvocationPhase)")]
+        [InlineData(false, "")]
+        [InlineData(true, "legacy")]
+        public void PhaseExpressionsAndLocationsSurviveProjectTranslation(bool disabled, string invocationPhase)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            ChangeWaves.ResetStateForTests();
+
+            using ProjectRootElementFromString source = new($$"""
+                <Project>
+                  <PropertyGroup><Phase>Compute</Phase></PropertyGroup>
+                  <UsingTask TaskName="MyTask" AssemblyName="MyTasks" DefaultPhase="$(Phase)" />
+                  <Target Name="Build"><MyTask MSBuildPhase="{{invocationPhase}}" /></Target>
+                </Project>
+                """);
+            ProjectInstance original = new(source.Project) { TranslateEntireState = true };
+            var identity = new TaskRegistry.RegisteredTaskIdentity("MyTask", TaskHostParameters.Empty);
+            TaskRegistry.RegisteredTaskRecord registration = original.TaskRegistry.TaskRegistrations[identity].ShouldHaveSingleItem();
+            ProjectTaskInstance task = (ProjectTaskInstance)original.Targets["Build"].Children[0];
+
+            registration.DefaultPhase.ShouldBe("$(Phase)");
+            task.MSBuildPhase.ShouldBe(disabled ? string.Empty : invocationPhase);
+            task.Parameters.ContainsKey("MSBuildPhase").ShouldBe(disabled);
+
+            ((ITranslatable)original).Translate(TranslationHelpers.GetWriteTranslator());
+            ProjectInstance copy = ProjectInstance.FactoryForDeserialization(TranslationHelpers.GetReadTranslator());
+            TaskRegistry.RegisteredTaskRecord copiedRegistration = copy.TaskRegistry.TaskRegistrations[identity].ShouldHaveSingleItem();
+            ProjectTaskInstance copiedTask = (ProjectTaskInstance)copy.Targets["Build"].Children[0];
+
+            copiedRegistration.DefaultPhase.ShouldBe("$(Phase)");
+            copiedTask.MSBuildPhase.ShouldBe(disabled ? string.Empty : invocationPhase);
+            if (disabled)
+            {
+                task.MSBuildPhaseLocation.ShouldBeNull();
+                copiedTask.MSBuildPhaseLocation.ShouldBeNull();
+                copiedTask.Parameters["MSBuildPhase"].ShouldBe(invocationPhase);
+            }
+            else
+            {
+                task.MSBuildPhaseLocation.ShouldNotBeNull();
+                copiedTask.MSBuildPhaseLocation.Line.ShouldBe(task.MSBuildPhaseLocation.Line);
+            }
+
+            ProjectTaskElement regenerated = copy.ToProjectRootElement().Targets.Single().Tasks.Single();
+            regenerated.MSBuildPhase.ShouldBe(invocationPhase);
+            regenerated.Parameters.ContainsKey("MSBuildPhase").ShouldBe(disabled);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PropertyAndItemPhaseExpressionsSurviveTranslation(bool disabled)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            ChangeWaves.ResetStateForTests();
+
+            using ProjectRootElementFromString source = new("""
+                <Project>
+                  <Target Name="Build">
+                    <PropertyGroup><P MSBuildPhase="$(Phase)">value</P><DefaultP>value</DefaultP></PropertyGroup>
+                    <ItemGroup><I Include="value" MSBuildPhase="$(Phase)" /><DefaultI Include="value" /></ItemGroup>
+                  </Target>
+                </Project>
+                """);
+            ProjectInstance original = new(source.Project) { TranslateEntireState = true };
+            ((ITranslatable)original).Translate(TranslationHelpers.GetWriteTranslator());
+            ProjectInstance copy = ProjectInstance.FactoryForDeserialization(TranslationHelpers.GetReadTranslator());
+            var propertyGroup = (ProjectPropertyGroupTaskInstance)copy.Targets["Build"].Children[0];
+            var itemGroup = (ProjectItemGroupTaskInstance)copy.Targets["Build"].Children[1];
+            var properties = propertyGroup.Properties.ToArray();
+            var items = itemGroup.Items.ToArray();
+
+            properties[0].MSBuildPhase.ShouldBe("$(Phase)");
+            properties[0].MSBuildPhaseLocation.ShouldNotBeNull();
+            properties[1].MSBuildPhase.ShouldBeEmpty();
+            items[0].MSBuildPhase.ShouldBe(disabled ? string.Empty : "$(Phase)");
+            items[1].MSBuildPhase.ShouldBeEmpty();
+            if (disabled)
+            {
+                items[0].MSBuildPhaseLocation.ShouldBeNull();
+                items[0].Metadata.ShouldHaveSingleItem().Value.ShouldBe("$(Phase)");
+            }
+            else
+            {
+                items[0].MSBuildPhaseLocation.ShouldNotBeNull();
+                items[0].Metadata.ShouldBeEmpty();
+            }
+
+            items[0].DeepClone().MSBuildPhase.ShouldBe(items[0].MSBuildPhase);
+            properties[0].DeepClone().MSBuildPhase.ShouldBe(properties[0].MSBuildPhase);
+        }
+
+        [Theory]
+        [InlineData(false, "MSBuildPhase")]
+        [InlineData(true, "msbuildphase")]
+        public void PropertyAndItemPhasePreservesOrdinaryBuild(bool disabled, string attributeName)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            ChangeWaves.ResetStateForTests();
+            string project = $$"""
+                <Project>
+                  <Target Name="Build">
+                    <PropertyGroup><P MSBuildPhase="Compute">value</P></PropertyGroup>
+                    <ItemGroup><I Include="item" {{attributeName}}="legacy" /></ItemGroup>
+                    <Message Text="RESULT:$(P):%(I.MSBuildPhase)" Importance="high" />
+                  </Target>
+                </Project>
+                """;
+            MockLogger logger = ObjectModelHelpers.BuildProjectExpectSuccess(project, _output);
+            logger.AssertLogContains(disabled ? "RESULT:value:legacy" : "RESULT:value:");
+        }
+
         /// <summary>
         /// InitialTargets and DefaultTargets with imported projects.
         /// DefaultTargets are not read from imported projects.

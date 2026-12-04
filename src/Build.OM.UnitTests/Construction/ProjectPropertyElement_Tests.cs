@@ -5,6 +5,8 @@ using System;
 using System.IO;
 using System.Xml;
 using Microsoft.Build.Construction;
+using Microsoft.Build.Framework;
+using Shouldly;
 using Xunit;
 using InvalidProjectFileException = Microsoft.Build.Exceptions.InvalidProjectFileException;
 
@@ -17,6 +19,23 @@ namespace Microsoft.Build.UnitTests.OM.Construction
     /// </summary>
     public class ProjectPropertyElement_Tests
     {
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PhaseAttributeIsNotAllowedOnProjectProperties(bool disabled)
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            ChangeWaves.ResetStateForTests();
+
+            Should.Throw<InvalidProjectFileException>(() => new ProjectRootElementFromString("""
+                <Project><PropertyGroup><P MSBuildPhase="Compute">value</P></PropertyGroup></Project>
+                """));
+            Should.Throw<InvalidProjectFileException>(() => new ProjectRootElementFromString("""
+                <Project><Choose><When Condition="true"><PropertyGroup><P MSBuildPhase="Compute">value</P></PropertyGroup></When></Choose></Project>
+                """));
+        }
+
         /// <summary>
         /// Read simple property
         /// </summary>

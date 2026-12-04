@@ -32,6 +32,11 @@ namespace Microsoft.Build.Execution
         private string _condition;
 
         /// <summary>
+        /// Unevaluated MSBuildPhase, if any.
+        /// </summary>
+        private string _msbuildPhase;
+
+        /// <summary>
         /// Location of this element
         /// </summary>
         private ElementLocation _location;
@@ -42,20 +47,28 @@ namespace Microsoft.Build.Execution
         private ElementLocation _conditionLocation;
 
         /// <summary>
+        /// Location of the MSBuildPhase, if any.
+        /// </summary>
+        private ElementLocation _msbuildPhaseLocation;
+
+        /// <summary>
         /// Constructor called by the Evaluator.
         /// </summary>
-        internal ProjectPropertyGroupTaskPropertyInstance(string name, string value, string condition, ElementLocation location, ElementLocation conditionLocation)
+        internal ProjectPropertyGroupTaskPropertyInstance(string name, string value, string condition, string msbuildPhase, ElementLocation location, ElementLocation conditionLocation, ElementLocation msbuildPhaseLocation)
         {
             Assumed.NotNull(name);
             Assumed.NotNull(value);
             Assumed.NotNull(condition);
+            Assumed.NotNull(msbuildPhase);
             Assumed.NotNull(location);
 
             _name = name;
             _value = value;
             _condition = condition;
+            _msbuildPhase = msbuildPhase;
             _location = location;
             _conditionLocation = conditionLocation;
+            _msbuildPhaseLocation = msbuildPhaseLocation;
         }
 
         /// <summary>
@@ -67,8 +80,10 @@ namespace Microsoft.Build.Execution
             _name = that._name;
             _value = that._value;
             _condition = that._condition;
+            _msbuildPhase = that._msbuildPhase;
             _location = that._location;
             _conditionLocation = that._conditionLocation;
+            _msbuildPhaseLocation = that._msbuildPhaseLocation;
         }
 
         private ProjectPropertyGroupTaskPropertyInstance()
@@ -106,6 +121,17 @@ namespace Microsoft.Build.Execution
         }
 
         /// <summary>
+        /// Unevaluated MSBuildPhase value.
+        /// May be empty string.
+        /// </summary>
+        public string MSBuildPhase
+        {
+            [DebuggerStepThrough]
+            get
+            { return _msbuildPhase; }
+        }
+
+        /// <summary>
         /// Location of the original element
         /// </summary>
         public ElementLocation Location
@@ -122,6 +148,14 @@ namespace Microsoft.Build.Execution
         }
 
         /// <summary>
+        /// Location of the MSBuildPhase, if any.
+        /// </summary>
+        public ElementLocation MSBuildPhaseLocation
+        {
+            get { return _msbuildPhaseLocation; }
+        }
+
+        /// <summary>
         /// Deep clone
         /// </summary>
         internal ProjectPropertyGroupTaskPropertyInstance DeepClone()
@@ -134,8 +168,10 @@ namespace Microsoft.Build.Execution
             translator.Translate(ref _name);
             translator.Translate(ref _value);
             translator.Translate(ref _condition);
+            translator.Translate(ref _msbuildPhase);
             translator.Translate(ref _location, ElementLocation.FactoryForDeserialization);
             translator.Translate(ref _conditionLocation, ElementLocation.FactoryForDeserialization);
+            translator.Translate(ref _msbuildPhaseLocation, ElementLocation.FactoryForDeserialization);
         }
 
         internal static ProjectPropertyGroupTaskPropertyInstance FactoryForDeserialization(ITranslator translator)

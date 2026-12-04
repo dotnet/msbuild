@@ -562,7 +562,7 @@ namespace Microsoft.Build.Evaluation
 
             foreach (ProjectPropertyElement propertyElement in propertyGroupElement.Properties)
             {
-                ProjectPropertyGroupTaskPropertyInstance property = new ProjectPropertyGroupTaskPropertyInstance(propertyElement.Name, propertyElement.Value, propertyElement.Condition, propertyElement.Location, propertyElement.ConditionLocation);
+                ProjectPropertyGroupTaskPropertyInstance property = new ProjectPropertyGroupTaskPropertyInstance(propertyElement.Name, propertyElement.Value, propertyElement.Condition, propertyElement.MSBuildPhase, propertyElement.Location, propertyElement.ConditionLocation, propertyElement.MSBuildPhaseLocation);
                 properties.Add(property);
             }
 
@@ -589,6 +589,7 @@ namespace Microsoft.Build.Evaluation
         private static ProjectItemGroupTaskInstance ReadItemGroupUnderTargetElement(ProjectItemGroupElement itemGroupElement)
         {
             List<ProjectItemGroupTaskItemInstance> items = new List<ProjectItemGroupTaskItemInstance>(itemGroupElement.Count);
+            bool phaseReserved = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14);
 
             foreach (ProjectItemElement itemElement in itemGroupElement.Items)
             {
@@ -615,6 +616,7 @@ namespace Microsoft.Build.Evaluation
                     itemElement.RemoveMetadata,
                     itemElement.KeepDuplicates,
                     itemElement.Condition,
+                    phaseReserved ? itemElement.MSBuildPhase : string.Empty,
                     itemElement.Location,
                     itemElement.IncludeLocation,
                     itemElement.ExcludeLocation,
@@ -625,6 +627,7 @@ namespace Microsoft.Build.Evaluation
                     itemElement.RemoveMetadataLocation,
                     itemElement.KeepDuplicatesLocation,
                     itemElement.ConditionLocation,
+                    phaseReserved ? itemElement.MSBuildPhaseLocation : null,
                     metadata));
             }
 

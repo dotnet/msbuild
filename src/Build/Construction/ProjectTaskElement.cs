@@ -118,6 +118,35 @@ namespace Microsoft.Build.Construction
         }
 
         /// <summary>
+        /// Gets or sets the unevaluated phase for the task.
+        /// Returns an empty string if it is not present.
+        /// Removes the attribute if the value to set is empty.
+        /// </summary>
+        public string MSBuildPhase
+        {
+            get => GetAttributeValue(XMakeAttributes.msbuildPhase);
+
+            set
+            {
+                if (!XMakeAttributes.IsSpecialTaskAttribute(XMakeAttributes.msbuildPhase))
+                {
+                    if (string.IsNullOrEmpty(value))
+                    {
+                        RemoveParameter(XMakeAttributes.msbuildPhase);
+                    }
+                    else
+                    {
+                        SetParameter(XMakeAttributes.msbuildPhase, value);
+                    }
+                }
+                else
+                {
+                    SetOrRemoveAttribute(XMakeAttributes.msbuildPhase, value, "Set task MSBuildPhase {0}", value);
+                }
+            }
+        }
+
+        /// <summary>
         /// Gets the task name
         /// </summary>
         public string Name => ElementName;
@@ -204,6 +233,12 @@ namespace Microsoft.Build.Construction
         /// If there is no such attribute, returns null;
         /// </summary>
         public ElementLocation MSBuildArchitectureLocation => GetAttributeLocation(XMakeAttributes.msbuildArchitecture);
+
+        /// <summary>
+        /// Location of the "MSBuildPhase" attribute on this element, if any.
+        /// If there is no such attribute, returns null.
+        /// </summary>
+        public ElementLocation MSBuildPhaseLocation => GetAttributeLocation(XMakeAttributes.msbuildPhase);
 
         /// <summary>
         /// Retrieves a copy of the parameters as used during evaluation.

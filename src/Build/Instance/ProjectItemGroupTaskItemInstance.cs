@@ -69,6 +69,11 @@ namespace Microsoft.Build.Execution
         private string _condition;
 
         /// <summary>
+        /// Unevaluated MSBuildPhase, if any.
+        /// </summary>
+        private string _msbuildPhase;
+
+        /// <summary>
         /// Location of this element
         /// </summary>
         private ElementLocation _location;
@@ -119,6 +124,11 @@ namespace Microsoft.Build.Execution
         private ElementLocation _conditionLocation;
 
         /// <summary>
+        /// Location of the MSBuildPhase, if any.
+        /// </summary>
+        private ElementLocation _msbuildPhaseLocation;
+
+        /// <summary>
         /// Ordered collection of unevaluated metadata.
         /// May be null.
         /// </summary>
@@ -146,6 +156,7 @@ namespace Microsoft.Build.Execution
             string removeMetadata,
             string keepDuplicates,
             string condition,
+            string msbuildPhase,
             ElementLocation location,
             ElementLocation includeLocation,
             ElementLocation excludeLocation,
@@ -156,6 +167,7 @@ namespace Microsoft.Build.Execution
             ElementLocation removeMetadataLocation,
             ElementLocation keepDuplicatesLocation,
             ElementLocation conditionLocation,
+            ElementLocation msbuildPhaseLocation,
             List<ProjectItemGroupTaskMetadataInstance> metadata)
         {
             Assumed.NotNull(itemType);
@@ -166,6 +178,7 @@ namespace Microsoft.Build.Execution
             Assumed.NotNull(removeMetadata);
             Assumed.NotNull(keepDuplicates);
             Assumed.NotNull(condition);
+            Assumed.NotNull(msbuildPhase);
             Assumed.NotNull(location);
 
             _itemType = itemType;
@@ -178,6 +191,7 @@ namespace Microsoft.Build.Execution
             _removeMetadata = removeMetadata;
             _keepDuplicates = keepDuplicates;
             _condition = condition;
+            _msbuildPhase = msbuildPhase;
             _location = location;
             _includeLocation = includeLocation;
             _excludeLocation = excludeLocation;
@@ -188,6 +202,7 @@ namespace Microsoft.Build.Execution
             _removeMetadataLocation = removeMetadataLocation;
             _keepDuplicatesLocation = keepDuplicatesLocation;
             _conditionLocation = conditionLocation;
+            _msbuildPhaseLocation = msbuildPhaseLocation;
             _metadata = metadata;
         }
 
@@ -211,6 +226,7 @@ namespace Microsoft.Build.Execution
             _removeMetadata = that._removeMetadata;
             _keepDuplicates = that._keepDuplicates;
             _condition = that._condition;
+            _msbuildPhase = that._msbuildPhase;
             _metadata = that._metadata;
         }
 
@@ -312,6 +328,17 @@ namespace Microsoft.Build.Execution
             [DebuggerStepThrough]
             get
             { return _condition; }
+        }
+
+        /// <summary>
+        /// Unevaluated MSBuildPhase value.
+        /// May be empty string.
+        /// </summary>
+        public string MSBuildPhase
+        {
+            [DebuggerStepThrough]
+            get
+            { return _msbuildPhase; }
         }
 
         /// <summary>
@@ -430,6 +457,16 @@ namespace Microsoft.Build.Execution
         }
 
         /// <summary>
+        /// Location of the MSBuildPhase, if any.
+        /// </summary>
+        public ElementLocation MSBuildPhaseLocation
+        {
+            [DebuggerStepThrough]
+            get
+            { return _msbuildPhaseLocation; }
+        }
+
+        /// <summary>
         /// Deep clone
         /// </summary>
         internal ProjectItemGroupTaskItemInstance DeepClone()
@@ -449,6 +486,7 @@ namespace Microsoft.Build.Execution
             translator.Translate(ref _removeMetadata);
             translator.Translate(ref _keepDuplicates);
             translator.Translate(ref _condition);
+            translator.Translate(ref _msbuildPhase);
             translator.Translate(ref _location, ElementLocation.FactoryForDeserialization);
             translator.Translate(ref _includeLocation, ElementLocation.FactoryForDeserialization);
             translator.Translate(ref _excludeLocation, ElementLocation.FactoryForDeserialization);
@@ -459,6 +497,7 @@ namespace Microsoft.Build.Execution
             translator.Translate(ref _matchOnMetadataLocation, ElementLocation.FactoryForDeserialization);
             translator.Translate(ref _matchOnMetadataOptionsLocation, ElementLocation.FactoryForDeserialization);
             translator.Translate(ref _conditionLocation, ElementLocation.FactoryForDeserialization);
+            translator.Translate(ref _msbuildPhaseLocation, ElementLocation.FactoryForDeserialization);
             translator.Translate(ref _metadata, ProjectItemGroupTaskMetadataInstance.FactoryForDeserialization);
         }
 
