@@ -285,7 +285,7 @@ internal partial class Expander<P, I>
 
                 var methodStartIndex = indexerEndIndex + 1;
 
-                functionBuilder.SetReceiverType(propertyValue.GetType());
+                functionBuilder.SetReceiverType(GetReceiverBindingType(propertyValue.GetType()));
 
                 ConstructIndexerFunction(expressionFunction, elementLocation, propertyValue, methodStartIndex, indexerEndIndex, ref functionBuilder);
             }
@@ -316,7 +316,7 @@ internal partial class Expander<P, I>
 
                 // If we are recursively acting on a type that has been already produced then pass that type inwards (e.g. we are interpreting a function call chain)
                 // Otherwise, the receiver of the function is a string
-                var receiverType = propertyValue?.GetType() ?? typeof(string);
+                var receiverType = propertyValue is null ? typeof(string) : GetReceiverBindingType(propertyValue.GetType());
 
                 functionBuilder.Receiver = functionReceiver;
                 functionBuilder.SetReceiverType(receiverType);
@@ -1165,6 +1165,15 @@ internal partial class Expander<P, I>
 
         private static bool IsInstanceMethodAvailable(Type receiverType, string methodName)
         {
+            bool alwaysExcluded = PropertyFunctionReceiver.IsAlwaysExcluded(methodName);
+
+            // Members permitted by the restricted policy are also permitted in the unrestricted mode.
+            if (!alwaysExcluded
+                && (receiverType == typeof(string) || PropertyFunctionReceiver.IsAllowed(receiverType, methodName)))
+            {
+                return true;
+            }
+
             // The escape hatch opens everything (this preserves the historical behavior, including
             // allowing GetType). The feature switch also preserves the legacy
             // MSBUILDENABLEALLPROPERTYFUNCTIONS environment-variable behavior in untrimmed builds; under
@@ -1176,23 +1185,28 @@ internal partial class Expander<P, I>
 
             // GetType is excluded outside the escape hatch: it returns an open-ended Type that would
             // make the reachable member surface unpredictable.
-            if (string.Equals("GetType", methodName, StringComparison.OrdinalIgnoreCase))
+            if (alwaysExcluded)
             {
                 return false;
             }
 
-            // When restriction is on - the default under trimming, opt-in otherwise - instance
-            // "dotting in" is limited to a curated set of receiver types so the members reachable by
-            // reflection are predictable and statically known. Under trimming
-            // RestrictPropertyFunctionReceivers is substituted true, so the unrestricted 'return true'
-            // below is removed, keeping the property-function path trim compatible.
-            if (FeatureSwitches.RestrictPropertyFunctionReceivers)
-            {
-                return PropertyFunctionReceiver.IsAllowed(receiverType, methodName);
-            }
-
-            return true;
+            // The wave provides a temporary compatibility opt-out for untrimmed hosts. The feature
+            // switch remains independently sufficient: trimming substitutes true and removes the
+            // unrestricted branch even when the wave is disabled at runtime.
+            return !FeatureSwitches.RestrictPropertyFunctionReceivers
+                && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15);
         }
+
+        /// <summary>
+        /// Returns the type to bind a chained receiver against. A non-public receiver type is mapped
+        /// only while the receiver restriction is active, so unrestricted modes keep the runtime type.
+        /// </summary>
+        private static Type GetReceiverBindingType(Type runtimeType)
+            => runtimeType.IsVisible
+                || FeatureSwitches.EnableAllPropertyFunctions
+                || (!FeatureSwitches.RestrictPropertyFunctionReceivers && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+                    ? runtimeType
+                    : PropertyFunctionReceiver.GetBindingType(runtimeType);
 
         /// <summary>
         /// Finds a public method on the receiver type by name (case-insensitive) and exact
