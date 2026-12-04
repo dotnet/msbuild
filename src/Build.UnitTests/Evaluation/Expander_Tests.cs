@@ -5460,6 +5460,9 @@ $(
         [InlineData("$([System.String]::new('Hi').Equals('Hello'))")]
         [InlineData("$([System.IO.Path]::GetFileNameWithoutExtension('C:\\folder\\file.txt'))")]
         [InlineData("$([Microsoft.Build.Evaluation.IntrinsicFunctions]::NormalizeDirectory('C:/folder1/./folder2/'))")]
+        [InlineData("$([MSBuild]::NormalizeDirectory('C:/folder1/', 'folder2'))")]
+        [InlineData("$([MSBuild]::NormalizeDirectory('C:/folder1/', 'folder2', 'folder3'))")]
+        [InlineData("$([MSBuild]::MakeRelative('C:/folder1/', 'C:/folder1/folder2/file.txt'))")]
         [InlineData("$([Microsoft.Build.Evaluation.IntrinsicFunctions]::IsOSPlatform('Windows'))")]
         public void FastPathValidationTest(string methodInvocationMetadata)
         {
@@ -5472,7 +5475,7 @@ $(
         [Theory]
         [InlineData("$([System.String]::new('abc').ToUpper())", "ReceiverType=System.String; ObjectInstanceType=System.String; MethodName=ToUpper()")]
         [InlineData("$([System.IO.Path]::GetExtension('a.txt'))", "ReceiverType=System.IO.Path; ObjectInstanceType=; MethodName=GetExtension(String)")]
-        [InlineData("$([MSBuild]::MakeRelative('a', 'a'))", "ReceiverType=Microsoft.Build.Evaluation.IntrinsicFunctions; ObjectInstanceType=; MethodName=MakeRelative(String, String)")]
+        [InlineData("$([MSBuild]::IsOsUnixLike())", "ReceiverType=Microsoft.Build.Evaluation.IntrinsicFunctions; ObjectInstanceType=; MethodName=IsOsUnixLike()")]
         [InlineData("$([System.Version]::new('1.0'))", "ReceiverType=System.Version; ObjectInstanceType=; MethodName=new(String)")]
         public void ReflectionLog_RecordsCallsInvokedByReflection(string expression, string expectedLine)
         {
@@ -5480,6 +5483,21 @@ $(
 
             // The .NET SDK's EvaluatorFastPathTests compares these lines exactly.
             ExpandAndReadReflectionLog(env, expression).ShouldHaveSingleItem().ShouldBe(expectedLine);
+        }
+
+        [Theory]
+        [InlineData("$([MSBuild]::NormalizeDirectory('C:/folder1/', null))")]
+        [InlineData("$([MSBuild]::MakeRelative(null, 'C:/folder1/'))")]
+        public void ReflectionLog_NullArgumentFailsWithoutReflection(string expression)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+
+            // The well-known implementation passes null through, so the function itself throws
+            // ArgumentNullException, which is reported as a project error, as it was through reflection.
+            Should.Throw<InvalidProjectFileException>(() => ExpandAndReadReflectionLog(env, expression));
+
+            // ExpandAndReadReflectionLog switched to an empty folder before expanding.
+            File.Exists("PropertyFunctionsRequiringReflection").ShouldBeFalse();
         }
 
         [Fact]

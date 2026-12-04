@@ -717,9 +717,20 @@ namespace Microsoft.Build.Evaluation.Expander
             }
             else if (string.Equals(methodName, nameof(IntrinsicFunctions.NormalizeDirectory), StringComparison.OrdinalIgnoreCase))
             {
-                if (ParseArgs.TryGetArg(args, out string? arg0) && arg0 != null)
+                // NormalizeDirectory takes params string[], so accept any number of string or null arguments.
+                // A null argument fails inside NormalizeDirectory, just as it would through reflection.
+                if (ParseArgs.TryGetStringArgs(args, out string?[]? paths))
                 {
-                    returnVal = IntrinsicFunctions.NormalizeDirectory(arg0);
+                    returnVal = IntrinsicFunctions.NormalizeDirectory(paths);
+                    return true;
+                }
+            }
+            else if (string.Equals(methodName, nameof(IntrinsicFunctions.MakeRelative), StringComparison.OrdinalIgnoreCase))
+            {
+                // A null argument fails inside MakeRelative, just as it would through reflection.
+                if (args.Length == 2 && args[0] is string or null && args[1] is string or null)
+                {
+                    returnVal = IntrinsicFunctions.MakeRelative((string?)args[0], (string?)args[1]);
                     return true;
                 }
             }
