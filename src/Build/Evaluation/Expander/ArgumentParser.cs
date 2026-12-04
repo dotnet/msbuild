@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 #if NETFRAMEWORK
@@ -273,6 +274,44 @@ namespace Microsoft.Build.Evaluation.Expander
 
             arg0 = args[0] as string;
             return arg0 != null;
+        }
+
+        /// <summary>
+        ///  Gets one or more arguments that must all be strings or <see langword="null"/>.
+        /// </summary>
+        /// <param name="args">The arguments to convert.</param>
+        /// <param name="values">The arguments as strings, or <see langword="null"/> when this method returns <see langword="false"/>.</param>
+        /// <returns>
+        ///  <see langword="true"/> when <paramref name="args"/> has at least one element and every element is a
+        ///  string or <see langword="null"/>; otherwise, <see langword="false"/>.
+        /// </returns>
+        /// <remarks>
+        ///  A <see langword="null"/> element comes from the literal <c>null</c> argument. It is passed through so the
+        ///  called function fails the same way it would when invoked by reflection.
+        /// </remarks>
+        internal static bool TryGetStringArgs(object[] args, [NotNullWhen(true)] out string?[]? values)
+        {
+            if (args.Length == 0)
+            {
+                values = null;
+                return false;
+            }
+
+            string?[] result = new string?[args.Length];
+
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i] is not (string or null))
+                {
+                    values = null;
+                    return false;
+                }
+
+                result[i] = (string?)args[i];
+            }
+
+            values = result;
+            return true;
         }
 
         internal static bool TryGetArgs(object[] args, out string? arg0, out StringComparison arg1)

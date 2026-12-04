@@ -3,8 +3,6 @@
 
 using System;
 using System.IO;
-using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Framework;
@@ -27,18 +25,6 @@ namespace Microsoft.Build.Evaluation.Expander
             }
 
             return true;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void LogFunctionCall(Type receiverType, string methodName, string fileName, object? objectInstance, object[] args)
-        {
-            var logFile = Path.Combine(Directory.GetCurrentDirectory(), fileName);
-
-            var argSignature = args != null
-                ? string.Join(", ", args.Select(a => a?.GetType().Name ?? "null"))
-                : string.Empty;
-
-            File.AppendAllText(logFile, $"ReceiverType={receiverType?.FullName}; ObjectInstanceType={objectInstance?.GetType().FullName}; MethodName={methodName}({argSignature})\n");
         }
 
         internal static bool TryExecutePathFunction(string methodName, out object? returnVal, object[] args)
@@ -731,9 +717,20 @@ namespace Microsoft.Build.Evaluation.Expander
             }
             else if (string.Equals(methodName, nameof(IntrinsicFunctions.NormalizeDirectory), StringComparison.OrdinalIgnoreCase))
             {
-                if (ParseArgs.TryGetArg(args, out string? arg0) && arg0 != null)
+                // NormalizeDirectory takes params string[], so accept any number of string or null arguments.
+                // A null argument fails inside NormalizeDirectory, just as it would through reflection.
+                if (ParseArgs.TryGetStringArgs(args, out string?[]? paths))
                 {
-                    returnVal = IntrinsicFunctions.NormalizeDirectory(arg0);
+                    returnVal = IntrinsicFunctions.NormalizeDirectory(paths);
+                    return true;
+                }
+            }
+            else if (string.Equals(methodName, nameof(IntrinsicFunctions.MakeRelative), StringComparison.OrdinalIgnoreCase))
+            {
+                // A null argument fails inside MakeRelative, just as it would through reflection.
+                if (args.Length == 2 && args[0] is string or null && args[1] is string or null)
+                {
+                    returnVal = IntrinsicFunctions.MakeRelative((string?)args[0], (string?)args[1]);
                     return true;
                 }
             }
@@ -926,10 +923,6 @@ namespace Microsoft.Build.Evaluation.Expander
                     returnVal = i.ToString(arg0);
                     return true;
                 }
-            }
-            if (Traits.Instance.LogPropertyFunctionsRequiringReflection)
-            {
-                LogFunctionCall(receiverType, methodName, "PropertyFunctionsRequiringReflection", objectInstance, args);
             }
 
             return false;
