@@ -119,6 +119,12 @@ For `TaskEnvironment` access, also implement `IMultiThreadableTask` and initiali
 the property to `TaskEnvironment.Fallback`. A public parameterless constructor is
 still required; the engine injects the environment after construction.
 
+> [!NOTE]
+> `[MSBuildMultiThreadableTask]` applies only to built-in task factories
+> (`AssemblyTaskFactory` and `RoslynCodeTaskFactory`). Custom `ITaskFactory`
+> implementations are not supported in `-mt` mode (`MSB4291`); see
+> [Custom task factories](multithreaded-msbuild.md#custom-task-factories).
+
 ### Registered task objects
 
 In multithreaded builds, in-process tasks share the `IBuildEngine4` registered-task-object cache across thread nodes. Tasks in worker or TaskHost processes use separate caches.
