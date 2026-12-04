@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.BackEnd.SdkResolution;
 using Microsoft.Build.Construction;
+using Microsoft.Build.Exceptions;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
 using Microsoft.Build.Unittest;
@@ -27,12 +28,16 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
 {
     public class SdkResolverService_Tests
     {
+        private const string EnableSdkResolverDynamicLoadingSwitch = "Microsoft.Build.EnableSdkResolverDynamicLoading";
+
+        private readonly ITestOutputHelper _output;
         private readonly MockLogger _logger;
         private readonly LoggingContext _loggingContext;
 
-        public SdkResolverService_Tests()
+        public SdkResolverService_Tests(ITestOutputHelper output)
         {
-            _logger = new MockLogger();
+            _output = output;
+            _logger = new MockLogger(output);
             ILoggingService loggingService = LoggingService.CreateLoggingService(LoggerMode.Synchronous, 1);
             loggingService.RegisterLogger(_logger);
 
@@ -81,35 +86,26 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         // project-file error (MSB4282) rather than silently or by attempting an unsupported Assembly.LoadFrom.
         public void AssertDynamicResolverLoadingDisabledFailsObservably()
         {
-            bool switchWasSet = AppContext.TryGetSwitch("Microsoft.Build.EnableSdkResolverDynamicLoading", out bool originalValue);
-            try
-            {
-                AppContext.SetSwitch("Microsoft.Build.EnableSdkResolverDynamicLoading", false);
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetAppContextSwitch(EnableSdkResolverDynamicLoadingSwitch, false);
 
-                var service = new SdkResolverService();
-                service.InitializeForTests(new MockLoaderStrategy(includeResolversWithPatterns: true));
+            var service = new SdkResolverService();
+            service.InitializeForTests(new MockLoaderStrategy(includeResolversWithPatterns: true));
 
-                SdkReference sdk = new SdkReference("1sdkName", "referencedVersion", "minimumVersion");
+            var sdk = new SdkReference("1sdkName", "referencedVersion", "minimumVersion");
 
-                Microsoft.Build.Exceptions.InvalidProjectFileException exception = Should.Throw<Microsoft.Build.Exceptions.InvalidProjectFileException>(() => service.ResolveSdk(
-                    BuildEventContext.InvalidSubmissionId,
-                    sdk,
-                    _loggingContext,
-                    new MockElementLocation("file"),
-                    "sln",
-                    "projectPath",
-                    interactive: false,
-                    isRunningInVisualStudio: false,
-                    failOnUnresolvedSdk: true));
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(() => service.ResolveSdk(
+                BuildEventContext.InvalidSubmissionId,
+                sdk,
+                _loggingContext,
+                new MockElementLocation("file"),
+                "sln",
+                "projectPath",
+                interactive: false,
+                isRunningInVisualStudio: false,
+                failOnUnresolvedSdk: true));
 
-                exception.ErrorCode.ShouldBe("MSB4282");
-            }
-            finally
-            {
-                // AppContext switches cannot be returned to "unset"; restore the prior value (the default is
-                // enabled when unset), so other tests keep dynamic resolver loading on.
-                AppContext.SetSwitch("Microsoft.Build.EnableSdkResolverDynamicLoading", !switchWasSet || originalValue);
-            }
+            exception.ErrorCode.ShouldBe("MSB4282");
         }
 
 #if NET
@@ -119,29 +115,22 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         // funnel is never reached.
         public void AssertDefaultResolverSucceedsWhenDynamicLoadingDisabled()
         {
-            bool switchWasSet = AppContext.TryGetSwitch("Microsoft.Build.EnableSdkResolverDynamicLoading", out bool originalValue);
-            try
-            {
-                AppContext.SetSwitch("Microsoft.Build.EnableSdkResolverDynamicLoading", false);
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetAppContextSwitch(EnableSdkResolverDynamicLoadingSwitch, false);
 
-                var service = new SdkResolverService();
-                var strategy = new MockLoaderStrategy(includeDefaultResolver: true);
-                service.InitializeForTests(strategy);
+            var service = new SdkResolverService();
+            var strategy = new MockLoaderStrategy(includeDefaultResolver: true);
+            service.InitializeForTests(strategy);
 
-                SdkReference sdk = new SdkReference("1sdkName", "referencedVersion", "minimumVersion");
+            SdkReference sdk = new SdkReference("1sdkName", "referencedVersion", "minimumVersion");
 
-                var result = service.ResolveSdk(BuildEventContext.InvalidSubmissionId, sdk, _loggingContext, new MockElementLocation("file"), "sln", "projectPath", interactive: false, isRunningInVisualStudio: false, failOnUnresolvedSdk: true);
+            var result = service.ResolveSdk(BuildEventContext.InvalidSubmissionId, sdk, _loggingContext, new MockElementLocation("file"), "sln", "projectPath", interactive: false, isRunningInVisualStudio: false, failOnUnresolvedSdk: true);
 
-                result.Success.ShouldBeTrue();
-                result.Path.ShouldBe("defaultpath");
+            result.Success.ShouldBeTrue();
+            result.Path.ShouldBe("defaultpath");
 
-                // The reflection-based plugin-resolver load funnel must never have been reached.
-                strategy.ResolversHaveBeenLoaded.ShouldBeFalse();
-            }
-            finally
-            {
-                AppContext.SetSwitch("Microsoft.Build.EnableSdkResolverDynamicLoading", !switchWasSet || originalValue);
-            }
+            // The reflection-based plugin-resolver load funnel must never have been reached.
+            strategy.ResolversHaveBeenLoaded.ShouldBeFalse();
         }
 #endif
 

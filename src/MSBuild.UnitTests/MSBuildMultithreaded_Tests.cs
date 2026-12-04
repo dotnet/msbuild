@@ -949,7 +949,7 @@ namespace Microsoft.Build.Engine.UnitTests
 
             if (useRelativeProjectPath)
             {
-                _env.SetCurrentDirectory(Path.GetDirectoryName(projectFile.Path));
+                _env.SetCurrentDirectory(_env.DefaultTestDirectory.Path);
 
                 return RunnerUtilities.ExecMSBuild(
                     BuildEnvironmentHelper.Instance.CurrentMSBuildExePath,
