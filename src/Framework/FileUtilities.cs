@@ -741,22 +741,23 @@ namespace Microsoft.Build.Framework
         /// </summary>
         internal static ReadOnlyMemory<char> MaybeAdjustFilePath(ReadOnlyMemory<char> value, string baseDirectory = "")
         {
-            if (NativeMethods.IsWindows || value.IsEmpty || value.Span.IndexOf('\\') < 0)
+            if (NativeMethods.IsWindows || value.IsEmpty)
             {
                 return value;
             }
 
-            // Don't bother with arrays or properties or network paths.
-            if (value.Length >= 2)
-            {
-                var span = value.Span;
+            ReadOnlySpan<char> span = value.Span;
 
-                // The condition is equivalent to span.StartsWith("$(") || span.StartsWith("@(") || span.StartsWith("\\\\")
-                if ((span[1] == '(' && (span[0] == '$' || span[0] == '@')) ||
-                    (span[1] == '\\' && span[0] == '\\'))
-                {
-                    return value;
-                }
+            // Don't bother with arrays or properties or network paths.
+            if (span is ['$' or '@', '(', ..] or ['\\', '\\', ..])
+            {
+                return value;
+            }
+
+            // No backslash means there is nothing to convert.
+            if (span.IndexOf('\\') < 0)
+            {
+                return value;
             }
 
             // For Unix-like systems, we may want to convert backslashes to slashes
