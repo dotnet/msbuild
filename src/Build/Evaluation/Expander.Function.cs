@@ -541,7 +541,7 @@ internal partial class Expander<P, I>
                     // Every call that reaches reflection passes through here.
                     if (Traits.Instance.LogPropertyFunctionsRequiringReflection)
                     {
-                        LogReflectionFallback(objectInstance, args);
+                        PropertyFunctionReflectionLog.LogCall(_receiverType, _methodMethodName, objectInstance, args);
                     }
 
                     if (isConstructor)
@@ -1144,41 +1144,6 @@ internal partial class Expander<P, I>
                     return $"{propertyValue}.{name}";
                 }
             }
-        }
-
-        /// <summary>
-        ///  Appends a line describing a property-function call that is about to be invoked by reflection.
-        /// </summary>
-        /// <param name="objectInstance">The receiver instance, or <see langword="null"/> for a static call or constructor.</param>
-        /// <param name="args">The arguments that will be passed to the reflection invocation.</param>
-        /// <remarks>
-        ///  Only called when the <c>MSBuildLogPropertyFunctionsRequiringReflection</c> environment variable is set.
-        ///  The .NET SDK's <c>EvaluatorFastPathTests</c> compares these lines exactly, so the format must not change.
-        /// </remarks>
-        private void LogReflectionFallback(object objectInstance, object[] args)
-        {
-            // The file, created in the current directory, that lists property-function calls invoked by reflection.
-            const string ReflectionLogFileName = "PropertyFunctionsRequiringReflection";
-
-            // Argument types only, e.g. "String, Int32"; null arguments are written as "null".
-            string argSignature = args is not null
-                ? string.Join(", ", args.Select(a => a?.GetType().Name ?? "null"))
-                : string.Empty;
-
-            // In -mt mode, each project thread has its own working directory. Otherwise (null), the bare file
-            // name is resolved by File against the process's current directory, as before.
-            string logFile = FileUtilities.MakeFullPathFromThreadWorkingDirectory(ReflectionLogFileName) is AbsolutePath path
-                ? (string)path
-                : ReflectionLogFileName;
-
-            // UNDONE: This write runs inside Execute's try. File.AppendAllText only allows other handles
-            // to read the file, so concurrent writers to the same log file (e.g., parallel inner builds of
-            // a multi-targeted project, or threads in -mt mode) can get an IOException. Execute's catch
-            // treats IOException as an expected failure and reports it as a property-function project
-            // error, so enabling this diagnostic log can fail a build.
-            System.IO.File.AppendAllText(
-                logFile,
-                $"ReceiverType={_receiverType?.FullName}; ObjectInstanceType={objectInstance?.GetType().FullName}; MethodName={_methodMethodName}({argSignature})\n");
         }
 
         /// <summary>
