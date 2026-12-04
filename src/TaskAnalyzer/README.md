@@ -707,4 +707,4 @@ Unit tests for all rules, safe patterns, edge cases, and compiler diagnostic sup
 - [Analyzer Implementation PR](https://github.com/dotnet/msbuild/pull/12143)
 - [IMultiThreadableTask Interface](https://github.com/dotnet/msbuild/blob/main/src/Framework/IMultiThreadableTask.cs)
 - [TaskEnvironment Class](https://github.com/dotnet/msbuild/blob/main/src/Framework/TaskEnvironment.cs)
-- [Migration Skill Guide](https://github.com/dotnet/msbuild/blob/main/.github/skills/multithreaded-task-migration/SKILL.md)
+- [Migration Skill Guide](https://github.com/dotnet/skills/blob/main/plugins/dotnet-msbuild/skills/multithreaded-task-migration/SKILL.md)
