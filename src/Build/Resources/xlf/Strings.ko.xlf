@@ -84,8 +84,8 @@
         <note />
       </trans-unit>
       <trans-unit id="Binlog_InvalidGZipHeader">
-        <source>The binary log stream does not use the supported GZip compression format. Expected header bytes 1F 8B 08.</source>
-        <target state="new">The binary log stream does not use the supported GZip compression format. Expected header bytes 1F 8B 08.</target>
+        <source>The binary log stream does not use the supported GZip compression format. This binary log might use a compression algorithm not supported by this version of MSBuild.</source>
+        <target state="new">The binary log stream does not use the supported GZip compression format. This binary log might use a compression algorithm not supported by this version of MSBuild.</target>
         <note />
       </trans-unit>
       <trans-unit id="Binlog_MissingRecoverableErrorSubscribeError">

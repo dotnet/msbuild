@@ -171,15 +171,9 @@ namespace Microsoft.Build.Logging
         public static BinaryReader OpenReader(Stream sourceFileStream)
         {
             ArgumentNullException.ThrowIfNull(sourceFileStream);
-            try
-            {
-                ValidateGZipHeader(sourceFileStream);
-            }
-            catch
-            {
-                sourceFileStream.Dispose();
-                throw;
-            }
+
+            // The caller keeps ownership of the stream if validation fails; it is only handed over to the returned reader.
+            ValidateGZipHeader(sourceFileStream);
 
             var gzipStream = new GZipStream(sourceFileStream, CompressionMode.Decompress, leaveOpen: false);
 

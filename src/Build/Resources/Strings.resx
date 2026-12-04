@@ -2146,7 +2146,7 @@ Utilization:          {0} Average Utilization: {1:###.0}</value>
     <value>Version info not yet initialized. Replay must be called first.</value>
   </data>
   <data name="Binlog_InvalidGZipHeader" xml:space="preserve">
-    <value>The binary log stream does not use the supported GZip compression format. Expected header bytes 1F 8B 08.</value>
+    <value>The binary log stream does not use the supported GZip compression format. This binary log might use a compression algorithm not supported by this version of MSBuild.</value>
   </data>
   <data name="Binlog_MissingRecoverableErrorSubscribeError" xml:space="preserve">
     <value>Subscription to RecoverableReadError is mandatory during forward compatible reading.</value>

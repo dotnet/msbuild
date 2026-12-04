@@ -267,7 +267,7 @@ namespace Microsoft.Build.UnitTests
         }
 
         [Fact]
-        public void OpenReaderRejectsInvalidGZipHeaderAndDisposesSourceStream()
+        public void OpenReaderRejectsInvalidGZipHeaderAndLeavesSourceStreamOpen()
         {
             using var stream = new MemoryStream([0x1F, 0x8B, 0x00]);
 
@@ -277,7 +277,8 @@ namespace Microsoft.Build.UnitTests
             });
 
             exception.Message.ShouldBe(ResourceUtilities.GetResourceString("Binlog_InvalidGZipHeader"));
-            stream.CanRead.ShouldBeFalse();
+            stream.CanRead.ShouldBeTrue();
+            stream.Position.ShouldBe(0);
             CreateExpectedLogFile();
         }
 
