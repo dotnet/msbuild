@@ -10,6 +10,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Build.Construction;
@@ -1039,7 +1040,8 @@ namespace Microsoft.Build.BackEnd
             /// <summary>
             /// A buffer typically big enough to handle a packet body.
             /// We use this as a convenient way to manage and cache a byte[] that's resized
-            /// automatically to fit our payload.
+            /// automatically to fit our payload. <see cref="PacketBufferRetention"/> bounds the capacity kept
+            /// between packets; the instance is never replaced because <see cref="_readTranslator"/> is bound to it.
             /// </summary>
             private readonly MemoryStream _readBufferMemoryStream;
 
@@ -1282,6 +1284,8 @@ namespace Microsoft.Build.BackEnd
                         Close();
                         return;
                     }
+
+                    PacketBufferRetention.TrimAfterPacket(_readBufferMemoryStream, packetLength);
                 }
             }
 #endif
@@ -1447,14 +1451,7 @@ namespace Microsoft.Build.BackEnd
                             writeStream.Position = 1;
                             WriteInt32(writeStream, writeStreamLength - 5);
 
-                            byte[] writeStreamBuffer = writeStream.GetBuffer();
-
-                            for (int i = 0; i < writeStreamLength; i += MaxPacketWriteSize)
-                            {
-                                int lengthToWrite = Math.Min(writeStreamLength - i, MaxPacketWriteSize);
-
-                                serverToClientStream.Write(writeStreamBuffer, i, lengthToWrite);
-                            }
+                            WritePacketToPipe(serverToClientStream, writeStream, writeStreamLength);
                         }
                         catch (IOException e)
                         {
@@ -1493,12 +1490,32 @@ namespace Microsoft.Build.BackEnd
                             return;
                         }
                     }
+
+                    // Trim only when the queue is empty, so a burst of large packets reuses one buffer.
+                    PacketBufferRetention.TrimIfOversized(writeStream);
                 }
             }
 
             private static bool IsExitPacket(INodePacket packet)
             {
                 return packet is NodeBuildComplete buildCompletePacket && !buildCompletePacket.PrepareForReuse;
+            }
+
+            /// <summary>
+            /// Writes a serialized packet to the pipe in chunks.
+            /// </summary>
+            /// <remarks>
+            /// This is a separate method so that the drain loop's frame never holds the buffer array. Otherwise, a
+            /// stale local could keep an untrimmed large buffer alive while the drain thread waits for packets.
+            /// </remarks>
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static void WritePacketToPipe(Stream pipe, MemoryStream writeStream, int length)
+            {
+                byte[] buffer = writeStream.GetBuffer();
+                for (int i = 0; i < length; i += MaxPacketWriteSize)
+                {
+                    pipe.Write(buffer, i, Math.Min(length - i, MaxPacketWriteSize));
+                }
             }
 
             /// <summary>
@@ -1777,6 +1794,8 @@ namespace Microsoft.Build.BackEnd
 
                 if (packetType != NodePacketType.NodeShutdown)
                 {
+                    PacketBufferRetention.TrimAfterPacket(_readBufferMemoryStream, _currentPacketLength);
+
                     // Read the next packet.
                     BeginAsyncPacketRead();
                 }
