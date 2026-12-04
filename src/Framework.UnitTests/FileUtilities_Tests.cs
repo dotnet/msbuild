@@ -1018,6 +1018,20 @@ public class FileUtilities_Tests
         FileUtilities.MaybeAdjustFilePath(memory, baseFolder.Path).Equals(memory).ShouldBeTrue();
     }
 
+    [UnixOnlyFact]
+    public void MaybeAdjustFilePath_ConvertsValueLongerThanStackBuffer()
+    {
+        using TestEnvironment env = TestEnvironment.Create();
+        TransientTestFolder baseFolder = env.CreateFolder(createFolder: true);
+        env.CreateFolder(Path.Combine(baseFolder.Path, "first"));
+
+        string value = "first\\" + new string('a', 300) + "\\file.txt";
+        string expected = value.Replace('\\', '/');
+
+        FileUtilities.MaybeAdjustFilePath(value, baseFolder.Path).ShouldBe(expected);
+        FileUtilities.MaybeAdjustFilePath(value.AsMemory(), baseFolder.Path).ToString().ShouldBe(expected);
+    }
+
     private static string SystemSpecificAbsolutePath => typeof(BuildEnvironmentHelper).GetAssemblyPath();
 
     [Fact]

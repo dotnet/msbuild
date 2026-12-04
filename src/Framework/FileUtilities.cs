@@ -728,11 +728,7 @@ namespace Microsoft.Build.Framework
             }
 
             // For Unix-like systems, we may want to convert backslashes to slashes
-            Span<char> newValue = ConvertToUnixSlashes(value.ToCharArray());
-
-            // Find the part of the name we want to check, that is remove quotes, if present
-            bool shouldAdjust = newValue.IndexOf('/') != -1 && LooksLikeUnixFilePath(RemoveQuotes(newValue), baseDirectory);
-            return shouldAdjust ? newValue.ToString() : value;
+            return AdjustUnixFilePath(value.AsSpan(), baseDirectory) ?? value;
         }
 
         /// <summary>
@@ -761,11 +757,27 @@ namespace Microsoft.Build.Framework
             }
 
             // For Unix-like systems, we may want to convert backslashes to slashes
-            Span<char> newValue = ConvertToUnixSlashes(value.ToArray());
+            return AdjustUnixFilePath(span, baseDirectory)?.AsMemory() ?? value;
+        }
+
+        /// <summary>
+        /// Converts backslashes to slashes and collapses consecutive slashes. Returns the result
+        /// if it looks like a Unix file path; otherwise, null.
+        /// </summary>
+        private static string? AdjustUnixFilePath(ReadOnlySpan<char> value, string baseDirectory)
+        {
+            const int StackBufferLength = 256;
+            Span<char> buffer = value.Length <= StackBufferLength
+                ? stackalloc char[StackBufferLength]
+                : new char[value.Length];
+
+            value.CopyTo(buffer);
+            Span<char> newValue = ConvertToUnixSlashes(buffer.Slice(0, value.Length));
 
             // Find the part of the name we want to check, that is remove quotes, if present
-            bool shouldAdjust = newValue.IndexOf('/') != -1 && LooksLikeUnixFilePath(RemoveQuotes(newValue), baseDirectory);
-            return shouldAdjust ? newValue.ToString().AsMemory() : value;
+            return newValue.IndexOf('/') != -1 && LooksLikeUnixFilePath(RemoveQuotes(newValue), baseDirectory)
+                ? newValue.ToString()
+                : null;
         }
 
         private static Span<char> ConvertToUnixSlashes(Span<char> path)
