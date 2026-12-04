@@ -16,7 +16,10 @@ using Microsoft.Build.Framework;
 using Microsoft.Build.Framework.Utilities;
 using Microsoft.Build.ProjectCache;
 using Microsoft.Build.Shared;
+using Microsoft.Build.Shared.Debugging;
 using Microsoft.Build.Shared.FileSystem;
+using Microsoft.Build.TelemetryInfra;
+using Microsoft.Build.Utilities;
 using BuildAbortedException = Microsoft.Build.Exceptions.BuildAbortedException;
 using ILoggingService = Microsoft.Build.BackEnd.Logging.ILoggingService;
 using NodeLoggingContext = Microsoft.Build.BackEnd.Logging.NodeLoggingContext;
@@ -64,10 +67,10 @@ namespace Microsoft.Build.BackEnd
         /// <summary>
         /// Often we will need to copy requests into a buffer to avoid modifying the target collection while we
         /// enumerate due to semi-recursive calls in the Scheduler.
-        /// Avoid ArrayPool.Shared here as its backed by a different implementation which will evict our arrays (likely
+        /// Avoid BufferPool.Shared and ArrayPool.Shared here as its backed by a different implementation which will evict our arrays (likely
         /// due to exceeding the threshold from these recursive calls).
         /// </summary>
-        private ArrayPool<SchedulableRequest> _requestBufferPool = ArrayPool<SchedulableRequest>.Create();
+        private ArrayPool<SchedulableRequest> _requestBufferPool = BufferPool<SchedulableRequest>.Create();
 
         /// <summary>
         /// Content of the environment variable  MSBUILDSCHEDULINGUNLIMITED
@@ -223,7 +226,7 @@ namespace Microsoft.Build.BackEnd
         {
             // Be careful moving these to Traits, changing the timing of reading environment variables has a breaking potential.
             _debugDumpState = Traits.Instance.DebugScheduler;
-            _debugDumpDirectory = FrameworkDebugUtils.DebugPath;
+            _debugDumpDirectory = DebugUtils.DebugPath;
             _schedulingUnlimitedVariable = Environment.GetEnvironmentVariable("MSBUILDSCHEDULINGUNLIMITED");
             _nodeLimitOffset = 0;
 
@@ -329,17 +332,17 @@ namespace Microsoft.Build.BackEnd
         }
 
         /// <summary>
-        /// Retrieves the request executing on a node.
+        /// Retrieves the request executing on a node, or null if the node is not executing one.
         /// </summary>
+        /// <remarks>
+        /// Unlike the rest of the scheduler, this is reached without holding the BuildManager's lock: file accesses
+        /// for detoured nodes are reported on the thread draining the sandbox's report pipe. The node's executing
+        /// request may therefore be cleared at any point, so look it up once instead of testing and then fetching.
+        /// </remarks>
         public BuildRequest GetExecutingRequestByNode(int nodeId)
         {
-            if (!_schedulingData.IsNodeWorking(nodeId))
-            {
-                return null;
-            }
-
             SchedulableRequest request = _schedulingData.GetExecutingRequestByNode(nodeId);
-            return request.BuildRequest;
+            return request?.BuildRequest;
         }
 
         /// <summary>
@@ -476,9 +479,9 @@ namespace Microsoft.Build.BackEnd
                 }
 
                 // This result may apply to a number of other unscheduled requests which are blocking active requests.  Report to them as well.
-                SchedulableRequest[] unscheduledRequests = RentPooledBuffer(
-                    _schedulingData.UnscheduledRequests, _schedulingData.UnscheduledRequestsCount, out int numRead);
-                foreach (SchedulableRequest unscheduledRequest in new ReadOnlySpan<SchedulableRequest>(unscheduledRequests, 0, numRead))
+                using var _ = _requestBufferPool.RentSpan(_schedulingData.UnscheduledRequestsCount, out var unscheduledRequests);
+                int numRead = FillBuffer(_schedulingData.UnscheduledRequests, unscheduledRequests);
+                foreach (SchedulableRequest unscheduledRequest in unscheduledRequests[..numRead])
                 {
                     if (unscheduledRequest.BuildRequest.GlobalRequestId == result.GlobalRequestId)
                     {
@@ -527,8 +530,6 @@ namespace Microsoft.Build.BackEnd
                         }
                     }
                 }
-
-                ReturnPooledBuffer(unscheduledRequests, numRead);
             }
 
             // This node may now be free, so run the scheduler.
@@ -599,7 +600,7 @@ namespace Microsoft.Build.BackEnd
             _schedulingData = new SchedulingData();
             _availableNodes = new Dictionary<int, NodeInfo>(8);
             _pendingRequestCoresCallbacks = new Queue<TaskCompletionSource<int>>();
-            _requestBufferPool = ArrayPool<SchedulableRequest>.Create();
+            _requestBufferPool = BufferPool<SchedulableRequest>.Create();
             _currentInProcNodeCount = 0;
             _currentOutOfProcNodeCount = 0;
 
@@ -1051,17 +1052,20 @@ namespace Microsoft.Build.BackEnd
         {
             if (idleNodes.Contains(InProcNodeId))
             {
-                SchedulableRequest[] unscheduledRequests = _requestBufferPool.Rent(_schedulingData.UnscheduledRequestsCount);
+                using var rental = _requestBufferPool.RentSpan(
+                    _schedulingData.UnscheduledRequestsCount, out Span<SchedulableRequest> unscheduledRequests);
 
                 int numRead = 0;
                 SchedulingData.UnscheduledRequestsWhichCanBeScheduledEnumerator unscheduledRequestsRead = _schedulingData.UnscheduledRequestsWhichCanBeScheduled.GetEnumerator();
-                while (numRead < _schedulingData.UnscheduledRequestsCount && unscheduledRequestsRead.MoveNext())
+                while (numRead < unscheduledRequests.Length && unscheduledRequestsRead.MoveNext())
                 {
                     unscheduledRequests[numRead] = unscheduledRequestsRead.Current;
                     numRead++;
                 }
 
-                foreach (SchedulableRequest request in new ReadOnlySpan<SchedulableRequest>(unscheduledRequests, 0, numRead))
+                rental.SetClearLength(numRead);
+
+                foreach (SchedulableRequest request in unscheduledRequests[..numRead])
                 {
                     if (CanScheduleRequestToNode(request, InProcNodeId) && shouldBeScheduled(request))
                     {
@@ -1070,8 +1074,6 @@ namespace Microsoft.Build.BackEnd
                         break;
                     }
                 }
-
-                ReturnPooledBuffer(unscheduledRequests, numRead);
             }
         }
 
@@ -1772,7 +1774,7 @@ namespace Microsoft.Build.BackEnd
                 // First, determine if we have already built this request and have results for it.  If we do, we prepare the responses for it
                 // directly here.  We COULD simply report these as blocking the parent request and let the scheduler pick them up later when the parent
                 // comes back up as schedulable, but we prefer to send the results back immediately so this request can (potentially) continue uninterrupted.
-                ScheduleResponse response = TrySatisfyRequestFromCache(nodeForResults, request, skippedResultsDoNotCauseCacheMiss: _componentHost.BuildParameters.SkippedResultsDoNotCauseCacheMiss());
+                ScheduleResponse response = TrySatisfyRequestFromCache(nodeForResults, request, skippedResultsDoNotCauseCacheMiss: _componentHost.BuildParameters.SkippedResultsDoNotCauseCacheMiss(), allowedTopLevelTargets: GetIsolationAllowedTopLevelTargets(parentRequest, request));
                 if (response != null)
                 {
                     TraceScheduler($"Request {request.GlobalRequestId} (node request {request.NodeRequestId}) satisfied from the cache.");
@@ -1914,7 +1916,7 @@ namespace Microsoft.Build.BackEnd
             int nodeForResults = (request.Parent != null) ? request.Parent.AssignedNode : InvalidNodeId;
 
             // Do we already have results?  If so, just return them.
-            ScheduleResponse response = TrySatisfyRequestFromCache(nodeForResults, request.BuildRequest, skippedResultsDoNotCauseCacheMiss: _componentHost.BuildParameters.SkippedResultsDoNotCauseCacheMiss());
+            ScheduleResponse response = TrySatisfyRequestFromCache(nodeForResults, request.BuildRequest, skippedResultsDoNotCauseCacheMiss: _componentHost.BuildParameters.SkippedResultsDoNotCauseCacheMiss(), allowedTopLevelTargets: GetIsolationAllowedTopLevelTargets(request.Parent, request.BuildRequest));
             if (response != null)
             {
                 if (response.Action == ScheduleActionType.SubmissionComplete)
@@ -2004,23 +2006,21 @@ namespace Microsoft.Build.BackEnd
 
             // Now determine which unscheduled requests have results.  Reporting these may cause an blocked request to become ready
             // and potentially allow us to continue it.
-            SchedulableRequest[] unscheduledRequests = RentPooledBuffer(
-                _schedulingData.UnscheduledRequests, _schedulingData.UnscheduledRequestsCount, out int numRead);
-            foreach (SchedulableRequest request in new ReadOnlySpan<SchedulableRequest>(unscheduledRequests, 0, numRead))
+            using var _ = _requestBufferPool.RentSpan(_schedulingData.UnscheduledRequestsCount, out var unscheduledRequests);
+            int numRead = FillBuffer(_schedulingData.UnscheduledRequests, unscheduledRequests);
+            foreach (SchedulableRequest request in unscheduledRequests[..numRead])
             {
                 ResolveRequestFromCacheAndResumeIfPossible(request, responses);
             }
-
-            ReturnPooledBuffer(unscheduledRequests, numRead);
         }
 
         /// <summary>
         /// Attempts to get a result from the cache to satisfy the request, and returns the appropriate response if possible.
         /// </summary>
-        private ScheduleResponse TrySatisfyRequestFromCache(int nodeForResults, BuildRequest request, bool skippedResultsDoNotCauseCacheMiss)
+        private ScheduleResponse TrySatisfyRequestFromCache(int nodeForResults, BuildRequest request, bool skippedResultsDoNotCauseCacheMiss, IReadOnlyCollection<string> allowedTopLevelTargets = null)
         {
             BuildRequestConfiguration config = _configCache[request.ConfigurationId];
-            ResultsCacheResponse resultsResponse = _resultsCache.SatisfyRequest(request, config.ProjectInitialTargets, config.ProjectDefaultTargets, skippedResultsDoNotCauseCacheMiss);
+            ResultsCacheResponse resultsResponse = _resultsCache.SatisfyRequest(request, config.ProjectInitialTargets, config.ProjectDefaultTargets, skippedResultsDoNotCauseCacheMiss, allowedTopLevelTargets);
 
             if (resultsResponse.Type == ResultsCacheResponseType.Satisfied)
             {
@@ -2030,7 +2030,35 @@ namespace Microsoft.Build.BackEnd
             return null;
         }
 
+        /// <summary>
+        /// Computes the set of top-level targets that a cross-project reference is allowed to be satisfied from the cache for
+        /// in a strictly isolated build, or null if no such restriction applies. See
+        /// <see cref="BuildRequestConfiguration.GetIsolationAllowedTopLevelTargets"/> for the rationale.
+        /// </summary>
+        private IReadOnlyCollection<string> GetIsolationAllowedTopLevelTargets(SchedulableRequest parentRequest, BuildRequest request)
+        {
+            if (parentRequest == null)
+            {
+                return null;
+            }
+
+            BuildRequestConfiguration requestConfig = _configCache[request.ConfigurationId];
+            BuildRequestConfiguration parentConfig = _configCache[parentRequest.BuildRequest.ConfigurationId];
+
+            return BuildRequestConfiguration.GetIsolationAllowedTopLevelTargets(
+                _componentHost.BuildParameters.ProjectIsolationMode,
+                parentConfig,
+                requestConfig,
+                request);
+        }
+
         /// <returns>True if caches misses are allowed, false otherwise</returns>
+        /// <remarks>
+        /// INVARIANT: the allow-conditions below are the mirror image of the exemption conditions in
+        /// <see cref="BuildRequestConfiguration.GetIsolationAllowedTopLevelTargets"/>. That gate forces a cache miss for an
+        /// undeclared cross-project reference expecting this method to report MSB4252; if the two drift, a gated miss could be
+        /// silently rebuilt, violating isolation without any diagnostic. Keep both in sync.
+        /// </remarks>
         private bool CheckIfCacheMissOnReferencedProjectIsAllowedAndErrorIfNot(int nodeForResults, BuildRequest request, List<ScheduleResponse> responses, bool emitNonErrorLogs)
         {
             ProjectIsolationMode isolateProjects = _componentHost.BuildParameters.ProjectIsolationMode;
@@ -2208,7 +2236,10 @@ namespace Microsoft.Build.BackEnd
             BuildRequestConfiguration configuration = _configCache[request.ConfigurationId];
             int nodeId = _schedulingData.GetAssignedNodeForRequestConfiguration(request.ConfigurationId);
             NodeLoggingContext nodeContext = new NodeLoggingContext(_componentHost.LoggingService, nodeId, true);
+            var telemetryProvider = (TelemetryCollectorProvider)_componentHost.GetComponent(BuildComponentType.TelemetryCollector);
+            nodeContext.TelemetryCollector = telemetryProvider.CreateCollector();
             nodeContext.LogRequestHandledFromCache(request, configuration, result);
+            nodeContext.TelemetryCollector.FinalizeProcessing(nodeContext);
 
             TraceScheduler($"Request {request.GlobalRequestId} (node request {request.NodeRequestId}) with targets ({string.Join(";", request.Targets)}) satisfied from cache");
         }
@@ -2369,34 +2400,20 @@ namespace Microsoft.Build.BackEnd
             return true;
         }
 
-        private SchedulableRequest[] RentPooledBuffer(IEnumerable<SchedulableRequest> requests, int count, out int numRead)
+        private static int FillBuffer(IEnumerable<SchedulableRequest> requests, Span<SchedulableRequest> buffer)
         {
-            SchedulableRequest[] buffer = _requestBufferPool.Rent(count);
-            IEnumerator<SchedulableRequest> requestsToRead = requests.GetEnumerator();
+            using IEnumerator<SchedulableRequest> requestsToRead = requests.GetEnumerator();
 
             // Given that we're only exposed IEnumerable by SchedulingData, the actual number of elements read may be
             // less than the max count we requested - so we track the actual number of read requests.
-            numRead = 0;
+            int numRead = 0;
             while (numRead < buffer.Length && requestsToRead.MoveNext())
             {
                 buffer[numRead] = requestsToRead.Current;
                 numRead++;
             }
 
-            return buffer;
-        }
-
-        private void ReturnPooledBuffer(SchedulableRequest[] buffer, int numRead)
-        {
-            // Clear out the buffer for GC purposes.
-            // We could pass clearArray to ArrayPool, but we already know the number of elements we read so we can
-            // save on some instructions.
-            for (int i = 0; i < numRead; i++)
-            {
-                buffer[i] = null;
-            }
-
-            _requestBufferPool.Return(buffer, clearArray: false);
+            return numRead;
         }
 
         /// <summary>
@@ -2766,16 +2783,16 @@ namespace Microsoft.Build.BackEnd
 
                         foreach (int nodeId in _availableNodes.Keys)
                         {
+                            SchedulableRequest executingRequest = _schedulingData.GetExecutingRequestByNode(nodeId);
                             file.WriteLine(
                                 "Node {0} {1} ({2} assigned requests, {3} configurations)",
                                 nodeId,
-                                _schedulingData.IsNodeWorking(nodeId)
-                                    ? string.Format(
+                                executingRequest is null
+                                    ? "Idle"
+                                    : string.Format(
                                         CultureInfo.InvariantCulture,
                                         "Active ({0} executing)",
-                                        _schedulingData.GetExecutingRequestByNode(nodeId)
-                                            .BuildRequest.GlobalRequestId)
-                                    : "Idle",
+                                        executingRequest.BuildRequest.GlobalRequestId),
                                 _schedulingData.GetScheduledRequestsCountByNode(nodeId),
                                 _schedulingData.GetConfigurationsCountByNode(nodeId, false, null));
 
@@ -2788,7 +2805,7 @@ namespace Microsoft.Build.BackEnd
                             }
 
                             // If the node is idle, we want to know why.
-                            if (!_schedulingData.IsNodeWorking(nodeId))
+                            if (executingRequest is null)
                             {
                                 file.WriteLine("Top-level requests causing this node to be idle:");
 

@@ -8,11 +8,8 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Framework;
-using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.FileSystem;
-
 using ParseArgs = Microsoft.Build.Evaluation.Expander.ArgumentParser;
-
 
 namespace Microsoft.Build.Evaluation.Expander
 {
@@ -643,10 +640,7 @@ namespace Microsoft.Build.Evaluation.Expander
             {
                 if (ParseArgs.TryGetArg(args, out string? arg0))
                 {
-                    // Prevent loading methods refs from StringTools if ChangeWave opted out.
-                    returnVal = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave17_10)
-                        ? IntrinsicFunctions.StableStringHash(arg0)
-                        : IntrinsicFunctions.StableStringHashLegacy(arg0);
+                    returnVal = IntrinsicFunctions.StableStringHash(arg0);
                     return true;
                 }
                 else if (ParseArgs.TryGetArgs(args, out string? arg1, out string? arg2) && Enum.TryParse<IntrinsicFunctions.StringHashingAlgorithm>(arg2, true, out var hashAlgorithm) && arg1 != null && arg2 != null)
@@ -987,6 +981,22 @@ namespace Microsoft.Build.Evaluation.Expander
                 {
                     returnVal = arg0;
                     return true;
+                }
+            }
+            else if (receiverType == typeof(FileInfo) || receiverType == typeof(DirectoryInfo))
+            {
+                if (ParseArgs.TryGetArg(args, out string? path) && !string.IsNullOrEmpty(path))
+                {
+                    try
+                    {
+                        returnVal = receiverType == typeof(FileInfo) ? new FileInfo(path) : new DirectoryInfo(path);
+                        return true;
+                    }
+                    catch (Exception ex) when (!ExceptionHandling.IsCriticalException(ex))
+                    {
+                        // Fall back to the binder, which reports the failure as a property function error.
+                        // Execute does not guard this call, so an escaping exception would be misreported as MSB4186.
+                    }
                 }
             }
             return false;

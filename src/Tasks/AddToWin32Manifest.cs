@@ -7,7 +7,6 @@ using System.Text;
 using System.Xml;
 
 using Microsoft.Build.Framework;
-using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.FileSystem;
 using Microsoft.Build.Tasks.Deployment.ManifestUtilities;
 using Microsoft.Build.Utilities;
@@ -183,11 +182,26 @@ namespace Microsoft.Build.Tasks
             string originalPath = Path.Combine(OutputDirectory, manifestName);
             AbsolutePath outputPath = TaskEnvironment.GetAbsolutePath(originalPath);
             ManifestPath = originalPath;
-            using (var xmlWriter = new XmlTextWriter(outputPath, Encoding.UTF8))
+
+            using var buffer = new MemoryStream();
+            using (var xmlWriter = new XmlTextWriter(buffer, Encoding.UTF8))
             {
                 xmlWriter.Formatting = Formatting.Indented;
                 xmlWriter.Indentation = 4;
                 document.Save(xmlWriter);
+            }
+
+            buffer.TryGetBuffer(out ArraySegment<byte> contents);
+            if (!ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14) ||
+                !File.Exists(outputPath) ||
+                !contents.AsSpan().SequenceEqual(File.ReadAllBytes(outputPath).AsSpan()))
+            {
+                using FileStream output = new(outputPath, FileMode.Create, FileAccess.Write, FileShare.Read, bufferSize: 1);
+                output.Write(contents.Array!, contents.Offset, contents.Count);
+            }
+            else
+            {
+                Log.LogMessageFromResources(MessageImportance.Low, "AddToWin32Manifest.SkippingUnchangedFile", originalPath);
             }
         }
 
@@ -227,11 +241,6 @@ namespace Microsoft.Build.Tasks
             XmlNode? assemblyNode = document.SelectSingleNode(XPaths.assemblyElement, xmlNamespaceManager);
             XmlElement appNode = GetOrCreateXmlElement(document, xmlNamespaceManager, application, asmv3Prefix, XmlNamespaces.asmv3);
             XmlElement winSettingsNode = GetOrCreateXmlElement(document, xmlNamespaceManager, windowsSettings, asmv3Prefix, XmlNamespaces.asmv3);
-            if (string.IsNullOrEmpty(winSettingsNode.GetAttribute(XMakeAttributes.xmlns)))
-            {
-                winSettingsNode.SetAttribute(XMakeAttributes.xmlns, WindowsSettingsNamespace);
-            }
-
             XmlElement supportedArchitecturesNode = GetOrCreateXmlElement(document, xmlNamespaceManager, supportedArchitectures, namespaceURI: WindowsSettingsNamespace);
             supportedArchitecturesNode.InnerText = SupportedArchitectures;
             winSettingsNode.AppendChild(supportedArchitecturesNode);

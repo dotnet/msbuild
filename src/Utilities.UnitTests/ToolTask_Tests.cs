@@ -1427,6 +1427,36 @@ namespace Microsoft.Build.UnitTests
         }
 
         [Fact]
+        public void GetProcessStartInfo_RelativeToolPath_AbsolutizedAgainstProjectDir()
+        {
+            string projectDir = NativeMethodsShared.IsUnixLike ? "/projects/myapp" : @"C:\Projects\MyApp";
+            using var driver = new MultiThreadedTaskEnvironmentDriver(projectDir);
+            var taskEnv = new TaskEnvironment(driver);
+
+            using var tool = new MultiThreadedToolTask(Path.Combine("tools", "mytool.exe"), null);
+            tool.BuildEngine = new MockEngine(_output);
+
+            ProcessStartInfo result = tool.CallGetProcessStart(taskEnv);
+
+            result.FileName.ShouldBe(Path.Combine(projectDir, "tools", "mytool.exe"));
+        }
+
+        [Fact]
+        public void GetProcessStartInfo_BareToolName_LeftForPathSearch()
+        {
+            string projectDir = NativeMethodsShared.IsUnixLike ? "/projects/myapp" : @"C:\Projects\MyApp";
+            using var driver = new MultiThreadedTaskEnvironmentDriver(projectDir);
+            var taskEnv = new TaskEnvironment(driver);
+
+            using var tool = new MultiThreadedToolTask("mytool.exe", null);
+            tool.BuildEngine = new MockEngine(_output);
+
+            ProcessStartInfo result = tool.CallGetProcessStart(taskEnv);
+
+            result.FileName.ShouldBe("mytool.exe");
+        }
+
+        [Fact]
         public void GetProcessStartInfo_AbsoluteWorkingDirectory_UsesOverridePath()
         {
             // Arrange: GetWorkingDirectory() returns an absolute path — should be used directly.

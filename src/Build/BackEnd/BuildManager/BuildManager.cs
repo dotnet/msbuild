@@ -1,4 +1,4 @@
-﻿// Licensed to the .NET Foundation under one or more agreements.
+// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
@@ -20,6 +20,7 @@ using System.Threading.Tasks.Dataflow;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.BackEnd.SdkResolution;
+using Microsoft.Build.Construction;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Eventing;
 using Microsoft.Build.Exceptions;
@@ -260,6 +261,11 @@ namespace Microsoft.Build.Execution
         private BuildTelemetry? _buildTelemetry;
 
         /// <summary>
+        /// Whether the captured build target belongs to the synthetic restore submission created by -restore.
+        /// </summary>
+        private bool _buildTelemetryTargetIsRestorePrepass;
+
+        /// <summary>
         /// Logger, that if instantiated - will receive and expose telemetry data from worker nodes.
         /// </summary>
         private InternalTelemetryConsumingLogger? _telemetryConsumingLogger;
@@ -267,6 +273,12 @@ namespace Microsoft.Build.Execution
         private ProjectCacheService? _projectCacheService;
 
         private CoordinatorClient? _coordinatorClient;
+
+        /// <summary>
+        /// The installed multi-threaded strict mode scope, or <see langword="null"/> when strict mode is not active
+        /// for the build in progress.
+        /// </summary>
+        private MultiThreadedStrictModeScope? _multiThreadedStrictModeScope;
 
         private bool _hasProjectCacheServiceInitializedVsScenario;
 
@@ -310,6 +322,11 @@ namespace Microsoft.Build.Execution
             _nextUnnamedProjectId = 1;
             _componentFactories = new BuildComponentFactoryCollection(this);
             _componentFactories.RegisterDefaultFactories();
+            // Register override-capable cache wrappers as permanent singletons so that per-build input results
+            // caches (/irc) can attach and detach overrides across builds without invalidating cached references
+            // held by long-lived singletons such as Scheduler and FileAccessManager.
+            _componentFactories.ReplaceFactory(BuildComponentType.ConfigCache, ConfigCacheWithOverride.CreateComponent);
+            _componentFactories.ReplaceFactory(BuildComponentType.ResultsCache, ResultsCacheWithOverride.CreateComponent);
             SerializationContractInitializer.Initialize();
             _projectStartedEvents = new Dictionary<int, BuildEventArgs>();
 
@@ -493,7 +510,9 @@ namespace Microsoft.Build.Execution
         /// </summary>
         /// <param name="parameters">The build parameters.  May be null.</param>
         /// <param name="deferredBuildMessages"> Build messages to be logged before the build begins. </param>
-        /// <exception cref="InvalidOperationException">Thrown if a build is already in progress.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// Thrown if a build is already in progress, or if file-access reporting and multi-threaded mode are both enabled.
+        /// </exception>
         [RequiresUnreferencedCode("Initializes loggers and project cache plugins by reflecting over assemblies discovered at runtime, which is incompatible with trimming.")]
         public void BeginBuild(BuildParameters parameters, IEnumerable<DeferredBuildMessage> deferredBuildMessages)
         {
@@ -507,8 +526,14 @@ namespace Microsoft.Build.Execution
 
             // deferredBuildMessages cannot be an optional parameter on a single BeginBuild method because it would break binary compatibility.
             _deferredBuildMessages = deferredBuildMessages;
-            BeginBuild(parameters);
-            _deferredBuildMessages = null;
+            try
+            {
+                BeginBuild(parameters);
+            }
+            finally
+            {
+                _deferredBuildMessages = null;
+            }
         }
 
         private void UpdatePriority(Process p, ProcessPriorityClass priority)
@@ -528,6 +553,12 @@ namespace Microsoft.Build.Execution
         [RequiresUnreferencedCode("Initializes loggers and project cache plugins by reflecting over assemblies discovered at runtime, which is incompatible with trimming.")]
         public void BeginBuild(BuildParameters parameters)
         {
+#if FEATURE_REPORTFILEACCESSES
+            ErrorUtilities.VerifyThrowInvalidOperation(
+                !parameters.ReportFileAccesses || !parameters.MultiThreaded,
+                "ReportFileAccessesIncompatibleWithMultiThreaded");
+#endif
+
 #if NETFRAMEWORK
             // Collect telemetry unless explicitly opted out via environment variable.
             // The decision to send telemetry is made at EndBuild to avoid eager loading of telemetry assemblies.
@@ -574,6 +605,7 @@ namespace Microsoft.Build.Execution
                 parameters.LogTaskInputs = true;
             }
 
+            ExceptionDispatchInfo? strictEntryFailure = null;
             lock (_syncLock)
             {
                 AttachDebugger();
@@ -585,6 +617,7 @@ namespace Microsoft.Build.Execution
 
                 // Initiate build telemetry data
                 DateTime now = DateTime.UtcNow;
+                _buildTelemetryTargetIsRestorePrepass = false;
 
                 // Acquire it from static variable so we can apply data collected up to this moment
                 _buildTelemetry = KnownTelemetry.PartialBuildTelemetry;
@@ -614,9 +647,19 @@ namespace Microsoft.Build.Execution
 
                 // Clone off the build parameters.
                 _buildParameters = parameters?.Clone() ?? new BuildParameters();
+                bool strictMode = _buildParameters.MultiThreaded
+                    && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_12);
+                var buildEntryDirectory = strictMode
+                    ? MultiThreadedStrictModeScope.CaptureCurrentDirectory()
+                    : default;
 
                 // Initialize additional build parameters.
                 _buildParameters.BuildId = GetNextBuildId();
+
+                if (!Traits.Instance.EscapeHatches.DisableParseConfig)
+                {
+                    _buildParameters.ParserIgnoreConfiguration = _buildParameters.ProjectRootElementCache.ParserIgnoreConfiguration;
+                }
 
                 if (_buildParameters.UsesCachedResults() && _buildParameters.ProjectIsolationMode == ProjectIsolationMode.False)
                 {
@@ -630,7 +673,9 @@ namespace Microsoft.Build.Execution
 
                 if (_buildParameters.UsesOutputCache() && string.IsNullOrWhiteSpace(_buildParameters.OutputResultsCacheFile))
                 {
-                    _buildParameters.OutputResultsCacheFile = FileUtilities.NormalizePath("msbuild-cache");
+                    _buildParameters.OutputResultsCacheFile = strictMode
+                        ? FileUtilities.NormalizePath(buildEntryDirectory.RestoreTarget, "msbuild-cache")
+                        : FileUtilities.NormalizePath("msbuild-cache");
                 }
 
                 // Launch the RAR node before the detoured launcher overrides the default node launcher.
@@ -659,6 +704,7 @@ namespace Microsoft.Build.Execution
                 _nodeManager = ((IBuildComponentHost)this).GetComponent(BuildComponentType.NodeManager) as INodeManager;
 
                 var loggingService = InitializeLoggingService();
+                _buildParameters.LogTaskInputs |= loggingService.IncludeTaskInputs;
 
                 // Log deferred messages and response files
                 LogDeferredMessages(loggingService, _deferredBuildMessages);
@@ -735,6 +781,7 @@ namespace Microsoft.Build.Execution
 
                 if (_threadException != null)
                 {
+                    ClearCacheOverrides();
                     ShutdownLoggingService(loggingService);
 
                     _threadException.Throw();
@@ -745,10 +792,52 @@ namespace Microsoft.Build.Execution
                     _workQueue = new ActionBlock<Action>(action => ProcessWorkQueue(action));
                 }
 
+                // Enter strict mode last: everything above (loggers in particular) still resolves paths against
+                // the directory the build was launched from, and only project execution should see the sentinel.
+                if (strictMode)
+                {
+                    try
+                    {
+                        // EndBuild serializes output caches before restoring CWD. Resolve their paths now.
+                        if (_buildParameters.UsesOutputCache())
+                        {
+                            _buildParameters.OutputResultsCacheFile = FileUtilities.NormalizePath(buildEntryDirectory.RestoreTarget, _buildParameters.OutputResultsCacheFile);
+                        }
+
+                        _multiThreadedStrictModeScope = MultiThreadedStrictModeScope.Enter(_buildParameters.BuildId, buildEntryDirectory);
+                        loggingService.LogComment(
+                            BuildEventContext.Invalid,
+                            MessageImportance.Low,
+                            "MultiThreadedStrictModeEnabled",
+                            _multiThreadedStrictModeScope.SentinelDirectory);
+                    }
+                    catch (Exception e) when (!ExceptionHandling.IsCriticalException(e))
+                    {
+                        strictEntryFailure = ExceptionDispatchInfo.Capture(e);
+                        _overallBuildSuccess = false;
+                        _buildParameters.OutputResultsCacheFile = null;
+                    }
+                }
+
                 _buildManagerState = BuildManagerState.Building;
 
                 _noActiveSubmissionsEvent!.Set();
                 _noNodesActiveEvent!.Set();
+            }
+
+            if (strictEntryFailure is not null)
+            {
+                // Drain callbacks through normal teardown, outside _syncLock, before allowing another build.
+                try
+                {
+                    EndBuild();
+                }
+                catch (Exception cleanupFailure) when (!ExceptionHandling.IsCriticalException(cleanupFailure))
+                {
+                    throw new AggregateException(strictEntryFailure.SourceException, cleanupFailure);
+                }
+
+                strictEntryFailure.Throw();
             }
 
             ILoggingService InitializeLoggingService()
@@ -788,13 +877,13 @@ namespace Microsoft.Build.Execution
             // VS builds discard many msbuild events so attach a binlogger to capture them all.
             IEnumerable<ILogger> AppendDebuggingLoggers(IEnumerable<ILogger> loggers)
             {
-                if (FrameworkDebugUtils.ShouldDebugCurrentProcess is false ||
+                if (DebugUtils.ShouldDebugCurrentProcess is false ||
                     Traits.Instance.DebugEngine is false)
                 {
                     return loggers;
                 }
 
-                var binlogPath = DebugUtils.FindNextAvailableDebugFilePath($"{FrameworkDebugUtils.ProcessInfoString}_BuildManager_{_hostName}.binlog");
+                var binlogPath = DebugUtils.FindNextAvailableDebugFilePath($"{DebugUtils.ProcessInfoString}_BuildManager_{_hostName}.binlog");
 
                 var logger = new BinaryLogger { Parameters = binlogPath };
 
@@ -805,32 +894,26 @@ namespace Microsoft.Build.Execution
             {
                 Debug.Assert(Monitor.IsEntered(_syncLock));
 
-                var usesInputCaches = _buildParameters.UsesInputCaches();
-
-                if (usesInputCaches)
-                {
-                    ReuseOldCaches(_buildParameters.InputResultsCacheFiles);
-                }
-
                 _configCache = ((IBuildComponentHost)this).GetComponent<IConfigCache>(BuildComponentType.ConfigCache);
                 _resultsCache = ((IBuildComponentHost)this).GetComponent<IResultsCache>(BuildComponentType.ResultsCache);
 
-                if (!usesInputCaches && (_buildParameters.ResetCaches || _configCache!.IsConfigCacheSizeLargerThanThreshold()))
+                ClearCacheOverrides();
+
+                var usesInputCaches = _buildParameters.UsesInputCaches();
+
+                if (usesInputCaches || _buildParameters.ResetCaches || _configCache!.IsConfigCacheSizeLargerThanThreshold())
                 {
                     ResetCaches();
                 }
                 else
                 {
-                    if (!usesInputCaches)
-                    {
-                        List<int> configurationsCleared = _configCache!.ClearNonExplicitlyLoadedConfigurations();
+                    List<int> configurationsCleared = _configCache!.ClearNonExplicitlyLoadedConfigurations();
 
-                        if (configurationsCleared != null)
+                    if (configurationsCleared != null)
+                    {
+                        foreach (int configurationId in configurationsCleared)
                         {
-                            foreach (int configurationId in configurationsCleared)
-                            {
-                                _resultsCache!.ClearResultsForConfiguration(configurationId);
-                            }
+                            _resultsCache!.ClearResultsForConfiguration(configurationId);
                         }
                     }
 
@@ -840,6 +923,11 @@ namespace Microsoft.Build.Execution
                     }
 
                     _buildParameters.ProjectRootElementCache.DiscardImplicitReferences();
+                }
+
+                if (usesInputCaches)
+                {
+                    ReuseOldCaches(_buildParameters.InputResultsCacheFiles);
                 }
             }
         }
@@ -875,7 +963,7 @@ namespace Microsoft.Build.Execution
                 return;
             }
 
-            if (!FrameworkDebugUtils.ShouldDebugCurrentProcess)
+            if (!DebugUtils.ShouldDebugCurrentProcess)
             {
                 return;
             }
@@ -972,6 +1060,7 @@ namespace Microsoft.Build.Execution
 
                 _configCache = ((IBuildComponentHost)this).GetComponent<IConfigCache>(BuildComponentType.ConfigCache);
                 _resultsCache = ((IBuildComponentHost)this).GetComponent<IResultsCache>(BuildComponentType.ResultsCache);
+                ClearCacheOverrides();
                 _resultsCache!.ClearResults();
 
                 // This call clears out the directory.
@@ -1042,7 +1131,22 @@ namespace Microsoft.Build.Execution
                     // Project graph can have multiple entry points, for purposes of identifying event for same build project,
                     // we believe that including only one entry point will provide enough precision.
                     _buildTelemetry.ProjectPath ??= requestData.EntryProjectsFullPath.FirstOrDefault();
-                    _buildTelemetry.BuildTarget ??= string.Join(",", requestData.TargetNames);
+
+                    // With -restore, the Restore submission precedes the build; report the build's targets instead.
+                    if (_buildTelemetry.BuildTarget is null)
+                    {
+                        _buildTelemetry.BuildTarget = string.Join(",", requestData.TargetNames);
+                        _buildTelemetryTargetIsRestorePrepass =
+                            requestData.TargetNames.Count == 1 &&
+                            string.Equals(requestData.TargetNames.First(), MSBuildConstants.RestoreTargetName, StringComparison.OrdinalIgnoreCase) &&
+                            requestData.GlobalPropertiesLookup.TryGetValue(MSBuildConstants.MSBuildIsRestoring, out string? isRestoring) &&
+                            string.Equals(isRestoring, bool.TrueString, StringComparison.OrdinalIgnoreCase);
+                    }
+                    else if (_buildTelemetryTargetIsRestorePrepass)
+                    {
+                        _buildTelemetry.BuildTarget = string.Join(",", requestData.TargetNames);
+                        _buildTelemetryTargetIsRestorePrepass = false;
+                    }
                 }
 
                 _buildSubmissions.Add(newSubmission.SubmissionId, newSubmission);
@@ -1134,6 +1238,54 @@ namespace Microsoft.Build.Execution
                 Assumed.Zero(_buildSubmissions.Count, "All submissions not yet complete.");
                 Assumed.Zero(_activeNodes.Count, "All nodes not yet shut down.");
 
+                if (_multiThreadedStrictModeScope is not null && _overallBuildSuccess)
+                {
+                    // Normal node shutdown also cancels the execution token. Check otherwise-successful builds,
+                    // after callbacks finish and before persisting caches; canceled/failed builds already failed.
+                    projectCacheDispose.Wait();
+                    WaitForAllLoggingServiceEventsToBeProcessed();
+                    string? entries;
+                    bool recovered;
+                    try
+                    {
+                        entries = _multiThreadedStrictModeScope.VerifyUnresolvedPathWrites(ElementLocation.Empty, out recovered);
+                    }
+                    catch (InvalidProjectFileException e)
+                    {
+                        ((IBuildComponentHost)this).LoggingService.LogInvalidProjectFileError(BuildEventContext.Invalid, e);
+                        throw;
+                    }
+
+                    if (recovered || entries is not null)
+                    {
+                        ILoggingService loggingService = ((IBuildComponentHost)this).LoggingService;
+                        string? warningCode;
+                        string? helpKeyword;
+                        string message = recovered
+                            ? ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                                out warningCode, out helpKeyword,
+                                "MultiThreadedStrictModeSentinelMissing", _multiThreadedStrictModeScope.SentinelDirectory)
+                            : ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                                out warningCode, out helpKeyword,
+                                "MultiThreadedStrictModeUnresolvedPathWrite", entries, _multiThreadedStrictModeScope.SentinelDirectory);
+                        Assumed.NotNull(warningCode, "The strict-mode warning must have a diagnostic code.");
+                        loggingService.LogWarningFromText(
+                            BuildEventContext.Invalid, DiagnosticSubcategory.None, warningCode, helpKeyword, ElementLocation.Empty, message);
+                        WaitForAllLoggingServiceEventsToBeProcessed();
+
+                        if (loggingService.ShouldTreatWarningAsError(BuildEventContext.Invalid, warningCode))
+                        {
+                            // Submissions have already completed. An already-logged exception also fails Build() and
+                            // CLI callers that captured their result before EndBuild, without duplicating the diagnostic.
+                            throw new InvalidProjectFileException(
+                                string.Empty, 0, 0, 0, 0, message, null, warningCode, helpKeyword)
+                            {
+                                HasBeenLogged = true,
+                            };
+                        }
+                    }
+                }
+
                 if (_buildParameters!.UsesOutputCache())
                 {
                     SerializeCaches();
@@ -1188,6 +1340,28 @@ namespace Microsoft.Build.Execution
             }
             finally
             {
+                // Restore before logger shutdown. Defer restoration errors until the remaining cleanup completes.
+                try
+                {
+                    if (_multiThreadedStrictModeScope is not null)
+                    {
+                        _multiThreadedStrictModeScope.Exit();
+                    }
+                }
+                catch (Exception e) when (!ExceptionHandling.IsCriticalException(e))
+                {
+                    if (!exceptionsThrownInEndBuild)
+                    {
+                        _threadException ??= ExceptionDispatchInfo.Capture(e);
+                    }
+
+                    exceptionsThrownInEndBuild = true;
+                }
+                finally
+                {
+                    _multiThreadedStrictModeScope = null;
+                }
+
                 try
                 {
                     ILoggingService? loggingService = ((IBuildComponentHost)this).LoggingService;
@@ -1210,6 +1384,7 @@ namespace Microsoft.Build.Execution
                             _buildTelemetry.BuildEngineVersion = ProjectCollection.Version;
                             _buildTelemetry.BuildEngineDisplayVersion = ProjectCollection.DisplayVersion;
                             _buildTelemetry.BuildEngineFrameworkName = NativeMethodsShared.FrameworkName;
+                            _buildTelemetry.TelemetrySchemaVersion = BuildTelemetry.CurrentSchemaVersion;
 
                             // Populate error categorization data from the logging service
                             if (!_overallBuildSuccess)
@@ -1220,19 +1395,39 @@ namespace Microsoft.Build.Execution
                             string? host = BuildEnvironmentState.GetHostName();
 
                             _buildTelemetry.BuildEngineHost = host;
+                            _buildTelemetry.IsCI = BuildEnvironmentState.IsAutomatedEnvironment();
 
                             _buildTelemetry.BuildCheckEnabled = _buildParameters!.IsBuildCheckEnabled;
                             _buildTelemetry.MultiThreadedModeEnabled = _buildParameters!.MultiThreaded;
+                            _buildTelemetry.TaskHostConsoleOutputForwarded = ((IBuildComponentHost)this)
+                                .GetComponent<NodeProviderOutOfProcTaskHost>(BuildComponentType.OutOfProcTaskHostNodeProvider)
+                                .ConsoleOutputForwarded;
                             var sacState = NativeMethodsShared.GetSACState();
                             // The Enforcement would lead to build crash - but let's have the check for completeness sake.
                             _buildTelemetry.SACEnabled = sacState == NativeMethodsShared.SAC_State.Evaluation || sacState == NativeMethodsShared.SAC_State.Enforcement;
 
                             loggingService.LogTelemetry(buildEventContext: null, _buildTelemetry.EventName, _buildTelemetry.GetProperties());
 
+                            // Emit per-task execution details as a separate "build/tasks/details" event.
+                            // The SDK merges these into the aggregated build/tasks telemetry event,
+                            // providing parity with the Activity-based path used by VS telemetry.
+                            if (!Traits.Instance.ExcludeTasksDetailsFromTelemetry)
+                            {
+                                Dictionary<string, string>? tasksDetailsProperties = _telemetryConsumingLogger?.WorkerNodeTelemetryData.GetTasksDetailsProperties();
+                                if (tasksDetailsProperties is not null)
+                                {
+                                    loggingService.LogTelemetry(buildEventContext: null, TasksDetailsTelemetry.TasksDetailsEventName, tasksDetailsProperties);
+                                }
+                            }
+
                             EndBuildTelemetry();
+
+                            // Telemetry is logged after BuildFinished; drain it before forwarding loggers shut down.
+                            WaitForAllLoggingServiceEventsToBeProcessed();
 
                             // Clean telemetry to make it ready for next build submission.
                             _buildTelemetry = null;
+                            _buildTelemetryTargetIsRestorePrepass = false;
                         }
                     }
 
@@ -1294,6 +1489,11 @@ namespace Microsoft.Build.Execution
                 .SetTags(_telemetryConsumingLogger?.WorkerNodeTelemetryData.AsActivityDataHolder(
                     includeTasksDetails: !Traits.Instance.ExcludeTasksDetailsFromTelemetry,
                     includeTargetDetails: false));
+
+            if (_buildTelemetry?.BuildSuccess == false)
+            {
+                activity?.SetUserFault();
+            }
         }
 
         /// <summary>
@@ -1394,8 +1594,7 @@ namespace Microsoft.Build.Execution
                                     if (executingRequest is not null)
                                     {
                                         string? projectFile = _configCache?[executingRequest.ConfigurationId]?.ProjectFullPath;
-                                        string projectName = projectFile is not null ? Path.GetFileName(projectFile) : "?";
-                                        nodeDetails.Add($"{nodeId}:{executingRequest.ConfigurationId}:{projectName}");
+                                        nodeDetails.Add(CrashTelemetry.FormatActiveNodeDetail(nodeId, executingRequest.ConfigurationId, projectFile));
                                     }
                                     else
                                     {
@@ -1427,7 +1626,7 @@ namespace Microsoft.Build.Execution
                         ICollection<string>? loggerTypes = loggingService.RegisteredLoggerTypeNames;
                         if (loggerTypes is { Count: > 0 })
                         {
-                            telemetry.RegisteredLoggerTypeNames = string.Join(";", loggerTypes);
+                            telemetry.RegisteredLoggerTypeNames = CrashTelemetry.FormatRegisteredLoggerTypeNames(loggerTypes);
                         }
                     }
                 }
@@ -1493,10 +1692,17 @@ namespace Microsoft.Build.Execution
         /// </summary>
         public void ShutdownAllNodes()
         {
-            Experimental.MSBuildClient.ShutdownServer(CancellationToken.None);
+            Microsoft.Build.Server.MSBuildClient.ShutdownServer(CancellationToken.None);
 
             _nodeManager ??= (INodeManager)((IBuildComponentHost)this).GetComponent(BuildComponentType.NodeManager);
             _nodeManager.ShutdownAllNodes();
+            lock (_syncLock)
+            {
+                if (_buildManagerState == BuildManagerState.Idle)
+                {
+                    _taskHostNodeManager?.ShutdownConnectedNodes(enableReuse: false);
+                }
+            }
         }
 
         /// <summary>
@@ -1611,14 +1817,14 @@ namespace Microsoft.Build.Execution
 
                         // If we have already named this instance when it was submitted previously during this build, use the same
                         // name so that we get the same configuration (and thus don't cause it to rebuild.)
-                        if (!_unnamedProjectInstanceToNames.TryGetValue(submission.BuildRequestData.ProjectInstance!, out var tempName))
+                        if (!_unnamedProjectInstanceToNames.TryGetValue(submission.BuildRequestData.ProjectInstance, out var tempName))
                         {
                             tempName = "Unnamed_" + _nextUnnamedProjectId++;
-                            _unnamedProjectInstanceToNames[submission.BuildRequestData.ProjectInstance!] = tempName;
+                            _unnamedProjectInstanceToNames[submission.BuildRequestData.ProjectInstance] = tempName;
                         }
 
                         submission.BuildRequestData.ProjectFullPath = Path.Combine(
-                            submission.BuildRequestData.ProjectInstance!.GetProperty(ReservedPropertyNames.projectDirectory)!.EvaluatedValue,
+                            submission.BuildRequestData.ProjectInstance.GetProperty(ReservedPropertyNames.ProjectDirectory)!.EvaluatedValue,
                             tempName);
                     }
 
@@ -1772,9 +1978,9 @@ namespace Microsoft.Build.Execution
                             {
                                 ExecuteGraphBuildScheduler(submission);
                             }
-                            catch (Exception ex) when (!ExceptionHandling.IsCriticalException(ex))
+                            catch (Exception ex)
                             {
-                                HandleSubmissionException(submission, ex);
+                                HandleGraphSubmissionException(submission, ex);
                             }
                         },
                         _executionCancellationTokenSource!.Token,
@@ -1783,10 +1989,22 @@ namespace Microsoft.Build.Execution
                 }
             }
             // The handling of submission exception needs to be done outside of the lock
-            catch (Exception ex) when (!ExceptionHandling.IsCriticalException(ex))
+            catch (Exception ex)
+            {
+                HandleGraphSubmissionException(submission, ex);
+                throw;
+            }
+        }
+
+        private void HandleGraphSubmissionException(GraphBuildSubmission submission, Exception ex)
+        {
+            if (ExceptionHandling.IsCriticalException(ex))
+            {
+                OnThreadException(ex);
+            }
+            else
             {
                 HandleSubmissionException(submission, ex);
-                throw;
             }
         }
 
@@ -1812,17 +2030,21 @@ namespace Microsoft.Build.Execution
                 buildEventContext = new BuildEventContext(request.SubmissionId, 0, BuildEventContext.InvalidProjectInstanceId, BuildEventContext.InvalidProjectContextId, BuildEventContext.InvalidTargetId, BuildEventContext.InvalidTaskId);
             }
 
-            var instances = ProjectInstance.LoadSolutionForBuild(
-                config.ProjectFullPath,
-                config.GlobalProperties,
-                config.ExplicitToolsVersionSpecified ? config.ToolsVersion : null,
-                _buildParameters,
-                ((IBuildComponentHost)this).LoggingService,
-                buildEventContext,
-                false /* loaded by solution parser*/,
-                config.RequestedTargets,
-                SdkResolverService,
-                request.SubmissionId);
+            ProjectInstance[] instances;
+            using (new EvaluationDirectoryScope(_multiThreadedStrictModeScope?.BuildEntryDirectory))
+            {
+                instances = ProjectInstance.LoadSolutionForBuild(
+                    config.ProjectFullPath,
+                    config.GlobalProperties,
+                    config.ExplicitToolsVersionSpecified ? config.ToolsVersion : null,
+                    _buildParameters,
+                    ((IBuildComponentHost)this).LoggingService,
+                    buildEventContext,
+                    false /* loaded by solution parser*/,
+                    config.RequestedTargets,
+                    SdkResolverService,
+                    request.SubmissionId);
+            }
 
             // The first instance is the traversal project, which goes into this configuration
             config.Project = instances[0];
@@ -2199,7 +2421,10 @@ namespace Microsoft.Build.Execution
                         if (ex is not InvalidProjectFileException)
                         {
                             var buildEventContext = new BuildEventContext(submission.SubmissionId, 1, BuildEventContext.InvalidProjectInstanceId, BuildEventContext.InvalidProjectContextId, BuildEventContext.InvalidTargetId, BuildEventContext.InvalidTaskId);
-                            ((IBuildComponentHost)this).LoggingService.LogFatalBuildError(buildEventContext, ex, new BuildEventFileInfo(submission.BuildRequestData.ProjectFullPath));
+                            ((IBuildComponentHost)this).LoggingService.LogFatalBuildError(
+                                buildEventContext,
+                                ex,
+                                ElementLocation.Create(submission.BuildRequestData.ProjectFullPath));
                         }
                     }
 
@@ -2235,6 +2460,8 @@ namespace Microsoft.Build.Execution
             var projectGraph = submission.BuildRequestData.ProjectGraph;
             if (projectGraph == null)
             {
+                // Graph workers inherit the host evaluation directory before request environments exist.
+                using EvaluationDirectoryScope evaluationDirectory = new(_multiThreadedStrictModeScope?.BuildEntryDirectory);
                 projectGraph = new ProjectGraph(
                     submission.BuildRequestData.ProjectGraphEntryPoints,
                     ProjectCollection.GlobalProjectCollection,
@@ -2318,7 +2545,7 @@ namespace Microsoft.Build.Execution
                     return;
                 }
 
-                var logPath = DebugUtils.FindNextAvailableDebugFilePath($"{FrameworkDebugUtils.ProcessInfoString}_ProjectGraph.dot");
+                var logPath = DebugUtils.FindNextAvailableDebugFilePath($"{DebugUtils.ProcessInfoString}_ProjectGraph.dot");
 
                 File.WriteAllText(logPath, graph.ToDot(targetList));
             }
@@ -2486,6 +2713,7 @@ namespace Microsoft.Build.Execution
 
             _nodeManager?.ClearPerBuildState();
             _nodeManager = null;
+            _taskHostNodeManager?.ClearPerBuildState();
 
             _shuttingDown = false;
             _executionCancellationTokenSource?.Dispose();
@@ -2512,6 +2740,8 @@ namespace Microsoft.Build.Execution
                     config.ActivelyBuildingTargets.Clear();
                 }
             }
+
+            ClearCacheOverrides();
 
             if (Environment.GetEnvironmentVariable("MSBUILDCLEARXMLCACHEONBUILDMANAGER") == "1")
             {
@@ -2832,7 +3062,13 @@ namespace Microsoft.Build.Execution
                     {
                         BuildEventContext buildEventContext = new BuildEventContext(submission.SubmissionId, BuildEventContext.InvalidNodeId, BuildEventContext.InvalidProjectInstanceId, BuildEventContext.InvalidProjectContextId, BuildEventContext.InvalidTargetId, BuildEventContext.InvalidTaskId);
                         string exception = DebugUtils.ReadAnyExceptionFromFile(_instantiationTimeUtc);
-                        loggingService?.LogError(buildEventContext, new BuildEventFileInfo(string.Empty) /* no project file */, "ChildExitedPrematurely", node, DebugUtils.DebugDumpPath, exception);
+                        loggingService?.LogError(
+                            buildEventContext,
+                            ElementLocation.Empty,  // no project file
+                            "ChildExitedPrematurely",
+                            node,
+                            DebugUtils.DebugDumpPath,
+                            exception);
                     }
                 }
                 else if (shutdownPacket.Reason == NodeShutdownReason.Error && _buildSubmissions.Values.Count == 0)
@@ -2841,7 +3077,13 @@ namespace Microsoft.Build.Execution
                     if (shutdownPacket.Exception != null)
                     {
                         ILoggingService loggingService = ((IBuildComponentHost)this).GetComponent<ILoggingService>(BuildComponentType.LoggingService);
-                        loggingService?.LogError(BuildEventContext.Invalid, new BuildEventFileInfo(string.Empty) /* no project file */, "ChildExitedPrematurely", node, DebugUtils.DebugDumpPath, shutdownPacket.Exception.ToString());
+                        loggingService?.LogError(
+                            BuildEventContext.Invalid,
+                            ElementLocation.Empty, // no project file
+                            "ChildExitedPrematurely",
+                            node,
+                            DebugUtils.DebugDumpPath,
+                            shutdownPacket.Exception.ToString());
                         OnThreadException(shutdownPacket.Exception);
                     }
                 }
@@ -2987,7 +3229,11 @@ namespace Microsoft.Build.Execution
                         if (newNodes?.Count != response.NumberOfNodesToCreate || newNodes.Any(n => n == null))
                         {
                             BuildEventContext buildEventContext = new BuildEventContext(0, Scheduler.VirtualNode, BuildEventContext.InvalidProjectInstanceId, BuildEventContext.InvalidProjectContextId, BuildEventContext.InvalidTargetId, BuildEventContext.InvalidTaskId);
-                            ((IBuildComponentHost)this).LoggingService.LogError(buildEventContext, new BuildEventFileInfo(String.Empty), "UnableToCreateNode", response.RequiredNodeType.ToString("G"));
+                            ((IBuildComponentHost)this).LoggingService.LogError(
+                                buildEventContext,
+                                ElementLocation.Empty,
+                                "UnableToCreateNode",
+                                response.RequiredNodeType.ToString("G"));
 
                             throw new BuildAbortedException(ResourceUtilities.FormatResourceStringStripCodeAndKeyword("UnableToCreateNode", response.RequiredNodeType.ToString("G")));
                         }
@@ -3091,9 +3337,12 @@ namespace Microsoft.Build.Execution
                 {
                     // Reset the project root element cache if specified which ensures that projects will be re-loaded from disk.  We do not need to reset the
                     // cache on child nodes because the OutOfProcNode class sets "autoReloadFromDisk" to "true" which handles the case when a restore modifies
-                    // part of the import graph.
-                    _buildParameters?.ProjectRootElementCache?.Clear();
+                    // part of the import graph. The same reasoning applies to any cache that reloads from disk on the node running this build, such as the
+                    // one the MSBuild Server entry node reuses across builds, so the cache itself decides how much of it a restore invalidated.
+                    _buildParameters?.ProjectRootElementCache?.ClearCachesAfterBuildIfNeeded();
 
+                    // Unlike the XML cache, these hold negative results (a file that did not exist, a glob that matched nothing) which no
+                    // timestamp check can invalidate, and which restore invalidates precisely by creating files. They are always cleared.
                     FileMatcher.ClearCaches();
                     FileUtilities.ClearFileExistenceCache();
                 }
@@ -3437,10 +3686,10 @@ namespace Microsoft.Build.Execution
                 {
                     loggingService.LogWarningFromText(
                         BuildEventContext.Invalid,
-                        subcategoryResourceName: null,
+                        DiagnosticSubcategory.None,
                         warningCode: message.Code,
                         helpKeyword: null,
-                        file: BuildEventFileInfo.Empty,
+                        location: ElementLocation.Empty,
                         message: message.Text);
                 }
                 else if (message.BuildEvent is not null)
@@ -3549,10 +3798,26 @@ namespace Microsoft.Build.Execution
                         s_singletonInstance = null;
                     }
 
-                    TelemetryManager.Instance.Dispose();
+                    // The telemetry session is process wide and is owned by whoever initialized it (the MSBuild
+                    // entry point, or the host such as Visual Studio). A BuildManager is not its owner, so it must
+                    // not tear it down here - doing so would kill telemetry (including crash telemetry) for the
+                    // rest of the process, which still runs after the build manager is disposed.
 
                     _disposed = true;
                 }
+            }
+        }
+
+        private void ClearCacheOverrides()
+        {
+            if (_configCache is ConfigCacheWithOverride configCacheWithOverride)
+            {
+                configCacheWithOverride.ClearOverride();
+            }
+
+            if (_resultsCache is ResultsCacheWithOverride resultsCacheWithOverride)
+            {
+                resultsCacheWithOverride.ClearOverride();
             }
         }
 
@@ -3561,8 +3826,8 @@ namespace Microsoft.Build.Execution
             Debug.Assert(Monitor.IsEntered(_syncLock));
 
             Assumed.NotNull(inputCacheFiles);
-            Assumed.Null(_configCache, "caches must not be set at this point");
-            Assumed.Null(_resultsCache, "caches must not be set at this point");
+            Assumed.True(_configCache is ConfigCacheWithOverride, "config cache must support input cache overrides");
+            Assumed.True(_resultsCache is ResultsCacheWithOverride, "results cache must support input cache overrides");
 
             try
             {
@@ -3594,11 +3859,11 @@ namespace Microsoft.Build.Execution
 
                 var cacheAggregation = cacheAggregator.Aggregate();
 
-                // using caches with override (override queried first before current cache) based on the assumption that during single project cached builds
-                // there's many old results, but just one single actively building project.
-
-                _componentFactories.ReplaceFactory(BuildComponentType.ConfigCache, new ConfigCacheWithOverride(cacheAggregation.ConfigCache));
-                _componentFactories.ReplaceFactory(BuildComponentType.ResultsCache, new ResultsCacheWithOverride(cacheAggregation.ResultsCache));
+                // Attach the aggregated input caches as per-build overrides on the stable cache singletons
+                // (override queried first before current cache) so long-lived singletons such as Scheduler
+                // and FileAccessManager observe them without replacing component instances.
+                ((ConfigCacheWithOverride)_configCache!).SetOverride(cacheAggregation.ConfigCache);
+                ((ResultsCacheWithOverride)_resultsCache!).SetOverride(cacheAggregation.ResultsCache);
 
                 return true;
             }
@@ -3622,10 +3887,10 @@ namespace Microsoft.Build.Execution
 
             loggingService?.LogErrorFromText(
                 BuildEventContext.Invalid,
-                null,
-                null,
-                null,
-                BuildEventFileInfo.Empty,
+                DiagnosticSubcategory.None,
+                errorCode: null,
+                helpKeyword: null,
+                ElementLocation.Empty,
                 message);
 
             CancelAndMarkAsFailure();

@@ -77,6 +77,38 @@ public sealed class PropertyFunctionAotTests
         Assert.AreEqual("ab", EvaluateToValue("$([System.String]::Concat('a', 'b'))"));
     }
 
+    [TestMethod]
+    public void FileSystemInfoConstructors_InstanceMembersWorkUnderAot()
+    {
+        using var directory = new TempDirectory();
+        string file = Path.Combine(directory.Path, "data.txt");
+        File.WriteAllText(file, "content");
+
+        Assert.AreEqual("7", EvaluateToValue($"$([System.IO.FileInfo]::new('{file}').Length)"));
+        Assert.AreEqual(directory.Path, EvaluateToValue($"$([System.IO.FileInfo]::new('{file}').Directory.FullName)"));
+        Assert.AreEqual(directory.Path, EvaluateToValue($"$([System.IO.DirectoryInfo]::new('{directory.Path}').FullName)"));
+        Assert.AreEqual("True", EvaluateToValue($"$([System.IO.DirectoryInfo]::new('{directory.Path}').Exists)"));
+        Assert.AreEqual(Path.GetPathRoot(directory.Path), EvaluateToValue($"$([System.IO.DirectoryInfo]::new('{directory.Path}').Root.FullName)"));
+        Assert.AreEqual(directory.Path, EvaluateToValue($"$([System.IO.Directory]::GetParent('{file}').FullName)"));
+    }
+
+    [TestMethod]
+    public void RestrictedReceiverChains_RemainAvailableUnderAot()
+    {
+        Assert.AreEqual("b", EvaluateToValue(
+            "$([System.Text.RegularExpressions.Regex]::Matches('abc', '(b)')[0].Groups[1].Captures[0].Value)"));
+        Assert.AreEqual("b", EvaluateToValue(
+            "$([System.Text.RegularExpressions.Regex]::Match('b', '(?<10>b)').Groups[10].Value)"));
+        Assert.AreEqual("WINDOWS", EvaluateToValue(
+            "$([System.Runtime.InteropServices.OSPlatform]::Windows.ToString())"));
+
+        using var directory = new TempDirectory();
+        InvalidProjectFileException ex = EvaluateExpectingFailure(
+            $"$([System.IO.DirectoryInfo]::new('{directory.Path}').Delete())");
+        Assert.AreEqual("MSB4185", ex.ErrorCode);
+        Assert.IsTrue(Directory.Exists(directory.Path));
+    }
+
     /// <summary>
     /// Evaluates a single property-function expression as a project property and returns the resolved value.
     /// </summary>

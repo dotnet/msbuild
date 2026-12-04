@@ -4,12 +4,19 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Serialization;
 using System.Text;
 using FluentAssertions;
 using Microsoft.Build.BackEnd;
+using Microsoft.Build.Evaluation;
+using Microsoft.Build.Execution;
 using Microsoft.Build.Experimental.BuildCheck;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Framework.Profiler;
@@ -18,6 +25,8 @@ using Microsoft.Build.Shared;
 using Microsoft.Build.UnitTests.BackEnd;
 using Shouldly;
 using Xunit;
+using EngineTaskItem = Microsoft.Build.Execution.ProjectItemInstance.TaskItem;
+using UtilitiesTaskItem = Microsoft.Build.Utilities.TaskItem;
 
 #nullable disable
 
@@ -49,6 +58,68 @@ namespace Microsoft.Build.UnitTests
             Assert.Equal(BinaryLogRecordKind.ProjectImportArchive, (BinaryLogRecordKind)binaryReader.Read7BitEncodedInt());
             Assert.Equal(bytes.Length, binaryReader.Read7BitEncodedInt());
             Assert.Equal(bytes, binaryReader.ReadBytes(bytes.Length));
+        }
+
+        [Theory]
+        [InlineData(1, false)]
+        [InlineData(2, false)]
+        [InlineData(3, false)]
+        [InlineData(1, true)]
+        [InlineData(2, true)]
+        public void EmbeddedArchiveIsCompleteForEverySubscriber(int subscriberCount, bool rewriteArchive)
+        {
+            using var archiveStream = new MemoryStream();
+            using (var archive = new ZipArchive(archiveStream, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                using var content = new StreamWriter(archive.CreateEntry("source.txt").Open());
+                content.Write("original content");
+            }
+
+            archiveStream.Position = 0;
+            using var logStream = new MemoryStream();
+            using var binaryWriter = new BinaryWriter(logStream, Encoding.UTF8, leaveOpen: true);
+            var writer = new BuildEventArgsWriter(binaryWriter);
+            writer.WriteBlob(BinaryLogRecordKind.ProjectImportArchive, archiveStream);
+            writer.Write(new BuildFinishedEventArgs("after archive", null, true));
+            binaryWriter.Write((byte)BinaryLogRecordKind.EndOfFile);
+            binaryWriter.Flush();
+            logStream.Position = 0;
+
+            using var binaryReader = new BinaryReader(logStream);
+            using var reader = new BuildEventArgsReader(binaryReader, BinaryLogger.FileFormatVersion);
+            if (rewriteArchive)
+            {
+                reader.ArchiveFileEncountered += args =>
+                {
+                    using ArchiveData original = args.ArchiveData;
+                    args.ArchiveData = new ArchiveFile(original.FullPath, "rewritten content");
+                };
+            }
+
+            int archivesRead = 0;
+            for (int i = 0; i < subscriberCount; i++)
+            {
+                reader.EmbeddedContentRead += args =>
+                {
+                    args.ContentKind.ShouldBe(BinaryLogRecordKind.ProjectImportArchive);
+                    using Stream content = args.ContentStream;
+                    content.Position.ShouldBe(0);
+                    using var copy = new MemoryStream();
+                    content.CopyTo(copy);
+                    copy.Length.ShouldBe(content.Length);
+                    copy.Position = 0;
+                    using var archive = new ZipArchive(copy, ZipArchiveMode.Read);
+                    ZipArchiveEntry entry = archive.Entries.ShouldHaveSingleItem();
+                    entry.FullName.ShouldBe("source.txt");
+                    using var text = new StreamReader(entry.Open());
+                    text.ReadToEnd().ShouldBe(rewriteArchive ? "rewritten content" : "original content");
+                    archivesRead++;
+                };
+            }
+
+            reader.Read().ShouldBeOfType<BuildFinishedEventArgs>().Message.ShouldBe("after archive");
+            reader.Read().ShouldBeNull();
+            archivesRead.ShouldBe(subscriberCount);
         }
 
         [Theory]
@@ -876,6 +947,942 @@ namespace Microsoft.Build.UnitTests
         }
 
         [Fact]
+        public void AbsolutePathTaskParameterTextUsesOriginalValue()
+        {
+            var basePath = new AbsolutePath(Path.GetFullPath("."));
+            var path = new AbsolutePath("input.txt", basePath);
+
+            ItemGroupLoggingHelper.GetStringFromParameterValue(path).ShouldBe("input.txt");
+        }
+
+        [Fact]
+        public void TaskParameterEventForwardingPreservesAbsolutePathOriginalValue()
+        {
+            TaskParameterEventArgs args = CreateAbsolutePathTaskParameterEventArgs();
+            var memoryStream = new MemoryStream();
+            using (var binaryWriter = new BinaryWriter(memoryStream, Encoding.UTF8, leaveOpen: true))
+            {
+                args.WriteToStream(binaryWriter);
+            }
+
+            memoryStream.Position = 0;
+#pragma warning disable SYSLIB0050 // Required to exercise the legacy event forwarding deserializer.
+            var forwardedArgs = (TaskParameterEventArgs)FormatterServices.GetUninitializedObject(typeof(TaskParameterEventArgs));
+#pragma warning restore SYSLIB0050
+            using (var binaryReader = new BinaryReader(memoryStream, Encoding.UTF8, leaveOpen: true))
+            {
+                forwardedArgs.CreateFromStream(binaryReader, version: 0);
+            }
+
+            forwardedArgs.Items.Count.ShouldBe(1);
+            ((ITaskItem)forwardedArgs.Items[0]).ItemSpec.ShouldBe("input.txt");
+        }
+
+        [Fact]
+        public void BinaryLogSerializationPreservesAbsolutePathOriginalValue()
+        {
+            TaskParameterEventArgs args = CreateAbsolutePathTaskParameterEventArgs();
+            var memoryStream = new MemoryStream();
+            using (var binaryWriter = new BinaryWriter(memoryStream, Encoding.UTF8, leaveOpen: true))
+            {
+                new BuildEventArgsWriter(binaryWriter).Write(args);
+            }
+
+            memoryStream.Position = 0;
+            using var reader = new BinaryReader(memoryStream, Encoding.UTF8, leaveOpen: true);
+            using var eventArgsReader = new BuildEventArgsReader(reader, BinaryLogger.FileFormatVersion);
+            var replayedArgs = (TaskParameterEventArgs)eventArgsReader.Read();
+
+            replayedArgs.Items.Count.ShouldBe(1);
+            ((ITaskItem)replayedArgs.Items[0]).ItemSpec.ShouldBe("input.txt");
+            replayedArgs.Message.ShouldContain("input.txt");
+            replayedArgs.Message.ShouldNotContain(Path.GetFullPath("input.txt"));
+        }
+
+        [Fact]
+        public void BinaryLogSerializationWritesEmptyItemSpecForDefaultAbsolutePath()
+        {
+            var args = new TaskParameterEventArgs(
+                TaskParameterMessageKind.TaskInput,
+                "File",
+                propertyName: null,
+                "File",
+                new object[] { default(AbsolutePath) },
+                logItemMetadata: false,
+                DateTime.MinValue);
+            var memoryStream = new MemoryStream();
+            using (var binaryWriter = new BinaryWriter(memoryStream, Encoding.UTF8, leaveOpen: true))
+            {
+                new BuildEventArgsWriter(binaryWriter).Write(args);
+            }
+
+            memoryStream.Position = 0;
+            using var reader = new BinaryReader(memoryStream, Encoding.UTF8, leaveOpen: true);
+            using var eventArgsReader = new BuildEventArgsReader(reader, BinaryLogger.FileFormatVersion);
+            var replayedArgs = (TaskParameterEventArgs)eventArgsReader.Read();
+
+            replayedArgs.Items.Count.ShouldBe(1);
+            ((ITaskItem)replayedArgs.Items[0]).ItemSpec.ShouldBe(string.Empty);
+        }
+
+        private static TaskParameterEventArgs CreateAbsolutePathTaskParameterEventArgs()
+        {
+            var basePath = new AbsolutePath(Path.GetFullPath("."));
+            return new TaskParameterEventArgs(
+                TaskParameterMessageKind.TaskInput,
+                "File",
+                propertyName: null,
+                "File",
+                new object[] { new AbsolutePath("input.txt", basePath) },
+                logItemMetadata: false,
+                DateTime.MinValue);
+        }
+
+        [Fact]
+        public void LargeStringReferenceCachePreservesSerializedBytesForDistinctEqualStrings()
+        {
+            string value = new('x', 84_210);
+            byte[] shared = SerializeLargeStringMessages([value, value, value]);
+            byte[] distinct = SerializeLargeStringMessages(
+                [new string(value.ToCharArray()), new string(value.ToCharArray()), new string(value.ToCharArray())]);
+
+            shared.ShouldBe(distinct);
+        }
+
+        [Fact]
+        public void LargeStringReferenceCacheEvictionPreservesEveryMessage()
+        {
+            string[] values = new string[32];
+            for (int i = 0; i < values.Length; i++)
+            {
+                values[i] = new string((char)('a' + i), 8_192);
+            }
+
+            byte[] bytes = SerializeLargeStringMessages([.. values, .. values]);
+            using var stream = new MemoryStream(bytes);
+            using var binaryReader = new BinaryReader(stream);
+            using var reader = new BuildEventArgsReader(binaryReader, BinaryLogger.FileFormatVersion);
+            for (int pass = 0; pass < 2; pass++)
+            {
+                foreach (string value in values)
+                {
+                    reader.Read().ShouldBeOfType<BuildMessageEventArgs>().Message.ShouldBe(value);
+                }
+            }
+            reader.Read().ShouldBeNull();
+        }
+
+        [Fact]
+        public void LargeStringReferenceCacheHasABoundedRetentionBudget()
+        {
+            using var stream = new MemoryStream();
+            using var binaryWriter = new BinaryWriter(stream);
+            var writer = new BuildEventArgsWriter(binaryWriter);
+            string eligible = new('e', 131_072);
+            string oversized = new('o', 131_073);
+            writer.Write(LargeStringMessage(eligible));
+            writer.Write(LargeStringMessage(oversized));
+
+            var cache = (Array)typeof(BuildEventArgsWriter)
+                .GetField("largeStringReferenceCache", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(writer);
+            cache.Length.ShouldBe(4);
+            bool foundEligible = false;
+            int retainedCharacters = 0;
+            foreach (object entry in cache)
+            {
+                string text = (string)entry.GetType()
+                    .GetField("Text", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(entry);
+                if (text is not null)
+                {
+                    text.Length.ShouldBeLessThanOrEqualTo(131_072);
+                    ReferenceEquals(text, oversized).ShouldBeFalse();
+                    foundEligible |= ReferenceEquals(text, eligible);
+                    retainedCharacters += text.Length;
+                }
+            }
+            foundEligible.ShouldBeTrue();
+            retainedCharacters.ShouldBeLessThanOrEqualTo(4 * 131_072);
+        }
+
+        private static byte[] SerializeLargeStringMessages(string[] values)
+        {
+            using var stream = new MemoryStream();
+            using (var binaryWriter = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
+            {
+                var writer = new BuildEventArgsWriter(binaryWriter);
+                foreach (string value in values)
+                {
+                    writer.Write(LargeStringMessage(value));
+                }
+                binaryWriter.Write((byte)BinaryLogRecordKind.EndOfFile);
+            }
+            return stream.ToArray();
+        }
+
+        private static BuildMessageEventArgs LargeStringMessage(string value)
+            => new(value, null, "cache-test", MessageImportance.Low, DateTime.MinValue);
+
+        [Fact]
+        public void TaskParameterSerializationReusesSharedBackingMetadata()
+        {
+            ImmutableDictionary<string, string> metadata = ImmutableDictionaryExtensions.EmptyMetadata
+                .Add("Metadata", "value%253b");
+            var first = new UtilitiesTaskItem("ItemSpec1");
+            var second = new UtilitiesTaskItem("ItemSpec2");
+            ((IMetadataContainer)first).ImportMetadata(metadata);
+            ((IMetadataContainer)second).ImportMetadata(metadata);
+            var args = new TaskParameterEventArgs(
+                TaskParameterMessageKind.TaskOutput,
+                "ParameterName",
+                "PropertyName",
+                "ItemName",
+                new ITaskItem[] { first, second },
+                logItemMetadata: true,
+                DateTime.MinValue);
+            var memoryStream = new MemoryStream();
+            using var binaryWriter = new BinaryWriter(memoryStream);
+            var writer = new BuildEventArgsWriter(binaryWriter);
+
+            writer.Write(args);
+
+#if DEBUG
+            writer.MetadataReferenceCacheHits.ShouldBe(1);
+#endif
+            Roundtrip(
+                args,
+                e => string.Join(
+                    ";",
+                    e.Items.Cast<ITaskItem>().Select(item => $"{item.ItemSpec}:{item.GetMetadata("Metadata")}")));
+        }
+
+        [Fact]
+        public void TaskParameterSerializationCachesEmptyMetadataAndFallsBackForTaskItemData()
+        {
+            var first = new UtilitiesTaskItem("ItemSpec1");
+            var second = new UtilitiesTaskItem("ItemSpec2");
+            var taskItemData = new TaskItemData(
+                "ItemSpec3",
+                new Dictionary<string, string>
+                {
+                    ["Metadata"] = "value%253b",
+                });
+            var args = new TaskParameterEventArgs(
+                TaskParameterMessageKind.TaskOutput,
+                "ParameterName",
+                "PropertyName",
+                "ItemName",
+                new ITaskItem[] { first, second, taskItemData },
+                logItemMetadata: true,
+                DateTime.MinValue);
+            var memoryStream = new MemoryStream();
+            using var binaryWriter = new BinaryWriter(memoryStream);
+            var writer = new BuildEventArgsWriter(binaryWriter);
+
+            writer.Write(args);
+
+#if DEBUG
+            writer.MetadataReferenceCacheHits.ShouldBe(0);
+#endif
+            Roundtrip(
+                args,
+                e => string.Join(
+                    ";",
+                    e.Items.Cast<ITaskItem>().Select(item => $"{item.ItemSpec}:{item.GetMetadata("Metadata")}")));
+        }
+
+        [Fact]
+        public void TaskParameterSerializationReusesItemDefinitionMetadata()
+        {
+            var project = new Project();
+            var definition = new ProjectItemDefinition(project, "MyItem");
+            definition.SetMetadataValue("Metadata", "value%253b");
+            var itemDefinitions = new List<ProjectItemDefinitionInstance>
+            {
+                new ProjectItemDefinitionInstance(definition),
+            };
+            var first = new EngineTaskItem(
+                "ItemSpec1",
+                "ItemSpec1",
+                directMetadata: null,
+                itemDefinitions,
+                projectDirectory: null,
+                immutable: false,
+                definingFileEscaped: "project.proj");
+            var second = new EngineTaskItem(
+                "ItemSpec2",
+                "ItemSpec2",
+                directMetadata: null,
+                itemDefinitions,
+                projectDirectory: null,
+                immutable: false,
+                definingFileEscaped: "project.proj");
+            var args = new TaskParameterEventArgs(
+                TaskParameterMessageKind.TaskOutput,
+                "ParameterName",
+                "PropertyName",
+                "ItemName",
+                new ITaskItem[] { first, second },
+                logItemMetadata: true,
+                DateTime.MinValue);
+            var memoryStream = new MemoryStream();
+            using var binaryWriter = new BinaryWriter(memoryStream);
+            var writer = new BuildEventArgsWriter(binaryWriter);
+
+            writer.Write(args);
+
+#if DEBUG
+            writer.MetadataReferenceCacheHits.ShouldBe(1);
+#endif
+            Roundtrip(
+                args,
+                e => string.Join(
+                    ";",
+                    e.Items.Cast<ITaskItem>().Select(item => $"{item.ItemSpec}:{item.GetMetadata("Metadata")}")));
+        }
+
+        [Fact]
+        public void TaskParameterBackingMetadataFastPathPreservesSerializedBytes()
+        {
+            ImmutableDictionary<string, string> backingMetadata = ImmutableDictionaryExtensions.EmptyMetadata
+                .Add("Metadata", "value%253b");
+            var optimizedFirst = new UtilitiesTaskItem("ItemSpec1");
+            var optimizedSecond = new UtilitiesTaskItem("ItemSpec2");
+            ((IMetadataContainer)optimizedFirst).ImportMetadata(backingMetadata);
+            ((IMetadataContainer)optimizedSecond).ImportMetadata(backingMetadata);
+
+            byte[] optimizedBytes = SerializeTaskParameter([optimizedFirst, optimizedSecond]);
+            byte[] fallbackBytes = SerializeTaskParameter(
+                [
+                    new FallbackTaskItem("ItemSpec1", "Metadata", "value%3b"),
+                    new FallbackTaskItem("ItemSpec2", "Metadata", "value%3b"),
+                ]);
+
+            optimizedBytes.ShouldBe(fallbackBytes);
+
+            static byte[] SerializeTaskParameter(ITaskItem[] items)
+            {
+                var args = new TaskParameterEventArgs(
+                    TaskParameterMessageKind.TaskOutput,
+                    "ParameterName",
+                    "PropertyName",
+                    "ItemName",
+                    items,
+                    logItemMetadata: true,
+                    DateTime.MinValue);
+                var stream = new MemoryStream();
+                using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
+                {
+                    new BuildEventArgsWriter(writer).Write(args);
+                }
+                return stream.ToArray();
+            }
+        }
+
+        [Fact]
+        public void TaskParameterMetadataReferenceCacheBoundsRetentionAndPreservesSerializedBytes()
+        {
+            const int setMask = BuildEventArgsWriter.MetadataReferenceCacheSetCount - 1;
+
+            // 1. True 2-way LRU behavior within a single persistent set (A, B, A, C, A, B -> hits: 0, 0, 1, 1, 2, 2).
+            var (lruA, lruB, lruC) = FindCollidingTriple();
+
+            var itemA = CreateUtilitiesTaskItem("ItemA", lruA);
+            var itemB = CreateUtilitiesTaskItem("ItemB", lruB);
+            var itemC = CreateUtilitiesTaskItem("ItemC", lruC);
+            var fallbackA = new FallbackTaskItem("ItemA", "Metadata", lruA["Metadata"]);
+            var fallbackB = new FallbackTaskItem("ItemB", "Metadata", lruB["Metadata"]);
+            var fallbackC = new FallbackTaskItem("ItemC", "Metadata", lruC["Metadata"]);
+
+            var lruOptimized = SerializeEvents([[itemA], [itemB], [itemA], [itemC], [itemA], [itemB]]);
+            byte[] lruFallbackBytes = SerializeEvents([[fallbackA], [fallbackB], [fallbackA], [fallbackC], [fallbackA], [fallbackB]]).Bytes;
+
+            lruOptimized.Bytes.ShouldBe(lruFallbackBytes);
+#if DEBUG
+            lruOptimized.Hits.ShouldBe([0, 0, 1, 1, 2, 2]);
+#endif
+
+            // 2. Bounded capacity & eviction across separate events.
+            int capacity = BuildEventArgsWriter.MetadataReferenceCacheSetCount * 2;
+            int distinctCount = capacity + 64;
+            var forwardOptimized = new ITaskItem[distinctCount];
+            var reverseOptimized = new ITaskItem[distinctCount];
+            var forwardFallback = new ITaskItem[distinctCount];
+            var reverseFallback = new ITaskItem[distinctCount];
+
+            for (int i = 0; i < distinctCount; i++)
+            {
+                string value = $"value{i}";
+                ImmutableDictionary<string, string> backingMetadata = ImmutableDictionaryExtensions.EmptyMetadata.Add("Metadata", value);
+                var item = CreateUtilitiesTaskItem($"ItemSpec{i}", backingMetadata);
+                var fallback = new FallbackTaskItem($"ItemSpec{i}", "Metadata", value);
+
+                forwardOptimized[i] = item;
+                forwardFallback[i] = fallback;
+                reverseOptimized[distinctCount - 1 - i] = item;
+                reverseFallback[distinctCount - 1 - i] = fallback;
+            }
+
+            var evictionOptimized = SerializeEvents([forwardOptimized, reverseOptimized]);
+            byte[] evictionFallbackBytes = SerializeEvents([forwardFallback, reverseFallback]).Bytes;
+
+            evictionOptimized.Bytes.ShouldBe(evictionFallbackBytes);
+#if DEBUG
+            evictionOptimized.Hits[0].ShouldBe(0);
+            evictionOptimized.Hits[1].ShouldBeInRange(1, capacity);
+#endif
+
+            // 3. Oversized count & length reuse transiently within a list without persistent cross-event retention.
+            ImmutableDictionary<string, string>.Builder oversizedCountBuilder = ImmutableDictionaryExtensions.EmptyMetadata.ToBuilder();
+            for (int i = 0; i <= BuildEventArgsWriter.MaxCachedMetadataCount; i++)
+            {
+                oversizedCountBuilder.Add($"K{i}", "v");
+            }
+
+            ImmutableDictionary<string, string> oversizedCountMetadata = oversizedCountBuilder.ToImmutable();
+            var oversizedCountItem = CreateUtilitiesTaskItem("OversizedCount", oversizedCountMetadata);
+            var oversizedCountFallback = new FallbackTaskItem("OversizedCount", oversizedCountMetadata.ToDictionary(kvp => kvp.Key, kvp => kvp.Value));
+
+            ImmutableDictionary<string, string> oversizedLengthMetadata = ImmutableDictionaryExtensions.EmptyMetadata
+                .Add("K", new string('x', BuildEventArgsWriter.MaxCachedMetadataLength));
+            var oversizedLengthItem = CreateUtilitiesTaskItem("OversizedLength", oversizedLengthMetadata);
+            var oversizedLengthFallback = new FallbackTaskItem("OversizedLength", "K", oversizedLengthMetadata["K"]);
+
+            var oversizedOptimized = SerializeEvents(
+                [
+                    [oversizedCountItem, oversizedLengthItem, oversizedCountItem, oversizedLengthItem],
+                    [oversizedCountItem],
+                    [oversizedLengthItem],
+                ]);
+            byte[] oversizedFallbackBytes = SerializeEvents(
+                [
+                    [oversizedCountFallback, oversizedLengthFallback, oversizedCountFallback, oversizedLengthFallback],
+                    [oversizedCountFallback],
+                    [oversizedLengthFallback],
+                ]).Bytes;
+
+            oversizedOptimized.Bytes.ShouldBe(oversizedFallbackBytes);
+#if DEBUG
+            oversizedOptimized.Hits.ShouldBe([2, 2, 2]);
+#endif
+
+            static UtilitiesTaskItem CreateUtilitiesTaskItem(string itemSpec, ImmutableDictionary<string, string> metadata)
+            {
+                var item = new UtilitiesTaskItem(itemSpec);
+                ((IMetadataContainer)item).ImportMetadata(metadata);
+                return item;
+            }
+
+            static (ImmutableDictionary<string, string> A, ImmutableDictionary<string, string> B, ImmutableDictionary<string, string> C) FindCollidingTriple()
+            {
+                var first = new ImmutableDictionary<string, string>[BuildEventArgsWriter.MetadataReferenceCacheSetCount];
+                var second = new ImmutableDictionary<string, string>[BuildEventArgsWriter.MetadataReferenceCacheSetCount];
+                for (int i = 0; i <= BuildEventArgsWriter.MetadataReferenceCacheSetCount * 2; i++)
+                {
+                    ImmutableDictionary<string, string> candidate = ImmutableDictionaryExtensions.EmptyMetadata.Add("Metadata", $"lru{i}");
+                    int setIndex = RuntimeHelpers.GetHashCode(candidate) & setMask;
+                    if (first[setIndex] == null)
+                    {
+                        first[setIndex] = candidate;
+                    }
+                    else if (second[setIndex] == null)
+                    {
+                        second[setIndex] = candidate;
+                    }
+                    else
+                    {
+                        return (first[setIndex], second[setIndex], candidate);
+                    }
+                }
+
+                throw new InvalidOperationException("Pigeonhole bound exceeded.");
+            }
+
+            static (byte[] Bytes, int[] Hits) SerializeEvents(ITaskItem[][] eventItems)
+            {
+                int[] hitsAfterEachEvent = new int[eventItems.Length];
+                using var stream = new MemoryStream();
+                using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
+                {
+                    var eventWriter = new BuildEventArgsWriter(writer);
+                    for (int i = 0; i < eventItems.Length; i++)
+                    {
+                        var args = new TaskParameterEventArgs(
+                            TaskParameterMessageKind.TaskOutput,
+                            "ParameterName",
+                            "PropertyName",
+                            "ItemName",
+                            eventItems[i],
+                            logItemMetadata: true,
+                            DateTime.MinValue);
+                        eventWriter.Write(args);
+#if DEBUG
+                        hitsAfterEachEvent[i] = eventWriter.MetadataReferenceCacheHits;
+#endif
+                    }
+                }
+
+                return (stream.ToArray(), hitsAfterEachEvent);
+            }
+        }
+
+        [Fact]
+        public void BinaryLoggerShutdownClearsMetadataReferenceCache()
+        {
+            ImmutableDictionary<string, string> metadata = ImmutableDictionaryExtensions.EmptyMetadata.Add("Metadata", "value");
+            var item = new UtilitiesTaskItem("ItemSpec1");
+            ((IMetadataContainer)item).ImportMetadata(metadata);
+            var args = new TaskParameterEventArgs(
+                TaskParameterMessageKind.TaskOutput,
+                "ParameterName",
+                "PropertyName",
+                "ItemName",
+                new ITaskItem[] { item },
+                logItemMetadata: true,
+                DateTime.MinValue);
+
+            var dispatcher = new EventArgsDispatcher();
+            var logger = new BinaryLogger { Parameters = "LogFile=shutdown-cache.binlog;ProjectImports=None;OmitInitialInfo" };
+            using var stream = new MemoryStream();
+            logger.Initialize(dispatcher, stream);
+            try
+            {
+                dispatcher.Dispatch(args);
+
+                var writer = (BuildEventArgsWriter)typeof(BinaryLogger)
+                    .GetField("eventArgsWriter", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(logger);
+                var cache = (Array)typeof(BuildEventArgsWriter)
+                    .GetField("metadataReferenceCache", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(writer);
+                Type setType = cache.GetType().GetElementType();
+                FieldInfo metadata0Field = setType.GetField("metadata0", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo metadata1Field = setType.GetField("metadata1", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo recordId0Field = setType.GetField("recordId0", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo recordId1Field = setType.GetField("recordId1", BindingFlags.Instance | BindingFlags.NonPublic);
+
+                int slot = RuntimeHelpers.GetHashCode(metadata) & (BuildEventArgsWriter.MetadataReferenceCacheSetCount - 1);
+                object populatedSet = cache.GetValue(slot);
+                ReferenceEquals(metadata0Field.GetValue(populatedSet), metadata).ShouldBeTrue();
+
+                logger.Shutdown();
+
+                foreach (object set in cache)
+                {
+                    metadata0Field.GetValue(set).ShouldBeNull();
+                    metadata1Field.GetValue(set).ShouldBeNull();
+                    ((int)recordId0Field.GetValue(set)).ShouldBe(0);
+                    ((int)recordId1Field.GetValue(set)).ShouldBe(0);
+                }
+            }
+            finally
+            {
+                logger.Shutdown();
+            }
+        }
+
+        [Fact]
+        public void TaskParameterTaskItemDataDirectPathPreservesSerializedBytes()
+        {
+            var metadata = new Dictionary<string, string>
+            {
+                ["First"] = "value",
+                ["Second"] = string.Empty,
+                ["Escaped"] = "value%3b",
+            };
+            var differentMetadata = new Dictionary<string, string>(metadata)
+            {
+                ["First"] = "different",
+            };
+            byte[] directBytes = SerializeTaskParameter(
+                [
+                    new TaskItemData("ItemSpec1", new Dictionary<string, string>(metadata)),
+                    new TaskItemData("ItemSpec2", new Dictionary<string, string>(metadata)),
+                    new TaskItemData("ItemSpec3", differentMetadata),
+                    new TaskItemData("ItemSpec4", metadata: null),
+                ]);
+            byte[] fallbackBytes = SerializeTaskParameter(
+                [
+                    new FallbackTaskItem("ItemSpec1", new Dictionary<string, string>(metadata)),
+                    new FallbackTaskItem("ItemSpec2", new Dictionary<string, string>(metadata)),
+                    new FallbackTaskItem("ItemSpec3", new Dictionary<string, string>(differentMetadata)),
+                    new FallbackTaskItem("ItemSpec4", new Dictionary<string, string>()),
+                ]);
+
+            directBytes.ShouldBe(fallbackBytes);
+
+            using var stream = new MemoryStream(directBytes);
+            using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+            using var eventArgsReader = new BuildEventArgsReader(reader, BinaryLogger.FileFormatVersion);
+            var replayedArgs = (TaskParameterEventArgs)eventArgsReader.Read();
+            replayedArgs.Items.Count.ShouldBe(4);
+            ((ITaskItem)replayedArgs.Items[0]).GetMetadata("First").ShouldBe("value");
+            ((ITaskItem)replayedArgs.Items[1]).GetMetadata("First").ShouldBe("value");
+            ((ITaskItem)replayedArgs.Items[2]).GetMetadata("First").ShouldBe("different");
+            ((ITaskItem)replayedArgs.Items[0]).GetMetadata("Escaped").ShouldBe("value%3b");
+            ((ITaskItem)replayedArgs.Items[1]).GetMetadata("Second").ShouldBe(string.Empty);
+            ((ITaskItem)replayedArgs.Items[2]).GetMetadata("Escaped").ShouldBe("value%3b");
+            ((ITaskItem)replayedArgs.Items[3]).MetadataCount.ShouldBe(0);
+            stream.Position.ShouldBe(stream.Length);
+
+            static byte[] SerializeTaskParameter(ITaskItem[] items)
+            {
+                var args = new TaskParameterEventArgs(
+                    TaskParameterMessageKind.TaskOutput,
+                    "ParameterName",
+                    "PropertyName",
+                    "ItemName",
+                    items,
+                    logItemMetadata: true,
+                    DateTime.MinValue);
+                var stream = new MemoryStream();
+                using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
+                {
+                    new BuildEventArgsWriter(writer).Write(args);
+                }
+
+                return stream.ToArray();
+            }
+        }
+
+        [Fact]
+        public void RoundtripAssemblyResolutionSearchTraceEventArgs()
+        {
+            var args = CreateAssemblyResolutionSearchEvent();
+            args.ProjectFile = "project.proj";
+
+            Roundtrip(
+                args,
+                e => e.RequestedAssemblyName,
+                e => e.TargetProcessorArchitecture,
+                e => e.Importance.ToString(),
+                e => e.ProjectFile,
+                e => e.Message,
+                e => string.Join("|", e.SearchAttempts.Select(
+                    attempt => $"{attempt.SearchPath};{attempt.ParentAssembly};{attempt.FileNameAttempted};{attempt.AssemblyName};{attempt.Result};{attempt.ProcessorArchitecture};{attempt.IsAssemblyFoldersExSearch}")));
+        }
+
+        [Theory]
+        [InlineData(BinaryLogRecordKind.AssemblyResolutionSearchTrace, true)]
+        [InlineData(BinaryLogRecordKind.AssemblyResolutionSearchTrace, false)]
+        [InlineData(BinaryLogRecordKind.AssemblyConflictDependencyDetails, true)]
+        [InlineData(BinaryLogRecordKind.AssemblyConflictDependencyDetails, false)]
+        [InlineData(BinaryLogRecordKind.AssemblyConflictWarning, true)]
+        [InlineData(BinaryLogRecordKind.AssemblyConflictWarning, false)]
+        public void Replay_EventFilter_HandlesAssemblyResolutionDiagnostics(BinaryLogRecordKind recordKind, bool acceptEvent)
+        {
+            BuildEventArgs original = recordKind switch
+            {
+                BinaryLogRecordKind.AssemblyResolutionSearchTrace => CreateAssemblyResolutionSearchEvent(),
+                BinaryLogRecordKind.AssemblyConflictDependencyDetails => CreateAssemblyConflictDependencyDetailsEvent(),
+                BinaryLogRecordKind.AssemblyConflictWarning => CreateAssemblyConflictWarningEvent(),
+                _ => throw new ArgumentOutOfRangeException(nameof(recordKind))
+            };
+            original.BuildEventContext = new BuildEventContext(1, 2, 3, 4);
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            var eventWriter = new BuildEventArgsWriter(writer);
+            eventWriter.Write(original);
+            eventWriter.Write(new BuildFinishedEventArgs("finished", null, succeeded: true));
+            writer.Write((byte)BinaryLogRecordKind.EndOfFile);
+            writer.Flush();
+            stream.Position = 0;
+
+            using var binaryReader = new BinaryReader(stream);
+            using var reader = new BuildEventArgsReader(binaryReader, BinaryLogger.FileFormatVersion);
+            List<BinaryLogEventMetadata> metadataSeen = [];
+            BinaryLogEventFilter filter = metadata =>
+            {
+                metadataSeen.Add(metadata);
+                return metadata.RecordKind != recordKind || acceptEvent;
+            };
+
+            BuildEventArgs result = reader.Read(filter);
+            if (acceptEvent)
+            {
+                result.GetType().ShouldBe(original.GetType());
+                result.Message.ShouldBe(original.Message);
+                result.Timestamp.ShouldBe(original.Timestamp);
+                result.BuildEventContext.ProjectContextId.ShouldBe(3);
+                result = reader.Read(filter);
+            }
+
+            result.ShouldBeOfType<BuildFinishedEventArgs>().Succeeded.ShouldBeTrue();
+            reader.Read(filter).ShouldBeNull();
+            metadataSeen.Select(metadata => metadata.RecordKind).ShouldBe([recordKind, BinaryLogRecordKind.BuildFinished]);
+            metadataSeen[0].BuildEventContext.ProjectContextId.ShouldBe(3);
+        }
+
+        private static AssemblyResolutionSearchTraceEventArgs CreateAssemblyResolutionSearchEvent()
+            => new(
+                "Requested, Version=1.0.0.0",
+                "MSIL",
+                [
+                    new AssemblyResolutionSearchAttempt(
+                        "first.dll",
+                        "first-path",
+                        parentAssembly: null,
+                        assemblyName: null,
+                        AssemblyResolutionSearchResult.FileNotFound,
+                        processorArchitecture: null,
+                        logAssemblyFoldersEx: true),
+                    new AssemblyResolutionSearchAttempt(
+                        "second.dll",
+                        "second-path",
+                        "parent.dll",
+                        "Found, Version=2.0.0.0",
+                        AssemblyResolutionSearchResult.FusionNamesDidNotMatch,
+                        processorArchitecture: null,
+                        logAssemblyFoldersEx: false),
+                    new AssemblyResolutionSearchAttempt(
+                        "third.dll",
+                        "second-path",
+                        "parent.dll",
+                        "Requested, Version=1.0.0.0",
+                        AssemblyResolutionSearchResult.ProcessorArchitectureDoesNotMatch,
+                        "AMD64",
+                        logAssemblyFoldersEx: false),
+                ],
+                "ResolveAssemblyReference",
+                MessageImportance.Low,
+                DateTime.UtcNow)
+            {
+                ProjectFile = @"C:\foo\search.proj",
+            };
+
+        [Fact]
+        public void RoundtripAssemblyConflictDependencyDetailsMessageEventArgs()
+        {
+            var args = CreateAssemblyConflictDependencyDetailsEvent();
+
+            Roundtrip(
+                args,
+                e => e.Importance.ToString(),
+                e => e.ProjectFile,
+                e => e.Message,
+                e => DescribeConflictReferenceDetails(e.Victor),
+                e => DescribeConflictReferenceDetails(e.Victim));
+        }
+
+        [Fact]
+        public void RoundtripAssemblyConflictWarningEventArgs()
+        {
+            var args = CreateAssemblyConflictWarningEvent();
+
+            Roundtrip(
+                args,
+                e => e.Code,
+                e => e.File,
+                e => e.LineNumber.ToString(),
+                e => e.ColumnNumber.ToString(),
+                e => e.HelpKeyword,
+                e => e.ProjectFile,
+                e => e.SimpleAssemblyName,
+                e => e.LossReason.ToString(),
+                e => e.Message,
+                e => DescribeConflictReferenceDetails(e.Victor),
+                e => DescribeConflictReferenceDetails(e.Victim));
+        }
+
+        [Fact]
+        public void AssemblyConflictMessagesAreFormattedLazily()
+        {
+            AssemblyConflictDependencyDetailsMessageEventArgs details = CreateAssemblyConflictDependencyDetailsEvent();
+            AssemblyConflictWarningEventArgs warning = CreateAssemblyConflictWarningEvent();
+
+            details.IsMessageMaterialized.ShouldBeFalse();
+            warning.IsMessageMaterialized.ShouldBeFalse();
+
+            details.Message.ShouldNotBeNullOrEmpty();
+            warning.Message.ShouldNotBeNullOrEmpty();
+
+            details.IsMessageMaterialized.ShouldBeTrue();
+            warning.IsMessageMaterialized.ShouldBeTrue();
+        }
+
+        [Fact]
+        public void AssemblyConflictMessagesAreInvariant()
+        {
+            CultureInfo originalCulture = CultureInfo.CurrentCulture;
+            CultureInfo originalUICulture = CultureInfo.CurrentUICulture;
+
+            try
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("fr-FR");
+
+                CreateAssemblyConflictDependencyDetailsEvent().Message.ShouldStartWith("    References which depend on");
+                CreateAssemblyConflictWarningEvent().Message.ShouldStartWith("Found conflicts between different versions");
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = originalCulture;
+                CultureInfo.CurrentUICulture = originalUICulture;
+            }
+        }
+
+        [Fact]
+        public void AssemblyConflictMessagesCanBeFormattedAndCachedForAnotherCulture()
+        {
+            CultureInfo culture = CultureInfo.GetCultureInfo("fr-FR");
+            AssemblyConflictDependencyDetailsMessageEventArgs details = CreateAssemblyConflictDependencyDetailsEvent();
+            AssemblyConflictWarningEventArgs warning = CreateAssemblyConflictWarningEvent();
+
+            string localizedDetails = details.FormatMessage(culture);
+            string localizedWarning = warning.FormatMessage(culture);
+
+            localizedDetails.ShouldStartWith("    Références qui dépendent de");
+            localizedWarning.ShouldStartWith("détection de conflits");
+            details.FormatMessage(culture).ShouldBeSameAs(localizedDetails);
+            warning.FormatMessage(culture).ShouldBeSameAs(localizedWarning);
+            details.IsMessageMaterialized.ShouldBeFalse();
+            warning.IsMessageMaterialized.ShouldBeFalse();
+        }
+
+        /// <summary>
+        /// Verifies a binary-log round trip for a large structured conflict event.
+        /// The event contains many dependees and source items without one large preformatted string.
+        /// </summary>
+        [Fact]
+        public void RoundtripAssemblyConflictWarningEventArgsWithManyDependees()
+        {
+            const int dependeeCount = 250;
+            const int sourceItemsPerDependee = 4;
+
+            var dependees = new AssemblyConflictDependee[dependeeCount];
+            for (int i = 0; i < dependeeCount; i++)
+            {
+                var sourceItemSpecs = new string[sourceItemsPerDependee];
+                for (int j = 0; j < sourceItemsPerDependee; j++)
+                {
+                    sourceItemSpecs[j] = $"Item{i}_{j}.proj";
+                }
+
+                dependees[i] = new AssemblyConflictDependee($"/deps/Dependee{i}.dll", sourceItemSpecs);
+            }
+
+            var victim = new AssemblyConflictReferenceDetails(
+                "D, Version=2.0.0.0, Culture=neutral, PublicKeyToken=null",
+                "/deps/D.dll",
+                isPrimary: false,
+                isResolved: true,
+                unresolvedPrimaryItemSpec: null,
+                primarySourceItemSpecs: [],
+                dependees);
+
+            var victor = new AssemblyConflictReferenceDetails(
+                "D, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+                "/deps/v1/D.dll",
+                isPrimary: true,
+                isResolved: true,
+                unresolvedPrimaryItemSpec: null,
+                primarySourceItemSpecs: ["D"],
+                dependees: []);
+
+            var args = new AssemblyConflictWarningEventArgs(
+                "D",
+                AssemblyConflictLossReason.WasNotPrimary,
+                victor,
+                victim,
+                "MSB3277",
+                file: null,
+                lineNumber: 0,
+                columnNumber: 0,
+                helpKeyword: null,
+                "ResolveAssemblyReference",
+                DateTime.UtcNow);
+
+            Roundtrip(
+                args,
+                e => e.Message,
+                e => e.Victor.PrimarySourceItemSpecs.Count.ToString(),
+                e => e.Victor.Dependees.Count.ToString(),
+                e => e.Victim.Dependees.Count.ToString(),
+                e => DescribeConflictReferenceDetails(e.Victim));
+
+            // Verify that the reconstructed message contains each dependee in the original order.
+            args.Message.ShouldNotBeNull();
+            for (int i = 0; i < dependeeCount; i++)
+            {
+                args.Message.ShouldContain($"Dependee{i}.dll");
+            }
+        }
+
+        private static string DescribeConflictReferenceDetails(AssemblyConflictReferenceDetails details)
+            => $"{details.FusionName};{details.FullPath};{details.IsPrimary};{details.IsResolved};{details.UnresolvedPrimaryItemSpec};"
+                + $"[{string.Join(",", details.PrimarySourceItemSpecs)}];"
+                + string.Join("|", details.Dependees.Select(d => $"{d.DependeeFullPath}=[{string.Join(",", d.SourceItemSpecs)}]"));
+
+        private static AssemblyConflictDependencyDetailsMessageEventArgs CreateAssemblyConflictDependencyDetailsEvent()
+        {
+            var victor = new AssemblyConflictReferenceDetails(
+                "D, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+                "/libs/v1/D.dll",
+                isPrimary: true,
+                isResolved: true,
+                unresolvedPrimaryItemSpec: null,
+                primarySourceItemSpecs: ["D"],
+                dependees: []);
+
+            var victim = new AssemblyConflictReferenceDetails(
+                "D, Version=2.0.0.0, Culture=neutral, PublicKeyToken=null",
+                "/libs/v2/D.dll",
+                isPrimary: false,
+                isResolved: false,
+                unresolvedPrimaryItemSpec: "D, Version=2.0.0.0",
+                primarySourceItemSpecs: [],
+                dependees: [new AssemblyConflictDependee("/libs/B.dll", ["B", "B2"])]);
+
+            return new AssemblyConflictDependencyDetailsMessageEventArgs(
+                victor,
+                victim,
+                "ResolveAssemblyReference",
+                MessageImportance.Low,
+                DateTime.UtcNow)
+            {
+                ProjectFile = @"C:\foo\details.proj",
+            };
+        }
+
+        private static AssemblyConflictWarningEventArgs CreateAssemblyConflictWarningEvent()
+        {
+            var victor = new AssemblyConflictReferenceDetails(
+                "D, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+                "/libs/v1/D.dll",
+                isPrimary: true,
+                isResolved: true,
+                unresolvedPrimaryItemSpec: null,
+                primarySourceItemSpecs: ["D"],
+                dependees: []);
+
+            var victim = new AssemblyConflictReferenceDetails(
+                "D, Version=2.0.0.0, Culture=neutral, PublicKeyToken=null",
+                "/libs/v2/D.dll",
+                isPrimary: false,
+                isResolved: true,
+                unresolvedPrimaryItemSpec: null,
+                primarySourceItemSpecs: [],
+                dependees: [new AssemblyConflictDependee("/libs/B.dll", ["B"])]);
+
+            return new AssemblyConflictWarningEventArgs(
+                "D",
+                AssemblyConflictLossReason.WasNotPrimary,
+                victor,
+                victim,
+                "MSB3277",
+                @"C:\foo\bar.proj",
+                42,
+                7,
+                "MSBuild.ResolveAssemblyReference.FoundConflicts",
+                "ResolveAssemblyReference",
+                DateTime.UtcNow)
+            {
+                ProjectFile = @"C:\foo\warning.proj",
+            };
+        }
+
+        [Fact]
         public void RoundtripProjectEvaluationStartedEventArgs()
         {
             var projectFile = @"C:\foo\bar.proj";
@@ -913,6 +1920,47 @@ namespace Microsoft.Build.UnitTests
                 e => TranslationHelpers.GetPropertiesString(e.GlobalProperties),
                 e => TranslationHelpers.GetPropertiesString(e.Properties),
                 e => TranslationHelpers.GetMultiItemsString(e.Items));
+        }
+
+        [Fact]
+        public void EvaluationFilesCanBeCollectedWithoutSerializingTheEvent()
+        {
+            string projectFile = Path.GetFullPath(Path.Combine("evaluated", "source.proj"));
+            var args = new ProjectEvaluationFinishedEventArgs("finished")
+            {
+                ProjectFile = projectFile,
+                Items = new List<DictionaryEntry>
+                {
+                    new("Compile", new MyTaskItem { ItemSpec = "unrelated.txt" }),
+                    new("EmbedInBinlog", new MyTaskItem { ItemSpec = "first.txt" }),
+                    new("EmbedInBinlog", "second.txt"),
+                    new("embedinbinlog", new MyTaskItem { ItemSpec = "third.txt" }),
+                    new("EmbedInBinlog", new MyTaskItem { ItemSpec = "" }),
+                    new("EmbedInBinlog", ""),
+                },
+            };
+            using var writtenStream = new MemoryStream();
+            using var writtenBinaryWriter = new BinaryWriter(writtenStream);
+            var writer = new BuildEventArgsWriter(writtenBinaryWriter);
+            List<string> writtenFiles = [];
+            writer.EmbedFile += writtenFiles.Add;
+            writer.Write(args);
+
+            using var excludedStream = new MemoryStream();
+            using var excludedBinaryWriter = new BinaryWriter(excludedStream);
+            var excludedWriter = new BuildEventArgsWriter(excludedBinaryWriter);
+            List<string> excludedFiles = [];
+            excludedWriter.EmbedFile += excludedFiles.Add;
+            excludedWriter.CheckForFilesToEmbed(args);
+
+            writtenFiles.ShouldBe(new[]
+            {
+                Path.Combine(Path.GetDirectoryName(projectFile), "first.txt"),
+                Path.Combine(Path.GetDirectoryName(projectFile), "second.txt"),
+                Path.Combine(Path.GetDirectoryName(projectFile), "third.txt"),
+            });
+            excludedFiles.ShouldBe(writtenFiles);
+            excludedStream.Length.ShouldBe(0);
         }
 
         /// <summary>
@@ -964,6 +2012,52 @@ namespace Microsoft.Build.UnitTests
 
             /// <inheritdoc />
             public IEnumerable<KeyValuePair<string, string>> EnumerateMetadata() => _metadata;
+        }
+
+        private sealed class FallbackTaskItem : ITaskItem
+        {
+            private readonly Dictionary<string, string> _metadata;
+
+            internal FallbackTaskItem(string itemSpec, string metadataName, string metadataValue)
+            {
+                ItemSpec = itemSpec;
+                _metadata = new Dictionary<string, string>
+                {
+                    [metadataName] = metadataValue,
+                };
+            }
+
+            internal FallbackTaskItem(string itemSpec, Dictionary<string, string> metadata)
+            {
+                ItemSpec = itemSpec;
+                _metadata = metadata;
+            }
+
+            public string ItemSpec { get; set; }
+
+            public ICollection MetadataNames => _metadata.Keys;
+
+            public int MetadataCount => _metadata.Count;
+
+            public string GetMetadata(string metadataName)
+                => _metadata.TryGetValue(metadataName, out string value) ? value : string.Empty;
+
+            public void SetMetadata(string metadataName, string metadataValue)
+                => _metadata[metadataName] = metadataValue;
+
+            public void RemoveMetadata(string metadataName)
+                => _metadata.Remove(metadataName);
+
+            public void CopyMetadataTo(ITaskItem destinationItem)
+            {
+                foreach (KeyValuePair<string, string> metadata in _metadata)
+                {
+                    destinationItem.SetMetadata(metadata.Key, metadata.Value);
+                }
+            }
+
+            public IDictionary CloneCustomMetadata()
+                => new Dictionary<string, string>(_metadata);
         }
 
         [Fact]
@@ -1426,6 +2520,7 @@ namespace Microsoft.Build.UnitTests
             using var buildEventArgsReader = new BuildEventArgsReader(binaryReader, BinaryLogger.FileFormatVersion);
             var deserializedArgs = (T)buildEventArgsReader.Read();
 
+            buildEventArgsReader.CurrentRecordKind.ShouldBe(BuildEventArgsWriter.GetRecordKind(args));
             Assert.Equal(length, memoryStream.Position);
 
             Assert.NotNull(deserializedArgs);

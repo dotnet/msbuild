@@ -1429,18 +1429,6 @@
   <data name="ResolveAssemblyReference.AssemblyFoldersExSearchLocations">
     <value>AssemblyFoldersEx location: "{0}"</value>
   </data>
-  <data name="ResolveAssemblyReference.SearchedAssemblyFoldersEx">
-    <value>Considered AssemblyFoldersEx locations.</value>
-  </data>
-    <data name="ResolveAssemblyReference.ConflictFound">
-    <value>There was a conflict between "{0}" and "{1}".</value>
-  </data>
-  <data name="ResolveAssemblyReference.ConflictHigherVersionChosen">
-    <value>"{0}" was chosen because it had a higher version.</value>
-  </data>
-  <data name="ResolveAssemblyReference.ConflictPrimaryChosen">
-    <value>"{0}" was chosen because it was primary and "{1}" was not.</value>
-  </data>
   <data name="ResolveAssemblyReference.ConflictRedirectSuggestion">
     <value>Consider app.config remapping of assembly "{0}" from Version "{1}" [{2}] to Version "{3}" [{4}] to solve conflict and get rid of warning.</value>
     <comment>
@@ -1449,26 +1437,6 @@
                 {2} and {4} are file names correspending to {1} and {3} respectively
                 {0} is an assembly name with no version number like 'D, Culture=neutral, PublicKeyToken=aaaaaaaaaaaaaaaa'
     </comment>
-  </data>
-  <data name="ResolveAssemblyReference.ConsideredAndRejectedBecauseFusionNamesDidntMatch">
-    <value>Considered "{0}",
-			but its name "{1}"
-			didn't match the expected name "{2}".</value>
-  </data>
-  <data name="ResolveAssemblyReference.ConsideredAndRejectedBecauseNoFile">
-    <value>Considered "{0}", but it didn't exist.</value>
-  </data>
-  <data name="ResolveAssemblyReference.ConsideredAndRejectedBecauseNotAFileNameOnDisk">
-    <value>Considered treating "{0}" as a file name, but it didn't exist.</value>
-  </data>
-  <data name="ResolveAssemblyReference.ConsideredAndRejectedBecauseNotInGac">
-    <value>Considered "{0}", which was not found in the GAC.</value>
-  </data>
-  <data name="ResolveAssemblyReference.ConsideredAndRejectedBecauseTargetDidntHaveFusionName">
-    <value>Considered "{0}", which existed but did not appear to be a valid .NET assembly.</value>
-  </data>
-  <data name="ResolveAssemblyReference.TargetedProcessorArchitectureDoesNotMatch">
-    <value>Considered "{0}", which existed but had a processor architecture "{1}" which does not match the targeted processor architecture "{2}".</value>
   </data>
   <data name="ResolveAssemblyReference.Dependency">
     <value>Dependency "{0}".</value>
@@ -1503,10 +1471,6 @@
   <data name="ResolveAssemblyReference.ConflictBetweenAppConfigAndAutoUnify">
     <value>MSB3242: Conflict between mutually exclusive parameters. AutoUnify was 'true' and AppConfigFile was set.</value>
     <comment>{StrBegin="MSB3242: "}</comment>
-  </data>
-  <data name="ResolveAssemblyReference.ConflictUnsolvable">
-    <value>MSB3243: No way to resolve conflict between "{0}" and "{1}". Choosing "{0}" arbitrarily.</value>
-    <comment>{StrBegin="MSB3243: "}</comment>
   </data>
   <data name="ResolveAssemblyReference.FailedToFindDependentFiles">
     <value>MSB3244: Could not find dependent files. {0}</value>
@@ -1635,11 +1599,6 @@
     <value>MSB3276: Found conflicts between different versions of the same dependent assembly. Please set the "AutoGenerateBindingRedirects" property to true in the project file. For more information, see http://go.microsoft.com/fwlink/?LinkId=294190.</value>
     <comment>{StrBegin="MSB3276: "}</comment>
   </data>
-  <data name="ResolveAssemblyReference.FoundConflicts">
-    <value>MSB3277: Found conflicts between different versions of "{0}" that could not be resolved.
-{1}</value>
-    <comment>{StrBegin="MSB3277: "}</comment>
-  </data>
   <data name="ResolveAssemblyReference.LogAttributeFormat">
     <value>{0} = '{1}'</value>
   </data>
@@ -1712,34 +1671,11 @@
   <data name="ResolveAssemblyReference.RequiredBy">
     <value>Required by "{0}".</value>
   </data>
-  <data name="ResolveAssemblyReference.ReferenceDependsOn">
-    <value>References which depend on "{0}" [{1}].</value>
-    <comment> This will look like references which depend on "A, Version=2.0.0.0 PublicKey=4a4fded9gisujf" [a.dll].</comment>
-  </data>
-  <data name="ResolveAssemblyReference.UnifiedReferenceDependsOn">
-    <value>References which depend on or have been unified to "{0}" [{1}].</value>
-    <comment> This will look like references which depend on or have been unified to "A, Version=2.0.0.0 PublicKey=4a4fded9gisujf" [a.dll].</comment>
-  </data>
-  <data name="ResolveAssemblyReference.UnResolvedPrimaryItemSpec">
-    <value>Unresolved primary reference with an item include of "{0}".</value>
-    <comment> This messages is for a reference which could not be resolved, however we have its item spec and will display that. {0} will be somethign like  System or A, Version=xxx</comment>
-  </data>
-  <data name="ResolveAssemblyReference.PrimarySourceItemsForReference">
-    <value>Project file item includes which caused reference "{0}".</value>
-    <comment> This will look like, Project file item includes which caused reference "a.dll".</comment>
-  </data>
    <data name="ResolveAssemblyReference.Resolved">
     <value>Resolved file path is "{0}".</value>
   </data>
   <data name="ResolveAssemblyReference.ResolvedFrom">
     <value>Reference found at search path location "{0}".</value>
-  </data>
-  <data name="ResolveAssemblyReference.SearchPath">
-    <value>For SearchPath "{0}".</value>
-  </data>
-  <data name="ResolveAssemblyReference.SearchPathAddedByParentAssembly">
-    <value>For SearchPath "{0}" (added by referencing assembly "{1}").</value>
-    <comment> {1} is the name of the parent assembly for which SearchPath was used.</comment>
   </data>
   <data name="ResolveAssemblyReference.UnificationByAppConfig">
     <value>Using this version instead of original version "{0}" in "{2}" because of a binding redirect entry in the file "{1}".</value>
@@ -2351,6 +2287,10 @@
     <value>MSB3703: Unable to execute transformation. {0}</value>
     <comment>{StrBegin="MSB3703: "}</comment>
   </data>
+  <data name="XslTransform.TransformDtdProhibited" xml:space="preserve">
+    <value>MSB3703: Unable to execute transformation because the XML input "{0}" contains a DTD. DTDs are prohibited by default for security reasons. Remove the DTD, or if you trust the input, set "{1}" to "false" on the "{2}" task to ignore DTDs.</value>
+    <comment>{StrBegin="MSB3703: "}{0} is the XML input path or inline content indicator. {1} is the ProhibitDtd property name and should not be translated. {2} is the XslTransformation task name and should not be translated.</comment>
+  </data>
   <data name="XslTransform.XmlInput.TooMany" xml:space="preserve">
     <value>Only one of XmlContent or XmlInputPaths arguments can be set.</value>
   </data>
@@ -2366,6 +2306,10 @@
   <data name="XslTransform.XsltLoadError" xml:space="preserve">
     <value>MSB3704: Unable to load the specified Xslt. {0}</value>
     <comment>{StrBegin="MSB3704: "}</comment>
+  </data>
+  <data name="XslTransform.XsltLoadDtdProhibited" xml:space="preserve">
+    <value>MSB3704: Unable to load the specified Xslt because it contains a DTD. DTDs are prohibited by default for security reasons. Remove the DTD, or if you trust the input, set "{0}" to "false" on the "{1}" task to ignore DTDs.</value>
+    <comment>{StrBegin="MSB3704: "}{0} is the ProhibitDtd property name and should not be translated. {1} is the XslTransformation task name and should not be translated.</comment>
   </data>
   <data name="XslTransform.MustSpecifyType" xml:space="preserve">
     <value>When specifying assembly "{0}", you must specify the type as well.</value>
@@ -2415,6 +2359,9 @@
   <data name="XmlPeekPoke.InputFileError" xml:space="preserve">
     <value>MSB3733: Input file "{0}" cannot be opened. {1}</value>
     <comment>{StrBegin="MSB3733: "}</comment>
+  </data>
+  <data name="XmlPeekPoke.InputDtdProhibited" xml:space="preserve">
+    <value>MSB3733: The XML input contains a DTD. DTDs are prohibited by default for security reasons. Remove the DTD, or suppress by setting "{0}" to "false" on the "{1}" task to ignore DTDs.</value>
   </data>
   <data name="XmlPeekPoke.XPathError" xml:space="preserve">
     <value>MSB3734: XPath Query "{0}" cannot be loaded. {1}</value>
@@ -3086,6 +3033,10 @@
   <data name="AddToWin32Manifest.ManifestCanNotBeOpenedWithException">
     <value>The manifest file opening has failed with exception: '{0}'. Please make sure it exists and has relevant content.</value>
   </data>
+  <data name="AddToWin32Manifest.SkippingUnchangedFile">
+    <value>Skipping write to file "{0}" because content would not change.</value>
+    <comment>{0} is the path to the generated Win32 manifest file.</comment>
+  </data>
 
   <!--
         MSB4311 - MSB4320   Task: FormatUrl
@@ -3093,6 +3044,191 @@
   <data name="FormatUrl.WhitespaceInputUrlNotAllowedOnWindows">
     <value>MSB4311: The InputUrl value '{0}' is not a valid path on Windows because it consists only of whitespace characters.</value>
     <comment>{StrBegin="MSB4311: "}</comment>
+  </data>
+
+  <!--
+        MSB4321 - MSB4330   Tasks: TarDirectory and TarFiles
+  -->
+  <data name="TarDirectory.ErrorDirectoryDoesNotExist">
+    <value>MSB4321: Failed to tar directory "{0}" because it does not exist or is inaccessible.</value>
+    <comment>{StrBegin="MSB4321: "}</comment>
+  </data>
+  <data name="TarDirectory.ErrorFileExists">
+    <value>MSB4322: Failed to create tar file "{0}" because it already exists.  Please delete or rename the file and try again.</value>
+    <comment>{StrBegin="MSB4322: "}</comment>
+  </data>
+  <data name="TarDirectory.ErrorFailed">
+    <value>MSB4323: Failed to tar directory "{0}" to file "{1}".  {2} {3}</value>
+    <comment>{StrBegin="MSB4323: "}</comment>
+  </data>
+  <data name="TarDirectory.InvalidDeterministicTimestamp">
+    <value>MSB4324: The DeterministicTimestamp value "{0}" is not valid. Specify an RFC 3339 date-time (for example, "2024-01-01T00:00:00Z") or an integer number of seconds since the Unix epoch.</value>
+    <comment>{StrBegin="MSB4324: "}</comment>
+  </data>
+  <data name="TarDirectory.ErrorFailIfNotIncremental">
+    <value>MSB4325: Failed to tar directory "{0}" to file "{1}" because the archive is out of date and incremental build was requested.</value>
+    <comment>{StrBegin="MSB4325: "}</comment>
+  </data>
+  <data name="TarDirectory.InvalidFormat">
+    <value>MSB4326: The Format value "{0}" is not valid. Specify one of "Pax", "Ustar", "V7" or "Gnu".</value>
+    <comment>{StrBegin="MSB4326: "}</comment>
+  </data>
+  <data name="TarDirectory.InvalidCompression">
+    <value>MSB4327: The Compression value "{0}" is not valid. Specify one of "None", "GZip" or "ZStandard".</value>
+    <comment>{StrBegin="MSB4327: "}</comment>
+  </data>
+  <data name="TarDirectory.InvalidOwnershipId">
+    <value>MSB4328: The {0} value "{1}" is not valid. Specify a non-negative integer.</value>
+    <comment>{StrBegin="MSB4328: "}{0} is the name of the parameter ("OwnerId" or "GroupId"), which should not be translated. {1} is the specified value.</comment>
+  </data>
+  <data name="TarDirectory.OwnershipNameNotSupportedByFormat">
+    <value>MSB4329: The {0} parameter is not supported when Format is "V7" because V7 tar archives don't store user or group names. Remove the {0} parameter or specify a different Format.</value>
+    <comment>{StrBegin="MSB4329: "}{0} is the name of the parameter ("OwnerName" or "GroupName"), which should not be translated. "Format" and "V7" should not be translated.</comment>
+  </data>
+  <data name="TarDirectory.OwnershipValueTooLargeForFormat">
+    <value>MSB4330: The {0} value "{1}" is too large for the "{2}" tar format. Specify a smaller value, or set Format to "Pax", which supports any value.</value>
+    <comment>{StrBegin="MSB4330: "}{0} is the name of the parameter ("OwnerId", "GroupId", "OwnerName" or "GroupName"), which should not be translated. {1} is the specified value. {2} is the tar format. "Format" and "Pax" should not be translated.</comment>
+  </data>
+  <data name="TarDirectory.Comment">
+    <value>Creating tar archive from directory "{0}" to "{1}".</value>
+  </data>
+  <data name="TarFiles.Comment">
+    <value>Creating tar archive "{0}" with {1} entries.</value>
+    <comment>{0} is the path of the archive. {1} is the number of entries.</comment>
+  </data>
+  <data name="TarFiles.DidNotAddDestinationFile">
+    <value>Did not add "{0}" to the tar archive because it is the archive itself.</value>
+    <comment>{0} is the path of the archive.</comment>
+  </data>
+
+  <!--
+        MSB4341 - MSB4350   Tasks: TarDirectory and TarFiles (continued)
+  -->
+  <data name="TarTask.ErrorCannotAddEntry">
+    <value>MSB4341: Failed to add "{0}" to the tar archive. {1}</value>
+    <comment>{StrBegin="MSB4341: "}{0} is the path of the file, directory or link. {1} is the reason, which is already localized.</comment>
+  </data>
+  <data name="TarFiles.ErrorNothingToArchive">
+    <value>MSB4342: Failed to create tar file "{0}" because SourceFiles doesn't contain any items. Make sure that SourceFiles contains at least one item.</value>
+    <comment>{StrBegin="MSB4342: "}{0} is the path of the archive. "SourceFiles" is a parameter name and should not be translated.</comment>
+  </data>
+  <data name="TarFiles.ErrorDuplicateArchivePath">
+    <value>MSB4343: Failed to create the tar archive because more than one item would be stored as "{0}": "{1}" and "{2}". Set different ArchivePath metadata on one of the items, or remove the duplicate.</value>
+    <comment>{StrBegin="MSB4343: "}{0} is the path in the archive. {1} and {2} are the paths of the items. "ArchivePath" is a metadata name and should not be translated.</comment>
+  </data>
+  <data name="TarFiles.ErrorFailed">
+    <value>MSB4344: Failed to create tar file "{0}".  {1} {2}</value>
+    <comment>{StrBegin="MSB4344: "}{0} is the path of the archive. {1} is the error message. {2} is information about processes that lock the file, if any.</comment>
+  </data>
+  <data name="TarFiles.ErrorFailIfNotIncremental">
+    <value>MSB4345: Failed to create tar file "{0}" because the archive is out of date and incremental build was requested.</value>
+    <comment>{StrBegin="MSB4345: "}{0} is the path of the archive.</comment>
+  </data>
+  <data name="TarFiles.ErrorDuplicateItemWithDifferentMetadata">
+    <value>MSB4346: Failed to create the tar archive because "{0}" is included more than once in SourceFiles, at "{1}" in the archive, with different UnixFileMode, OwnerId, GroupId, OwnerName or GroupName metadata. Remove the duplicate item, or set the metadata on the existing item with the Update attribute instead.</value>
+    <comment>{StrBegin="MSB4346: "}{0} is the path of the item. {1} is the path in the archive. "SourceFiles" is a parameter name, "Update" an attribute name, and "UnixFileMode", "OwnerId", "GroupId", "OwnerName" and "GroupName" are metadata names; none should be translated.</comment>
+  </data>
+  <data name="TarFiles.ErrorEntryInsideFile">
+    <value>MSB4347: Failed to create the tar archive because "{1}" would be stored as "{0}", which isn't a directory, and "{3}" would be stored inside it as "{2}". Only directories can contain other entries, so change the ArchivePath metadata of one of the items.</value>
+    <comment>{StrBegin="MSB4347: "}{0} and {2} are paths in the archive. {1} and {3} are the paths of the items. "ArchivePath" is a metadata name and should not be translated.</comment>
+  </data>
+  <data name="TarFiles.ReasonNoArchivePath">
+    <value>Its path in the archive can't be determined because it has no ArchivePath metadata and isn't under the SourceFilesRoot directory. Set its ArchivePath metadata, or set SourceFilesRoot to a directory that contains it.</value>
+    <comment>"ArchivePath" is a metadata name and "SourceFilesRoot" a parameter name; neither should be translated.</comment>
+  </data>
+  <data name="TarFiles.ReasonInvalidArchivePath">
+    <value>"{0}" is not a valid path inside the archive. Set ArchivePath to a relative path without a drive prefix or ".." segments, for example "lib/file.dll".</value>
+    <comment>{0} is the specified value. "ArchivePath" is a metadata name and should not be translated.</comment>
+  </data>
+  <data name="TarFiles.ReasonDoesNotExist">
+    <value>It does not exist or is inaccessible.</value>
+  </data>
+  <data name="TarFiles.ReasonInvalidUnixFileMode">
+    <value>Its UnixFileMode metadata "{0}" is not valid. Specify an octal file mode, for example "755".</value>
+    <comment>{0} is the specified value. "UnixFileMode" is a metadata name and should not be translated.</comment>
+  </data>
+  <data name="TarTask.ReasonOwnershipNameNotSupportedByFormat">
+    <value>Its {0} metadata is not supported when Format is "V7" because V7 tar archives don't store user or group names.</value>
+    <comment>{0} is the name of the metadata ("OwnerName" or "GroupName"), which should not be translated. "Format" and "V7" should not be translated.</comment>
+  </data>
+  <data name="TarTask.ReasonSymbolicLinkTargetDoesNotExist">
+    <value>It's a symbolic link to "{0}", which does not exist, and FollowSymbolicLinks is set.</value>
+    <comment>{0} is the target of the link. "FollowSymbolicLinks" is a parameter name and should not be translated.</comment>
+  </data>
+  <data name="TarTask.ReasonSymbolicLinkCannotBeResolved">
+    <value>It's a symbolic link to "{0}" that can't be followed. {1}</value>
+    <comment>{0} is the target of the link. {1} is the error message.</comment>
+  </data>
+  <data name="TarDirectory.ReasonSymbolicLinkLoop">
+    <value>It's a symbolic link to "{0}", which contains the link itself, so following it would never end.</value>
+    <comment>{0} is the target of the link.</comment>
+  </data>
+
+  <!--
+        MSB4331 - MSB4340   Task: Untar
+  -->
+  <data name="Untar.ErrorCouldNotCreateDestinationDirectory">
+    <value>MSB4331: Failed to untar to directory "{0}" because it could not be created.  {1}</value>
+    <comment>{StrBegin="MSB4331: "}</comment>
+  </data>
+  <data name="Untar.ErrorFileDoesNotExist">
+    <value>MSB4332: Failed to untar file "{0}" because the file does not exist or is inaccessible.</value>
+    <comment>{StrBegin="MSB4332: "}</comment>
+  </data>
+  <data name="Untar.ErrorCouldNotOpenFile">
+    <value>MSB4333: Failed to open tar file "{0}".  {1}</value>
+    <comment>{StrBegin="MSB4333: "}</comment>
+  </data>
+  <data name="Untar.ErrorExtractingResultsInFilesOutsideDestination">
+    <value>MSB4334: Failed to untar file "{0}" to "{1}" because it is outside the destination directory.</value>
+    <comment>{StrBegin="MSB4334: "}</comment>
+  </data>
+  <data name="Untar.ErrorCouldNotMakeFileWriteable">
+    <value>MSB4335: Failed to untar file "{0}" because destination file "{1}" is read-only and could not be made writable.  {2} {3}</value>
+    <comment>{StrBegin="MSB4335: "}</comment>
+  </data>
+  <data name="Untar.ErrorCouldNotExtractFile">
+    <value>MSB4336: Failed to untar file "{0}" to "{1}".  {2}</value>
+    <comment>{StrBegin="MSB4336: "}</comment>
+  </data>
+  <data name="Untar.ErrorParsingPatternInvalidPath">
+    <value>MSB4337: Failed to parse pattern "{0}" because it contains an invalid path character.</value>
+    <comment>{StrBegin="MSB4337: "}</comment>
+  </data>
+  <data name="Untar.ErrorParsingPatternPropertyReferences">
+    <value>MSB4338: Failed to parse pattern "{0}" because it contains a property reference which isn't supported.</value>
+    <comment>{StrBegin="MSB4338: "}</comment>
+  </data>
+  <data name="Untar.ErrorFailIfNotIncremental">
+    <value>MSB4339: Failed to untar file "{0}" to "{1}" because the destination is out of date and incremental build was requested.</value>
+    <comment>{StrBegin="MSB4339: "}</comment>
+  </data>
+  <data name="Untar.DidNotUntarBecauseOfFileMatch">
+    <value>Did not untar from file "{0}" to file "{1}" because the "{2}" parameter was set to "{3}" in the project and the files' sizes and timestamps match.</value>
+  </data>
+  <data name="Untar.DidNotUntarBecauseOfFilter">
+    <value>Did not untar file "{0}" because it didn't match the include filter or because it matched the exclude filter.</value>
+  </data>
+  <data name="Untar.DidNotUntarBecauseOfEntryType">
+    <value>Did not untar entry "{0}" because its entry type "{1}" is not supported.</value>
+  </data>
+  <data name="Untar.FileComment">
+    <value>Untarring file "{0}" to "{1}".</value>
+  </data>
+  <data name="Untar.ErrorLinkTargetOutsideDestination">
+    <value>MSB4340: Failed to untar link "{0}" because its target "{1}" is outside the destination directory "{2}". Links can only point to files and directories inside the destination directory.</value>
+    <comment>{StrBegin="MSB4340: "}{0} is the name of the link entry in the archive. {1} is the path the link points to. {2} is the destination directory.</comment>
+  </data>
+  <data name="Untar.HardLinkTargetNotFound">
+    <value>The hard link target "{0}" does not exist or isn't a regular file. Hard links can only refer to files that are extracted before them, so make sure the target isn't excluded by the Include or Exclude parameters.</value>
+    <comment>{0} is the path of the file that the hard link refers to. "Include" and "Exclude" are parameter names and should not be translated.</comment>
+  </data>
+  <data name="Untar.SymbolicLinkCannotBeResolved">
+    <value>The symbolic link can't be resolved because it's part of a cycle of links or of a chain of more than {0} links.</value>
+    <comment>{0} is the maximum number of links that are followed.</comment>
+  </data>
+  <data name="Untar.DidNotUntarLinkBecauseOfLinkMatch">
+    <value>Did not untar link "{0}" to "{1}" because the "{2}" parameter was set to "{3}" in the project and the existing link has the same target.</value>
   </data>
 
   <!--
@@ -3260,7 +3396,9 @@
             MSB3991 - MSB3999   Task: CombineTargetFrameworkInfoProperties
             MSB4300 - MSB4310   Task: AddToWin32Manifest
             MSB4311 - MSB4320   Task: FormatUrl
-
+            MSB4321 - MSB4330   Tasks: TarDirectory and TarFiles
+            MSB4331 - MSB4340   Task: Untar
+            MSB4341 - MSB4350   Tasks: TarDirectory and TarFiles (continued)
             MSB4000 - MSB4200   Portable targets & tasks (vsproject\flavors\portable\msbuild)
             MSB9000 - MSB9900   MSBuild targets files (C++)
 

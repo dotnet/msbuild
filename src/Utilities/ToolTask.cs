@@ -246,14 +246,12 @@ namespace Microsoft.Build.Utilities
         {
             get
             {
-                if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave17_10))
+                if (_encoding != null)
                 {
-                    if (_encoding != null)
-                    {
-                        // Keep the encoding of standard output & error consistent with the console code page.
-                        return _encoding;
-                    }
+                    // Keep the encoding of standard output & error consistent with the console code page.
+                    return _encoding;
                 }
+
                 return EncodingUtilities.CurrentSystemOemEncoding;
             }
         }
@@ -270,14 +268,12 @@ namespace Microsoft.Build.Utilities
         {
             get
             {
-                if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave17_10))
+                if (_encoding != null)
                 {
-                    if (_encoding != null)
-                    {
-                        // Keep the encoding of standard output & error consistent with the console code page.
-                        return _encoding;
-                    }
+                    // Keep the encoding of standard output & error consistent with the console code page.
+                    return _encoding;
                 }
+
                 return EncodingUtilities.CurrentSystemOemEncoding;
             }
         }
@@ -660,7 +656,12 @@ namespace Microsoft.Build.Utilities
             }
 
             ProcessStartInfo startInfo = TaskEnvironment.GetProcessStartInfo();
-            startInfo.FileName = pathToTool;
+
+            // ProcessStartInfo.WorkingDirectory is not used to find the executable, so:
+            // - "tools\foo.exe" means "in this folder": resolve it against the project directory, not the process current directory.
+            // - "foo.exe" means "find it" (PATH, system folders): keep it as is; absolutizing it would stop the search.
+            bool isOnlyFileName = string.IsNullOrEmpty(pathToTool) || Path.GetFileName(pathToTool).Length == pathToTool.Length;
+            startInfo.FileName = isOnlyFileName ? pathToTool : TaskEnvironment.GetAbsolutePath(pathToTool);
             startInfo.Arguments = commandLine;
             startInfo.CreateNoWindow = true;
             startInfo.UseShellExecute = false;
@@ -1558,10 +1559,7 @@ namespace Microsoft.Build.Utilities
                         }
 
                         File.AppendAllText(_temporaryBatchFile, commandLineCommands, encoding);
-                        if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave17_10))
-                        {
-                            _encoding = encoding;
-                        }
+                        _encoding = encoding;
 
                         string batchFileForCommandLine = _temporaryBatchFile;
 

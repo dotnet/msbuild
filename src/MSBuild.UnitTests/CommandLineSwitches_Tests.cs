@@ -159,6 +159,29 @@ namespace Microsoft.Build.UnitTests
         }
 
         [Theory]
+        [InlineData("precompute")]
+        [InlineData("PRECOMPUTE")]
+        [InlineData("Precompute")]
+        public void PrecomputeSwitchIdentificationTests(string switchName)
+        {
+            CommandLineSwitches.IsParameterizedSwitch(
+                switchName,
+                out CommandLineSwitches.ParameterizedSwitch parameterizedSwitch,
+                out string duplicateSwitchErrorMessage,
+                out bool multipleParametersAllowed,
+                out string missingParametersErrorMessage,
+                out bool unquoteParameters,
+                out bool emptyParametersAllowed).ShouldBeTrue();
+
+            parameterizedSwitch.ShouldBe(CommandLineSwitches.ParameterizedSwitch.Precompute);
+            duplicateSwitchErrorMessage.ShouldBeNull();
+            multipleParametersAllowed.ShouldBeFalse();
+            missingParametersErrorMessage.ShouldBeNull();
+            unquoteParameters.ShouldBeTrue();
+            emptyParametersAllowed.ShouldBeFalse();
+        }
+
+        [Theory]
         [InlineData("ll")]
         [InlineData("LL")]
         [InlineData("livelogger")]
@@ -1124,26 +1147,6 @@ namespace Microsoft.Build.UnitTests
             switches.GetParameterizedSwitchCommandLineArg(CommandLineSwitches.ParameterizedSwitch.Target).ShouldBe(commandLineArg);
         }
 
-        /// <summary>
-        /// Verifies that the parsing behavior of quoted target properties is not changed when ChangeWave configured.
-        /// </summary>
-        [Fact]
-        public void ParameterizedSwitchTargetQuotedChangeWaveTest()
-        {
-            using (TestEnvironment env = TestEnvironment.Create())
-            {
-                env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", "17.10");
-                ChangeWaves.ResetStateForTests();
-
-                CommandLineSwitches switches = new CommandLineSwitches();
-                switches.SetParameterizedSwitch(CommandLineSwitches.ParameterizedSwitch.Target, "/t:Clean;Build", "\"Clean;Build\"", true, true, false);
-                switches.IsParameterizedSwitchSet(CommandLineSwitches.ParameterizedSwitch.Target).ShouldBeTrue();
-
-                switches[CommandLineSwitches.ParameterizedSwitch.Target].Length.ShouldBe(1);
-                switches[CommandLineSwitches.ParameterizedSwitch.Target][0].ShouldBe("Clean;Build");
-            }
-        }
-
         [Fact]
         public void AppendParameterizedSwitchesTests3()
         {
@@ -1201,6 +1204,7 @@ namespace Microsoft.Build.UnitTests
                                         null,
 #endif
                                         1,
+                                        false,
                                         false,
                                         true,
                                         new StringWriter(),

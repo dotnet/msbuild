@@ -120,6 +120,7 @@ namespace Microsoft.Build.Tasks
             }
 
             string directoryPath = Path.GetDirectoryName(filePath);
+            // CodeQL [SM00414] False positive: filePath is a trusted task input path in the project file.
             Directory.CreateDirectory(directoryPath);
 
             // Handle WriteOnlyWhenDifferent check for Overwrite mode before executing
@@ -131,43 +132,7 @@ namespace Microsoft.Build.Tasks
                 }
             }
 
-            // Use transactional mode by default when ChangeWave 18.3 is enabled
-            if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_3))
-            {
-                return ExecuteTransactional(filePath, directoryPath, contentsAsString, encoding);
-            }
-            else
-            {
-                return ExecuteNonTransactional(filePath, directoryPath, contentsAsString, encoding);
-            }
-        }
-
-        private bool ExecuteNonTransactional(AbsolutePath filePath, string directoryPath, string contentsAsString, Encoding encoding)
-        {
-            try
-            {
-                if (Overwrite)
-                {
-                    System.IO.File.WriteAllText(filePath, contentsAsString, encoding);
-                }
-                else
-                {
-                    if (WriteOnlyWhenDifferent)
-                    {
-                        Log.LogMessageFromResources(MessageImportance.Normal, "WriteLinesToFile.UnusedWriteOnlyWhenDifferent", filePath.OriginalValue);
-                    }
-
-                    System.IO.File.AppendAllText(filePath, contentsAsString, encoding);
-                }
-
-                return !Log.HasLoggedErrors;
-            }
-            catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
-            {
-                string lockedFileMessage = LockCheck.GetLockedFileMessage(filePath);
-                Log.LogErrorWithCodeFromResources("WriteLinesToFile.ErrorOrWarning", filePath.OriginalValue, e.Message, lockedFileMessage);
-                return !Log.HasLoggedErrors;
-            }
+            return ExecuteTransactional(filePath, directoryPath, contentsAsString, encoding);
         }
 
         private bool ExecuteTransactional(AbsolutePath filePath, string directoryPath, string contentsAsString, Encoding encoding)
@@ -215,6 +180,7 @@ namespace Microsoft.Build.Tasks
                 temporaryFilePath = Path.Combine(directoryPath, Path.GetRandomFileName() + "~");
 
                 // Write content to temporary file
+                // CodeQL [SM00414] False positive: temporaryFilePath is constructed under the trusted target file directory.
                 System.IO.File.WriteAllText(temporaryFilePath, contentsAsString, encoding);
 
                 // Atomically move temp file to target, overwriting if it already exists.
@@ -285,6 +251,7 @@ namespace Microsoft.Build.Tasks
                 // For append mode, directly append new content to the file.
                 // This avoids the race condition of reading-modify-write entire file.
                 // Multiple processes can safely append without losing data.
+                // CodeQL [SM00414] False positive: filePath is a trusted task input path in the project file.
                 System.IO.File.AppendAllText(filePath, contentsAsString, encoding);
                 return !Log.HasLoggedErrors;
             }
