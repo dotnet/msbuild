@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using Microsoft.Build.Framework;
 
 #nullable disable
 
@@ -55,6 +56,8 @@ namespace Microsoft.Build.Shared
         internal const string msbuildRuntime = "MSBuildRuntime";
         internal const string architecture = "Architecture";
         internal const string msbuildArchitecture = "MSBuildArchitecture";
+        internal const string defaultPhase = "DefaultPhase";
+        internal const string msbuildPhase = "MSBuildPhase";
         internal const string taskFactory = "TaskFactory";
         internal const string parameterType = "ParameterType";
         internal const string required = "Required";
@@ -121,7 +124,8 @@ namespace Microsoft.Build.Shared
             //  Condition, ContinueOnError
             //
             // We want to match case-sensitively on all of them
-            return KnownSpecialTaskAttributes.Contains(attribute);
+            return KnownSpecialTaskAttributes.Contains(attribute)
+                || (attribute == msbuildPhase && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14));
         }
 
         /// <summary>
@@ -131,7 +135,10 @@ namespace Microsoft.Build.Shared
         /// <returns>true, if the given attribute is reserved and badly cased</returns>
         internal static bool IsBadlyCasedSpecialTaskAttribute(string attribute)
         {
-            return !IsSpecialTaskAttribute(attribute) && KnownSpecialTaskAttributesIgnoreCase.Contains(attribute);
+            return !IsSpecialTaskAttribute(attribute)
+                && (KnownSpecialTaskAttributesIgnoreCase.Contains(attribute)
+                    || (string.Equals(attribute, msbuildPhase, StringComparison.OrdinalIgnoreCase)
+                        && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14)));
         }
 
         /// <summary>

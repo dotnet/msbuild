@@ -5,6 +5,7 @@ using System;
 using System.IO;
 using System.Xml;
 using Microsoft.Build.Construction;
+using Shouldly;
 using Xunit;
 using InvalidProjectFileException = Microsoft.Build.Exceptions.InvalidProjectFileException;
 
@@ -17,6 +18,30 @@ namespace Microsoft.Build.UnitTests.OM.Construction
     /// </summary>
     public class ProjectUsingTaskElement_Tests
     {
+        [Theory]
+        [InlineData("$(DeclaredPhase)")]
+        [InlineData("")]
+        [InlineData("not-yet-validated")]
+        public void DefaultPhaseIsPreservedUnevaluated(string phase)
+        {
+            string content = $"""
+                <Project>
+                  <UsingTask TaskName="MyTask" AssemblyName="MyTasks" DefaultPhase="{phase}" />
+                </Project>
+                """;
+            using ProjectRootElementFromString source = new(content);
+            ProjectUsingTaskElement usingTask = (ProjectUsingTaskElement)Helpers.GetFirst(source.Project.Children);
+
+            usingTask.DefaultPhase.ShouldBe(phase);
+            usingTask.DefaultPhaseLocation.ShouldNotBeNull();
+
+            usingTask.DefaultPhase = "Compute";
+            usingTask.DefaultPhase.ShouldBe("Compute");
+            usingTask.DefaultPhase = null;
+            usingTask.DefaultPhase.ShouldBeEmpty();
+            usingTask.DefaultPhaseLocation.ShouldBeNull();
+        }
+
         /// <summary>
         /// Read project with no usingtasks
         /// </summary>

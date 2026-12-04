@@ -40,6 +40,7 @@ Change wave checks around features will be removed in the release that accompani
 - [Chained property functions enforce the instance receiver allowlist.](https://github.com/dotnet/msbuild/pull/15628) File and directory metadata remain available, but instance methods such as `Delete`, `OpenWrite`, and `GetFiles` are rejected with MSB4185.
 
 ### 18.14
+- Task invocations, target properties, and target items accept `MSBuildPhase` for precompute phase selection. The attribute is reserved on all items. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.14` to use it as an ordinary task parameter or item metadata. Target properties accept it independently of the wave.
 - [AssignTargetPath recognizes forward slashes in relative path specifiers and correctly handles relative paths outside the root folder cone on Windows.](https://github.com/dotnet/msbuild/pull/15267)
 - [AddToWin32Manifest preserves the generated manifest's timestamp when its contents are unchanged, allowing CoreCompile to skip unchanged builds with PreferNativeArm64 enabled.](https://github.com/dotnet/msbuild/issues/15417) Set `MSBUILDDISABLEFEATURESFROMVERSION=18.14` to retain unconditional manifest writes.
 

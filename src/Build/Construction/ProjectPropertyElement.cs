@@ -61,6 +61,20 @@ namespace Microsoft.Build.Construction
         }
 
         /// <summary>
+        /// Gets or sets the unevaluated phase of a property inside a target.
+        /// </summary>
+        public string MSBuildPhase
+        {
+            get => GetAttributeValue(XMakeAttributes.msbuildPhase);
+            set => SetOrRemoveAttribute(XMakeAttributes.msbuildPhase, value, "Set property MSBuildPhase {0}", value);
+        }
+
+        /// <summary>
+        /// Location of the MSBuildPhase attribute, if present.
+        /// </summary>
+        public ElementLocation MSBuildPhaseLocation => GetAttributeLocation(XMakeAttributes.msbuildPhase);
+
+        /// <summary>
         /// Gets or sets the unevaluated value.
         /// Returns empty string if it is not present.
         /// </summary>

@@ -495,7 +495,8 @@ namespace Microsoft.Build.Execution
                 info.TaskFactoryParameters,
                 info.InlineTaskRecord,
                 Interlocked.Increment(ref _nextRegistrationOrderId),
-                projectUsingTaskInXml.ContainingProject.FullPath);
+                projectUsingTaskInXml.ContainingProject.FullPath,
+                projectUsingTaskInXml.DefaultPhase);
 
             if (info.OverrideTask)
             {
@@ -883,6 +884,11 @@ namespace Microsoft.Build.Execution
             private string _definingFileFullPath;
 
             /// <summary>
+            /// The default MSBuildPhase to use if one is not specified.
+            /// </summary>
+            private string _defaultPhase;
+
+            /// <summary>
             /// Execution statistics for the tasks.
             /// Not translatable - the statistics are anyway expected to be reset after each project request.
             /// </summary>
@@ -942,7 +948,8 @@ namespace Microsoft.Build.Execution
                 in TaskHostParameters taskFactoryParameters,
                 ParameterGroupAndTaskElementRecord inlineTask,
                 int registrationOrderId,
-                string containingFileFullPath)
+                string containingFileFullPath,
+                string defaultPhase)
             {
                 ArgumentNullException.ThrowIfNull(assemblyLoadInfo, "AssemblyLoadInfo");
                 _registeredName = registeredName;
@@ -972,6 +979,7 @@ namespace Microsoft.Build.Execution
                 }
 
                 _definingFileFullPath = containingFileFullPath;
+                _defaultPhase = defaultPhase;
             }
 
             private RegisteredTaskRecord()
@@ -1012,6 +1020,16 @@ namespace Microsoft.Build.Execution
                 [DebuggerStepThrough]
                 get
                 { return _registeredName; }
+            }
+
+            /// <summary>
+            /// Gets the unevaluated default phase for the task.
+            /// </summary>
+            internal string DefaultPhase
+            {
+                [DebuggerStepThrough]
+                get
+                { return _defaultPhase; }
             }
 
             /// <summary>
@@ -1714,6 +1732,7 @@ namespace Microsoft.Build.Execution
                 translator.Translate(ref _registrationOrderId);
                 translator.Translate(ref _definingFileFullPath);
                 translator.Translate(ref _taskFactoryParameters);
+                translator.Translate(ref _defaultPhase);
             }
 
             internal static RegisteredTaskRecord FactoryForDeserialization(ITranslator translator)

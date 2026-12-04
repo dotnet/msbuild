@@ -7,6 +7,8 @@ using System.Linq;
 using System.Xml;
 using Microsoft.Build.Construction;
 using Microsoft.Build.Evaluation;
+using Microsoft.Build.Framework;
+using Shouldly;
 using Xunit;
 using InvalidProjectFileException = Microsoft.Build.Exceptions.InvalidProjectFileException;
 
@@ -19,6 +21,173 @@ namespace Microsoft.Build.UnitTests.OM.Construction
     /// </summary>
     public class ProjectItemElement_Tests
     {
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PhaseAttributeMutationAndCloning(bool disabled)
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            ChangeWaves.ResetStateForTests();
+
+            ProjectItemElement item = GetItemFromContent("""
+                <Project><Target Name="Build"><ItemGroup><I Include="x" MSBuildPhase="$(Phase)" /></ItemGroup></Target></Project>
+                """);
+            item.MSBuildPhase.ShouldBe("$(Phase)");
+            item.Metadata.Count.ShouldBe(disabled ? 1 : 0);
+            item.MSBuildPhase = "Compute";
+            item.MSBuildPhase.ShouldBe("Compute");
+            if (disabled)
+            {
+                item.Metadata.ShouldHaveSingleItem().Value.ShouldBe("Compute");
+            }
+
+            ProjectItemElement copy = (ProjectItemElement)item.DeepClone(item.ContainingProject, item.Parent);
+            copy.MSBuildPhase.ShouldBe("Compute");
+            copy.Metadata.Count.ShouldBe(disabled ? 1 : 0);
+            item.MSBuildPhase = null;
+            item.MSBuildPhase.ShouldBeEmpty();
+            item.Metadata.ShouldBeEmpty();
+            item.MSBuildPhase = "Precompute";
+            item.Metadata.Count.ShouldBe(disabled ? 1 : 0);
+        }
+
+        [Theory]
+        [InlineData(false, "MSBuildPhase")]
+        [InlineData(true, "MSBuildPhase")]
+        [InlineData(true, "msbuildphase")]
+        public void PhaseAttributeOnItemDefinitionFollowsChangeWave(bool disabled, string attributeName)
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            ChangeWaves.ResetStateForTests();
+            string project = $$"""
+                <Project>
+                  <ItemDefinitionGroup><I {{attributeName}}="metadata" /></ItemDefinitionGroup>
+                  <ItemGroup><I Include="x" /></ItemGroup>
+                </Project>
+                """;
+
+            if (!disabled)
+            {
+                Should.Throw<InvalidProjectFileException>(() => new ProjectRootElementFromString(project));
+                using ProjectRootElementFromString withoutAttribute = new("""
+                    <Project><ItemDefinitionGroup><I /></ItemDefinitionGroup></Project>
+                    """);
+                ProjectItemDefinitionElement itemDefinition = withoutAttribute.Project.ItemDefinitionGroups.Single().ItemDefinitions.Single();
+                Should.Throw<InvalidProjectFileException>(() => itemDefinition.AddMetadata(attributeName, "metadata", expressAsAttribute: true));
+                return;
+            }
+
+            using ProjectRootElementFromString source = new(project);
+            ProjectItemDefinitionElement definition = source.Project.ItemDefinitionGroups.Single().ItemDefinitions.Single();
+            ProjectItemDefinitionElement copy = (ProjectItemDefinitionElement)definition.DeepClone(source.Project, definition.Parent);
+            copy.Metadata.ShouldHaveSingleItem().Value.ShouldBe("metadata");
+            new Project(source.Project).GetItems("I").ShouldHaveSingleItem().GetMetadataValue("MSBuildPhase").ShouldBe("metadata");
+        }
+
+        [Theory]
+        [InlineData(false, "MSBuildPhase")]
+        [InlineData(true, "MSBuildPhase")]
+        [InlineData(true, "msbuildphase")]
+        public void PhaseAttributeOnProjectItemFollowsChangeWave(bool disabled, string attributeName)
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            ChangeWaves.ResetStateForTests();
+
+            using ProjectRootElementFromString source = new($$"""
+                <Project><ItemGroup><I Include="x" {{attributeName}}="original" /></ItemGroup></Project>
+                """);
+            ProjectItemElement item = source.Project.ItemGroups.Single().Items.Single();
+            item.Metadata.Count.ShouldBe(disabled ? 1 : 0);
+            item.MSBuildPhase = "updated";
+            ProjectItemElement copy = (ProjectItemElement)item.DeepClone(source.Project, item.Parent);
+            copy.Metadata.Count.ShouldBe(disabled ? 1 : 0);
+
+            if (disabled)
+            {
+                copy.Metadata.ShouldHaveSingleItem().Name.ShouldBe(attributeName);
+            }
+            else
+            {
+                copy.MSBuildPhase.ShouldBe("updated");
+            }
+
+            var evaluatedItems = new Project(source.Project).GetItems("I");
+            evaluatedItems.Count.ShouldBe(2);
+            foreach (var evaluated in evaluatedItems)
+            {
+                evaluated.GetMetadataValue("MSBuildPhase").ShouldBe(disabled ? "updated" : string.Empty);
+            }
+
+            if (!disabled)
+            {
+                ProjectMetadataElement child = item.AddMetadata("MSBuildPhase", "child");
+                Should.Throw<InvalidProjectFileException>(() => child.ExpressedAsAttribute = true);
+            }
+            ProjectItemElement added = source.Project.AddItemGroup().AddItem("J", "y");
+            if (disabled)
+            {
+                ProjectMetadataElement addedMetadata = added.AddMetadata(attributeName, "added", expressAsAttribute: true);
+                addedMetadata.Name = "Other";
+                addedMetadata.Name = attributeName;
+                addedMetadata.ExpressedAsAttribute = true;
+                added.Metadata.ShouldHaveSingleItem().Value.ShouldBe("added");
+            }
+            else
+            {
+                Should.Throw<InvalidProjectFileException>(() => added.AddMetadata(attributeName, "added", expressAsAttribute: true));
+                ProjectMetadataElement other = added.AddMetadata("Other", "added", expressAsAttribute: true);
+                Should.Throw<InvalidProjectFileException>(() => other.Name = attributeName);
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PhaseAttributeInChooseItemFollowsChangeWave(bool disabled)
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            ChangeWaves.ResetStateForTests();
+
+            using ProjectRootElementFromString source = new("""
+                <Project><Choose><When Condition="true"><ItemGroup><I Include="x" MSBuildPhase="metadata" /></ItemGroup></When></Choose></Project>
+                """);
+            new Project(source.Project).GetItems("I").ShouldHaveSingleItem().GetMetadataValue("MSBuildPhase").ShouldBe(disabled ? "metadata" : string.Empty);
+        }
+
+        [Fact]
+        public void PhaseMetadataAsElementRemainsAvailable()
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+            using ProjectRootElementFromString source = new("""
+                <Project>
+                  <ItemDefinitionGroup><I><MSBuildPhase>definition</MSBuildPhase></I></ItemDefinitionGroup>
+                  <ItemGroup><I Include="x" /><J Include="y"><MSBuildPhase>child</MSBuildPhase></J></ItemGroup>
+                </Project>
+                """);
+            Project project = new(source.Project);
+            project.GetItems("I").ShouldHaveSingleItem().GetMetadataValue("MSBuildPhase").ShouldBe("definition");
+            project.GetItems("J").ShouldHaveSingleItem().GetMetadataValue("MSBuildPhase").ShouldBe("child");
+        }
+
+        [Theory]
+        [InlineData("<Project><ItemGroup><I Include='x' msbuildphase='Compute' /></ItemGroup></Project>")]
+        [InlineData("<Project><Choose><When Condition='true'><ItemGroup><I Include='x' msbuildphase='Compute' /></ItemGroup></When></Choose></Project>")]
+        [InlineData("<Project><ItemDefinitionGroup><I msbuildphase='Compute' /></ItemDefinitionGroup></Project>")]
+        [InlineData("<Project><Target Name='Build'><ItemGroup><I Include='x' msbuildphase='Compute' /></ItemGroup></Target></Project>")]
+        public void PhaseAttributeRequiresCorrectCasing(string project)
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+            Should.Throw<InvalidProjectFileException>(() => new ProjectRootElementFromString(project));
+        }
+
         private const string RemoveInTarget = @"
                     <Project>
                         <Target Name='t'>
