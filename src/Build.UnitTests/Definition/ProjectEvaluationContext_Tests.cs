@@ -129,6 +129,46 @@ namespace Microsoft.Build.UnitTests.Definition
         }
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PassedInFileSystemShouldBeUsedByExistsItemFunction(bool disableChangeWave)
+        {
+            if (disableChangeWave)
+            {
+                _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+                ChangeWaves.ResetStateForTests();
+            }
+
+            _env.CreateFile("existing.file", string.Empty);
+            string projectFile = _env.CreateFile(
+                "1.proj",
+                """
+                <Project>
+                  <ItemGroup>
+                    <I Include="existing.file;missing.file" />
+                    <E Include="@(I->Exists())" />
+                  </ItemGroup>
+                </Project>
+                """).Path;
+
+            var fileSystem = new Helpers.LoggingFileSystem();
+            Project project = Project.FromFile(
+                projectFile,
+                new ProjectOptions
+                {
+                    ProjectCollection = _env.CreateProjectCollection().Collection,
+                    EvaluationContext = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared, fileSystem),
+                });
+
+            project.GetItems("E").Select(i => i.EvaluatedInclude).ShouldBe(["existing.file"]);
+
+            string[] expectedChecks = disableChangeWave
+                ? []
+                : [Path.Combine(_env.DefaultTestDirectory.Path, "existing.file"), Path.Combine(_env.DefaultTestDirectory.Path, "missing.file")];
+            fileSystem.ExistenceChecks.Keys.ShouldBe(expectedChecks, ignoreOrder: true);
+        }
+
+        [Theory]
         [InlineData(EvaluationContext.SharingPolicy.SharedSDKCache)]
         [InlineData(EvaluationContext.SharingPolicy.Isolated)]
         public void NonSharedContextShouldNotSupportBeingPassedAFileSystem(EvaluationContext.SharingPolicy policy)
