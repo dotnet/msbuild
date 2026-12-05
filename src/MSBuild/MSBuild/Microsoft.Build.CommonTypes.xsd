@@ -1871,11 +1871,6 @@ elementFormDefault="qualified">
           <xs:simpleType>
             <xs:restriction base="xs:string">
               <xs:enumeration value="none" />
-              <xs:enumeration value="none-none" />
-              <xs:enumeration value="none-default" />
-              <xs:enumeration value="none-minimum" />
-              <xs:enumeration value="none-recommended" />
-              <xs:enumeration value="none-all" />
               <xs:enumeration value="latest" />
               <xs:enumeration value="latest-none" />
               <xs:enumeration value="latest-default" />
@@ -1934,7 +1929,7 @@ elementFormDefault="qualified">
           </xs:simpleType>
           <xs:simpleType>
             <xs:restriction base="xs:string">
-              <xs:pattern value="\d+(\.\d+){0,3}(-(none|default|minimum|recommended|all))?" />
+              <xs:pattern value="(none|latest|preview|\d+(\.\d+){0,3})(-(none|default|minimum|recommended|all))?" />
             </xs:restriction>
           </xs:simpleType>
         </xs:union>

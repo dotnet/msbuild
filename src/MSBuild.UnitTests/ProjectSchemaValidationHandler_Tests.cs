@@ -231,6 +231,8 @@ namespace Microsoft.Build.UnitTests
 
         [Theory]
         [InlineData("none", true)]
+        [InlineData("none-none", true)]
+        [InlineData("none-all", true)]
         [InlineData("latest-all", true)]
         [InlineData("preview-default", true)]
         [InlineData("5.0", true)]
@@ -274,15 +276,8 @@ namespace Microsoft.Build.UnitTests
                 .ShouldBe(isValid ? MSBuildApp.ExitType.Success : MSBuildApp.ExitType.InitializationError);
         }
 
-        [Theory]
-        [InlineData(5)]
-        [InlineData(6)]
-        [InlineData(7)]
-        [InlineData(8)]
-        [InlineData(9)]
-        [InlineData(10)]
-        [InlineData(11)]
-        public void AnalysisLevelSchemaSuggestsNumericVersions(int version)
+        [Fact]
+        public void AnalysisLevelSchemaSuggestsUsefulValues()
         {
             using Stream schemaStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Microsoft.Build.CommandLine.UnitTests.Microsoft.Build.CommonTypes.xsd");
             using XmlReader reader = XmlReader.Create(schemaStream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
@@ -292,11 +287,23 @@ namespace Microsoft.Build.UnitTests
             namespaces.AddNamespace("xs", "http://www.w3.org/2001/XMLSchema");
             string[] suffixes = ["", "-none", "-default", "-minimum", "-recommended", "-all"];
 
-            foreach (string suffix in suffixes)
+            foreach (int version in new[] { 5, 6, 7, 8, 9, 10, 11 })
             {
-                schema.SelectSingleNode($"//xs:element[@name='AnalysisLevel']//xs:enumeration[@value='{version}{suffix}']", namespaces)
-                    .ShouldNotBeNull();
-                schema.SelectSingleNode($"//xs:element[@name='AnalysisLevel']//xs:enumeration[@value='{version}.0{suffix}']", namespaces)
+                foreach (string suffix in suffixes)
+                {
+                    schema.SelectSingleNode($"//xs:element[@name='AnalysisLevel']//xs:enumeration[@value='{version}{suffix}']", namespaces)
+                        .ShouldNotBeNull();
+                    schema.SelectSingleNode($"//xs:element[@name='AnalysisLevel']//xs:enumeration[@value='{version}.0{suffix}']", namespaces)
+                        .ShouldBeNull();
+                }
+            }
+
+            schema.SelectSingleNode("//xs:element[@name='AnalysisLevel']//xs:enumeration[@value='none']", namespaces)
+                .ShouldNotBeNull();
+            string[] modes = ["none", "default", "minimum", "recommended", "all"];
+            foreach (string mode in modes)
+            {
+                schema.SelectSingleNode($"//xs:element[@name='AnalysisLevel']//xs:enumeration[@value='none-{mode}']", namespaces)
                     .ShouldBeNull();
             }
         }
