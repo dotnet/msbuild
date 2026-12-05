@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -747,7 +748,12 @@ namespace Microsoft.Build.Evaluation.Expander
             }
             else if (string.Equals(methodName, nameof(IntrinsicFunctions.FileExists), StringComparison.OrdinalIgnoreCase))
             {
-                if (ParseArgs.TryGetArg(args, out string? arg0))
+                if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15) && TryGetEvaluationFileSystemPath(args, out string? fullPath))
+                {
+                    returnVal = FileUtilities.FileExistsNoThrow(fullPath, fileSystem);
+                    return true;
+                }
+                else if (ParseArgs.TryGetArg(args, out string? arg0))
                 {
                     returnVal = IntrinsicFunctions.FileExists(arg0);
                     return true;
@@ -755,13 +761,44 @@ namespace Microsoft.Build.Evaluation.Expander
             }
             else if (string.Equals(methodName, nameof(IntrinsicFunctions.DirectoryExists), StringComparison.OrdinalIgnoreCase))
             {
-                if (ParseArgs.TryGetArg(args, out string? arg0))
+                if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15) && TryGetEvaluationFileSystemPath(args, out string? fullPath))
+                {
+                    returnVal = FileUtilities.DirectoryExistsNoThrow(fullPath, fileSystem);
+                    return true;
+                }
+                else if (ParseArgs.TryGetArg(args, out string? arg0))
                 {
                     returnVal = IntrinsicFunctions.DirectoryExists(arg0);
                     return true;
                 }
             }
             return false;
+        }
+
+        /// <summary>
+        /// With change wave 18.15, the functions that check for or read a file or directory go through the evaluation's
+        /// file system, as <c>Exists()</c> conditions do. It expects full paths, so this resolves the single path argument
+        /// the way System.IO would: against the thread working directory in multithreaded mode, otherwise the current directory.
+        /// Returns false, leaving the function to run as before, when there is no such path.
+        /// </summary>
+        private static bool TryGetEvaluationFileSystemPath(object[] args, [NotNullWhen(true)] out string? fullPath)
+        {
+            fullPath = null;
+
+            if (args is not [string { Length: > 0 } path])
+            {
+                return false;
+            }
+
+            try
+            {
+                fullPath = IntrinsicFunctions.NormalizePath(FileUtilities.FixFilePath(path));
+                return true;
+            }
+            catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
+            {
+                return false;
+            }
         }
 
         /// <summary>
@@ -849,6 +886,44 @@ namespace Microsoft.Build.Evaluation.Expander
                 else if (receiverType == typeof(IntrinsicFunctions))
                 {
                     return TryExecuteIntrinsicFunction(methodName, out returnVal, fileSystem, args);
+                }
+                else if (receiverType == typeof(File) && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+                {
+                    if (string.Equals(methodName, nameof(File.Exists), StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (TryGetEvaluationFileSystemPath(args, out string? fullPath))
+                        {
+                            returnVal = FileUtilities.FileExistsNoThrow(fullPath, fileSystem);
+                            return true;
+                        }
+                    }
+                    else if (string.Equals(methodName, nameof(File.ReadAllText), StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (TryGetEvaluationFileSystemPath(args, out string? fullPath))
+                        {
+                            returnVal = fileSystem.ReadFileAllText(fullPath);
+                            return true;
+                        }
+                    }
+                    else if (string.Equals(methodName, nameof(File.ReadAllBytes), StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (TryGetEvaluationFileSystemPath(args, out string? fullPath))
+                        {
+                            returnVal = fileSystem.ReadFileAllBytes(fullPath);
+                            return true;
+                        }
+                    }
+                }
+                else if (receiverType == typeof(Directory) && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+                {
+                    if (string.Equals(methodName, nameof(Directory.Exists), StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (TryGetEvaluationFileSystemPath(args, out string? fullPath))
+                        {
+                            returnVal = FileUtilities.DirectoryExistsNoThrow(fullPath, fileSystem);
+                            return true;
+                        }
+                    }
                 }
                 else if (receiverType == typeof(Path))
                 {
