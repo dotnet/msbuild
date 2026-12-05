@@ -1865,8 +1865,8 @@ elementFormDefault="qualified">
         <xs:documentation><!-- _locID_text="AnalysisLevel" _locComment="" -->Customizes the set of rules that are enabled by default. The value is 'none', 'latest', 'preview' or a version number such as '10' or '10.0', optionally followed by '-' and an analysis mode of 'none', 'default', 'minimum', 'recommended' or 'all'.</xs:documentation>
       </xs:annotation>
       <xs:simpleType>
-        <!-- The enumeration provides completion suggestions for the symbolic levels. The pattern accepts any
-             numeric level so that new .NET versions don't require schema updates. -->
+        <!-- Enumerate the currently known levels for completion; the pattern accepts future numeric levels
+             without requiring a schema update. -->
         <xs:union>
           <xs:simpleType>
             <xs:restriction base="xs:string">
@@ -1888,6 +1888,90 @@ elementFormDefault="qualified">
               <xs:enumeration value="preview-minimum" />
               <xs:enumeration value="preview-recommended" />
               <xs:enumeration value="preview-all" />
+              <xs:enumeration value="5" />
+              <xs:enumeration value="5-none" />
+              <xs:enumeration value="5-default" />
+              <xs:enumeration value="5-minimum" />
+              <xs:enumeration value="5-recommended" />
+              <xs:enumeration value="5-all" />
+              <xs:enumeration value="5.0" />
+              <xs:enumeration value="5.0-none" />
+              <xs:enumeration value="5.0-default" />
+              <xs:enumeration value="5.0-minimum" />
+              <xs:enumeration value="5.0-recommended" />
+              <xs:enumeration value="5.0-all" />
+              <xs:enumeration value="6" />
+              <xs:enumeration value="6-none" />
+              <xs:enumeration value="6-default" />
+              <xs:enumeration value="6-minimum" />
+              <xs:enumeration value="6-recommended" />
+              <xs:enumeration value="6-all" />
+              <xs:enumeration value="6.0" />
+              <xs:enumeration value="6.0-none" />
+              <xs:enumeration value="6.0-default" />
+              <xs:enumeration value="6.0-minimum" />
+              <xs:enumeration value="6.0-recommended" />
+              <xs:enumeration value="6.0-all" />
+              <xs:enumeration value="7" />
+              <xs:enumeration value="7-none" />
+              <xs:enumeration value="7-default" />
+              <xs:enumeration value="7-minimum" />
+              <xs:enumeration value="7-recommended" />
+              <xs:enumeration value="7-all" />
+              <xs:enumeration value="7.0" />
+              <xs:enumeration value="7.0-none" />
+              <xs:enumeration value="7.0-default" />
+              <xs:enumeration value="7.0-minimum" />
+              <xs:enumeration value="7.0-recommended" />
+              <xs:enumeration value="7.0-all" />
+              <xs:enumeration value="8" />
+              <xs:enumeration value="8-none" />
+              <xs:enumeration value="8-default" />
+              <xs:enumeration value="8-minimum" />
+              <xs:enumeration value="8-recommended" />
+              <xs:enumeration value="8-all" />
+              <xs:enumeration value="8.0" />
+              <xs:enumeration value="8.0-none" />
+              <xs:enumeration value="8.0-default" />
+              <xs:enumeration value="8.0-minimum" />
+              <xs:enumeration value="8.0-recommended" />
+              <xs:enumeration value="8.0-all" />
+              <xs:enumeration value="9" />
+              <xs:enumeration value="9-none" />
+              <xs:enumeration value="9-default" />
+              <xs:enumeration value="9-minimum" />
+              <xs:enumeration value="9-recommended" />
+              <xs:enumeration value="9-all" />
+              <xs:enumeration value="9.0" />
+              <xs:enumeration value="9.0-none" />
+              <xs:enumeration value="9.0-default" />
+              <xs:enumeration value="9.0-minimum" />
+              <xs:enumeration value="9.0-recommended" />
+              <xs:enumeration value="9.0-all" />
+              <xs:enumeration value="10" />
+              <xs:enumeration value="10-none" />
+              <xs:enumeration value="10-default" />
+              <xs:enumeration value="10-minimum" />
+              <xs:enumeration value="10-recommended" />
+              <xs:enumeration value="10-all" />
+              <xs:enumeration value="10.0" />
+              <xs:enumeration value="10.0-none" />
+              <xs:enumeration value="10.0-default" />
+              <xs:enumeration value="10.0-minimum" />
+              <xs:enumeration value="10.0-recommended" />
+              <xs:enumeration value="10.0-all" />
+              <xs:enumeration value="11" />
+              <xs:enumeration value="11-none" />
+              <xs:enumeration value="11-default" />
+              <xs:enumeration value="11-minimum" />
+              <xs:enumeration value="11-recommended" />
+              <xs:enumeration value="11-all" />
+              <xs:enumeration value="11.0" />
+              <xs:enumeration value="11.0-none" />
+              <xs:enumeration value="11.0-default" />
+              <xs:enumeration value="11.0-minimum" />
+              <xs:enumeration value="11.0-recommended" />
+              <xs:enumeration value="11.0-all" />
             </xs:restriction>
           </xs:simpleType>
           <xs:simpleType>

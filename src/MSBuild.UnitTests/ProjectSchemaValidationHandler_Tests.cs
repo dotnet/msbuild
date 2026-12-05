@@ -11,6 +11,7 @@ using System.Xml;
 using Microsoft.Build.CommandLine;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
+using Shouldly;
 using Xunit;
 
 #nullable disable
@@ -265,6 +266,35 @@ namespace Microsoft.Build.UnitTests
                 CleanupSchemaFiles(msbuildTempXsdFilenames);
                 Environment.SetEnvironmentVariable("MSBuildOldOM", oldValueForMSBuildOldOM);
                 Environment.SetEnvironmentVariable("MSBuildLoadMicrosoftTargetsReadOnly", oldValueForMSBuildLoadMicrosoftTargetsReadOnly);
+            }
+        }
+
+        [Theory]
+        [InlineData(5)]
+        [InlineData(6)]
+        [InlineData(7)]
+        [InlineData(8)]
+        [InlineData(9)]
+        [InlineData(10)]
+        [InlineData(11)]
+        public void AnalysisLevelSchemaSuggestsNumericVersions(int version)
+        {
+            using Stream schemaStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Microsoft.Build.CommandLine.UnitTests.Microsoft.Build.CommonTypes.xsd");
+            using XmlReader reader = XmlReader.Create(schemaStream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            var schema = new XmlDocument();
+            schema.Load(reader);
+            var namespaces = new XmlNamespaceManager(schema.NameTable);
+            namespaces.AddNamespace("xs", "http://www.w3.org/2001/XMLSchema");
+            string[] levels = [$"{version}", $"{version}.0"];
+            string[] suffixes = ["", "-none", "-default", "-minimum", "-recommended", "-all"];
+
+            foreach (string level in levels)
+            {
+                foreach (string suffix in suffixes)
+                {
+                    schema.SelectSingleNode($"//xs:element[@name='AnalysisLevel']//xs:enumeration[@value='{level}{suffix}']", namespaces)
+                        .ShouldNotBeNull();
+                }
             }
         }
 
