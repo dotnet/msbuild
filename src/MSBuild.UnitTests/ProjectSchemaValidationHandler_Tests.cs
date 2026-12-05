@@ -290,16 +290,14 @@ namespace Microsoft.Build.UnitTests
             schema.Load(reader);
             var namespaces = new XmlNamespaceManager(schema.NameTable);
             namespaces.AddNamespace("xs", "http://www.w3.org/2001/XMLSchema");
-            string[] levels = [$"{version}", $"{version}.0"];
             string[] suffixes = ["", "-none", "-default", "-minimum", "-recommended", "-all"];
 
-            foreach (string level in levels)
+            foreach (string suffix in suffixes)
             {
-                foreach (string suffix in suffixes)
-                {
-                    schema.SelectSingleNode($"//xs:element[@name='AnalysisLevel']//xs:enumeration[@value='{level}{suffix}']", namespaces)
-                        .ShouldNotBeNull();
-                }
+                schema.SelectSingleNode($"//xs:element[@name='AnalysisLevel']//xs:enumeration[@value='{version}{suffix}']", namespaces)
+                    .ShouldNotBeNull();
+                schema.SelectSingleNode($"//xs:element[@name='AnalysisLevel']//xs:enumeration[@value='{version}.0{suffix}']", namespaces)
+                    .ShouldBeNull();
             }
         }
 
