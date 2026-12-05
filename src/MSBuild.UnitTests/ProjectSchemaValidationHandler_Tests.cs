@@ -221,6 +221,53 @@ namespace Microsoft.Build.UnitTests
             }
         }
 
+        [Theory]
+        [InlineData("none", true)]
+        [InlineData("latest-all", true)]
+        [InlineData("preview-default", true)]
+        [InlineData("5.0", true)]
+        [InlineData("10", true)]
+        [InlineData("10-recommended", true)]
+        [InlineData("11.0-none", true)]
+        [InlineData("lastest", false)]
+        [InlineData("latest-bogus", false)]
+        [InlineData("10-bogus", false)]
+        [InlineData("10.", false)]
+        public void VerifyAnalysisLevelSchema(string analysisLevel, bool isValid)
+        {
+            string oldValueForMSBuildLoadMicrosoftTargetsReadOnly = Environment.GetEnvironmentVariable("MSBuildLoadMicrosoftTargetsReadOnly");
+            string[] msbuildTempXsdFilenames = Array.Empty<string>();
+            string projectFilename = CreateTempFileOnDisk(@"
+                    <Project xmlns=`msbuildnamespace`>
+                        <PropertyGroup>
+                            <AnalysisLevel>{0}</AnalysisLevel>
+                        </PropertyGroup>
+                        <Target Name=`Build` />
+                    </Project>
+                    ", analysisLevel);
+            string oldValueForMSBuildOldOM = null;
+
+            try
+            {
+                oldValueForMSBuildOldOM = Environment.GetEnvironmentVariable("MSBuildOldOM");
+                Environment.SetEnvironmentVariable("MSBuildOldOM", "");
+
+                msbuildTempXsdFilenames = PrepareSchemaFiles();
+                string quotedProjectFile = "\"" + projectFilename + "\"";
+
+                Assert.Equal(
+                    isValid ? MSBuildApp.ExitType.Success : MSBuildApp.ExitType.InitializationError,
+                    MSBuildApp.Execute([@"c:\foo\msbuild.exe", quotedProjectFile, $"/validate:\"{msbuildTempXsdFilenames[0]}\""]));
+            }
+            finally
+            {
+                File.Delete(projectFilename);
+                CleanupSchemaFiles(msbuildTempXsdFilenames);
+                Environment.SetEnvironmentVariable("MSBuildOldOM", oldValueForMSBuildOldOM);
+                Environment.SetEnvironmentVariable("MSBuildLoadMicrosoftTargetsReadOnly", oldValueForMSBuildLoadMicrosoftTargetsReadOnly);
+            }
+        }
+
         /// <summary>
         /// The test has a valid project file, importing an invalid project file.
         /// We should not validate imported files against the schema in V1, so this

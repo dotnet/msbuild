@@ -1862,28 +1862,40 @@ elementFormDefault="qualified">
     </xs:element>
     <xs:element name="AnalysisLevel" substitutionGroup="msb:Property">
       <xs:annotation>
-        <xs:documentation><!-- _locID_text="AnalysisLevel" _locComment="" -->Customizes the set of rules that are enabled by default.</xs:documentation>
+        <xs:documentation><!-- _locID_text="AnalysisLevel" _locComment="" -->Customizes the set of rules that are enabled by default. The value is 'none', 'latest', 'preview' or a version number such as '10' or '10.0', optionally followed by '-' and an analysis mode of 'none', 'default', 'minimum', 'recommended' or 'all'.</xs:documentation>
       </xs:annotation>
       <xs:simpleType>
-        <xs:restriction base="xs:string">
-          <xs:enumeration value="none" />
-          <xs:enumeration value="latest" />
-          <xs:enumeration value="latest-minimum" />
-          <xs:enumeration value="latest-recommended" />
-          <xs:enumeration value="latest-all" />
-          <xs:enumeration value="preview" />
-          <xs:enumeration value="preview-minimum" />
-          <xs:enumeration value="preview-recommended" />
-          <xs:enumeration value="preview-all" />
-          <xs:enumeration value="5.0" />
-          <xs:enumeration value="5.0-minimum" />
-          <xs:enumeration value="5.0-recommended" />
-          <xs:enumeration value="5.0-all" />
-          <xs:enumeration value="6.0" />
-          <xs:enumeration value="6.0-minimum" />
-          <xs:enumeration value="6.0-recommended" />
-          <xs:enumeration value="6.0-all" />
-        </xs:restriction>
+        <!-- The enumeration provides completion suggestions for the symbolic levels. The pattern accepts any
+             numeric level so that new .NET versions don't require schema updates. -->
+        <xs:union>
+          <xs:simpleType>
+            <xs:restriction base="xs:string">
+              <xs:enumeration value="none" />
+              <xs:enumeration value="none-none" />
+              <xs:enumeration value="none-default" />
+              <xs:enumeration value="none-minimum" />
+              <xs:enumeration value="none-recommended" />
+              <xs:enumeration value="none-all" />
+              <xs:enumeration value="latest" />
+              <xs:enumeration value="latest-none" />
+              <xs:enumeration value="latest-default" />
+              <xs:enumeration value="latest-minimum" />
+              <xs:enumeration value="latest-recommended" />
+              <xs:enumeration value="latest-all" />
+              <xs:enumeration value="preview" />
+              <xs:enumeration value="preview-none" />
+              <xs:enumeration value="preview-default" />
+              <xs:enumeration value="preview-minimum" />
+              <xs:enumeration value="preview-recommended" />
+              <xs:enumeration value="preview-all" />
+            </xs:restriction>
+          </xs:simpleType>
+          <xs:simpleType>
+            <xs:restriction base="xs:string">
+              <xs:pattern value="\d+(\.\d+){0,3}(-(none|default|minimum|recommended|all))?" />
+            </xs:restriction>
+          </xs:simpleType>
+        </xs:union>
       </xs:simpleType>
     </xs:element>
     <xs:element name="InstallUrl" type="msb:StringPropertyType" substitutionGroup="msb:Property"/>
