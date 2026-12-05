@@ -20,6 +20,13 @@ namespace Microsoft.Build.UnitTests
 {
     public class ProjectSchemaValidationHandlerTest
     {
+        private readonly ITestOutputHelper _output;
+
+        public ProjectSchemaValidationHandlerTest(ITestOutputHelper output)
+        {
+            _output = output;
+        }
+
         /***********************************************************************
          *
          * Test:        ProjectSchemaValidationHandlerTest.VerifyProjectSchema
@@ -230,43 +237,41 @@ namespace Microsoft.Build.UnitTests
         [InlineData("10", true)]
         [InlineData("10-recommended", true)]
         [InlineData("11.0-none", true)]
+        [InlineData("12", true)]
+        [InlineData("12.0-recommended", true)]
         [InlineData("lastest", false)]
         [InlineData("latest-bogus", false)]
         [InlineData("10-bogus", false)]
+        [InlineData("12-bogus", false)]
         [InlineData("10.", false)]
         public void VerifyAnalysisLevelSchema(string analysisLevel, bool isValid)
         {
-            string oldValueForMSBuildLoadMicrosoftTargetsReadOnly = Environment.GetEnvironmentVariable("MSBuildLoadMicrosoftTargetsReadOnly");
-            string[] msbuildTempXsdFilenames = Array.Empty<string>();
-            string projectFilename = CreateTempFileOnDisk(@"
-                    <Project xmlns=`msbuildnamespace`>
-                        <PropertyGroup>
-                            <AnalysisLevel>{0}</AnalysisLevel>
-                        </PropertyGroup>
-                        <Target Name=`Build` />
-                    </Project>
-                    ", analysisLevel);
-            string oldValueForMSBuildOldOM = null;
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder root = env.CreateFolder();
+            TransientTestFolder schemaDirectory = env.CreateFolder(Path.Combine(root.Path, "MSBuild"));
+            string[] schemaNames = ["Microsoft.Build.xsd", "Microsoft.Build.Core.xsd", "Microsoft.Build.CommonTypes.xsd"];
 
-            try
+            foreach (string name in schemaNames)
             {
-                oldValueForMSBuildOldOM = Environment.GetEnvironmentVariable("MSBuildOldOM");
-                Environment.SetEnvironmentVariable("MSBuildOldOM", "");
-
-                msbuildTempXsdFilenames = PrepareSchemaFiles();
-                string quotedProjectFile = "\"" + projectFilename + "\"";
-
-                Assert.Equal(
-                    isValid ? MSBuildApp.ExitType.Success : MSBuildApp.ExitType.InitializationError,
-                    MSBuildApp.Execute([@"c:\foo\msbuild.exe", quotedProjectFile, $"/validate:\"{msbuildTempXsdFilenames[0]}\""]));
+                using Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"Microsoft.Build.CommandLine.UnitTests.{name}");
+                using var reader = new StreamReader(stream);
+                env.CreateFile(name == "Microsoft.Build.xsd" ? root : schemaDirectory, name, reader.ReadToEnd());
             }
-            finally
-            {
-                File.Delete(projectFilename);
-                CleanupSchemaFiles(msbuildTempXsdFilenames);
-                Environment.SetEnvironmentVariable("MSBuildOldOM", oldValueForMSBuildOldOM);
-                Environment.SetEnvironmentVariable("MSBuildLoadMicrosoftTargetsReadOnly", oldValueForMSBuildLoadMicrosoftTargetsReadOnly);
-            }
+
+            TransientTestFile project = env.CreateFile(root, "test.proj", CleanupFileContents($"""
+                <Project xmlns="msbuildnamespace">
+                    <PropertyGroup>
+                        <AnalysisLevel>{analysisLevel}</AnalysisLevel>
+                    </PropertyGroup>
+                    <Target Name="Build" />
+                </Project>
+                """));
+
+            env.SetEnvironmentVariable("MSBuildOldOM", "");
+            env.SetEnvironmentVariable("MSBuildLoadMicrosoftTargetsReadOnly", Environment.GetEnvironmentVariable("MSBuildLoadMicrosoftTargetsReadOnly"));
+
+            MSBuildApp.Execute([@"c:\foo\msbuild.exe", $"\"{project.Path}\"", $"/validate:\"{Path.Combine(root.Path, "Microsoft.Build.xsd")}\""])
+                .ShouldBe(isValid ? MSBuildApp.ExitType.Success : MSBuildApp.ExitType.InitializationError);
         }
 
         [Theory]
