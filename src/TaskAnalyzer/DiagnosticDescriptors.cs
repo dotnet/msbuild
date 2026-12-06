@@ -139,6 +139,24 @@ namespace Microsoft.Build.TaskAuthoring.Analyzer
             isEnabledByDefault: true,
             description: "TaskRouter reads [MSBuildMultiThreadableTask] with inherit: false, off the concrete type the engine has just instantiated as a task. The attribute therefore only has an effect on a non-abstract class that implements ITask. On a type that is not a task, nothing ever reads it. On an abstract task, the engine never instantiates that type, and because the attribute is not inherited the concrete subclasses do not pick it up -- so every one of them is still routed to an out-of-proc TaskHost. Both shapes usually mean the attribute was applied to the wrong class: a helper type beside the real task, or a shared base instead of each task that derives from it.");
 
+        public static readonly DiagnosticDescriptor PreferToolTaskArgumentList = new(
+            id: DiagnosticIds.PreferToolTaskArgumentList,
+            title: "Return a list of arguments instead of a command string",
+            messageFormat: "'{0}' overrides '{1}', which returns one command string; override '{2}' and return one string for each argument so that MSBuild escapes each argument",
+            category: "MSBuild.TaskAuthoring",
+            defaultSeverity: DiagnosticSeverity.Warning,
+            isEnabledByDefault: true,
+            description: "A command string must be quoted correctly by the task. If a value such as a path contains a space or a double quote and the task does not quote it, the tool gets the wrong arguments. When ToolTask gets a list of arguments from GenerateCommandLineArguments or GenerateResponseFileArguments, it escapes each argument, so the tool gets each value unchanged. A task that uses CommandLineBuilder can return the result of CommandLineBuilder.TryGetArguments. Keep the string override as a fallback, or for earlier versions of MSBuild. This rule is reported only when the referenced ToolTask has the argument-list methods.");
+
+        public static readonly DiagnosticDescriptor RawCommandLineText = new(
+            id: DiagnosticIds.RawCommandLineText,
+            title: "Raw command-line text hides argument boundaries",
+            messageFormat: "'{0}' adds text without quotes; if the value can contain whitespace or double quotes, use a method that quotes the value, such as AppendSwitchIfNotNull or AppendFileNameIfNotNull",
+            category: "MSBuild.TaskAuthoring",
+            defaultSeverity: DiagnosticSeverity.Info,
+            isEnabledByDefault: true,
+            description: "AppendTextUnquoted and AppendSwitchUnquotedIfNotNull add text to the command line without changes. If the text contains whitespace or double quotes, the tool can get more arguments than the task intended, and CommandLineBuilder.TryGetArguments cannot return the arguments. Constant text without whitespace or double quotes, and constant text that is only whitespace, is not reported.");
+
         public static ImmutableArray<DiagnosticDescriptor> All { get; } = ImmutableArray.Create(
             CriticalError,
             TaskEnvironmentRequired,
@@ -153,6 +171,8 @@ namespace Microsoft.Build.TaskAuthoring.Analyzer
             PreferTaskEnvironmentConstructorInjection,
             TaskEnvironmentNeverAssigned,
             MissingMultiThreadableTaskAttribute,
-            MultiThreadableTaskAttributeHasNoEffect);
+            MultiThreadableTaskAttributeHasNoEffect,
+            PreferToolTaskArgumentList,
+            RawCommandLineText);
     }
 }

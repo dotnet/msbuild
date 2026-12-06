@@ -50,5 +50,11 @@ namespace Microsoft.Build.TaskAuthoring.Analyzer
 
         /// <summary>[MSBuildMultiThreadableTask] is applied to a type MSBuild never routes as a task, so it has no effect.</summary>
         public const string MultiThreadableTaskAttributeHasNoEffect = "MSBuildTask0014";
+
+        /// <summary>ToolTask builds a command line or response file as one string instead of a list of arguments.</summary>
+        public const string PreferToolTaskArgumentList = "MSBuildTask0015";
+
+        /// <summary>Raw command-line text hides argument boundaries, so MSBuild cannot escape each argument.</summary>
+        public const string RawCommandLineText = "MSBuildTask0016";
     }
 }

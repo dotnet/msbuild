@@ -47,6 +47,8 @@ Inheriting `IMultiThreadableTask` from a base class does not make a task MT-scop
 | **MSBuildTask0012** | MSBuild does not assign the `TaskEnvironment` property | Enabled | Warning | Concrete tasks with `[MSBuildMultiThreadableTask]` and an unassigned `TaskEnvironment` property |
 | **MSBuildTask0013** | The task does not have `[MSBuildMultiThreadableTask]` | **Disabled** | Info | Concrete tasks that declare `IMultiThreadableTask` directly but do not have `[MSBuildMultiThreadableTask]` |
 | **MSBuildTask0014** | `[MSBuildMultiThreadableTask]` has no effect | Enabled | Warning | Non-task or abstract types with `[MSBuildMultiThreadableTask]` |
+| **MSBuildTask0015** | Return a list of arguments instead of a command string | Enabled | Warning | `ToolTask` overrides of `GenerateCommandLineCommands` or `GenerateResponseFileCommands` without the matching argument-list override, when the referenced `ToolTask` has argument lists |
+| **MSBuildTask0016** | Raw command-line text hides argument boundaries | Enabled | Info | Calls to `CommandLineBuilder.AppendTextUnquoted` or `AppendSwitchUnquotedIfNotNull` with a value that is not safe constant text |
 
 ### Analyze all tasks for MT migration
 
@@ -551,6 +553,35 @@ Move the attribute onto each concrete task class. Both shapes usually mean it wa
 
 A concrete task that MSBuild cannot construct — no public parameterless constructor and no public single-`TaskEnvironment` constructor — is a third inert shape, but it is **not** reported. `Microsoft.Build.Utilities.Task.RegisterTask(string, Func<TaskEnvironment, ITask>)` lets a host supply an arbitrary factory, so such a task may be perfectly reachable.
 
+### MSBuildTask0015 — Return a List of Arguments Instead of a Command String
+
+`ToolTask.GenerateCommandLineCommands` and `GenerateResponseFileCommands` return one string, so the task must quote every value. A value such as a path that contains a space and is not quoted becomes two arguments. Override `GenerateCommandLineArguments` or `GenerateResponseFileArguments` instead, and return one string for each argument. `ToolTask` escapes each argument, so the tool gets each value unchanged.
+
+```csharp
+// ⚠️ MSBuildTask0015
+protected override string GenerateCommandLineCommands() => $"--link-attributes {AttributesFile}";
+
+// ✅ Each value is one argument
+protected override IEnumerable<string>? GenerateCommandLineArguments() => ["--link-attributes", AttributesFile];
+```
+
+A task that uses `CommandLineBuilder` can return its arguments:
+
+```csharp
+protected override IEnumerable<string>? GenerateCommandLineArguments()
+{
+    var builder = new CommandLineBuilder();
+    builder.AppendSwitchIfNotNull("/out:", OutputFile);
+    return builder.TryGetArguments(out string[]? arguments) ? arguments : null;
+}
+```
+
+When an argument-list method returns `null`, `ToolTask` uses the string method. A task that overrides both methods, for example to support earlier versions of MSBuild, is not reported. The rule is reported only when the referenced `ToolTask` has the argument-list methods.
+
+### MSBuildTask0016 — Raw Command-Line Text Hides Argument Boundaries
+
+`CommandLineBuilder.AppendTextUnquoted` and `AppendSwitchUnquotedIfNotNull` add text without quotes. If the text contains whitespace or double quotes, the tool can get more arguments than the task intended, and `CommandLineBuilder.TryGetArguments` returns `false`. Use a method that quotes the value, such as `AppendSwitchIfNotNull` or `AppendFileNameIfNotNull`. Constant text without whitespace or double quotes, and constant text that is only whitespace, is not reported. The rule has **Info** severity because some tools need text in a special format.
+
 ## Analysis Scope
 
 See [Default Rules and Configuration](#default-rules-and-configuration) for the default-state matrix and copy-ready configuration.
@@ -578,8 +609,8 @@ The `[MSBuildMultiThreadableTaskAnalyzed]` attribute enables **direct** MSBuildT
 
 ### Severity Levels
 
-- **MSBuildTask0002–MSBuildTask0005, MSBuildTask0012, and MSBuildTask0014** have a default severity of **Warning**.
-- **MSBuildTask0001 and MSBuildTask0006–MSBuildTask0011** have a default severity of **Info**. MSBuildTask0001, MSBuildTask0009, and MSBuildTask0010 use **Info** to avoid breaking existing builds.
+- **MSBuildTask0002–MSBuildTask0005, MSBuildTask0012, MSBuildTask0014, and MSBuildTask0015** have a default severity of **Warning**.
+- **MSBuildTask0001, MSBuildTask0006–MSBuildTask0011, and MSBuildTask0016** have a default severity of **Info**. MSBuildTask0001, MSBuildTask0009, and MSBuildTask0010 use **Info** to avoid breaking existing builds.
 - **MSBuildTask0005** has independent severity and suppression settings.
 - Any of these defaults can be raised or lowered with `dotnet_diagnostic.<ID>.severity` in an .editorconfig.
 - **MSBuildTask0013** has a severity of **Info**, but the rule is disabled by default.
