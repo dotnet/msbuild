@@ -622,6 +622,22 @@ namespace Microsoft.Build.Tasks
         }
 
         /// <summary>
+        /// Quotes a value for a POSIX shell. Values that contain only safe characters are not changed.
+        /// </summary>
+        internal static string QuoteForPosixShell(string value)
+        {
+            foreach (char c in value)
+            {
+                if (!(c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '/' or '.' or '_' or '-' or '+' or ':' or '@' or '%' or ',' or '='))
+                {
+                    return "'" + value.Replace("'", "'\"'\"'") + "'";
+                }
+            }
+
+            return value;
+        }
+
+        /// <summary>
         /// Adds the arguments for cmd.exe
         /// </summary>
         /// <param name="commandLine">command line builder class to add arguments to</param>
@@ -638,11 +654,9 @@ namespace Microsoft.Build.Tasks
             // In consequence, encoding setup has to be performed outside the script, not inside it.
             if (NativeMethodsShared.IsUnixLike)
             {
+                // The script is one argument to -c, so quote the path for the shell, then quote the whole argument.
                 commandLine.AppendSwitch("-c");
-                commandLine.AppendTextUnquoted(" \"");
-                commandLine.AppendTextUnquoted(". ");
-                commandLine.AppendFileNameIfNotNull(batchFileForCommandLine);
-                commandLine.AppendTextUnquoted("\"");
+                commandLine.AppendQuotedArgument(". " + QuoteForPosixShell(batchFileForCommandLine));
             }
             else
             {

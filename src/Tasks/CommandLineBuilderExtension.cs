@@ -133,6 +133,19 @@ namespace Microsoft.Build.Tasks
         }
 
         /// <summary>
+        /// Adds one argument, quoting and escaping it if necessary.
+        /// This method appends a space to the command line (if it's not currently empty) before the argument.
+        /// </summary>
+        internal void AppendQuotedArgument(string argument)
+        {
+            if (argument != null)
+            {
+                AppendSpaceIfNotEmpty();
+                AppendTextWithQuoting(argument);
+            }
+        }
+
+        /// <summary>
         /// Adds a nested switch, used by SGen.exe.  For example:
         ///     /compiler:"/keyfile:\"c:\some folder\myfile.snk\""
         /// </summary>
