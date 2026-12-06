@@ -87,25 +87,6 @@ namespace Microsoft.Build.Tasks
 
 
         /// <summary>
-        /// Set a switch if its value exists by choosing from the input choices
-        /// </summary>
-        internal void AppendByChoiceSwitch(
-            string switchName,
-            Hashtable bag,
-            string parameterName,
-            string choice1,
-            string choice2)
-        {
-            object obj = bag[parameterName];
-            // If the switch isn't set, don't add it to the command line.
-            if (obj != null)
-            {
-                bool value = (bool)obj;
-                AppendSwitchUnquotedIfNotNull(switchName, value ? choice1 : choice2);
-            }
-        }
-
-        /// <summary>
         /// Set an integer switch only if its value exists.
         /// </summary>
         internal void AppendSwitchWithInteger(
@@ -120,16 +101,6 @@ namespace Microsoft.Build.Tasks
                 int value = (int)obj;
                 AppendSwitchIfNotNull(switchName, value.ToString(CultureInfo.InvariantCulture));
             }
-        }
-
-        /// <summary>
-        /// Adds an aliased switch, used for ResGen:
-        ///      /reference:Foo=System.Xml.dll
-        /// </summary>
-        internal void AppendSwitchAliased(string switchName, string alias, string parameter)
-        {
-            AppendSwitchUnquotedIfNotNull(switchName, alias + "=");
-            AppendTextWithQuoting(parameter);
         }
 
         /// <summary>
