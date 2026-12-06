@@ -652,7 +652,9 @@ Add the analyzer package as a private package reference:
 
 ### MSBuild Tasks Build
 
-To enable the analyzer in the MSBuild Tasks project build, pass `/p:BuildAnalyzer=true`:
+The MSBuild Tasks project always runs the ToolTask command-line rules (MSBuildTask0015 and MSBuildTask0016) as warnings. Because repository builds use `/warnaserror`, local and CI builds fail on any new finding. Suppress a finding only with a justified `#pragma warning disable`.
+
+The multithreaded-task rules (MSBuildTask0001-0014) have known findings in built-in tasks, so they are off by default. To audit all tasks with them, pass `/p:BuildAnalyzer=true`:
 
 ```
 dotnet build src/Tasks/Microsoft.Build.Tasks.csproj /p:BuildAnalyzer=true

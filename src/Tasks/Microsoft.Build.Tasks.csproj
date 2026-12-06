@@ -578,10 +578,14 @@
     <ProjectReference Include="..\Framework\Microsoft.Build.Framework.csproj" />
     <ProjectReference Include="..\Utilities\Microsoft.Build.Utilities.csproj" />
   </ItemGroup>
-  <!-- Thread-safe task analyzer: runs during Tasks compilation to catch unsafe API usage -->
-  <ItemGroup Condition="'$(BuildAnalyzer)' == 'true'">
-    <ProjectReference Include="..\TaskAnalyzer\TaskAnalyzer.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  <!-- Task analyzer: always enforces the ToolTask command-line rules (MSBuildTask0015/0016) so every build,
+       including CI with /warnaserror, catches arguments whose boundaries can be lost. Pass BuildAnalyzer=true
+       to also run the multithreaded-task rules on all tasks. -->
+  <ItemGroup>
+    <ProjectReference Include="..\TaskAnalyzer\TaskAnalyzer.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)TaskAnalyzer.globalconfig" />
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)TaskAnalyzer.Multithreading.globalconfig" Condition="'$(BuildAnalyzer)' == 'true'" />
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)TaskAnalyzer.CommandLineOnly.globalconfig" Condition="'$(BuildAnalyzer)' != 'true'" />
   </ItemGroup>
   <PropertyGroup Condition="'$(BuildAnalyzer)' == 'true'">
     <!-- Analyzer warnings should not break WarnAsError builds while issues are being fixed -->

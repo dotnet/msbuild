@@ -1,7 +1,6 @@
 is_global = true
 global_level = 100
 
-msbuild_task_analyzer.run_mt_analyzers_on_all_tasks = true
-
 # Command-line text in built-in tasks must keep argument boundaries. Justify each exception with a pragma.
+dotnet_diagnostic.MSBuildTask0015.severity = warning
 dotnet_diagnostic.MSBuildTask0016.severity = warning
