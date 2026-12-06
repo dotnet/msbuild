@@ -365,9 +365,6 @@ namespace Microsoft.Build.Tasks
             {
                 Assumed.False(IsNullOrEmpty(InputFiles), "If InputFiles is empty, the task should have returned before reaching this point");
 
-                var resGenArguments = new CommandLineBuilderExtension();
-                GenerateResGenCommands(resGenArguments, false /* don't line-delimit arguments; spaces are just fine */);
-
                 string pathToResGen = GenerateResGenFullPath();
 
                 if (pathToResGen != null &&
@@ -376,12 +373,15 @@ namespace Microsoft.Build.Tasks
                     String.IsNullOrEmpty(StronglyTypedLanguage))
                 {
                     // 4.0 resgen.exe does support response files (at least as long as you're not building an STR), so we can
-                    // make use of them here by returning nothing!
+                    // make use of them here by returning nothing! Generate the arguments anyway, for their side effects
+                    // such as output file names.
+                    GenerateResGenCommands(new CommandLineBuilderExtension(), false);
                 }
                 else
                 {
                     // otherwise, the toolname is ResGen.exe and we just need the resgen arguments in CommandLineCommands.
-                    commandLine.AppendTextUnquoted(resGenArguments.ToString());
+                    // Append them directly so that the builder keeps the argument boundaries.
+                    GenerateResGenCommands(commandLine, false /* don't line-delimit arguments; spaces are just fine */);
                 }
             }
 
