@@ -88,6 +88,142 @@ namespace Microsoft.Build.UnitTests
             }
         }
 
+        [Fact]
+        public void ArgumentListRunsExecutableDirectlyAndPreservesArgumentBoundaries()
+        {
+#if NETCOREAPP
+            string executable = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+            string[] arguments =
+            [
+                Path.Combine(AppContext.BaseDirectory, "Utilities.ArgumentEcho.dll"),
+                "value with spaces",
+                "embedded\"quote",
+                "trailing\\",
+                "雪だるま"
+            ];
+            string[] expectedArguments = arguments[1..];
+#else
+            string executable = Path.Combine(AppContext.BaseDirectory, "Utilities.ArgumentEcho.exe");
+            string[] arguments =
+            [
+                "value with spaces",
+                "embedded\"quote",
+                "trailing\\",
+                "雪だるま"
+            ];
+            string[] expectedArguments = arguments;
+#endif
+
+            Exec exec = PrepareExec(executable);
+            exec.ArgumentList = arguments;
+            exec.ConsoleToMSBuild = true;
+
+            exec.Execute().ShouldBeTrue();
+            exec.ConsoleOutput
+                .Select(output => Encoding.UTF8.GetString(Convert.FromBase64String(output.ItemSpec)))
+                .ShouldBe(expectedArguments);
+        }
+
+#if NETCOREAPP
+        [Fact]
+        public void ArgumentListProjectParameterPreservesBackslashes()
+        {
+            string argument = @"s/\./X/";
+            string expectedOutput = Convert.ToBase64String(Encoding.UTF8.GetBytes(argument));
+            string dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+            string helper = Path.Combine(AppContext.BaseDirectory, "Utilities.ArgumentEcho.dll");
+            string project = $"""
+                <Project>
+                  <Target Name="Build">
+                    <Exec Command="{dotnet}" ArgumentList="{helper};{argument}" UseArgumentList="true" ConsoleToMSBuild="true">
+                      <Output TaskParameter="ConsoleOutput" ItemName="Echoed" />
+                    </Exec>
+                    <Error Condition="'@(Echoed)' != '{expectedOutput}'" Text="ArgumentList did not preserve the backslash." />
+                  </Target>
+                </Project>
+                """;
+
+            MockLogger logger = new(_output);
+            ObjectModelHelpers.BuildProjectExpectSuccess(project, logger);
+        }
+#endif
+
+        [Fact]
+        public void UseArgumentListRunsExecutableDirectlyWhenNoArgumentsAreProvided()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+#if NETCOREAPP
+            string executableName = OperatingSystem.IsWindows() ? "Utilities.ArgumentEcho.exe" : "Utilities.ArgumentEcho";
+#else
+            const string executableName = "Utilities.ArgumentEcho.exe";
+#endif
+            string sourcePath = Path.Combine(AppContext.BaseDirectory, executableName);
+            string tempPath = env.CreateNewTempPathWithSubfolder("tool with spaces").TempPath;
+            string executablePath = Path.Combine(tempPath, executableName);
+            File.Copy(sourcePath, executablePath);
+
+#if NETCOREAPP
+            string helperBasePath = Path.Combine(AppContext.BaseDirectory, "Utilities.ArgumentEcho");
+            foreach (string extension in new[] { ".dll", ".deps.json", ".runtimeconfig.json" })
+            {
+                File.Copy(helperBasePath + extension, Path.Combine(tempPath, "Utilities.ArgumentEcho" + extension));
+            }
+
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(executablePath, File.GetUnixFileMode(sourcePath));
+            }
+#endif
+
+            string project = $"""
+                <Project>
+                  <Target Name="Build">
+                    <Exec Command="{executablePath}" UseArgumentList="true" />
+                  </Target>
+                </Project>
+                """;
+            ObjectModelHelpers.BuildProjectExpectSuccess(project);
+        }
+
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public void ArgumentListCannotBeCombinedWithUseCommandProcessor(bool useArgumentList, bool assignArgumentList)
+        {
+            Exec exec = PrepareExec("echo hello");
+            exec.UseCommandProcessor = true;
+            exec.UseArgumentList = useArgumentList;
+            if (assignArgumentList)
+            {
+                exec.ArgumentList = [];
+            }
+
+            Assert.False(exec.Execute());
+            ((MockEngine)exec.BuildEngine).AssertLogContains("MSB3079");
+        }
+
+        [Theory]
+        [InlineData("/tmp/MSBuildTemp/tmp1.exec.cmd", "/tmp/MSBuildTemp/tmp1.exec.cmd")]
+        [InlineData("/Users/a b/tmp1.exec.cmd", "'/Users/a b/tmp1.exec.cmd'")]
+        [InlineData("/tmp/it's.exec.cmd", "'/tmp/it'\"'\"'s.exec.cmd'")]
+        public void QuoteForPosixShellQuotesOnlyWhenNeeded(string value, string expected)
+        {
+            Assert.Equal(expected, Exec.QuoteForPosixShell(value));
+        }
+
+        [UnixOnlyFact]
+        public void ExecRunsWhenTemporaryScriptPathContainsAnApostrophe()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            string tempPath = env.CreateNewTempPathWithSubfolder("it's").TempPath;
+            Path.GetTempPath().ShouldStartWith(tempPath);
+
+            Exec exec = PrepareExec("echo success");
+            exec.ConsoleToMSBuild = true;
+            exec.Execute().ShouldBeTrue();
+            exec.ConsoleOutput.Select(output => output.ItemSpec).ShouldContain("success");
+        }
+
         /// <summary>
         /// Ensures that calling the Exec task does not leave any extra TEMP files
         /// lying around.

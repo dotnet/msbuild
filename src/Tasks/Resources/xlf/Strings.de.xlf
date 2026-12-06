@@ -499,6 +499,11 @@
         <target state="translated">MSB3071: Alle Laufwerkbuchstaben von A: bis Z: werden zurzeit verwendet. Da das Arbeitsverzeichnis „{0}“ (aufgelöst in UNC-Pfad „{1}“) eine UNC-Zuordnung erfordert, benötigt die Aufgabe „Exec“ einen freien Laufwerkbuchstaben, um den UNC-Pfad zuzuordnen. Trennen Sie die Verbindung mindestens einer freigegebenen Ressource, um Laufwerkbuchstaben freizugeben, oder geben Sie ein lokales Arbeitsverzeichnis an, bevor Sie diesen Befehl wiederholen.</target>
         <note>{StrBegin="MSB3071: "}LOCALIZATION: "Exec", "A:", and "Z:" should not be localized.</note>
       </trans-unit>
+      <trans-unit id="Exec.ArgumentListWithCommandProcessor">
+        <source>MSB3079: The "Exec" task cannot use "UseArgumentList" when "UseCommandProcessor" is true. Set "UseCommandProcessor" to false to run "Command" directly with "ArgumentList", or set "UseArgumentList" to false to run "Command" in a shell.</source>
+        <target state="new">MSB3079: The "Exec" task cannot use "UseArgumentList" when "UseCommandProcessor" is true. Set "UseCommandProcessor" to false to run "Command" directly with "ArgumentList", or set "UseArgumentList" to false to run "Command" in a shell.</target>
+        <note>{StrBegin="MSB3079: "}LOCALIZATION: "Exec", "UseArgumentList", "UseCommandProcessor", "Command", and "ArgumentList" should not be localized.</note>
+      </trans-unit>
       <trans-unit id="Exec.CommandExitedZeroWithErrors">
         <source>MSB3077: The command "{0}" exited with return value 0, but errors were detected during execution. ExitCode was set to -1.</source>
         <target state="translated">MSB3077: Der Befehl „{0}“ wurde mit dem Rückgabewert 0 beendet, jedoch wurden während der Ausführung Fehler festgestellt. ExitCode wurde auf -1 festgelegt.</target>

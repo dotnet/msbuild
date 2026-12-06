@@ -60,6 +60,8 @@ protected override IEnumerable<string> GenerateCommandLineArguments()
 A non-null sequence replaces the corresponding legacy string method, including an empty sequence.
 The other method can continue to use strings.
 Sequence arguments bypass `AdjustCommandsForOperatingSystem`, so tasks must supply correct platform paths.
+For `Exec`, `ArgumentList` is a string array whose entries are passed as arguments without path normalization. Assigning it selects direct execution; set `UseArgumentList` to true to select direct execution when the list is empty.
+Direct execution in `Exec` cannot be combined with `UseCommandProcessor`; that combination reports `MSB3078`.
 
 `CommandLineBuilder.EscapeArgument(string)` uses Windows argv quoting rules.
 On .NET, direct process execution uses `ProcessStartInfo.ArgumentList` when `UseProcessStartInfoArgumentList` is enabled.
