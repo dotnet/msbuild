@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -90,15 +91,25 @@ namespace Microsoft.Build.Utilities
 
         #region Properties
 
+        private readonly StringBuilder _commandLine = new StringBuilder();
+
         /// <summary>
         /// Returns the length of the current command
         /// </summary>
-        public int Length => CommandLine.Length;
+        public int Length => _commandLine.Length;
 
         /// <summary>
-        /// Retrieves the private StringBuilder instance for inheriting classes
+        /// Retrieves the mutable StringBuilder instance for inheriting classes.
+        /// Accessing it disables argument tracking because changes cannot be observed.
         /// </summary>
-        protected StringBuilder CommandLine { get; } = new StringBuilder();
+        protected StringBuilder CommandLine
+        {
+            get
+            {
+                _argumentsUnknown = true;
+                return _commandLine;
+            }
+        }
 
         #endregion
 
@@ -108,7 +119,40 @@ namespace Microsoft.Build.Utilities
         /// Return the command-line as a string.
         /// </summary>
         /// <returns></returns>
-        public override string ToString() => CommandLine.ToString();
+        public override string ToString() => _commandLine.ToString();
+
+        /// <summary>
+        /// Gets the unescaped arguments that were appended to this builder, one string per argument.
+        /// </summary>
+        /// <remarks>
+        /// Use the result from <see cref="ToolTask.GenerateCommandLineArguments"/> or
+        /// <see cref="ToolTask.GenerateResponseFileArguments"/> so that MSBuild escapes each argument.
+        /// Arguments are known when the builder was filled with methods that know argument boundaries, such as
+        /// <see cref="AppendSwitch"/>, <see cref="AppendSwitchIfNotNull(string, string)"/> and <see cref="AppendFileNameIfNotNull(string)"/>.
+        /// This method returns false when the builder separates arguments with new lines, when unquoted text contains
+        /// whitespace or double quotes, or when derived code accesses the mutable <see cref="CommandLine"/> buffer.
+        /// In these cases the argument boundaries are not known; use <see cref="ToString"/> instead.
+        /// </remarks>
+        /// <param name="arguments">The arguments, or null if the argument boundaries are not known.</param>
+        /// <returns>true if the arguments are known.</returns>
+        public bool TryGetArguments(out string[] arguments)
+        {
+            if (_useNewLineSeparator || _argumentsUnknown || _commandLine.Length != _trackedLength)
+            {
+                arguments = null;
+                return false;
+            }
+
+            int count = (_arguments?.Count ?? 0) + (_currentArgument?.Length > 0 ? 1 : 0);
+            arguments = new string[count];
+            _arguments?.CopyTo(arguments);
+            if (_currentArgument?.Length > 0)
+            {
+                arguments[count - 1] = _currentArgument.ToString();
+            }
+
+            return true;
+        }
 
         /// <summary>
         /// Escapes one argument using Windows argv quoting rules, including empty arguments.
@@ -199,6 +243,27 @@ namespace Microsoft.Build.Utilities
         private Regex _definitelyNeedQuotes;
 
         /// <summary>
+        /// Completed unescaped arguments, for <see cref="TryGetArguments"/>.
+        /// </summary>
+        private List<string> _arguments;
+
+        /// <summary>
+        /// The unescaped argument that is being appended, or null if the next text starts a new argument.
+        /// </summary>
+        private StringBuilder _currentArgument;
+
+        /// <summary>
+        /// True when the builder contains text whose argument boundaries are not known.
+        /// </summary>
+        private bool _argumentsUnknown;
+
+        /// <summary>
+        /// The length of the command line after the last tracked change.
+        /// This also detects direct changes made through a retained mutable buffer.
+        /// </summary>
+        private int _trackedLength;
+
+        /// <summary>
         /// Use a private property so that we can lazy initialize the regex
         /// </summary>
         private Regex DefinitelyNeedQuotes => _definitelyNeedQuotes ??=
@@ -260,16 +325,84 @@ namespace Microsoft.Build.Utilities
         /// </remarks>
         protected void AppendSpaceIfNotEmpty()
         {
-            if (CommandLine.Length != 0)
+            VerifyTrackedLength();
+            CompleteCurrentArgument();
+
+            if (_commandLine.Length != 0)
             {
                 if (_useNewLineSeparator)
                 {
-                    CommandLine.Append(Environment.NewLine);
+                    _commandLine.Append(Environment.NewLine);
                 }
-                else if (CommandLine[CommandLine.Length - 1] != ' ')
+                else if (_commandLine[_commandLine.Length - 1] != ' ')
                 {
-                    CommandLine.Append(' ');
+                    _commandLine.Append(' ');
                 }
+            }
+
+            _trackedLength = _commandLine.Length;
+        }
+
+        /// <summary>
+        /// Marks the arguments as unknown if the command line length changed outside tracked operations.
+        /// </summary>
+        private void VerifyTrackedLength()
+        {
+            if (_commandLine.Length != _trackedLength)
+            {
+                _argumentsUnknown = true;
+            }
+        }
+
+        private void CompleteCurrentArgument()
+        {
+            if (_currentArgument?.Length > 0)
+            {
+                (_arguments ??= []).Add(_currentArgument.ToString());
+                _currentArgument.Clear();
+            }
+        }
+
+        private void AppendToCurrentArgument(string text) => (_currentArgument ??= new StringBuilder()).Append(text);
+
+        /// <summary>
+        /// Records unquoted text. Text without whitespace or double quotes is the same before and after
+        /// command-line parsing, so it is part of the current argument. Text that is only whitespace separates arguments.
+        /// Other text can contain more than one argument, so the argument boundaries are not known.
+        /// </summary>
+        private void TrackUnquotedText(string text)
+        {
+            bool hasWhitespace = false;
+            bool hasOtherCharacters = false;
+            foreach (char character in text)
+            {
+                if (character == '"')
+                {
+                    _argumentsUnknown = true;
+                    return;
+                }
+
+                if (char.IsWhiteSpace(character))
+                {
+                    hasWhitespace = true;
+                }
+                else
+                {
+                    hasOtherCharacters = true;
+                }
+            }
+
+            if (!hasWhitespace)
+            {
+                AppendToCurrentArgument(text);
+            }
+            else if (!hasOtherCharacters)
+            {
+                CompleteCurrentArgument();
+            }
+            else
+            {
+                _argumentsUnknown = true;
             }
         }
 
@@ -285,7 +418,7 @@ namespace Microsoft.Build.Utilities
         /// Escapes any double quotes in the string.
         /// </remarks>
         /// <param name="textToAppend">The string to append</param>
-        protected void AppendTextWithQuoting(string textToAppend) => AppendQuotedTextToBuffer(CommandLine, textToAppend);
+        protected void AppendTextWithQuoting(string textToAppend) => AppendQuotedTextToBuffer(_commandLine, textToAppend);
 
         /// <summary>
         /// Appends given text to the buffer after first quoting the text if necessary.
@@ -298,6 +431,13 @@ namespace Microsoft.Build.Utilities
 
             if (unquotedTextToAppend != null)
             {
+                bool isCommandLine = ReferenceEquals(buffer, _commandLine);
+                if (isCommandLine)
+                {
+                    VerifyTrackedLength();
+                    AppendToCurrentArgument(unquotedTextToAppend);
+                }
+
                 bool addQuotes = IsQuotingRequired(unquotedTextToAppend);
 
                 if (addQuotes)
@@ -339,6 +479,11 @@ namespace Microsoft.Build.Utilities
                 {
                     buffer.Append('"');
                 }
+
+                if (isCommandLine)
+                {
+                    _trackedLength = _commandLine.Length;
+                }
             }
         }
 
@@ -358,7 +503,10 @@ namespace Microsoft.Build.Utilities
         {
             if (textToAppend != null)
             {
-                CommandLine.Append(textToAppend);
+                VerifyTrackedLength();
+                TrackUnquotedText(textToAppend);
+                _commandLine.Append(textToAppend);
+                _trackedLength = _commandLine.Length;
             }
         }
 
