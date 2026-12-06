@@ -110,6 +110,53 @@ namespace Microsoft.Build.Utilities
         /// <returns></returns>
         public override string ToString() => CommandLine.ToString();
 
+        /// <summary>
+        /// Escapes one argument using Windows argv quoting rules, including empty arguments.
+        /// </summary>
+        /// <remarks>
+        /// This format is also used by ProcessStartInfo.Arguments on .NET on Unix.
+        /// It is not an escape function for cmd.exe, POSIX shells, or every tool's response file syntax.
+        /// </remarks>
+        public static string EscapeArgument(string argument)
+        {
+            ArgumentNullException.ThrowIfNull(argument);
+
+            bool needsQuotes = argument.Length == 0;
+            foreach (char character in argument)
+            {
+                if (char.IsWhiteSpace(character) || character == '"')
+                {
+                    needsQuotes = true;
+                    break;
+                }
+            }
+
+            if (!needsQuotes)
+            {
+                return argument;
+            }
+
+            StringBuilder escaped = new();
+            escaped.Append('"');
+            int backslashes = 0;
+            foreach (char character in argument)
+            {
+                if (character == '\\')
+                {
+                    backslashes++;
+                    continue;
+                }
+
+                escaped.Append('\\', character == '"' ? backslashes * 2 + 1 : backslashes);
+                escaped.Append(character);
+                backslashes = 0;
+            }
+
+            escaped.Append('\\', backslashes * 2);
+            escaped.Append('"');
+            return escaped.ToString();
+        }
+
         // Use if escaping of hyphens is supposed to take place
         private const string s_allowedUnquotedRegexNoHyphen =
                          "^"                             // Beginning of line

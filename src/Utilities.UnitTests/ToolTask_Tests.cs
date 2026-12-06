@@ -28,6 +28,18 @@ namespace Microsoft.Build.UnitTests
             _output = testOutput;
         }
 
+        [Theory]
+        [InlineData("", "\"\"")]
+        [InlineData("plain\\", "plain\\")]
+        [InlineData("a b\\", "\"a b\\\\\"")]
+        [InlineData("a\"b", "\"a\\\"b\"")]
+        [InlineData("a\\\"b", "\"a\\\\\\\"b\"")]
+        [InlineData("a\tb", "\"a\tb\"")]
+        public void ArgumentSequences_EscapeArgument(string argument, string expected)
+        {
+            CommandLineBuilder.EscapeArgument(argument).ShouldBe(expected);
+        }
+
         private class MyTool : ToolTask, IDisposable
         {
             private string _fullToolName;
