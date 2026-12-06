@@ -155,7 +155,7 @@ namespace Microsoft.Build.TaskAuthoring.Analyzer
             category: "MSBuild.TaskAuthoring",
             defaultSeverity: DiagnosticSeverity.Info,
             isEnabledByDefault: true,
-            description: "AppendTextUnquoted and AppendSwitchUnquotedIfNotNull add text to the command line without changes. If the text contains whitespace or double quotes, the tool can get more arguments than the task intended, and CommandLineBuilder.TryGetArguments cannot return the arguments. Constant text without whitespace or double quotes, and constant text that is only whitespace, is not reported.");
+            description: "AppendTextUnquoted and AppendSwitchUnquotedIfNotNull add text to the command line without changes, and every AppendSwitch method adds its switch name and delimiter without changes. If the text contains whitespace or double quotes, the tool can get more arguments than the task intended, and CommandLineBuilder.TryGetArguments cannot return the arguments. Constant text without whitespace or double quotes, and constant text that is only whitespace, is not reported. A switch name or delimiter is reported only when it is built by concatenation or interpolation from values that are not constant.");
 
         public static ImmutableArray<DiagnosticDescriptor> All { get; } = ImmutableArray.Create(
             CriticalError,

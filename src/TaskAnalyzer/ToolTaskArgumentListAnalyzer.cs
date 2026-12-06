@@ -20,6 +20,8 @@ namespace Microsoft.Build.TaskAuthoring.Analyzer
         private const string GenerateResponseFileArguments = nameof(GenerateResponseFileArguments);
         private const string AppendTextUnquoted = nameof(AppendTextUnquoted);
         private const string AppendSwitchUnquotedIfNotNull = nameof(AppendSwitchUnquotedIfNotNull);
+        private const string AppendSwitch = nameof(AppendSwitch);
+        private const string AppendSwitchIfNotNull = nameof(AppendSwitchIfNotNull);
 
         public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
             ImmutableArray.Create(DiagnosticDescriptors.PreferToolTaskArgumentList, DiagnosticDescriptors.RawCommandLineText);
@@ -127,7 +129,8 @@ namespace Microsoft.Build.TaskAuthoring.Analyzer
         {
             var invocation = (IInvocationOperation)context.Operation;
             IMethodSymbol method = invocation.TargetMethod;
-            if (method.Name is not (AppendTextUnquoted or AppendSwitchUnquotedIfNotNull) ||
+            bool isUnquotedMethod = method.Name is AppendTextUnquoted or AppendSwitchUnquotedIfNotNull;
+            if (!(isUnquotedMethod || method.Name is AppendSwitch or AppendSwitchIfNotNull) ||
                 !SymbolEqualityComparer.Default.Equals(method.ContainingType.OriginalDefinition, commandLineBuilderType))
             {
                 return;
@@ -135,20 +138,83 @@ namespace Microsoft.Build.TaskAuthoring.Analyzer
 
             foreach (IArgumentOperation argument in invocation.Arguments)
             {
-                // The switch name and delimiter are written by the task author; the value can come from the user.
-                if (argument.Parameter is null ||
-                    argument.Parameter.Name is "switchName" or "delimiter" ||
-                    IsSafeText(argument.Value))
+                if (argument.Parameter is null)
                 {
                     continue;
                 }
 
-                context.ReportDiagnostic(Diagnostic.Create(
-                    DiagnosticDescriptors.RawCommandLineText,
-                    invocation.Syntax.GetLocation(),
-                    method.Name));
-                return;
+                bool isAuthorText = argument.Parameter.Name is "switchName" or "delimiter";
+
+                // The switch name and delimiter are usually written by the task author, so only report them
+                // when they are built from other values. Other values are quoted unless the method is an unquoted one.
+                bool report = isAuthorText
+                    ? IsBuiltFromNonConstantText(argument.Value)
+                    : isUnquotedMethod && !IsSafeText(argument.Value);
+
+                if (report)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        DiagnosticDescriptors.RawCommandLineText,
+                        invocation.Syntax.GetLocation(),
+                        method.Name));
+                    return;
+                }
             }
+        }
+
+        /// <summary>
+        /// Returns true for string concatenation or interpolation that includes a value that is not constant.
+        /// </summary>
+        private static bool IsBuiltFromNonConstantText(IOperation value)
+        {
+            value = SkipConversions(value);
+            return value switch
+            {
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Add } binary when binary.Type?.SpecialType == SpecialType.System_String =>
+                    HasNonConstantPart(binary.LeftOperand) || HasNonConstantPart(binary.RightOperand),
+                IInterpolatedStringOperation interpolated => HasNonConstantInterpolation(interpolated),
+                _ => false,
+            };
+        }
+
+        private static bool HasNonConstantPart(IOperation value)
+        {
+            value = SkipConversions(value);
+            if (value.ConstantValue.HasValue ||
+                value is IFieldReferenceOperation { Field: { Name: "Empty", ContainingType.SpecialType: SpecialType.System_String } })
+            {
+                return false;
+            }
+
+            return value switch
+            {
+                IConditionalOperation conditional => conditional.WhenFalse is null || HasNonConstantPart(conditional.WhenTrue) || HasNonConstantPart(conditional.WhenFalse),
+                IBinaryOperation or IInterpolatedStringOperation => IsBuiltFromNonConstantText(value),
+                _ => true,
+            };
+        }
+
+        private static bool HasNonConstantInterpolation(IInterpolatedStringOperation interpolated)
+        {
+            foreach (IInterpolatedStringContentOperation part in interpolated.Parts)
+            {
+                if (part is IInterpolationOperation interpolation && HasNonConstantPart(interpolation.Expression))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static IOperation SkipConversions(IOperation value)
+        {
+            while (value is IConversionOperation conversion)
+            {
+                value = conversion.Operand;
+            }
+
+            return value;
         }
 
         /// <summary>

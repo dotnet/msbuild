@@ -48,7 +48,7 @@ Inheriting `IMultiThreadableTask` from a base class does not make a task MT-scop
 | **MSBuildTask0013** | The task does not have `[MSBuildMultiThreadableTask]` | **Disabled** | Info | Concrete tasks that declare `IMultiThreadableTask` directly but do not have `[MSBuildMultiThreadableTask]` |
 | **MSBuildTask0014** | `[MSBuildMultiThreadableTask]` has no effect | Enabled | Warning | Non-task or abstract types with `[MSBuildMultiThreadableTask]` |
 | **MSBuildTask0015** | Return a list of arguments instead of a command string | Enabled | Warning | `ToolTask` overrides of `GenerateCommandLineCommands` or `GenerateResponseFileCommands` without the matching argument-list override, when the referenced `ToolTask` has argument lists |
-| **MSBuildTask0016** | Raw command-line text hides argument boundaries | Enabled | Info | Calls to `CommandLineBuilder.AppendTextUnquoted` or `AppendSwitchUnquotedIfNotNull` with a value that is not safe constant text |
+| **MSBuildTask0016** | Raw command-line text hides argument boundaries | Enabled | Info | Calls to `CommandLineBuilder.AppendTextUnquoted` or `AppendSwitchUnquotedIfNotNull` with a value that is not safe constant text, or any `AppendSwitch*` call whose switch name or delimiter is built from values that are not constant |
 
 ### Analyze all tasks for MT migration
 
@@ -580,7 +580,7 @@ When an argument-list method returns `null`, `ToolTask` uses the string method. 
 
 ### MSBuildTask0016 — Raw Command-Line Text Hides Argument Boundaries
 
-`CommandLineBuilder.AppendTextUnquoted` and `AppendSwitchUnquotedIfNotNull` add text without quotes. If the text contains whitespace or double quotes, the tool can get more arguments than the task intended, and `CommandLineBuilder.TryGetArguments` returns `false`. Use a method that quotes the value, such as `AppendSwitchIfNotNull` or `AppendFileNameIfNotNull`. Constant text without whitespace or double quotes, and constant text that is only whitespace, is not reported. The rule has **Info** severity because some tools need text in a special format.
+`CommandLineBuilder.AppendTextUnquoted` and `AppendSwitchUnquotedIfNotNull` add text without quotes. If the text contains whitespace or double quotes, the tool can get more arguments than the task intended, and `CommandLineBuilder.TryGetArguments` returns `false`. Use a method that quotes the value, such as `AppendSwitchIfNotNull` or `AppendFileNameIfNotNull`. Every `AppendSwitch*` method also adds its switch name and delimiter without quotes, so the rule reports a switch name or delimiter built by concatenation or interpolation from values that are not constant (for example, `AppendSwitch("/D" + value)`). Constant text without whitespace or double quotes, and constant text that is only whitespace, is not reported. The rule has **Info** severity because some tools need text in a special format.
 
 ## Analysis Scope
 

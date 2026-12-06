@@ -31,6 +31,7 @@ public class ToolTaskArgumentListAnalyzerTests
                 public void AppendSwitchUnquotedIfNotNull(string switchName, string? parameter) { }
                 public void AppendSwitchUnquotedIfNotNull(string switchName, string[]? parameters, string delimiter) { }
                 public void AppendSwitchIfNotNull(string switchName, string? parameter) { }
+                public void AppendSwitch(string switchName) { }
             }
         }
         """;
@@ -175,6 +176,45 @@ public class ToolTaskArgumentListAnalyzerTests
                     builder.AppendSwitchUnquotedIfNotNull("/debug", value ? "+" : "-");
                     builder.AppendSwitchUnquotedIfNotNull("/target:" + "library", null);
                     builder.AppendSwitchIfNotNull("/out:", path);
+                }
+            }
+            """);
+
+        diagnostics.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task SwitchNameBuiltFromValue_ProducesInfo()
+    {
+        var diagnostics = await GetDiagnosticsAsync("""
+            public static class Builder
+            {
+                public static void Add(Microsoft.Build.Utilities.CommandLineBuilder builder, string name, string value)
+                {
+                    builder.AppendSwitch("/D" + value);
+                    builder.AppendSwitch($"/D{value}");
+                    builder.AppendSwitchIfNotNull("/r:" + name + "=", value);
+                }
+            }
+            """);
+
+        diagnostics.Length.ShouldBe(3);
+        diagnostics.ShouldAllBe(diagnostic => diagnostic.Id == DiagnosticIds.RawCommandLineText);
+    }
+
+    [Fact]
+    public async Task SwitchNameFromConstantsOrParameter_DoesNotProduceDiagnostic()
+    {
+        var diagnostics = await GetDiagnosticsAsync("""
+            public static class Builder
+            {
+                private const string Prefix = "/";
+
+                public static void Add(Microsoft.Build.Utilities.CommandLineBuilder builder, string switchName, bool newLine, string value)
+                {
+                    builder.AppendSwitch(switchName);
+                    builder.AppendSwitch("/compile" + (newLine ? "\n" : string.Empty));
+                    builder.AppendSwitchIfNotNull(Prefix + "out:", value);
                 }
             }
             """);
