@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Text;
@@ -57,6 +58,7 @@ namespace Microsoft.Build.Tasks
         private Encoding _standardErrorEncoding;
         private Encoding _standardOutputEncoding;
         private string _command;
+        private ProcessPriorityClass? _processPriority;
 
         // '^' before _any_ character escapes that character, don't escape it.
         private static readonly char[] _charactersToEscape = { '(', ')', '=', ';', '!', ',', '&', ' ' };
@@ -121,6 +123,18 @@ namespace Microsoft.Build.Tasks
         /// Defaults to false.
         /// </summary>
         public bool IgnoreStandardErrorWarningFormat { get; set; }
+
+        /// <summary>
+        /// The priority class to run the command at: one of the <see cref="ProcessPriorityClass"/> names <c>Idle</c>,
+        /// <c>BelowNormal</c>, <c>Normal</c>, <c>AboveNormal</c>, <c>High</c> or <c>RealTime</c>. The command and every
+        /// process it starts run at this priority. Defaults to the priority inherited from MSBuild.
+        /// </summary>
+        /// <remarks>
+        /// On Unix, the priority classes map to the same nice values as <see cref="Process.PriorityClass"/>. Raising the
+        /// priority there requires elevated privileges; if the priority can't be applied, the command runs at the
+        /// inherited priority.
+        /// </remarks>
+        public string ProcessPriority { get; set; }
 
         /// <summary>
         /// Property specifying the encoding of the captured task standard output stream
@@ -252,6 +266,14 @@ namespace Microsoft.Build.Tasks
                 {
                     // Use sh rather than bash, as not all 'nix systems necessarily have Bash installed
                     sw.WriteLine("#!/bin/sh");
+
+                    if (_processPriority is ProcessPriorityClass priority)
+                    {
+                        // Change the priority of the shell itself before it runs the command, so that every process the
+                        // command starts inherits it. Without -n, renice sets an absolute nice value on Linux, macOS and BusyBox.
+                        string message = ResourceUtilities.FormatResourceStringStripCodeAndKeyword("Exec.ProcessPriorityNotApplied", priority);
+                        sw.WriteLine($"renice {GetNiceValue(priority)} -p $$ >/dev/null 2>&1 || printf '%s\\n' '{message.Replace("'", @"'\''")}' >&2");
+                    }
                 }
 
                 sw.WriteLine(Command);
@@ -456,6 +478,19 @@ namespace Microsoft.Build.Tasks
                 return false;
             }
 
+            _processPriority = null;
+            if (!string.IsNullOrWhiteSpace(ProcessPriority))
+            {
+                if (!Enum.TryParse(ProcessPriority.Trim(), ignoreCase: true, out ProcessPriorityClass priority) ||
+                    !Enum.IsDefined(typeof(ProcessPriorityClass), priority))
+                {
+                    Log.LogErrorWithCodeFromResources("Exec.InvalidProcessPriority", ProcessPriority);
+                    return false;
+                }
+
+                _processPriority = priority;
+            }
+
             // determine what the working directory for the exec command is going to be -- if the user specified a working
             // directory use that, otherwise default to the project directory (TaskEnvironment.ProjectDirectory).
             _workingDirectory = !string.IsNullOrEmpty(WorkingDirectory)
@@ -611,12 +646,19 @@ namespace Microsoft.Build.Tasks
             {
                 if (NativeMethodsShared.IsWindows)
                 {
-                    commandLine.AppendSwitch("/Q"); // echo off
-                    if (!Traits.Instance.EscapeHatches.UseAutoRunWhenLaunchingProcessUnderCmd)
+                    AppendCommandProcessorSwitches(commandLine);
+
+                    if (_processPriority is ProcessPriorityClass priority)
                     {
-                        commandLine.AppendSwitch("/D"); // do not load AutoRun configuration from the registry (perf)
+                        // Run the batch file in a second command processor started at the requested priority, so that the
+                        // command and every process it starts inherit it. Unlike in a batch file, "start /wait" doesn't
+                        // make the outer command processor exit with the code of the inner one, so exit with the
+                        // errorlevel explicitly; "call" expands it only after the inner command processor exited.
+                        // Like the batch file, make sure an environment variable named "errorlevel" doesn't shadow it.
+                        commandLine.AppendTextUnquoted($" set \"errorlevel=dummy\" & set \"errorlevel=\" & start \"\" /B /WAIT /{GetStartPriorityName(priority)}");
+                        commandLine.AppendFileNameIfNotNull(CommandProcessorPath.Value);
+                        AppendCommandProcessorSwitches(commandLine);
                     }
-                    commandLine.AppendSwitch("/C"); // run then terminate
 
                     StringBuilder fileName = null;
 
@@ -647,8 +689,44 @@ namespace Microsoft.Build.Tasks
                 }
 
                 commandLine.AppendFileNameIfNotNull(batchFileForCommandLine);
+
+                if (NativeMethodsShared.IsWindows && _processPriority.HasValue)
+                {
+                    commandLine.AppendTextUnquoted(" & call exit %^errorlevel%");
+                }
             }
         }
+
+        private static void AppendCommandProcessorSwitches(CommandLineBuilderExtension commandLine)
+        {
+            commandLine.AppendSwitch("/Q"); // echo off
+            if (!Traits.Instance.EscapeHatches.UseAutoRunWhenLaunchingProcessUnderCmd)
+            {
+                commandLine.AppendSwitch("/D"); // do not load AutoRun configuration from the registry (perf)
+            }
+            commandLine.AppendSwitch("/C"); // run then terminate
+        }
+
+        private static string GetStartPriorityName(ProcessPriorityClass priority) => priority switch
+        {
+            ProcessPriorityClass.Idle => "LOW",
+            ProcessPriorityClass.BelowNormal => "BELOWNORMAL",
+            ProcessPriorityClass.AboveNormal => "ABOVENORMAL",
+            ProcessPriorityClass.High => "HIGH",
+            ProcessPriorityClass.RealTime => "REALTIME",
+            _ => "NORMAL",
+        };
+
+        // The same mapping as Process.PriorityClass uses on Unix.
+        private static int GetNiceValue(ProcessPriorityClass priority) => priority switch
+        {
+            ProcessPriorityClass.Idle => 19,
+            ProcessPriorityClass.BelowNormal => 10,
+            ProcessPriorityClass.AboveNormal => -6,
+            ProcessPriorityClass.High => -11,
+            ProcessPriorityClass.RealTime => -19,
+            _ => 0,
+        };
 
         private bool ShouldEscapeCharacter(char c)
         {

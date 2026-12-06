@@ -519,6 +519,11 @@
         <target state="translated">"{0}" 命令以返回碼 {1} 結束。</target>
         <note />
       </trans-unit>
+      <trans-unit id="Exec.InvalidProcessPriority">
+        <source>MSB3078: The process priority "{0}" is invalid. Specify one of Idle, BelowNormal, Normal, AboveNormal, High or RealTime.</source>
+        <target state="new">MSB3078: The process priority "{0}" is invalid. Specify one of Idle, BelowNormal, Normal, AboveNormal, High or RealTime.</target>
+        <note>{StrBegin="MSB3078: "}LOCALIZATION: "Idle", "BelowNormal", "Normal", "AboveNormal", "High" and "RealTime" should not be localized.</note>
+      </trans-unit>
       <trans-unit id="Exec.InvalidRegex">
         <source>MSB3076: The regular expression "{0}" that was supplied is invalid. {1}</source>
         <target state="translated">MSB3076: 提供的規則運算式 "{0}" 無效。{1}</target>
@@ -533,6 +538,11 @@
         <source>The working directory "{0}" does not exist.</source>
         <target state="translated">工作目錄 "{0}" 不存在。</target>
         <note>No error code because an error will be prefixed.</note>
+      </trans-unit>
+      <trans-unit id="Exec.ProcessPriorityNotApplied">
+        <source>Could not set the process priority to "{0}". The command runs at the inherited priority.</source>
+        <target state="new">Could not set the process priority to "{0}". The command runs at the inherited priority.</target>
+        <note />
       </trans-unit>
       <trans-unit id="FileHash.FileNotFound">
         <source>MSB3954: Failed to compute hash for file '{0}' because it does not exist or is inaccessible.</source>

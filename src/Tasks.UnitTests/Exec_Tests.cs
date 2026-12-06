@@ -1051,6 +1051,57 @@ echo line 3"" />
             }
         }
 
+        [Theory]
+        [InlineData("Fast")]
+        [InlineData("1")]
+        [InlineData("Idle,High")]
+        public void InvalidProcessPriorityIsAnError(string processPriority)
+        {
+            Exec exec = PrepareExec("echo Hello");
+            exec.ProcessPriority = processPriority;
+
+            exec.Execute().ShouldBeFalse();
+
+            ((MockEngine)exec.BuildEngine).AssertLogContains("MSB3078");
+        }
+
+        [Theory]
+        [InlineData("BelowNormal", "BelowNormal", "10")]
+        [InlineData("idle", "Idle", "19")]
+        public void ProcessPriorityAppliesToTheCommand(string processPriority, string expectedPriorityClass, string expectedNiceValue)
+        {
+            Exec exec = PrepareExec(NativeMethodsShared.IsWindows
+                ? "powershell -NoProfile -NonInteractive -Command \"[System.Diagnostics.Process]::GetCurrentProcess().PriorityClass\""
+                : "ps -o nice= -p $$");
+            exec.ProcessPriority = processPriority;
+            exec.ConsoleToMSBuild = true;
+
+            exec.Execute().ShouldBeTrue();
+
+            exec.ConsoleOutput.Length.ShouldBe(1);
+            exec.ConsoleOutput[0].ItemSpec.Trim().ShouldBe(NativeMethodsShared.IsWindows ? expectedPriorityClass : expectedNiceValue);
+        }
+
+        [Fact]
+        public void ProcessPriorityPreservesExitCode()
+        {
+            using (var env = TestEnvironment.Create(_output))
+            {
+                // An environment variable named "errorlevel" must not hide the exit code.
+                env.SetEnvironmentVariable("errorlevel", "0");
+
+                Exec exec = PrepareExec("echo Hello && exit 3");
+                exec.ProcessPriority = "BelowNormal";
+                exec.ConsoleToMSBuild = true;
+
+                exec.Execute().ShouldBeFalse();
+
+                exec.ExitCode.ShouldBe(3);
+                exec.ConsoleOutput.Select(o => o.ItemSpec.Trim()).ShouldContain("Hello");
+                ((MockEngine)exec.BuildEngine).AssertLogContains("MSB3073");
+            }
+        }
+
         /// <summary>
         /// Runs an Exec task that lists directory contents and asserts expected/unexpected files in the output.
         /// </summary>
