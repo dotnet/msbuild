@@ -704,7 +704,9 @@ namespace Microsoft.Build.Tasks
                         // make the outer command processor exit with the code of the inner one, so exit with the
                         // errorlevel explicitly; "call" expands it only after the inner command processor exited.
                         // Like the batch file, make sure an environment variable named "errorlevel" doesn't shadow it.
+#pragma warning disable MSBuildTask0016 // cmd.exe must parse this syntax; the priority name comes from a fixed list.
                         commandLine.AppendTextUnquoted($" set \"errorlevel=dummy\" & set \"errorlevel=\" & start \"\" /B /WAIT /{GetStartPriorityName(priority)}");
+#pragma warning restore MSBuildTask0016
                         commandLine.AppendFileNameIfNotNull(CommandProcessorPath.Value);
                         AppendCommandProcessorSwitches(commandLine);
                     }
@@ -741,7 +743,9 @@ namespace Microsoft.Build.Tasks
 
                 if (NativeMethodsShared.IsWindows && _processPriority.HasValue)
                 {
+#pragma warning disable MSBuildTask0016 // cmd.exe must parse this syntax.
                     commandLine.AppendTextUnquoted(" & call exit %^errorlevel%");
+#pragma warning restore MSBuildTask0016
                 }
             }
         }

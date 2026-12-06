@@ -343,7 +343,10 @@ namespace Microsoft.Build.Tasks
                     var resGenArguments = new CommandLineBuilderExtension();
                     GenerateResGenCommands(resGenArguments, true /* arguments must be line-delimited */);
 
+                    // ResGen response files take one unquoted argument per line, so the lines are copied as written.
+#pragma warning disable MSBuildTask0016 // Line-delimited response file; quotes are not allowed.
                     commandLine.AppendTextUnquoted(resGenArguments.ToString());
+#pragma warning restore MSBuildTask0016
                 }
                 else
                 {
@@ -562,9 +565,11 @@ namespace Microsoft.Build.Tasks
                         // spaces in the names of the files.
                         if (useForResponseFile && reference != null)
                         {
+#pragma warning disable MSBuildTask0016 // Line-delimited response file; each line is one argument and quotes are not allowed.
                             resGenArguments.AppendTextUnquoted("/r:");
                             resGenArguments.AppendTextUnquoted(reference.ItemSpec);
                             resGenArguments.AppendTextUnquoted("\n");
+#pragma warning restore MSBuildTask0016
                         }
                         else
                         {
@@ -592,10 +597,12 @@ namespace Microsoft.Build.Tasks
                                 // spaces in the names of the files.
                                 if (inputFiles[i] != null && outputFiles[i] != null)
                                 {
+#pragma warning disable MSBuildTask0016 // Line-delimited response file; each line is one argument and quotes are not allowed.
                                     resGenArguments.AppendTextUnquoted(inputFiles[i].ItemSpec);
                                     resGenArguments.AppendTextUnquoted(",");
                                     resGenArguments.AppendTextUnquoted(outputFiles[i].ItemSpec);
                                     resGenArguments.AppendTextUnquoted("\n");
+#pragma warning restore MSBuildTask0016
                                 }
                             }
                             else
