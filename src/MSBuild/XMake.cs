@@ -3887,9 +3887,11 @@ namespace Microsoft.Build.CommandLine
                 Debug.Assert((parameterSections.Length >= 1) && (parameterSections.Length <= 2),
                     "String.Split() will return at least one string, and no more than two.");
 
-                // check that the property name is not blank, and the property has a value
-                CommandLineSwitchException.VerifyThrow((parameterSections[0].Length > 0) && (parameterSections.Length == 2),
-                    "InvalidPropertyError", parameter);
+                CommandLineSwitchException.VerifyThrow(parameterSections[0].Length > 0, "InvalidPropertyError", parameter);
+                if (parameterSections.Length == 1)
+                {
+                    CommandLineSwitchException.Throw("MissingPropertyValueError", null, parameter);
+                }
 
                 // Validation of whether the property has a reserved name will occur when
                 // we start to build: and it will be logged then, too.

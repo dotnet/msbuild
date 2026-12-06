@@ -616,6 +616,21 @@ namespace Microsoft.Build.UnitTests
             Environment.SetEnvironmentVariable("MSBuildLoadMicrosoftTargetsReadOnly", oldValueForMSBuildLoadMicrosoftTargetsReadOnly);
         }
 
+        [Theory]
+        [InlineData("-p:Configuration", "MSB1086: No value was given for property \"Configuration\" defined on the command line.")]
+        [InlineData("-rp:Configuration", "MSB1086: No value was given for property \"Configuration\" defined on the command line.")]
+        [InlineData("-p:=Debug", "MSB1006: Property is not valid.")]
+        public void PropertySwitchReportsInvalidAssignment(string propertySwitch, string expectedError)
+        {
+            _env.SetEnvironmentVariable("DOTNET_CLI_UI_LANGUAGE", "en-US");
+            string project = _env.CreateTestProjectWithFiles("project.proj", "<Project />").ProjectFile;
+
+            string output = RunnerUtilities.ExecMSBuild($"\"{project}\" {propertySwitch}", out bool successfulExit, _output);
+
+            successfulExit.ShouldBeFalse();
+            output.ShouldContain(expectedError);
+        }
+
         [Fact]
         public void ValidVerbosities()
         {
