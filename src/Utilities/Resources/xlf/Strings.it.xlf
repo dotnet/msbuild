@@ -32,6 +32,11 @@
         <target state="translated">Il file è bloccato da: "{0}"</target>
         <note />
       </trans-unit>
+      <trans-unit id="ToolTask.ArgumentListsWithCommandProcessor">
+        <source>MSB6013: ToolTask argument sequences cannot be used with UseCommandProcessor because shell quoting rules differ from process argument quoting rules. Set UseCommandProcessor to false or use GenerateCommandLineCommands and GenerateResponseFileCommands instead.</source>
+        <target state="new">MSB6013: ToolTask argument sequences cannot be used with UseCommandProcessor because shell quoting rules differ from process argument quoting rules. Set UseCommandProcessor to false or use GenerateCommandLineCommands and GenerateResponseFileCommands instead.</target>
+        <note>{StrBegin="MSB6013: "} ToolTask, UseCommandProcessor, GenerateCommandLineCommands, and GenerateResponseFileCommands are API names and must not be translated.</note>
+      </trans-unit>
       <trans-unit id="ToolTask.CommandTooLong">
         <source>MSB6002: The command-line for the "{0}" task is too long. Command-lines longer than 32000 characters are likely to fail. Try reducing the length of the command-line by breaking down the call to "{0}" into multiple calls with fewer parameters per call.</source>
         <target state="translated">MSB6002: la riga di comando per l'attività "{0}" è troppo lunga. Le righe di comando superiori a 32.000 caratteri possono generare errori. Provare a ridurre la lunghezza della riga di comando suddividendo la chiamata a "{0}" in più chiamate contenenti un numero inferiore di parametri.</target>

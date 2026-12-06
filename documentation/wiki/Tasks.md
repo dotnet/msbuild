@@ -47,6 +47,35 @@ Then they can use in project file:
 
 This uses the AssemblyTaskFactory to load the task from the .dll and create an instance of it.
 
+### ToolTask argument sequences (prototype)
+
+Tasks that extend `ToolTask` can return one unescaped string per argument:
+
+```csharp
+protected override IEnumerable<string> GenerateCommandLineArguments()
+    => ["--link-attributes", attributesPath];
+```
+
+`GenerateCommandLineArguments()` and `GenerateResponseFileArguments()` each default to `null`.
+A non-null sequence replaces the corresponding legacy string method, including an empty sequence.
+The other method can continue to use strings.
+Sequence arguments bypass `AdjustCommandsForOperatingSystem`, so tasks must supply correct platform paths.
+
+`CommandLineBuilder.EscapeArgument(string)` uses Windows argv quoting rules.
+On .NET, direct process execution uses `ProcessStartInfo.ArgumentList` when `UseProcessStartInfoArgumentList` is enabled.
+It defaults to false on `ToolTask` to preserve derived-task behavior.
+.NET Framework uses an escaped command-line string.
+
+Response-file sequences contain one formatted argument per line.
+Override `FormatResponseFileArgument(string)` when the tool requires different response-file syntax.
+Its default uses `EscapeArgument`, without the legacy `ResponseFileEscape` transformation.
+The tool still controls response-file encoding through `ResponseFileEncoding`.
+
+Argument sequences cannot use `UseCommandProcessor`.
+That combination reports `MSB6013`, including for empty sequences.
+Command logging uses the escaped, space-separated form.
+This form is not shell escaping and is not safe for arbitrary copy-and-paste into POSIX shells or `cmd.exe`.
+
 ## Diagram of task lifecycle
 
 ```mermaid

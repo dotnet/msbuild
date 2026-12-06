@@ -62,6 +62,9 @@ namespace Microsoft.Build.Utilities
     {
         private static readonly bool s_preserveTempFiles = string.Equals(Environment.GetEnvironmentVariable("MSBUILDPRESERVETOOLTEMPFILES"), "1", StringComparison.Ordinal);
 
+        private List<string> _commandLineArguments;
+        private bool _usingResponseFileArguments;
+
         #region Constructors
 
         /// <summary>
@@ -422,6 +425,35 @@ namespace Microsoft.Build.Utilities
         protected virtual string GenerateCommandLineCommands() => string.Empty; // Default is nothing. This is useful for tools where all the parameters can go into a response file.
 
         /// <summary>
+        /// Returns unescaped command-line arguments, or null to use GenerateCommandLineCommands.
+        /// A non-null sequence takes precedence over the string method, including an empty sequence.
+        /// Argument sequences are not supported with UseCommandProcessor.
+        /// </summary>
+        protected virtual IEnumerable<string> GenerateCommandLineArguments() => null;
+
+        /// <summary>
+        /// Gets whether this task can start the process using <c>ProcessStartInfo.ArgumentList</c>.
+        /// Override this when the task uses argument sequences and does not customize the legacy process
+        /// start, execution, or response-file-switch hooks. The default preserves behavior for existing
+        /// derived tasks.
+        /// </summary>
+        protected virtual bool UseProcessStartInfoArgumentList => false;
+
+        /// <summary>
+        /// Returns unescaped response-file arguments, or null to use GenerateResponseFileCommands.
+        /// A non-null sequence takes precedence over the string method, including an empty sequence.
+        /// Argument sequences are not supported with UseCommandProcessor.
+        /// </summary>
+        protected virtual IEnumerable<string> GenerateResponseFileArguments() => null;
+
+        /// <summary>
+        /// Formats one response-file argument. The default uses Windows argv quoting rules.
+        /// Override this method for tools with a different response-file syntax.
+        /// Formatted arguments are written one per line, without calling ResponseFileEscape.
+        /// </summary>
+        protected virtual string FormatResponseFileArgument(string argument) => CommandLineBuilder.EscapeArgument(argument);
+
+        /// <summary>
         /// Returns the command line switch used by the tool executable to specify the response file.
         /// Will only be called if the task returned a non empty string from GetResponseFileCommands
         /// Called after ValidateParameters, SkipTaskExecution and GetResponseFileCommands
@@ -611,7 +643,7 @@ namespace Microsoft.Build.Utilities
                 // Use the encoding specified by the overridable ResponseFileEncoding property
                 using (StreamWriter responseFileStream = FileUtilities.OpenWrite(responseFile, false, ResponseFileEncoding))
                 {
-                    responseFileStream.Write(ResponseFileEscape(responseFileCommands));
+                    responseFileStream.Write(_usingResponseFileArguments ? responseFileCommands : ResponseFileEscape(responseFileCommands));
                 }
 
                 responseFileSwitch = GetResponseFileSwitch(responseFile);
@@ -786,6 +818,23 @@ namespace Microsoft.Build.Utilities
                 // create/initialize the process to run the tool
                 proc = new Process();
                 proc.StartInfo = GetProcessStartInfo(pathToTool, commandLineCommands, responseFileSwitch);
+
+#if NETCOREAPP
+                if (_commandLineArguments is not null
+                    && UseProcessStartInfoArgumentList)
+                {
+                    proc.StartInfo.Arguments = string.Empty;
+                    foreach (string argument in _commandLineArguments)
+                    {
+                        proc.StartInfo.ArgumentList.Add(argument);
+                    }
+
+                    if (!string.IsNullOrEmpty(responseFileSwitch))
+                    {
+                        proc.StartInfo.ArgumentList.Add("@" + responseFile);
+                    }
+                }
+#endif
 
                 // turn on the Process.Exited event
                 proc.EnableRaisingEvents = true;
@@ -1502,10 +1551,26 @@ namespace Microsoft.Build.Utilities
                     return false;
                 }
 
-                string commandLineCommands = GenerateCommandLineCommands();
+                IEnumerable<string> commandLineArguments = GenerateCommandLineArguments();
+                IEnumerable<string> generatedResponseFileArguments = GenerateResponseFileArguments();
+                List<string> responseFileArguments = generatedResponseFileArguments is null ? null : new List<string>(generatedResponseFileArguments);
+                _commandLineArguments = commandLineArguments is null ? null : new List<string>(commandLineArguments);
+                _usingResponseFileArguments = responseFileArguments is not null;
+
+                if (UseCommandProcessor && (_commandLineArguments is not null || _usingResponseFileArguments))
+                {
+                    LogPrivate.LogErrorWithCodeFromResources("ToolTask.ArgumentListsWithCommandProcessor");
+                    return false;
+                }
+
+                string commandLineCommands = _commandLineArguments is null
+                    ? GenerateCommandLineCommands()
+                    : FormatArguments(_commandLineArguments, responseFile: false);
                 // If there are response file commands, then we need a response file later.
                 string batchFileContents = commandLineCommands;
-                string responseFileCommands = GenerateResponseFileCommands();
+                string responseFileCommands = responseFileArguments is null
+                    ? GenerateResponseFileCommands()
+                    : FormatArguments(responseFileArguments, responseFile: true);
                 bool runningOnWindows = NativeMethodsShared.IsWindows;
 
                 if (UseCommandProcessor)
@@ -1641,8 +1706,15 @@ namespace Microsoft.Build.Utilities
                     }
                 }
 
-                commandLineCommands = AdjustCommandsForOperatingSystem(commandLineCommands);
-                responseFileCommands = AdjustCommandsForOperatingSystem(responseFileCommands);
+                if (_commandLineArguments is null)
+                {
+                    commandLineCommands = AdjustCommandsForOperatingSystem(commandLineCommands);
+                }
+
+                if (!_usingResponseFileArguments)
+                {
+                    responseFileCommands = AdjustCommandsForOperatingSystem(responseFileCommands);
+                }
 
                 if (UseCommandProcessor)
                 {
@@ -1653,7 +1725,10 @@ namespace Microsoft.Build.Utilities
                 else
                 {
                     // Log that we are about to invoke the specified command.
-                    LogToolCommand(pathToTool + commandLineCommands + " " + responseFileCommands);
+                    string responseFileLog = responseFileArguments is null
+                        ? responseFileCommands
+                        : FormatArguments(responseFileArguments, responseFile: false);
+                    LogToolCommand(pathToTool + commandLineCommands + " " + responseFileLog);
                 }
                 ExitCode = 0;
                 ExitCodeOverriddenToIndicateErrors = false;
@@ -1716,6 +1791,9 @@ namespace Microsoft.Build.Utilities
             }
             finally
             {
+                _commandLineArguments = null;
+                _usingResponseFileArguments = false;
+
                 // Clean up after ourselves.
                 if (_temporaryBatchFile != null && FileSystems.Default.FileExists(_temporaryBatchFile))
                 {
@@ -1723,6 +1801,29 @@ namespace Microsoft.Build.Utilities
                 }
             }
         } // Execute()
+
+        private string FormatArguments(IEnumerable<string> arguments, bool responseFile)
+        {
+            StringBuilder commands = new();
+            bool first = true;
+            foreach (string argument in arguments)
+            {
+                if (!first && !responseFile)
+                {
+                    commands.Append(' ');
+                }
+
+                commands.Append(responseFile ? FormatResponseFileArgument(argument) : CommandLineBuilder.EscapeArgument(argument));
+                if (responseFile)
+                {
+                    commands.AppendLine();
+                }
+
+                first = false;
+            }
+
+            return commands.ToString();
+        }
 
         /// <summary>
         /// Replace backslashes with OS-specific path separators,

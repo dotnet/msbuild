@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Resources;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
@@ -28,6 +29,111 @@ namespace Microsoft.Build.UnitTests
             _output = testOutput;
         }
 
+        private class ArgumentTool : ToolTask
+        {
+            public IEnumerable<string> Arguments { get; set; }
+            public IEnumerable<string> ResponseArguments { get; set; }
+            public string LegacyCommands { get; set; } = string.Empty;
+            public string LegacyResponse { get; set; } = string.Empty;
+            public bool RejectCommandAdjustment { get; set; }
+            public List<string> ReceivedArguments { get; } = [];
+            public ProcessStartInfo StartInfo { get; private set; }
+
+            protected override bool UseProcessStartInfoArgumentList => true;
+
+            protected override string ToolName => "Utilities.ArgumentEcho.exe";
+            protected override string GenerateFullPathToTool()
+            {
+#if NETCOREAPP
+                return Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+#else
+                return Path.Combine(AppContext.BaseDirectory, ToolName);
+#endif
+            }
+
+            protected override IEnumerable<string> GenerateCommandLineArguments()
+            {
+                if (Arguments is null)
+                {
+                    return null;
+                }
+
+                return WithHostArgument(Arguments);
+            }
+
+            private static IEnumerable<string> WithHostArgument(IEnumerable<string> arguments)
+            {
+#if NETCOREAPP
+                yield return Path.Combine(AppContext.BaseDirectory, "Utilities.ArgumentEcho.dll");
+#endif
+                foreach (string argument in arguments)
+                {
+                    yield return argument;
+                }
+            }
+
+            protected override IEnumerable<string> GenerateResponseFileArguments() => ResponseArguments;
+            protected override string GenerateCommandLineCommands() => LegacyCommands;
+            protected override string GenerateResponseFileCommands() => LegacyResponse;
+            protected override string AdjustCommandsForOperatingSystem(string input)
+            {
+                RejectCommandAdjustment.ShouldBeFalse();
+                return base.AdjustCommandsForOperatingSystem(input);
+            }
+
+            protected override string ResponseFileEscape(string responseString)
+            {
+                ResponseArguments.ShouldBeNull();
+                return base.ResponseFileEscape(responseString);
+            }
+
+            protected override Process StartToolProcess(Process proc)
+            {
+                StartInfo = proc.StartInfo;
+                return base.StartToolProcess(proc);
+            }
+
+            protected override void LogEventsFromTextOutput(string singleLine, MessageImportance messageImportance)
+            {
+                ReceivedArguments.Add(Encoding.UTF8.GetString(Convert.FromBase64String(singleLine)));
+            }
+        }
+
+        private sealed class LegacyStartInfoArgumentTool : ArgumentTool
+        {
+            public string CommandsSeenByOverride { get; private set; }
+
+            protected override bool UseProcessStartInfoArgumentList => false;
+
+            protected override ProcessStartInfo GetProcessStartInfo(string pathToTool, string commandLineCommands, string responseFileSwitch)
+            {
+                CommandsSeenByOverride = commandLineCommands;
+                ProcessStartInfo startInfo = base.GetProcessStartInfo(pathToTool, commandLineCommands, responseFileSwitch);
+                startInfo.Arguments += " " + CommandLineBuilder.EscapeArgument("override added value");
+                return startInfo;
+            }
+        }
+
+        private sealed class LegacyExecuteArgumentTool : ArgumentTool
+        {
+            protected override bool UseProcessStartInfoArgumentList => false;
+
+            protected override int ExecuteTool(string pathToTool, string responseFileCommands, string commandLineCommands)
+            {
+                return base.ExecuteTool(pathToTool, responseFileCommands, commandLineCommands + " " + CommandLineBuilder.EscapeArgument("execution added value"));
+            }
+        }
+
+        private sealed class CustomResponseArgumentTool : ArgumentTool
+        {
+            protected override bool UseProcessStartInfoArgumentList => false;
+
+            protected override string FormatResponseFileArgument(string argument) => "[" + argument + "]";
+
+            protected override string GetResponseFileSwitch(string responseFilePath)
+                => CommandLineBuilder.EscapeArgument("@" + responseFilePath);
+        }
+
         [Theory]
         [InlineData("", "\"\"")]
         [InlineData("plain\\", "plain\\")]
@@ -38,6 +144,130 @@ namespace Microsoft.Build.UnitTests
         public void ArgumentSequences_EscapeArgument(string argument, string expected)
         {
             CommandLineBuilder.EscapeArgument(argument).ShouldBe(expected);
+        }
+
+        [Fact]
+        public void ArgumentSequences_ReachChildUnchanged()
+        {
+            string[] arguments = ["a b", "a\"b", "a\\\"b", "a b\\", "plain\\", "", "\u03bb\u4e2d", "a\tb"];
+            ArgumentTool tool = new() { BuildEngine = new MockEngine(_output), Arguments = arguments, ResponseArguments = [], RejectCommandAdjustment = true, LegacyCommands = "must not be used" };
+
+            tool.Execute().ShouldBeTrue();
+            tool.ReceivedArguments.ShouldBe(arguments);
+#if NETCOREAPP
+            tool.StartInfo.Arguments.ShouldBeEmpty();
+            tool.StartInfo.ArgumentList.Count.ShouldBe(arguments.Length + 1);
+#endif
+        }
+
+        [Fact]
+        public void ArgumentSequences_LegacyStartInfoOverrideOwnsEscapedString()
+        {
+            LegacyStartInfoArgumentTool tool = new() { BuildEngine = new MockEngine(_output), Arguments = ["a b\\", "", "a\"b"] };
+
+            tool.Execute().ShouldBeTrue();
+            tool.CommandsSeenByOverride.ShouldContain(CommandLineBuilder.EscapeArgument("a b\\"));
+            tool.ReceivedArguments.ShouldBe(["a b\\", "", "a\"b", "override added value"]);
+#if NETCOREAPP
+            tool.StartInfo.ArgumentList.ShouldBeEmpty();
+#endif
+        }
+
+        [Fact]
+        public void ArgumentSequences_LegacyExecuteOverrideOwnsEscapedString()
+        {
+            LegacyExecuteArgumentTool tool = new() { BuildEngine = new MockEngine(_output), Arguments = ["a b\\"] };
+
+            tool.Execute().ShouldBeTrue();
+            tool.ReceivedArguments.ShouldBe(["a b\\", "execution added value"]);
+        }
+
+        [Fact]
+        public void ArgumentSequences_NullKeepsLegacyCommands()
+        {
+            string commands = CommandLineBuilder.EscapeArgument("legacy value");
+#if NETCOREAPP
+            commands = CommandLineBuilder.EscapeArgument(Path.Combine(AppContext.BaseDirectory, "Utilities.ArgumentEcho.dll")) + " " + commands;
+#endif
+            ArgumentTool tool = new() { BuildEngine = new MockEngine(_output), LegacyCommands = commands, LegacyResponse = "legacy-response" };
+
+            tool.Execute().ShouldBeTrue();
+            tool.ReceivedArguments.ShouldBe(["legacy value", "legacy-response"]);
+            tool.StartInfo.Arguments.ShouldStartWith(" " + commands + " ");
+#if NETCOREAPP
+            tool.StartInfo.ArgumentList.ShouldBeEmpty();
+#endif
+        }
+
+        [Fact]
+        public void ArgumentSequences_EmptyReplacesLegacyCommands()
+        {
+            ArgumentTool tool = new()
+            {
+                BuildEngine = new MockEngine(_output),
+                Arguments = [],
+                ResponseArguments = [],
+                LegacyCommands = "must not be used",
+                LegacyResponse = "must not be used"
+            };
+
+            tool.Execute().ShouldBeTrue();
+            tool.ReceivedArguments.ShouldBeEmpty();
+        }
+
+        [Fact]
+        public void ArgumentSequences_CustomResponseFormattingAndSwitch()
+        {
+            CustomResponseArgumentTool tool = new()
+            {
+                BuildEngine = new MockEngine(_output),
+                Arguments = [],
+                ResponseArguments = ["a b\\", ""]
+            };
+
+            tool.Execute().ShouldBeTrue();
+            tool.ReceivedArguments.ShouldBe(["[a b\\]" + Environment.NewLine + "[]" + Environment.NewLine]);
+#if NETCOREAPP
+            tool.StartInfo.ArgumentList.ShouldBeEmpty();
+#endif
+        }
+
+        [Fact]
+        public void ArgumentSequences_ResponseFileUsesOneFormattedArgumentPerLine()
+        {
+            MockEngine engine = new(_output);
+            ArgumentTool tool = new()
+            {
+                BuildEngine = engine,
+                Arguments = [],
+                ResponseArguments = ["--link-attributes", "a b\\", "", "a\"b"],
+                RejectCommandAdjustment = true,
+                LegacyResponse = "must not be used"
+            };
+
+            tool.Execute().ShouldBeTrue();
+            tool.ReceivedArguments.Count.ShouldBe(1);
+            tool.ReceivedArguments[0].ShouldBe("--link-attributes" + Environment.NewLine + "\"a b\\\\\"" + Environment.NewLine + "\"\"" + Environment.NewLine + "\"a\\\"b\"" + Environment.NewLine);
+            engine.Log.ShouldContain("--link-attributes \"a b\\\\\" \"\" \"a\\\"b\"");
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ArgumentSequences_RejectCommandProcessor(bool responseOnly)
+        {
+            MockEngine engine = new(_output);
+            ArgumentTool tool = new()
+            {
+                BuildEngine = engine,
+                UseCommandProcessor = true,
+                Arguments = responseOnly ? null : [],
+                ResponseArguments = responseOnly ? [] : null
+            };
+
+            tool.Execute().ShouldBeFalse();
+            engine.AssertLogContains("MSB6013");
+            tool.StartInfo.ShouldBeNull();
         }
 
         private class MyTool : ToolTask, IDisposable

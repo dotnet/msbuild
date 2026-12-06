@@ -292,11 +292,15 @@
   <!--
         The Utilities message bucket is: MSB6001 - MSB6200
 
-        Next message code should be MSB6013
+        Next message code should be MSB6014
 
         Some unused codes which can also be reused (because their messages were deleted, and UE hasn't indexed the codes yet):
             <none>
 
         Don't forget to update this comment after using a new code.
   -->
+  <data name="ToolTask.ArgumentListsWithCommandProcessor" xml:space="preserve">
+    <value>MSB6013: ToolTask argument sequences cannot be used with UseCommandProcessor because shell quoting rules differ from process argument quoting rules. Set UseCommandProcessor to false or use GenerateCommandLineCommands and GenerateResponseFileCommands instead.</value>
+    <comment>{StrBegin="MSB6013: "} ToolTask, UseCommandProcessor, GenerateCommandLineCommands, and GenerateResponseFileCommands are API names and must not be translated.</comment>
+  </data>
 </root>

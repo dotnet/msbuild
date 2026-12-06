@@ -32,6 +32,11 @@
         <target state="translated">파일이 "{0}"에 의해 잠겨 있습니다.</target>
         <note />
       </trans-unit>
+      <trans-unit id="ToolTask.ArgumentListsWithCommandProcessor">
+        <source>MSB6013: ToolTask argument sequences cannot be used with UseCommandProcessor because shell quoting rules differ from process argument quoting rules. Set UseCommandProcessor to false or use GenerateCommandLineCommands and GenerateResponseFileCommands instead.</source>
+        <target state="new">MSB6013: ToolTask argument sequences cannot be used with UseCommandProcessor because shell quoting rules differ from process argument quoting rules. Set UseCommandProcessor to false or use GenerateCommandLineCommands and GenerateResponseFileCommands instead.</target>
+        <note>{StrBegin="MSB6013: "} ToolTask, UseCommandProcessor, GenerateCommandLineCommands, and GenerateResponseFileCommands are API names and must not be translated.</note>
+      </trans-unit>
       <trans-unit id="ToolTask.CommandTooLong">
         <source>MSB6002: The command-line for the "{0}" task is too long. Command-lines longer than 32000 characters are likely to fail. Try reducing the length of the command-line by breaking down the call to "{0}" into multiple calls with fewer parameters per call.</source>
         <target state="translated">MSB6002: "{0}" 작업에 대한 명령줄이 너무 깁니다. 32000자를 넘는 명령줄은 실패할 가능성이 큽니다. "{0}"에 대한 호출을 여러 개로 나누어 호출당 매개 변수의 개수를 적게 함으로써 명령줄의 길이를 줄여 보세요.</target>
