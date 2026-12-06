@@ -1084,9 +1084,9 @@
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean
-                             -p:Configuration=Debug;TargetFrameworkVersion=v3.5
+                             -p:Configuration=Debug;EnableFeatureX=true
     </source>
-        <target state="translated">Примеры:
+        <target state="needs-review-translation">Примеры:
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean
