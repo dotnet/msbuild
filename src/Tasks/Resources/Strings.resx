@@ -428,9 +428,6 @@
     <value>MSB3078: The process priority "{0}" is invalid. Specify one of Idle, BelowNormal, Normal, AboveNormal, High or RealTime.</value>
     <comment>{StrBegin="MSB3078: "}LOCALIZATION: "Idle", "BelowNormal", "Normal", "AboveNormal", "High" and "RealTime" should not be localized.</comment>
   </data>
-  <data name="Exec.ProcessPriorityNotApplied">
-    <value>Could not set the process priority to "{0}". The command runs at the inherited priority.</value>
-  </data>
   <!--
         The FindInList message bucket is: none currently
 

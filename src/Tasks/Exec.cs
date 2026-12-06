@@ -271,8 +271,9 @@ namespace Microsoft.Build.Tasks
                     {
                         // Change the priority of the shell itself before it runs the command, so that every process the
                         // command starts inherits it. Without -n, renice sets an absolute nice value on Linux, macOS and BusyBox.
-                        string message = ResourceUtilities.FormatResourceStringStripCodeAndKeyword("Exec.ProcessPriorityNotApplied", priority);
-                        sw.WriteLine($"renice {GetNiceValue(priority)} -p $$ >/dev/null 2>&1 || printf '%s\\n' '{message.Replace("'", @"'\''")}' >&2");
+                        // Raising the priority requires privileges; if renice fails, the command runs at the inherited priority.
+                        // Discard renice's output, because anything it writes would become part of the command's output.
+                        sw.WriteLine($"renice {GetNiceValue(priority)} -p $$ >/dev/null 2>&1 || true");
                     }
                 }
 
@@ -481,14 +482,12 @@ namespace Microsoft.Build.Tasks
             _processPriority = null;
             if (!string.IsNullOrWhiteSpace(ProcessPriority))
             {
-                if (!Enum.TryParse(ProcessPriority.Trim(), ignoreCase: true, out ProcessPriorityClass priority) ||
-                    !Enum.IsDefined(typeof(ProcessPriorityClass), priority))
+                _processPriority = ParseProcessPriority(ProcessPriority.Trim());
+                if (_processPriority is null)
                 {
                     Log.LogErrorWithCodeFromResources("Exec.InvalidProcessPriority", ProcessPriority);
                     return false;
                 }
-
-                _processPriority = priority;
             }
 
             // determine what the working directory for the exec command is going to be -- if the user specified a working
@@ -705,6 +704,20 @@ namespace Microsoft.Build.Tasks
                 commandLine.AppendSwitch("/D"); // do not load AutoRun configuration from the registry (perf)
             }
             commandLine.AppendSwitch("/C"); // run then terminate
+        }
+
+        // Enum.TryParse also accepts numbers and comma-separated names, so match only the names themselves.
+        private static ProcessPriorityClass? ParseProcessPriority(string value)
+        {
+            foreach (string name in Enum.GetNames(typeof(ProcessPriorityClass)))
+            {
+                if (string.Equals(name, value, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (ProcessPriorityClass)Enum.Parse(typeof(ProcessPriorityClass), name);
+                }
+            }
+
+            return null;
         }
 
         private static string GetStartPriorityName(ProcessPriorityClass priority) => priority switch

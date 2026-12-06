@@ -539,11 +539,6 @@
         <target state="translated">작업 디렉터리 "{0}"이(가) 없습니다.</target>
         <note>No error code because an error will be prefixed.</note>
       </trans-unit>
-      <trans-unit id="Exec.ProcessPriorityNotApplied">
-        <source>Could not set the process priority to "{0}". The command runs at the inherited priority.</source>
-        <target state="new">Could not set the process priority to "{0}". The command runs at the inherited priority.</target>
-        <note />
-      </trans-unit>
       <trans-unit id="FileHash.FileNotFound">
         <source>MSB3954: Failed to compute hash for file '{0}' because it does not exist or is inaccessible.</source>
         <target state="translated">MSB3954: '{0}' 파일이 존재하지 않거나 액세스할 수 없어서 이 파일에 대한 해시를 컴퓨팅하지 못했습니다.</target>

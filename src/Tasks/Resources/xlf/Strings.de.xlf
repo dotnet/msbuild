@@ -539,11 +539,6 @@
         <target state="translated">Das Arbeitsverzeichnis "{0}" ist nicht vorhanden.</target>
         <note>No error code because an error will be prefixed.</note>
       </trans-unit>
-      <trans-unit id="Exec.ProcessPriorityNotApplied">
-        <source>Could not set the process priority to "{0}". The command runs at the inherited priority.</source>
-        <target state="new">Could not set the process priority to "{0}". The command runs at the inherited priority.</target>
-        <note />
-      </trans-unit>
       <trans-unit id="FileHash.FileNotFound">
         <source>MSB3954: Failed to compute hash for file '{0}' because it does not exist or is inaccessible.</source>
         <target state="translated">MSB3954: Fehler beim Berechnen des Hashs für die Datei "{0}", weil sie nicht vorhanden oder unzugänglich ist.</target>

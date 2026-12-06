@@ -539,11 +539,6 @@
         <target state="translated">工作目錄 "{0}" 不存在。</target>
         <note>No error code because an error will be prefixed.</note>
       </trans-unit>
-      <trans-unit id="Exec.ProcessPriorityNotApplied">
-        <source>Could not set the process priority to "{0}". The command runs at the inherited priority.</source>
-        <target state="new">Could not set the process priority to "{0}". The command runs at the inherited priority.</target>
-        <note />
-      </trans-unit>
       <trans-unit id="FileHash.FileNotFound">
         <source>MSB3954: Failed to compute hash for file '{0}' because it does not exist or is inaccessible.</source>
         <target state="translated">MSB3954: 因為檔案 '{0}' 不存在或無法存取，所以無法計算其雜湊。</target>

@@ -539,11 +539,6 @@
         <target state="translated">作業ディレクトリ "{0}" が存在しません。</target>
         <note>No error code because an error will be prefixed.</note>
       </trans-unit>
-      <trans-unit id="Exec.ProcessPriorityNotApplied">
-        <source>Could not set the process priority to "{0}". The command runs at the inherited priority.</source>
-        <target state="new">Could not set the process priority to "{0}". The command runs at the inherited priority.</target>
-        <note />
-      </trans-unit>
       <trans-unit id="FileHash.FileNotFound">
         <source>MSB3954: Failed to compute hash for file '{0}' because it does not exist or is inaccessible.</source>
         <target state="translated">MSB3954: ファイル '{0}' が存在しないかアクセスできないため、そのファイルのハッシュを計算できませんでした。</target>

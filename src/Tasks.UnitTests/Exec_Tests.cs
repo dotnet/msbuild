@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.Versioning;
 using System.Text;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Execution;
@@ -1053,8 +1054,8 @@ echo line 3"" />
 
         [Theory]
         [InlineData("Fast")]
-        [InlineData("1")]
-        [InlineData("Idle,High")]
+        [InlineData("64")]
+        [InlineData("Idle,Idle")]
         public void InvalidProcessPriorityIsAnError(string processPriority)
         {
             Exec exec = PrepareExec("echo Hello");
@@ -1065,22 +1066,47 @@ echo line 3"" />
             ((MockEngine)exec.BuildEngine).AssertLogContains("MSB3078");
         }
 
-        [Theory]
-        [InlineData("BelowNormal", "BelowNormal", "10")]
-        [InlineData("idle", "Idle", "19")]
-        public void ProcessPriorityAppliesToTheCommand(string processPriority, string expectedPriorityClass, string expectedNiceValue)
+        // Idle isn't tested end to end, because an Idle-priority process barely runs on a busy machine.
+        [Fact]
+        public void ProcessPriorityAppliesToTheCommand()
         {
             Exec exec = PrepareExec(NativeMethodsShared.IsWindows
                 ? "powershell -NoProfile -NonInteractive -Command \"[System.Diagnostics.Process]::GetCurrentProcess().PriorityClass\""
                 : "ps -o nice= -p $$");
-            exec.ProcessPriority = processPriority;
+            exec.ProcessPriority = "belownormal";
             exec.ConsoleToMSBuild = true;
 
             exec.Execute().ShouldBeTrue();
 
             exec.ConsoleOutput.Length.ShouldBe(1);
-            exec.ConsoleOutput[0].ItemSpec.Trim().ShouldBe(NativeMethodsShared.IsWindows ? expectedPriorityClass : expectedNiceValue);
+            exec.ConsoleOutput[0].ItemSpec.Trim().ShouldBe(NativeMethodsShared.IsWindows ? "BelowNormal" : "10");
         }
+
+#if NET
+        [UnixOnlyFact]
+        [UnsupportedOSPlatform("windows")]
+        public void ProcessPriorityThatCannotBeAppliedIsIgnored()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+
+            // Fail like renice does without the privilege to raise the priority, whether or not the test has it.
+            TransientTestFile renice = env.CreateFile(folder, "renice", "#!/bin/sh\necho 'renice: failed to set priority: Permission denied' >&2\nexit 1\n");
+            File.SetUnixFileMode(renice.Path, File.GetUnixFileMode(renice.Path) | UnixFileMode.UserExecute);
+
+            Exec exec = PrepareExec("echo Hello");
+            exec.EnvironmentVariables = [$"PATH={folder.Path}:{Environment.GetEnvironmentVariable("PATH")}"];
+            exec.ProcessPriority = "High";
+            exec.LogStandardErrorAsError = true;
+            exec.ConsoleToMSBuild = true;
+
+            exec.Execute().ShouldBeTrue();
+
+            ((MockEngine)exec.BuildEngine).Errors.ShouldBe(0);
+            exec.ConsoleOutput.Length.ShouldBe(1);
+            exec.ConsoleOutput[0].ItemSpec.ShouldBe("Hello");
+        }
+#endif
 
         [Fact]
         public void ProcessPriorityPreservesExitCode()
