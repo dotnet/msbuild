@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -275,7 +276,7 @@ namespace Microsoft.Build.Tasks
                         // command starts inherits it. Without -n, renice sets an absolute nice value on Linux, macOS and BusyBox.
                         // Raising the priority requires privileges; if renice fails, the command runs at the inherited priority.
                         // Discard renice's output, because anything it writes would become part of the command's output.
-                        sw.WriteLine($"renice {GetNiceValue(priority)} -p $$ >/dev/null 2>&1 || true");
+                        sw.WriteLine($"renice {GetNiceValue(priority).ToString(CultureInfo.InvariantCulture)} -p $$ >/dev/null 2>&1 || true");
                     }
                 }
 

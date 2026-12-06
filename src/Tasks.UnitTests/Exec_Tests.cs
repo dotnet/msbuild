@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -1105,6 +1106,39 @@ echo line 3"" />
             ((MockEngine)exec.BuildEngine).Errors.ShouldBe(0);
             exec.ConsoleOutput.Length.ShouldBe(1);
             exec.ConsoleOutput[0].ItemSpec.ShouldBe("Hello");
+        }
+
+        [UnixOnlyFact]
+        [UnsupportedOSPlatform("windows")]
+        public void ProcessPriorityNiceValueIsCultureInvariant()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            string argsFile = Path.Combine(folder.Path, "renice-args");
+
+            TransientTestFile renice = env.CreateFile(folder, "renice", $"#!/bin/sh\necho \"$1\" > '{argsFile}'\n");
+            File.SetUnixFileMode(renice.Path, File.GetUnixFileMode(renice.Path) | UnixFileMode.UserExecute);
+
+            // Some cultures use U+2212 as the negative sign, which renice rejects.
+            CultureInfo originalCulture = CultureInfo.CurrentCulture;
+            CultureInfo culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+            culture.NumberFormat.NegativeSign = "\u2212";
+            try
+            {
+                CultureInfo.CurrentCulture = culture;
+
+                Exec exec = PrepareExec("echo Hello");
+                exec.EnvironmentVariables = [$"PATH={folder.Path}:{Environment.GetEnvironmentVariable("PATH")}"];
+                exec.ProcessPriority = "AboveNormal";
+
+                exec.Execute().ShouldBeTrue();
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = originalCulture;
+            }
+
+            File.ReadAllText(argsFile).Trim().ShouldBe("-6");
         }
 #endif
 
