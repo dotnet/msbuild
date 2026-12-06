@@ -63,8 +63,11 @@ Sequence arguments bypass `AdjustCommandsForOperatingSystem`, so tasks must supp
 
 `CommandLineBuilder.EscapeArgument(string)` uses Windows argv quoting rules.
 On .NET, direct process execution uses `ProcessStartInfo.ArgumentList` when `UseProcessStartInfoArgumentList` is enabled.
-It defaults to false on `ToolTask` to preserve derived-task behavior.
+It defaults to false on `ToolTask` to preserve derived-task behavior; `ToolTaskExtension` enables it for built-in tasks.
 .NET Framework uses an escaped command-line string.
+For `ToolTaskExtension`, argument-list generation is enabled for built-in tasks in the MSBuild tasks assembly.
+Derived tasks in other assemblies keep the legacy string generators unless they override `UseArgumentLists` to opt in.
+After opting in, overrides of the legacy string generators and `ResponseFileEscape` are not used.
 
 Response-file sequences contain one formatted argument per line.
 Override `FormatResponseFileArgument(string)` when the tool requires different response-file syntax.

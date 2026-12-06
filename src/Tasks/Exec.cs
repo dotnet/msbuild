@@ -754,6 +754,11 @@ namespace Microsoft.Build.Tasks
         #region Overridden properties
 
         /// <summary>
+        /// Exec runs a shell command, so its command line is not a list of arguments.
+        /// </summary>
+        internal override bool SupportsArgumentLists => false;
+
+        /// <summary>
         /// The name of the tool to execute
         /// </summary>
         protected override string ToolName => NativeMethodsShared.IsWindows ? "cmd.exe" : "sh";

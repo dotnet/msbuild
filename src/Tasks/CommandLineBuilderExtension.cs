@@ -254,7 +254,7 @@ namespace Microsoft.Build.Tasks
                                 if (treatAsFlags == null || !treatAsFlags[i])
                                 {
                                     // Not a boolean flag.
-                                    CommandLine.Append(',');
+                                    AppendTextUnquoted(",");
                                     AppendTextWithQuoting(metadataValue);
                                 }
                                 else
@@ -263,7 +263,7 @@ namespace Microsoft.Build.Tasks
                                     bool flagSet = MetadataConversionUtilities.TryConvertItemMetadataToBool(parameter, metadataNames[i]);
                                     if (flagSet)
                                     {
-                                        CommandLine.Append(',');
+                                        AppendTextUnquoted(",");
                                         AppendTextWithQuoting(metadataNames[i]);
                                     }
                                 }
