@@ -125,9 +125,11 @@ namespace Microsoft.Build.Tasks
         public bool IgnoreStandardErrorWarningFormat { get; set; }
 
         /// <summary>
-        /// The priority class to run the command at: one of the <see cref="ProcessPriorityClass"/> names <c>Idle</c>,
-        /// <c>BelowNormal</c>, <c>Normal</c>, <c>AboveNormal</c>, <c>High</c> or <c>RealTime</c>. The command and every
-        /// process it starts run at this priority. Defaults to the priority inherited from MSBuild.
+        /// The priority class requested for the command processor: one of the <see cref="ProcessPriorityClass"/> names <c>Idle</c>,
+        /// <c>BelowNormal</c>, <c>Normal</c>, <c>AboveNormal</c>, <c>High</c> or <c>RealTime</c>.
+        /// Child-process priorities follow the operating system's inheritance rules. On Windows, process creation without
+        /// explicit priority flags inherits <c>Idle</c> and <c>BelowNormal</c>; other classes default to <c>Normal</c>.
+        /// When unset, no priority change is requested.
         /// </summary>
         /// <remarks>
         /// On Unix, the priority classes map to the same nice values as <see cref="Process.PriorityClass"/>. Raising the
