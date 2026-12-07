@@ -163,6 +163,7 @@ safe-outputs:
     github-app:
       client-id: ${{ vars.MAESTRO_FIXER_APP_CLIENT_ID }}
       private-key: ${{ secrets.MAESTRO_FIXER_APP_PRIVATE_KEY }}
+      ignore-if-missing: true
     allowed-files:
       - "eng/Versions.props"
       - "eng/Version.Details.xml"
