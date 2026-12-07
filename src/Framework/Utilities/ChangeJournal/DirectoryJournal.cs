@@ -75,8 +75,15 @@ internal sealed class DirectoryJournal
     // Paths that go through a link, a subst drive mapped to a folder or an 8.3 name, or name a link. Remembered until Clear, so
     // that later reads don't open them only to reject them again; a path that stops being one stays uncached until then.
     private readonly ConcurrentDictionary<string, byte> _linkedPaths = new(StringComparer.Ordinal);
+    private readonly DirectoryCacheStatistics _statistics;
     private long _foldersOpened;
     private long _ancestorWalks;
+
+    /// <param name="statistics">Where outcomes are counted for telemetry.</param>
+    internal DirectoryJournal(DirectoryCacheStatistics? statistics = null)
+    {
+        _statistics = statistics ?? new DirectoryCacheStatistics();
+    }
 
     /// <summary>
     /// For tests: runs after a read has confirmed a folder's real path and before it reads the folder's identity, so a test
@@ -108,8 +115,20 @@ internal sealed class DirectoryJournal
     /// Whether the folders at <paramref name="path"/> may get stamps: the path has a drive letter, and the drive hasn't been
     /// rejected.
     /// </summary>
-    internal bool CanStamp(string path)
-        => TryGetDriveLetter(Path.GetFullPath(path), out char driveLetter) && !_rejectedDrives.ContainsKey(driveLetter);
+    internal bool CanStamp(string path) => GetBlocker(path) is null;
+
+    /// <summary>
+    /// Why the folders at <paramref name="path"/> can't get stamps, or <see langword="null"/> when they may.
+    /// </summary>
+    internal DirectoryCacheCounter? GetBlocker(string path)
+    {
+        if (!TryGetDriveLetter(Path.GetFullPath(path), out char driveLetter))
+        {
+            return DirectoryCacheCounter.StampUnavailableNoDriveLetter;
+        }
+
+        return _rejectedDrives.TryGetValue(driveLetter, out DriveRejection rejection) ? ToCounter(rejection) : null;
+    }
 
     /// <summary>
     /// Gets the stamp of the folder at <paramref name="path"/>.
@@ -124,10 +143,19 @@ internal sealed class DirectoryJournal
     {
         stamp = default;
         string fullPath = TrackedFolders.Normalize(Path.GetFullPath(path));
-        if (!TryGetDriveLetter(fullPath, out char driveLetter) || _rejectedDrives.ContainsKey(driveLetter)
-            || _linkedPaths.ContainsKey(fullPath))
+        if (!TryGetDriveLetter(fullPath, out char driveLetter))
         {
-            return DirectoryStampStatus.Unavailable;
+            return Unavailable(DirectoryCacheCounter.StampUnavailableNoDriveLetter, fullPath);
+        }
+
+        if (_rejectedDrives.TryGetValue(driveLetter, out DriveRejection rejection))
+        {
+            return Unavailable(ToCounter(rejection), fullPath);
+        }
+
+        if (_linkedPaths.ContainsKey(fullPath))
+        {
+            return Unavailable(DirectoryCacheCounter.StampUnavailableLinkedPath, fullPath);
         }
 
         if (driveLetters is not null)
@@ -135,22 +163,31 @@ internal sealed class DirectoryJournal
             switch (ReuseCheckedFolder(fullPath, driveLetter, driveLetters, out stamp))
             {
                 case Reuse.Reused:
+                    _statistics.Record(DirectoryCacheCounter.StampVerifiedReuse, fullPath);
                     return DirectoryStampStatus.Available;
 
                 // Opening the folder would need the same catch-up, which just used up this read's budget.
                 case Reuse.CatchUpIncomplete:
-                    return DirectoryStampStatus.Unavailable;
+                    return Unavailable(DirectoryCacheCounter.StampUnavailableJournalCatchUp, fullPath);
             }
         }
 
         // Trying to reuse a check can reject the drive.
-        if (_rejectedDrives.ContainsKey(driveLetter))
+        if (_rejectedDrives.TryGetValue(driveLetter, out rejection))
         {
-            return DirectoryStampStatus.Unavailable;
+            return Unavailable(ToCounter(rejection), fullPath);
         }
 
         Interlocked.Increment(ref _foldersOpened);
-        return ReadFolder(fullPath, driveLetter, out stamp);
+
+        // ReadFolder counts its own reasons for being unavailable.
+        DirectoryStampStatus status = ReadFolder(fullPath, driveLetter, out stamp);
+        if (status != DirectoryStampStatus.Unavailable)
+        {
+            _statistics.Record(status == DirectoryStampStatus.Available ? DirectoryCacheCounter.StampReads : DirectoryCacheCounter.StampMissing, fullPath);
+        }
+
+        return status;
     }
 
     /// <summary>
@@ -169,53 +206,75 @@ internal sealed class DirectoryJournal
     /// <param name="reader">The volume's journal.</param>
     /// <param name="walkAncestors">Tracks the folders above; tests replace it. Defaults to <see cref="TrackAncestors"/>.</param>
     /// <param name="version">The folder's version, when this returns <see langword="true"/>.</param>
+    /// <param name="failure">Why the folder can't be stamped, when this returns <see langword="false"/>.</param>
     /// <param name="usn">The USN of the folder's latest change when it was opened; see <see cref="TrackedFolders.Track"/>.</param>
     /// <param name="parentId">The file ID of the folder's parent, used by the default walk to confirm the folders above.</param>
     internal bool TryTrackWithAncestors(string path, Guid volumeId, FileId id, JournalState state, IJournalReader reader,
-        Func<string, bool>? walkAncestors, out long version, long usn = TrackedFolders.UnknownUsn, FileId parentId = default)
+        Func<string, bool>? walkAncestors, out long version, out DirectoryCacheCounter failure, long usn = TrackedFolders.UnknownUsn,
+        FileId parentId = default)
     {
+        // Unless a step below says otherwise, the read fails because the folder changed while it was checked.
+        failure = DirectoryCacheCounter.StampUnavailableOther;
         int remainingBytes = JournalState.MaximumCatchUpBytes;
-
-        // Track before catching up, so every record from now on applies to the folder, including changes made after it was
-        // opened.
-        state.Folders.Track(path, id, usn);
-        if (!state.CatchUp(reader, ref remainingBytes) || !state.Folders.TryGetVersion(path, id, out version))
+        try
         {
-            version = 0;
-            return false;
-        }
+            // Track before catching up, so every record from now on applies to the folder, including changes made after it
+            // was opened.
+            state.Folders.Track(path, id, usn);
+            if (!state.CatchUp(reader, ref remainingBytes))
+            {
+                version = 0;
+                failure = DirectoryCacheCounter.StampUnavailableJournalCatchUp;
+                return false;
+            }
 
-        // A check at this version is still valid. This happens when the read couldn't reuse the check without opening the
-        // folder: no drive letters were given, or another thread checked the folder meanwhile.
-        var checkedFolder = new CheckedFolder(volumeId, id, state.Folders.Epoch, version);
-        if (_checkedFolders.TryGetValue(path, out CheckedFolder previous) && previous == checkedFolder)
-        {
+            if (!state.Folders.TryGetVersion(path, id, out version))
+            {
+                return false;
+            }
+
+            // A check at this version is still valid. This happens when the read couldn't reuse the check without opening the
+            // folder: no drive letters were given, or another thread checked the folder meanwhile.
+            var checkedFolder = new CheckedFolder(volumeId, id, state.Folders.Epoch, version);
+            if (_checkedFolders.TryGetValue(path, out CheckedFolder previous) && previous == checkedFolder)
+            {
+                return true;
+            }
+
+            Interlocked.Increment(ref _ancestorWalks);
+            if (!(walkAncestors is not null ? walkAncestors(path) : TrackAncestors(path, parentId, state.Folders)))
+            {
+                // A folder above isn't a plain folder that the folder below is in, which most often means it is a link.
+                failure = DirectoryCacheCounter.StampUnavailableLinkedPath;
+                return false;
+            }
+
+            // Opening the folders above took time. Catch up again, and trust the result only if nothing changed meanwhile: the
+            // epoch changes if tracking started over (tracking a new path does that when tracking is full), and the version if
+            // the folder's entries changed. Rather than reason about such a change, the read fails and the next one starts over.
+            if (!state.CatchUp(reader, ref remainingBytes))
+            {
+                failure = DirectoryCacheCounter.StampUnavailableJournalCatchUp;
+                return false;
+            }
+
+            if (state.Folders.Epoch != checkedFolder.Epoch || !state.Folders.TryGetVersion(path, id, out long current) || current != version)
+            {
+                return false;
+            }
+
+            if (_checkedFolders.Count >= MaximumCheckedFolders && !_checkedFolders.ContainsKey(path))
+            {
+                _checkedFolders.Clear();
+            }
+
+            _checkedFolders[path] = checkedFolder;
             return true;
         }
-
-        Interlocked.Increment(ref _ancestorWalks);
-        bool ancestorsTracked = walkAncestors is not null ? walkAncestors(path) : TrackAncestors(path, parentId, state.Folders);
-
-        // Opening the folders above took time. Catch up again, and trust the result only if nothing changed meanwhile: the
-        // epoch changes if tracking started over (tracking a new path does that when tracking is full), and the version if the folder's entries
-        // changed. Rather than reason about such a change, the read fails and the next one starts over.
-        if (!ancestorsTracked
-            || !state.CatchUp(reader, ref remainingBytes)
-            || state.Folders.Epoch != checkedFolder.Epoch
-            || !state.Folders.TryGetVersion(path, id, out long current)
-            || current != version)
+        finally
         {
-            version = 0;
-            return false;
+            CountJournalBytesRead(remainingBytes);
         }
-
-        if (_checkedFolders.Count >= MaximumCheckedFolders && !_checkedFolders.ContainsKey(path))
-        {
-            _checkedFolders.Clear();
-        }
-
-        _checkedFolders[path] = checkedFolder;
-        return true;
     }
 
     /// <summary>
@@ -297,6 +356,37 @@ internal sealed class DirectoryJournal
     /// </summary>
     private static DirectoryChangeStamp ToStamp(ulong epoch, FileId id, long version) => new(epoch, id.Low, id.High, version);
 
+    private static DirectoryCacheCounter ToCounter(DriveRejection rejection) => rejection switch
+    {
+        DriveRejection.NotFixedDrive => DirectoryCacheCounter.StampUnavailableNotFixedDrive,
+        DriveRejection.UnsupportedFileSystem => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystem,
+        DriveRejection.AccessDenied => DirectoryCacheCounter.StampUnavailableAccessDenied,
+        DriveRejection.JournalInactive => DirectoryCacheCounter.StampUnavailableJournalInactive,
+        DriveRejection.InvalidJournal => DirectoryCacheCounter.StampUnavailableInvalidJournal,
+        _ => DirectoryCacheCounter.StampUnavailableOther,
+    };
+
+    /// <summary>
+    /// Counts the reason a folder got no stamp.
+    /// </summary>
+    private DirectoryStampStatus Unavailable(DirectoryCacheCounter reason, string path)
+    {
+        _statistics.Record(reason, path);
+        return DirectoryStampStatus.Unavailable;
+    }
+
+    /// <summary>
+    /// Counts the journal data a stamp read processed: its budget minus what is left.
+    /// </summary>
+    private void CountJournalBytesRead(int remainingBytes)
+    {
+        int read = JournalState.MaximumCatchUpBytes - remainingBytes;
+        if (read != 0)
+        {
+            _statistics.Add(DirectoryCacheCounter.JournalBytesRead, read);
+        }
+    }
+
     /// <summary>
     /// What <see cref="ReuseCheckedFolder"/> found.
     /// </summary>
@@ -344,6 +434,7 @@ internal sealed class DirectoryJournal
 
             int remainingBytes = JournalState.MaximumCatchUpBytes;
             bool caughtUp = volume.State.CatchUp(volume, ref remainingBytes);
+            CountJournalBytesRead(remainingBytes);
             if (!caughtUp && !volume.State.Disabled)
             {
                 return Reuse.CatchUpIncomplete;
@@ -396,7 +487,8 @@ internal sealed class DirectoryJournal
 
             // Without long path support, Windows reports a path of MAX_PATH or more as not found even when it exists.
             return error is (int)WIN32_ERROR.ERROR_FILE_NOT_FOUND or (int)WIN32_ERROR.ERROR_PATH_NOT_FOUND && path.Length < PInvoke.MAX_PATH
-                ? DirectoryStampStatus.Missing : DirectoryStampStatus.Unavailable;
+                ? DirectoryStampStatus.Missing
+                : Unavailable(error == (int)WIN32_ERROR.ERROR_ACCESS_DENIED ? DirectoryCacheCounter.StampUnavailableAccessDenied : DirectoryCacheCounter.StampUnavailableOther, path);
         }
 
         try
@@ -404,12 +496,13 @@ internal sealed class DirectoryJournal
             if (!NativeFolder.IsRealPath(folder, path, out Guid volumeId, out string realPath))
             {
                 // A network drive fails here on every folder, so find out whether the drive can be used at all.
-                if (RejectUnlessFixedDrive(driveLetter))
+                if (!RejectUnlessFixedDrive(driveLetter))
                 {
-                    RememberLinkedPath(path);
+                    return Unavailable(DirectoryCacheCounter.StampUnavailableNotFixedDrive, path);
                 }
 
-                return DirectoryStampStatus.Unavailable;
+                RememberLinkedPath(path);
+                return Unavailable(DirectoryCacheCounter.StampUnavailableLinkedPath, path);
             }
 
             // The journal belongs to _volumes, which disposes it when it is removed.
@@ -418,7 +511,8 @@ internal sealed class DirectoryJournal
 #pragma warning restore CA2000
             if (volume is null)
             {
-                return DirectoryStampStatus.Unavailable;
+                return Unavailable(_rejectedDrives.TryGetValue(driveLetter, out DriveRejection rejection)
+                    ? ToCounter(rejection) : DirectoryCacheCounter.StampUnavailableOther, path);
             }
 
             AfterPathCheck?.Invoke(path);
@@ -428,9 +522,10 @@ internal sealed class DirectoryJournal
                 if ((identity.Attributes & (uint)FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_REPARSE_POINT) != 0)
                 {
                     RememberLinkedPath(path);
+                    return Unavailable(DirectoryCacheCounter.StampUnavailableLinkedPath, path);
                 }
 
-                return DirectoryStampStatus.Unavailable;
+                return Unavailable(DirectoryCacheCounter.StampUnavailableOther, path);
             }
 
             lock (_lock)
@@ -438,17 +533,20 @@ internal sealed class DirectoryJournal
                 // The volume may have been closed meanwhile.
                 if (!_volumes.TryGetValue(volumeId, out JournalVolume? current) || current != volume)
                 {
-                    return DirectoryStampStatus.Unavailable;
+                    return Unavailable(DirectoryCacheCounter.StampUnavailableOther, path);
                 }
 
-                if (!TryTrackWithAncestors(path, volumeId, identity.Id, volume.State, volume, walkAncestors: null, out long version, identity.Usn, identity.ParentId))
+                if (!TryTrackWithAncestors(path, volumeId, identity.Id, volume.State, volume, walkAncestors: null, out long version,
+                    out DirectoryCacheCounter failure, identity.Usn, identity.ParentId))
                 {
                     if (volume.State.Disabled)
                     {
                         CloseUntrustedVolume(volumeId, volume, driveLetter);
+                        return Unavailable(volume.Rejection != DriveRejection.None
+                            ? ToCounter(volume.Rejection) : DirectoryCacheCounter.StampUnavailableInvalidJournal, path);
                     }
 
-                    return DirectoryStampStatus.Unavailable;
+                    return Unavailable(failure, path);
                 }
 
                 // Race: (1) the folder's path was checked, (2) the folder was renamed and another folder created at the path,
@@ -460,7 +558,7 @@ internal sealed class DirectoryJournal
                 {
                     volume.State.Folders.Untrack(path);
                     _checkedFolders.Remove(path);
-                    return DirectoryStampStatus.Unavailable;
+                    return Unavailable(DirectoryCacheCounter.StampUnavailableOther, path);
                 }
 
                 stamp = ToStamp(volume.State.Folders.Epoch, identity.Id, version);

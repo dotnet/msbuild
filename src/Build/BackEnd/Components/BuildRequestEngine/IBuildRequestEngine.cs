@@ -154,6 +154,12 @@ namespace Microsoft.Build.BackEnd
         void CleanupForBuild();
 
         /// <summary>
+        /// Returns the shared directory cache outcomes counted when <see cref="CleanupForBuild"/> last ran, and forgets them so
+        /// they are returned once. Returns null when there were none.
+        /// </summary>
+        long[] TakeDirectoryCacheCounters();
+
+        /// <summary>
         /// Submits the specified request to the build queue.
         /// </summary>
         /// <param name="request">The request to build.</param>

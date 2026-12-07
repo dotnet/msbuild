@@ -24,6 +24,11 @@ namespace Microsoft.Build.Shared;
 /// drive must also be a fixed disk and the volume must keep a change journal; on macOS the volume must be local. Linux
 /// needs no extra check, because network filesystems report their own types there.
 /// </para>
+/// <para>
+/// The <c>ClassifyUnsupportedOn*</c> methods only name the kind of a rejected filesystem for telemetry; they don't change
+/// what is allowed. Windows doesn't classify: every filesystem it rejects is reported as
+/// <see cref="DirectoryCacheCounter.StampUnavailableUnsupportedFileSystem"/>.
+/// </para>
 /// </remarks>
 internal static class SupportedFileSystems
 {
@@ -77,4 +82,51 @@ internal static class SupportedFileSystems
     /// <param name="flags">The mount flags (<c>f_flags</c>) reported by <c>statfs</c>.</param>
     internal static bool IsSupportedOnMacOS(ReadOnlySpan<byte> name, uint flags)
         => (flags & MacOSLocalVolume) != 0 && (name.SequenceEqual(Apfs) || name.SequenceEqual(Hfs));
+
+    /// <summary>
+    /// Which kind of filesystem a Linux filesystem that failed <see cref="IsSupportedOnLinux"/> is, for telemetry.
+    /// </summary>
+    /// <param name="type">The filesystem type (<c>f_type</c>) reported by <c>statfs</c>.</param>
+    internal static DirectoryCacheCounter ClassifyUnsupportedOnLinux(uint type) => type switch
+    {
+        0x794C7630 => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemOverlay, // OVERLAYFS_SUPER_MAGIC
+        0x01021997 => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemPlan9, // V9FS_MAGIC
+        0x65735546 => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemFuse, // FUSE_SUPER_MAGIC
+        0x4D44 // MSDOS_SUPER_MAGIC
+            or 0x2011BAB0 // EXFAT_SUPER_MAGIC
+            => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemFat,
+        0x6969 // NFS_SUPER_MAGIC
+            or 0xFE534D42 // SMB2_SUPER_MAGIC
+            or 0xFF534D42 // CIFS_SUPER_MAGIC
+            or 0x517B // SMB_SUPER_MAGIC
+            or 0x00C36400 // CEPH_SUPER_MAGIC
+            or 0x5346414F // AFS_SUPER_MAGIC
+            or 0x6B414653 // AFS_FS_MAGIC
+            => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemNetwork,
+        _ => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystem,
+    };
+
+    /// <summary>
+    /// Which kind of filesystem a macOS volume that failed <see cref="IsSupportedOnMacOS"/> is, for telemetry. A volume
+    /// that isn't local counts as a network filesystem, whatever its name.
+    /// </summary>
+    /// <param name="name">The filesystem name (<c>f_fstypename</c>) reported by <c>statfs</c>.</param>
+    /// <param name="flags">The mount flags (<c>f_flags</c>) reported by <c>statfs</c>.</param>
+    internal static DirectoryCacheCounter ClassifyUnsupportedOnMacOS(ReadOnlySpan<byte> name, uint flags)
+    {
+        if ((flags & MacOSLocalVolume) == 0 || name.SequenceEqual("smbfs"u8) || name.SequenceEqual("nfs"u8)
+            || name.SequenceEqual("afpfs"u8) || name.SequenceEqual("webdav"u8))
+        {
+            return DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemNetwork;
+        }
+
+        if (name.SequenceEqual("msdos"u8) || name.SequenceEqual("exfat"u8))
+        {
+            return DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemFat;
+        }
+
+        return name.IndexOf("fuse"u8) >= 0
+            ? DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemFuse
+            : DirectoryCacheCounter.StampUnavailableUnsupportedFileSystem;
+    }
 }

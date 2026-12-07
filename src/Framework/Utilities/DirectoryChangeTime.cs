@@ -29,15 +29,24 @@ internal static partial class DirectoryChangeTime
 #endif
 
     /// <summary>
+    /// Whether this process stopped reading stamps because the system can't give them.
+    /// </summary>
+#if NET
+    internal static bool IsTurnedOff => s_unavailable;
+#else
+    internal static bool IsTurnedOff => false;
+#endif
+
+    /// <summary>
     /// Reads the stamp of the folder at <paramref name="path"/>.
     /// </summary>
     /// <param name="path">The folder.</param>
     /// <param name="stamp">The folder's stamp, when <see cref="DirectoryStampStatus.Available"/>.</param>
-    /// <param name="unsupportedFileSystem">Whether the folder is on a filesystem that is never trusted, so the caller can stop
-    /// asking about it.</param>
-    internal static DirectoryStampStatus Read(string path, out DirectoryChangeStamp stamp, out bool unsupportedFileSystem)
+    /// <param name="unsupportedFileSystemKind">The kind of filesystem when the folder is on one that is never trusted, so the
+    /// caller can stop asking about it; otherwise <see langword="null"/>.</param>
+    internal static DirectoryStampStatus Read(string path, out DirectoryChangeStamp stamp, out DirectoryCacheCounter? unsupportedFileSystemKind)
     {
-        unsupportedFileSystem = false;
+        unsupportedFileSystemKind = null;
 #if NET
         if (s_unavailable)
         {
@@ -53,12 +62,12 @@ internal static partial class DirectoryChangeTime
             // a 32-bit f_type, which this read would misplace.
             if (NativeMethods.IsLinux && BitConverter.IsLittleEndian)
             {
-                return ReadLinux(path, out stamp, out unsupportedFileSystem);
+                return ReadLinux(path, out stamp, out unsupportedFileSystemKind);
             }
 
             if (NativeMethods.IsOSX)
             {
-                return ReadMacOS(path, out stamp, out unsupportedFileSystem);
+                return ReadMacOS(path, out stamp, out unsupportedFileSystemKind);
             }
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
@@ -172,10 +181,10 @@ internal static partial class DirectoryChangeTime
     [LibraryImport("libc", EntryPoint = "statfs", SetLastError = true)]
     private static unsafe partial int Statfs(byte* path, void* result);
 
-    private static unsafe DirectoryStampStatus ReadLinux(string path, out DirectoryChangeStamp stamp, out bool unsupportedFileSystem)
+    private static unsafe DirectoryStampStatus ReadLinux(string path, out DirectoryChangeStamp stamp, out DirectoryCacheCounter? unsupportedFileSystemKind)
     {
         stamp = default;
-        unsupportedFileSystem = false;
+        unsupportedFileSystemKind = null;
         int length = Encoding.UTF8.GetByteCount(path);
         using BufferScope<byte> nativePath = new(stackalloc byte[512], checked(length + 1));
         Encoding.UTF8.GetBytes(path.AsSpan(), nativePath.AsSpan());
@@ -195,7 +204,7 @@ internal static partial class DirectoryChangeTime
             uint type = unchecked((uint)MemoryMarshal.Read<nint>(fileSystem));
             if (!SupportedFileSystems.IsSupportedOnLinux(type))
             {
-                unsupportedFileSystem = true;
+                unsupportedFileSystemKind = SupportedFileSystems.ClassifyUnsupportedOnLinux(type);
                 return DirectoryStampStatus.Unavailable;
             }
 
@@ -293,10 +302,10 @@ internal static partial class DirectoryChangeTime
     [LibraryImport("libSystem.B.dylib", EntryPoint = "statfs", SetLastError = true)]
     private static unsafe partial int StatfsMacOSArm64(byte* path, void* result);
 
-    private static unsafe DirectoryStampStatus ReadMacOS(string path, out DirectoryChangeStamp stamp, out bool unsupportedFileSystem)
+    private static unsafe DirectoryStampStatus ReadMacOS(string path, out DirectoryChangeStamp stamp, out DirectoryCacheCounter? unsupportedFileSystemKind)
     {
         stamp = default;
-        unsupportedFileSystem = false;
+        unsupportedFileSystemKind = null;
 
         // The layouts above are those of x64 and Arm64.
         Architecture architecture = RuntimeInformation.ProcessArchitecture;
@@ -325,7 +334,8 @@ internal static partial class DirectoryChangeTime
             uint flags = MemoryMarshal.Read<uint>(fileSystem.Slice(MacOSMountFlagsOffset));
             if (terminator < 0 || !SupportedFileSystems.IsSupportedOnMacOS(name.Slice(0, terminator), flags))
             {
-                unsupportedFileSystem = true;
+                // A name without a terminator is still classified: the flags may show a network volume.
+                unsupportedFileSystemKind = SupportedFileSystems.ClassifyUnsupportedOnMacOS(terminator < 0 ? name : name.Slice(0, terminator), flags);
                 return DirectoryStampStatus.Unavailable;
             }
 

@@ -13,6 +13,7 @@ using Microsoft.Build.Evaluation;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Framework.Telemetry;
+using Microsoft.Build.Graph;
 using Microsoft.Build.Logging;
 using Microsoft.Build.Shared;
 using Microsoft.Build.TelemetryInfra;
@@ -330,6 +331,141 @@ namespace Microsoft.Build.Engine.UnitTests
             workerNodeTelemetryData.TasksExecutionData.Keys.ShouldAllBe(k => !k.IsCustom && !k.IsNuget);
             workerNodeTelemetryData.TasksExecutionData.Values
                 .Count(v => v.CumulativeExecutionTime > TimeSpan.Zero || v.ExecutionsCount > 0).ShouldBe(2);
+        }
+
+        [Fact]
+        public void WorkerNodeTelemetryCollection_ReportsDirectoryCacheUse()
+        {
+            WorkerNodeTelemetryData? workerNodeTelemetryData = null;
+            void CaptureTelemetry(WorkerNodeTelemetryData data) => workerNodeTelemetryData = data;
+            InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted += CaptureTelemetry;
+            MockLogger logger = new(_output);
+            try
+            {
+                var testProject = """
+                    <Project>
+                      <ItemGroup>
+                        <Source Include="**/*.cs" />
+                      </ItemGroup>
+                      <Target Name="Build" />
+                    </Project>
+                    """;
+
+                Helpers.BuildProjectContentUsingBuildManager(
+                    testProject,
+                    logger,
+                    new BuildParameters { IsTelemetryEnabled = true }).OverallResult.ShouldBe(BuildResultCode.Success);
+            }
+            finally
+            {
+                InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted -= CaptureTelemetry;
+            }
+
+            IReadOnlyList<long> counters = workerNodeTelemetryData.ShouldNotBeNull().DirectoryCacheCounters.ShouldNotBeNull();
+            counters[(int)DirectoryCacheCounter.EvaluationsUsingCache].ShouldBe(1);
+            (counters[(int)DirectoryCacheCounter.ListingHits] + counters[(int)DirectoryCacheCounter.ListingMissesNotCached]
+                + counters[(int)DirectoryCacheCounter.ListingMissesChanged] + counters[(int)DirectoryCacheCounter.ListingMissesUnavailable])
+                .ShouldBeGreaterThan(0, "The glob's directory listing lookups must be counted.");
+
+            var properties = workerNodeTelemetryData!.AsActivityDataHolder(includeTasksDetails: false, includeTargetDetails: false)!.GetActivityProperties();
+            var directoryCache = properties[nameof(BuildInsights.DirectoryCache)].ShouldBeOfType<DirectoryCacheInfo>();
+            // Which stamps can be read depends on the machine's temporary folder; any of these shows the cache was used.
+            directoryCache.Status.ShouldBeOneOf("Active", "PartiallyAvailable", "Unavailable");
+            directoryCache.Counters[nameof(DirectoryCacheCounter.EvaluationsUsingCache)].ShouldBe(1);
+
+            // The CLI and SDK receive only the string properties of the "build" event.
+            var build = logger.TelemetryEvents.Where(e => e.EventName == "build").ShouldHaveSingleItem().Properties;
+            build["DirectoryCacheStatus"].ShouldBe(directoryCache.Status);
+            build["DirectoryCacheCounters"].ShouldNotBeNull().Split(',').ShouldContain($"{nameof(DirectoryCacheCounter.EvaluationsUsingCache)}=1");
+        }
+
+        [Fact]
+        public void WorkerNodeTelemetryCollection_ReportsBuildManagerEvaluationsWithoutAnInProcNode()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFile project = env.CreateFile("project.proj", """
+                <Project>
+                  <ItemGroup>
+                    <Source Include="**/*.cs" />
+                  </ItemGroup>
+                  <Target Name="Build" />
+                </Project>
+                """);
+            WorkerNodeTelemetryData? workerNodeTelemetryData = null;
+            void CaptureTelemetry(WorkerNodeTelemetryData data) => workerNodeTelemetryData = data;
+            InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted += CaptureTelemetry;
+            try
+            {
+                using var buildManager = new BuildManager();
+                var parameters = new BuildParameters
+                {
+                    IsTelemetryEnabled = true,
+                    DisableInProcNode = true,
+                    EnableNodeReuse = false,
+                    Loggers = [new MockLogger(_output)],
+                };
+                buildManager.Build(parameters, new GraphBuildRequestData(project.Path, new Dictionary<string, string>(), ["Build"], null))
+                    .OverallResult.ShouldBe(BuildResultCode.Success);
+            }
+            finally
+            {
+                InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted -= CaptureTelemetry;
+            }
+
+            // The build manager evaluates the project for the graph, and the worker node evaluates it again to build it.
+            IReadOnlyList<long> counters = workerNodeTelemetryData.ShouldNotBeNull().DirectoryCacheCounters.ShouldNotBeNull();
+            counters[(int)DirectoryCacheCounter.EvaluationsUsingCache].ShouldBe(2);
+        }
+
+        /// <summary>
+        /// The CLI and SDK run MSBuild on .NET, which doesn't collect node telemetry, and receive the string properties of the
+        /// "build" event. Worker nodes send their directory cache counts to the build manager without node telemetry.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void BuildTelemetry_ReportsDirectoryCacheWithoutNodeTelemetry(bool outOfProcNode)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFile project = env.CreateFile("project.proj", """
+                <Project>
+                  <ItemGroup>
+                    <Source Include="**/*.cs" />
+                  </ItemGroup>
+                  <Target Name="Build" />
+                </Project>
+                """);
+            bool nodeTelemetryCollected = false;
+            void CaptureTelemetry(WorkerNodeTelemetryData data) => nodeTelemetryCollected = true;
+            InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted += CaptureTelemetry;
+            MockLogger logger = new(_output);
+            try
+            {
+                using var buildManager = new BuildManager();
+                var parameters = new BuildParameters
+                {
+                    DisableInProcNode = outOfProcNode,
+                    EnableNodeReuse = false,
+                    Loggers = [logger],
+                };
+
+                // Without an in-proc node, the build manager evaluates the project for the graph, and the worker node evaluates it
+                // again to build it. Otherwise only the in-proc node evaluates it.
+                BuildResultCode result = outOfProcNode
+                    ? buildManager.Build(parameters, new GraphBuildRequestData(project.Path, new Dictionary<string, string>(), ["Build"], null)).OverallResult
+                    : buildManager.Build(parameters, new BuildRequestData(project.Path, new Dictionary<string, string?>(), null, ["Build"], null)).OverallResult;
+                result.ShouldBe(BuildResultCode.Success);
+            }
+            finally
+            {
+                InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted -= CaptureTelemetry;
+            }
+
+            nodeTelemetryCollected.ShouldBeFalse();
+            var build = logger.TelemetryEvents.Where(e => e.EventName == "build").ShouldHaveSingleItem().Properties;
+            build["DirectoryCacheStatus"].ShouldBeOneOf("Active", "PartiallyAvailable", "Unavailable");
+            build["DirectoryCacheCounters"].ShouldNotBeNull().Split(',')
+                .ShouldContain($"{nameof(DirectoryCacheCounter.EvaluationsUsingCache)}={(outOfProcNode ? 2 : 1)}");
         }
 
         [Fact]

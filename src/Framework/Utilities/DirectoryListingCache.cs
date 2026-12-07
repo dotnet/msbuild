@@ -72,8 +72,9 @@ internal sealed class DirectoryListingCache
     private readonly ConcurrentDictionary<string, MissingPath> _missingPaths;
     private readonly ConcurrentDictionary<string, GlobResultCache.Entry> _globResults;
 
-    // Compares paths like the platform does. Taking two spellings for one folder here only turns caching off for both.
-    private readonly ConcurrentDictionary<string, byte> _unsupportedDirectories;
+    // Each directory's reason. Compares paths like the platform does: taking two spellings for one folder here only turns
+    // caching off for both.
+    private readonly ConcurrentDictionary<string, DirectoryCacheCounter> _unsupportedDirectories;
 
     private readonly DirectoryStampReader? _readStamp;
     private readonly Retention _retention;
@@ -88,6 +89,7 @@ internal sealed class DirectoryListingCache
     // Linux and macOS: whether a directory, at a stamp, contains a symbolic link, so that an evaluation lists a directory only
     // once to find out, for all kinds of listings.
     private readonly Dictionary<string, (DirectoryChangeStamp Stamp, bool HasLink)>? _symbolicLinkChecks;
+    private readonly DirectoryCacheStatistics _statistics;
 #if FEATURE_WINDOWSINTEROP
     private readonly DirectoryJournal? _journal;
     private readonly DriveLetterVolumes? _driveLetters;
@@ -102,6 +104,7 @@ internal sealed class DirectoryListingCache
     internal DirectoryListingCache(DirectoryStampReader? readStamp, long maximumCachedBytes = DefaultMaximumCachedBytes)
     {
         _listings = new();
+        _statistics = new();
         _unsupportedDirectories = new(FileUtilities.PathComparer);
         _missingPaths = new(StringComparer.Ordinal);
         _retention = new(maximumCachedBytes);
@@ -110,7 +113,7 @@ internal sealed class DirectoryListingCache
 #if FEATURE_WINDOWSINTEROP
         if (NativeMethods.IsWindows)
         {
-            _journal = new DirectoryJournal();
+            _journal = new DirectoryJournal(_statistics);
         }
 #endif
     }
@@ -119,6 +122,7 @@ internal sealed class DirectoryListingCache
     {
         _owner = owner;
         _listings = owner._listings;
+        _statistics = owner._statistics;
         _readStamp = owner._readStamp;
         _unsupportedDirectories = owner._unsupportedDirectories;
         _missingPaths = owner._missingPaths;
@@ -149,6 +153,11 @@ internal sealed class DirectoryListingCache
     internal long CachedBytes => Volatile.Read(ref _retention.Bytes);
 
     /// <summary>
+    /// Outcomes counted by this cache and every evaluation that used it.
+    /// </summary>
+    internal DirectoryCacheStatistics Statistics => _statistics;
+
+    /// <summary>
     /// Creates a view of the owner's cache for one evaluation.
     /// </summary>
     internal DirectoryListingCache CreateEvaluationCache() => new(Shared);
@@ -166,28 +175,35 @@ internal sealed class DirectoryListingCache
     internal DirectoryListingCache BeginBuild()
     {
         int oldest = Interlocked.Increment(ref _retention.Build) - MaximumIdleBuilds;
+        int dropped = 0;
         foreach (KeyValuePair<(string Directory, FileMatcher.FileSystemEntity Kind), Listing> pair in _listings)
         {
             if (pair.Value.LastUsedBuild < oldest && TryRemoveExact(_listings, pair.Key, pair.Value))
             {
                 _retention.Release(pair.Value.Size);
+                dropped++;
             }
         }
 
         foreach (KeyValuePair<string, GlobResultCache.Entry> pair in _globResults)
         {
-            if (pair.Value.LastUsedBuild < oldest)
+            if (pair.Value.LastUsedBuild < oldest && RemoveGlobResult(pair.Key, pair.Value))
             {
-                RemoveGlobResult(pair.Key, pair.Value);
+                dropped++;
             }
         }
 
         foreach (KeyValuePair<string, MissingPath> pair in _missingPaths)
         {
-            if (pair.Value.LastUsedBuild < oldest)
+            if (pair.Value.LastUsedBuild < oldest && TryRemoveExact(_missingPaths, pair.Key, pair.Value))
             {
-                TryRemoveExact(_missingPaths, pair.Key, pair.Value);
+                dropped++;
             }
+        }
+
+        if (dropped != 0)
+        {
+            _statistics.Add(DirectoryCacheCounter.IdleEntriesDropped, dropped);
         }
 
         return this;
@@ -201,27 +217,39 @@ internal sealed class DirectoryListingCache
     {
         entry.LastUsedBuild = _retention.Build;
         long size = SizeOf(key) + entry.Size;
-        // A result that is already stored is kept; see above.
-        if (_globResults.ContainsKey(key) || !_retention.TryReserve(size))
+
+        // A result that is already stored is kept; its store was counted when it was added.
+        if (_globResults.ContainsKey(key))
         {
+            return false;
+        }
+
+        if (!_retention.TryReserve(size))
+        {
+            _statistics.Record(DirectoryCacheCounter.GlobNotStoredCapacity, key);
             return false;
         }
 
         if (_globResults.TryAdd(key, entry))
         {
+            _statistics.Record(DirectoryCacheCounter.GlobStores, key);
             return true;
         }
 
+        // Another evaluation stored a result for the key meanwhile.
         _retention.Release(size);
         return false;
     }
 
-    internal void RemoveGlobResult(string key, GlobResultCache.Entry entry)
+    internal bool RemoveGlobResult(string key, GlobResultCache.Entry entry)
     {
         if (TryRemoveExact(_globResults, key, entry))
         {
             _retention.Release(SizeOf(key) + entry.Size);
+            return true;
         }
+
+        return false;
     }
 
     internal void MarkUsed(GlobResultCache.Entry entry) => MarkUsed(ref entry.LastUsedBuild);
@@ -298,11 +326,25 @@ internal sealed class DirectoryListingCache
     /// </summary>
     internal bool TryGet(string directory, FileMatcher.FileSystemEntity kind, [NotNullWhen(true)] out IReadOnlyList<string>? entries)
     {
-        if (_listings.TryGetValue((directory, kind), out Listing? listing)
-            && Validate(directory, listing) == DirectorySnapshotStatus.Valid)
+        if (!_listings.TryGetValue((directory, kind), out Listing? listing))
         {
-            entries = listing.Entries;
-            return true;
+            _statistics.Record(DirectoryCacheCounter.ListingMissesNotCached, directory);
+        }
+        else
+        {
+            DirectorySnapshotStatus status = Validate(directory, listing);
+            _statistics.Record(status switch
+            {
+                DirectorySnapshotStatus.Valid => DirectoryCacheCounter.ListingHits,
+                DirectorySnapshotStatus.Unavailable => DirectoryCacheCounter.ListingMissesUnavailable,
+                _ => DirectoryCacheCounter.ListingMissesChanged,
+            }, directory);
+
+            if (status == DirectorySnapshotStatus.Valid)
+            {
+                entries = listing.Entries;
+                return true;
+            }
         }
 
         entries = null;
@@ -332,7 +374,8 @@ internal sealed class DirectoryListingCache
         => _listings.TryGetValue((directory, kind), out Listing? listing) && listing.Version == version ? listing.Entries : null;
 
     /// <summary>
-    /// Checks that the stored listing with <paramref name="version"/> is still current, and gets its entries.
+    /// Checks that the stored listing with <paramref name="version"/> is still current, and gets its entries. A glob's check
+    /// of its dependency isn't a listing lookup, so it isn't counted like <see cref="TryGet"/>.
     /// </summary>
     internal DirectorySnapshotStatus ValidateListing(string directory, FileMatcher.FileSystemEntity kind, long version, out IReadOnlyList<string>? entries)
     {
@@ -360,7 +403,16 @@ internal sealed class DirectoryListingCache
     /// Checks whether <paramref name="path"/> is still proven missing: it was recorded missing, and the folder it would be in
     /// hasn't changed since. Any other path is a <see cref="DirectorySnapshotStatus.Mismatch"/>.
     /// </summary>
-    internal DirectorySnapshotStatus ValidateMissingPath(string path)
+    internal DirectorySnapshotStatus ValidateMissingPath(string path) => ValidateMissingPath(path, count: false);
+
+    /// <summary>
+    /// <see cref="ValidateMissingPath(string)"/> for an existence probe, which also counts the outcome. Only probes count, so
+    /// a glob that checks the same path again doesn't count it twice. A path without a record isn't counted: most probed
+    /// paths exist.
+    /// </summary>
+    internal DirectorySnapshotStatus ProbeMissingPath(string path) => ValidateMissingPath(path, count: true);
+
+    private DirectorySnapshotStatus ValidateMissingPath(string path, bool count)
     {
         if (!TryNormalizeProbePath(path, out string fullPath) || !_missingPaths.TryGetValue(fullPath, out MissingPath? missing))
         {
@@ -371,13 +423,28 @@ internal sealed class DirectoryListingCache
         DirectoryStampStatus status = ReadUncachedStamp(missing.Parent, out DirectoryChangeStamp stamp);
         if (status == DirectoryStampStatus.Unavailable)
         {
+            if (count)
+            {
+                _statistics.Record(DirectoryCacheCounter.MissingPathMissesUnavailable, path);
+            }
+
             return DirectorySnapshotStatus.Unavailable;
         }
 
         if (status == DirectoryStampStatus.Available && stamp == missing.Stamp)
         {
             MarkUsed(ref missing.LastUsedBuild);
+            if (count)
+            {
+                _statistics.Record(DirectoryCacheCounter.MissingPathHits, path);
+            }
+
             return DirectorySnapshotStatus.Valid;
+        }
+
+        if (count)
+        {
+            _statistics.Record(DirectoryCacheCounter.MissingPathMissesChanged, path);
         }
 
         TryRemoveExact(_missingPaths, fullPath, missing);
@@ -392,10 +459,23 @@ internal sealed class DirectoryListingCache
     /// child, and so the path, can't appear.
     /// </remarks>
     internal bool TryRecordMissingPath(string path, IFileSystem fileSystem)
+        => RecordMissingPath(path, fileSystem) == DirectoryCacheCounter.MissingPathRecords;
+
+    /// <summary>
+    /// <see cref="TryRecordMissingPath"/> for a path an existence probe just found missing, which also counts the outcome.
+    /// </summary>
+    internal bool TryRecordProbedMissingPath(string path, IFileSystem fileSystem)
+    {
+        DirectoryCacheCounter outcome = RecordMissingPath(path, fileSystem);
+        _statistics.Record(outcome, path);
+        return outcome == DirectoryCacheCounter.MissingPathRecords;
+    }
+
+    private DirectoryCacheCounter RecordMissingPath(string path, IFileSystem fileSystem)
     {
         if (!TryNormalizeProbePath(path, out string fullPath))
         {
-            return false;
+            return DirectoryCacheCounter.MissingPathNotRecordedUnsupportedPath;
         }
 
         try
@@ -413,9 +493,14 @@ internal sealed class DirectoryListingCache
                     continue;
                 }
 
-                if (status != DirectoryStampStatus.Available || !CanStore(stamp, DateTime.UtcNow))
+                if (status != DirectoryStampStatus.Available)
                 {
-                    return false;
+                    return DirectoryCacheCounter.MissingPathNotRecordedNoStamp;
+                }
+
+                if (!CanStore(stamp, DateTime.UtcNow))
+                {
+                    return DirectoryCacheCounter.MissingPathNotRecordedTooRecent;
                 }
 
                 // Nothing may exist at the child, whatever kind of existence check found the path missing: a record answers
@@ -423,7 +508,7 @@ internal sealed class DirectoryListingCache
                 try
                 {
                     fileSystem.GetAttributes(missingChild);
-                    return false;
+                    return DirectoryCacheCounter.MissingPathNotRecordedExists;
                 }
                 catch (FileNotFoundException)
                 {
@@ -434,11 +519,11 @@ internal sealed class DirectoryListingCache
 
                 if (_missingPaths.Count >= MaximumMissingPaths && !_missingPaths.ContainsKey(fullPath))
                 {
-                    return false;
+                    return DirectoryCacheCounter.MissingPathNotRecordedCapacity;
                 }
 
                 _missingPaths[fullPath] = new(parent, stamp, _retention.Build);
-                return true;
+                return DirectoryCacheCounter.MissingPathRecords;
             }
         }
         catch (Exception ex) when (ExceptionHandling.IsIoRelatedException(ex))
@@ -446,40 +531,49 @@ internal sealed class DirectoryListingCache
             DebugTrace.WriteLine($"Could not qualify missing path '{path}': {ex.Message}", category: nameof(DirectoryListingCache));
         }
 
-        return false;
+        return DirectoryCacheCounter.MissingPathNotRecordedNoStamp;
     }
 
     /// <summary>
     /// Whether this cache may try to read stamps of <paramref name="directory"/> at all.
     /// </summary>
-    internal bool CanAttemptSharing(string directory)
+    internal bool CanAttemptSharing(string directory) => GetBlocker(directory) is null;
+
+    /// <summary>
+    /// Why this cache can't read stamps of <paramref name="directory"/>, or <see langword="null"/> when it may try.
+    /// </summary>
+    private DirectoryCacheCounter? GetBlocker(string directory)
     {
-        if (_unsupportedDirectories.ContainsKey(directory))
+        if (_unsupportedDirectories.TryGetValue(directory, out DirectoryCacheCounter reason))
         {
-            return false;
+            return reason;
         }
 #if FEATURE_WINDOWSINTEROP
         if (NativeMethods.IsWindows && _journal is not null)
         {
             try
             {
-                return _journal.CanStamp(directory);
+                return _journal.GetBlocker(directory);
             }
             catch (Exception ex) when (ExceptionHandling.IsIoRelatedException(ex))
             {
                 // The journal can't parse the path, so it can't stamp it. The caller's own file system call reports the path.
-                return false;
+                return DirectoryCacheCounter.StampUnavailableOther;
             }
         }
 #endif
-        return true;
+        return null;
     }
 
     /// <summary>
     /// Brings an existence probe's path to the full form missing paths are recorded under.
     /// </summary>
-    /// <returns><see langword="false"/> for a path that can't be recorded.</returns>
-    private bool TryNormalizeProbePath(string path, out string fullPath)
+    /// <remarks>
+    /// A path in a directory the cache can't stamp, such as a UNC path, passes: recording it fails when its parent's stamp is
+    /// read, which counts the reason each time.
+    /// </remarks>
+    /// <returns><see langword="false"/> for a path that no folder's stamp covers.</returns>
+    private static bool TryNormalizeProbePath(string path, out string fullPath)
     {
         fullPath = string.Empty;
         try
@@ -489,8 +583,7 @@ internal sealed class DirectoryListingCache
             // A short 8.3 name ("~") is another spelling of a folder, and an alternate stream (a ":" after the drive's "C:\")
             // isn't an entry of a folder; neither is covered by a folder's stamp.
             const int DriveRootLength = 3;
-            return !(NativeMethods.IsWindows && (fullPath.IndexOf('~') >= 0 || fullPath.IndexOf(':', DriveRootLength) >= 0))
-                && CanAttemptSharing(fullPath);
+            return !(NativeMethods.IsWindows && (fullPath.IndexOf('~') >= 0 || fullPath.IndexOf(':', DriveRootLength) >= 0));
         }
         catch (Exception ex) when (ExceptionHandling.IsIoRelatedException(ex))
         {
@@ -558,7 +651,11 @@ internal sealed class DirectoryListingCache
 
         lock (_evaluationStamps)
         {
-            if (!_evaluationStamps.TryGetValue(directory, out StampRead read))
+            if (_evaluationStamps.TryGetValue(directory, out StampRead read))
+            {
+                _statistics.Increment(DirectoryCacheCounter.StampEvaluationReuse);
+            }
+            else
             {
                 DirectoryStampStatus status = ReadUncachedStamp(directory, out DirectoryChangeStamp current);
                 read = new(status, current);
@@ -574,8 +671,9 @@ internal sealed class DirectoryListingCache
     {
         try
         {
-            if (!CanAttemptSharing(directory))
+            if (GetBlocker(directory) is DirectoryCacheCounter blocker)
             {
+                _statistics.Record(blocker, directory);
                 stamp = default;
                 return DirectoryStampStatus.Unavailable;
             }
@@ -590,19 +688,33 @@ internal sealed class DirectoryListingCache
                 return _journal.ReadStamp(directory, out stamp, _driveLetters);
             }
 #endif
-            DirectoryStampStatus status = DirectoryChangeTime.Read(directory, out stamp, out bool unsupportedFileSystem);
-
-            // A relative path names another directory once the current directory changes, so only full paths are remembered.
-            if (unsupportedFileSystem && Path.IsPathRooted(directory) && _unsupportedDirectories.Count < MaximumUnsupportedDirectories)
+            DirectoryStampStatus status = DirectoryChangeTime.Read(directory, out stamp, out DirectoryCacheCounter? unsupportedFileSystemKind);
+            if (unsupportedFileSystemKind is DirectoryCacheCounter reason)
             {
-                _unsupportedDirectories.TryAdd(directory, 0);
+                // A relative path names another directory once the current directory changes, so only full paths are remembered.
+                if (Path.IsPathRooted(directory) && _unsupportedDirectories.Count < MaximumUnsupportedDirectories)
+                {
+                    _unsupportedDirectories.TryAdd(directory, reason);
+                }
+
+                _statistics.Record(reason, directory);
+                return status;
             }
 
+            _statistics.Record(status switch
+            {
+                DirectoryStampStatus.Available => DirectoryCacheCounter.StampReads,
+                DirectoryStampStatus.Missing => DirectoryCacheCounter.StampMissing,
+                // The system can't give stamps at all, such as Linux before 5.8.
+                _ when DirectoryChangeTime.IsTurnedOff => DirectoryCacheCounter.StampUnavailableUnsupportedFileSystem,
+                _ => DirectoryCacheCounter.StampUnavailableOther,
+            }, directory);
             return status;
         }
         catch (Exception ex) when (ExceptionHandling.IsIoRelatedException(ex))
         {
             DebugTrace.WriteLine($"Could not read the stamp of '{directory}': {ex.Message}", category: nameof(DirectoryListingCache));
+            _statistics.Record(DirectoryCacheCounter.StampUnavailableOther, directory);
             stamp = default;
             return DirectoryStampStatus.Unavailable;
         }

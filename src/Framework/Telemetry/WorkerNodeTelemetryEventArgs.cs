@@ -10,7 +10,10 @@ namespace Microsoft.Build.Framework.Telemetry;
 internal sealed class WorkerNodeTelemetryEventArgs(IWorkerNodeTelemetryData workerNodeTelemetryData) : BuildEventArgs
 {
     private const int PayloadMarker = int.MaxValue;
-    private const int CurrentPayloadVersion = 2;
+
+    // 1: task and target details, without the marker. 2: adds the marker, the version and target outcome counts.
+    // 3: adds the directory cache counters. A reader accepts every earlier version.
+    private const int CurrentPayloadVersion = 3;
 
     public WorkerNodeTelemetryEventArgs()
         : this(new WorkerNodeTelemetryData())
@@ -48,6 +51,20 @@ internal sealed class WorkerNodeTelemetryEventArgs(IWorkerNodeTelemetryData work
         writer.Write(WorkerNodeTelemetryData.SkippedDueToUpToDateCount);
         writer.Write(WorkerNodeTelemetryData.SkippedDueToConditionCount);
         writer.Write(WorkerNodeTelemetryData.SkippedDueToPreviouslyBuiltCount);
+
+        IReadOnlyList<long>? directoryCacheCounters = WorkerNodeTelemetryData.DirectoryCacheCounters;
+        if (directoryCacheCounters is null)
+        {
+            writer.Write7BitEncodedInt(0);
+        }
+        else
+        {
+            writer.Write7BitEncodedInt(directoryCacheCounters.Count);
+            foreach (long counter in directoryCacheCounters)
+            {
+                writer.Write(counter);
+            }
+        }
     }
 
     internal override void CreateFromStream(BinaryReader reader, int version)
@@ -57,7 +74,7 @@ internal sealed class WorkerNodeTelemetryEventArgs(IWorkerNodeTelemetryData work
         if (count == PayloadMarker)
         {
             payloadVersion = reader.Read7BitEncodedInt();
-            if (payloadVersion != CurrentPayloadVersion)
+            if (payloadVersion is < 2 or > CurrentPayloadVersion)
             {
                 throw new InvalidDataException($"Unsupported worker telemetry payload version {payloadVersion}.");
             }
@@ -100,7 +117,7 @@ internal sealed class WorkerNodeTelemetryEventArgs(IWorkerNodeTelemetryData work
             targetsExecutionData.Add(key, new TargetExecutionStats(wasExecuted, skipReason));
         }
 
-        WorkerNodeTelemetryData = payloadVersion >= 2
+        WorkerNodeTelemetryData data = payloadVersion >= 2
             ? new WorkerNodeTelemetryData(
                 tasksExecutionData,
                 targetsExecutionData,
@@ -112,6 +129,20 @@ internal sealed class WorkerNodeTelemetryEventArgs(IWorkerNodeTelemetryData work
                 reader.ReadInt32(),
                 reader.ReadInt32())
             : new WorkerNodeTelemetryData(tasksExecutionData, targetsExecutionData);
+
+        count = payloadVersion >= 3 ? reader.Read7BitEncodedInt() : 0;
+        if (count > 0)
+        {
+            var directoryCacheCounters = new long[count];
+            for (int i = 0; i < count; i++)
+            {
+                directoryCacheCounters[i] = reader.ReadInt64();
+            }
+
+            data.AddDirectoryCacheCounters(directoryCacheCounters);
+        }
+
+        WorkerNodeTelemetryData = data;
     }
 
     private static void WriteToStream(BinaryWriter writer, TaskOrTargetTelemetryKey key)

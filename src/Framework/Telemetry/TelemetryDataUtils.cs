@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Build.Shared;
 using static Microsoft.Build.Framework.Telemetry.BuildInsights;
 
 namespace Microsoft.Build.Framework.Telemetry
@@ -59,9 +60,59 @@ namespace Microsoft.Build.Framework.Telemetry
                 includeTargetDetails ? GetTargetsDetails(telemetryData.TargetsExecutionData) : [],
                 GetTargetsSummary(targetsSummary),
                 GetTasksSummary(tasksSummary),
-                incrementality);
+                incrementality,
+                GetDirectoryCacheInfo(telemetryData.DirectoryCacheCounters, ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)));
 
             return new NodeTelemetry(buildInsights);
+        }
+
+        /// <summary>
+        /// Summarizes the shared directory cache outcomes reported by the nodes of a build.
+        /// </summary>
+        /// <param name="counters">The outcomes, indexed by <see cref="DirectoryCacheCounter"/>.</param>
+        /// <param name="enabled">Whether the change wave that enables the shared directory cache is enabled.</param>
+        internal static DirectoryCacheInfo GetDirectoryCacheInfo(IReadOnlyList<long>? counters, bool enabled)
+        {
+            if (!enabled)
+            {
+                return new DirectoryCacheInfo("DisabledByChangeWave", PrimaryUnavailableReason: null, []);
+            }
+
+            var nonzero = new Dictionary<string, long>();
+            string? primaryUnavailableReason = null;
+            long available = 0;
+            long unavailable = 0;
+            long mostFrequent = 0;
+            for (int i = 0; counters is not null && i < counters.Count && i < DirectoryCacheStatistics.CounterCount; i++)
+            {
+                long value = counters[i];
+                if (value == 0)
+                {
+                    continue;
+                }
+
+                var counter = (DirectoryCacheCounter)i;
+                nonzero[DirectoryCacheStatistics.GetName(i)] = value;
+                if (counter is DirectoryCacheCounter.StampReads or DirectoryCacheCounter.StampVerifiedReuse)
+                {
+                    available += value;
+                }
+                else if (counter is >= DirectoryCacheCounter.StampUnavailableNoDriveLetter and <= DirectoryCacheCounter.StampUnavailableOther)
+                {
+                    unavailable += value;
+                    if (value > mostFrequent)
+                    {
+                        mostFrequent = value;
+                        primaryUnavailableReason = DirectoryCacheStatistics.GetName(i);
+                    }
+                }
+            }
+
+            // Evaluations that read no directory stamp through the cache didn't use it.
+            bool used = nonzero.ContainsKey(nameof(DirectoryCacheCounter.EvaluationsUsingCache)) && (available != 0 || unavailable != 0);
+            return used
+                ? new DirectoryCacheInfo(unavailable == 0 ? "Active" : available == 0 ? "Unavailable" : "PartiallyAvailable", primaryUnavailableReason, nonzero)
+                : new DirectoryCacheInfo("NotUsed", PrimaryUnavailableReason: null, nonzero);
         }
 
         /// <summary>
@@ -405,7 +456,7 @@ namespace Microsoft.Build.Framework.Telemetry
         {
             Dictionary<string, object> IActivityTelemetryDataHolder.GetActivityProperties()
             {
-                Dictionary<string, object> properties = new(6)
+                Dictionary<string, object> properties = new(7)
                 {
                     [BuildInsightsSchemaVersionPropertyName] = CurrentBuildInsightsSchemaVersion,
                     [nameof(BuildInsights.TargetsSummary)] = insights.TargetsSummary,
@@ -415,6 +466,7 @@ namespace Microsoft.Build.Framework.Telemetry
                 AddIfNotEmpty(nameof(BuildInsights.Targets), insights.Targets);
                 AddIfNotEmpty(nameof(BuildInsights.Tasks), insights.Tasks);
                 AddIfNotNull(nameof(BuildInsights.Incrementality), insights.Incrementality);
+                AddIfNotNull(nameof(BuildInsights.DirectoryCache), insights.DirectoryCache);
 
                 return properties;
 
