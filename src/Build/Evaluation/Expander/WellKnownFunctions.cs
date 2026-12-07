@@ -749,7 +749,7 @@ namespace Microsoft.Build.Evaluation.Expander
             {
                 if (ParseArgs.TryGetArg(args, out string? arg0))
                 {
-                    returnVal = IntrinsicFunctions.FileExists(arg0);
+                    returnVal = IntrinsicFunctions.FileExists(arg0, EvaluationFileSystem(fileSystem));
                     return true;
                 }
             }
@@ -757,12 +757,20 @@ namespace Microsoft.Build.Evaluation.Expander
             {
                 if (ParseArgs.TryGetArg(args, out string? arg0))
                 {
-                    returnVal = IntrinsicFunctions.DirectoryExists(arg0);
+                    returnVal = IntrinsicFunctions.DirectoryExists(arg0, EvaluationFileSystem(fileSystem));
                     return true;
                 }
             }
             return false;
         }
+
+        /// <summary>
+        /// The build evaluation's caching file system, which reuses existence answers, or null to probe the disk. Targets run
+        /// with <see cref="FileSystems.Default"/>, and other evaluations' hosts keep their file system after evaluation, so
+        /// their checks stay live.
+        /// </summary>
+        private static IFileSystem? EvaluationFileSystem(IFileSystem fileSystem)
+            => fileSystem is CachingFileSystemWrapper { ServesBuildEvaluation: true } ? fileSystem : null;
 
         /// <summary>
         /// Shortcut to avoid calling into binding if we recognize some most common functions.
@@ -853,6 +861,39 @@ namespace Microsoft.Build.Evaluation.Expander
                 else if (receiverType == typeof(Path))
                 {
                     return TryExecutePathFunction(methodName, out returnVal, args);
+                }
+                else if ((receiverType == typeof(File) || receiverType == typeof(Directory))
+                    && string.Equals(methodName, nameof(File.Exists), StringComparison.OrdinalIgnoreCase)
+                    && EvaluationFileSystem(fileSystem) is IFileSystem evaluationFileSystem
+                    && ParseArgs.TryGetArg(args, out string? path))
+                {
+                    // Nothing exists at an empty path, often an unset property; Path.GetFullPath would throw for it.
+                    if (path.Length == 0)
+                    {
+                        returnVal = false;
+                        return true;
+                    }
+
+                    try
+                    {
+                        // A full path, so that a cached answer never depends on the working directory.
+                        path = Path.GetFullPath(path);
+
+                        // At MAX_PATH and beyond, MSBuild's Windows file system and System.IO can answer differently; let the
+                        // usual call answer, as it always did.
+                        if (NativeMethods.IsWindows && path.Length >= NativeMethods.MAX_PATH)
+                        {
+                            return false;
+                        }
+
+                        returnVal = receiverType == typeof(File) ? evaluationFileSystem.FileExists(path) : evaluationFileSystem.DirectoryExists(path);
+                        return true;
+                    }
+                    catch (Exception ex) when (ExceptionHandling.IsIoRelatedException(ex))
+                    {
+                        // Let the usual call answer, or report the error.
+                        return false;
+                    }
                 }
                 else if (receiverType == typeof(Version))
                 {

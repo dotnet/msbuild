@@ -47,6 +47,10 @@ namespace Microsoft.Build.Execution
         /// </summary>
         private static ProjectRootElementCacheBase s_projectRootElementCacheBase;
 
+        // Static because a reused worker process constructs a new node object for each build. A worker runs one build at a
+        // time, and starts or clears the cache only between them.
+        private static DirectoryListingCache s_directoryListingCache;
+
         /// <summary>
         /// The endpoint used to talk to the host.
         /// </summary>
@@ -569,6 +573,18 @@ namespace Microsoft.Build.Execution
         /// </summary>
         private void CleanupCaches()
         {
+            // A node that won't be reused drops its directory cache, which also closes the change journals it holds open.
+            if (_shutdownReason != NodeEngineShutdownReason.BuildCompleteReuse)
+            {
+                s_directoryListingCache?.Clear();
+                s_directoryListingCache = null;
+            }
+
+            if (_buildParameters is not null)
+            {
+                _buildParameters.DirectoryListingCache = null;
+            }
+
             if (_componentFactories.GetComponent(BuildComponentType.ConfigCache) is IConfigCache configCache)
             {
                 configCache.ClearConfigurations();
@@ -767,6 +783,9 @@ namespace Microsoft.Build.Execution
 
             Traits.UpdateFromEnvironment();
             DotnetHostEnvironmentHelper.ClearBootstrapDotnetRootEnvironment(_buildParameters.BuildProcessEnvironment);
+            _buildParameters.DirectoryListingCache = _buildParameters.CanShareDirectoryCache
+                ? (s_directoryListingCache ??= new DirectoryListingCache()).BeginBuild()
+                : null;
 
             // We want to make sure the global project collection has the toolsets which were defined on the parent
             // so that any custom toolsets defined can be picked up by tasks who may use the global project collection but are

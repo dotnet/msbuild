@@ -317,6 +317,7 @@ namespace Microsoft.Build.Execution
             DetailedSummary = other.DetailedSummary;
             _shutdownInProcNodeOnBuildFinish = other._shutdownInProcNodeOnBuildFinish;
             ProjectRootElementCache = other.ProjectRootElementCache;
+            DirectoryListingCache = other.DirectoryListingCache;
             ResetCaches = other.ResetCaches;
             LegacyThreadingSemantics = other.LegacyThreadingSemantics;
             SaveOperatingEnvironment = other.SaveOperatingEnvironment;
@@ -829,6 +830,22 @@ namespace Microsoft.Build.Execution
         /// </summary>
         internal ProjectRootElementCacheBase ProjectRootElementCache { get; set; }
 
+        /// <summary>
+        /// The directory cache that the build's evaluations share, or <see langword="null"/> when they don't share one. The
+        /// build manager and each worker node set it from their own long-lived cache when a build starts.
+        /// </summary>
+        internal DirectoryListingCache DirectoryListingCache { get; set; }
+
+        /// <summary>
+        /// Whether the build's evaluations may share a directory cache. A shared cache answers some evaluations without
+        /// touching the disk, so file access reporting, which must see each project's own accesses, turns it off.
+        /// </summary>
+        internal bool CanShareDirectoryCache => ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)
+#if FEATURE_REPORTFILEACCESSES
+            && !ReportFileAccesses
+#endif
+            ;
+
 #if FEATURE_APPDOMAIN
         /// <summary>
         /// Information for configuring child AppDomains.
@@ -1035,6 +1052,7 @@ namespace Microsoft.Build.Execution
             translator.Translate(ref _ParserIgnoreConfiguration, ParserIgnoreConfiguration.FactoryForDeserialization);
 
             // ProjectRootElementCache is not transmitted.
+            // DirectoryListingCache is process-local and supplied by the build manager or worker.
             // ResetCaches is not transmitted.
             // LegacyThreadingSemantics is not transmitted.
             // InputResultsCacheFiles and OutputResultsCacheFile are not transmitted, as they are only used by the BuildManager

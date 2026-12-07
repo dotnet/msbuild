@@ -160,6 +160,12 @@ namespace Microsoft.Build.Execution
         private BuildParameters? _buildParameters;
 
         /// <summary>
+        /// The directory cache this build manager's evaluations share. It lives across builds, dropping entries the last builds
+        /// didn't use, until <see cref="ResetCaches()"/> or <see cref="Dispose()"/> clears it.
+        /// </summary>
+        private DirectoryListingCache? _directoryListingCache;
+
+        /// <summary>
         /// The current pending and active submissions.
         /// </summary>
         /// <remarks>
@@ -647,6 +653,9 @@ namespace Microsoft.Build.Execution
 
                 // Clone off the build parameters.
                 _buildParameters = parameters?.Clone() ?? new BuildParameters();
+                _buildParameters.DirectoryListingCache = _buildParameters.CanShareDirectoryCache
+                    ? (_directoryListingCache ??= new DirectoryListingCache()).BeginBuild()
+                    : null;
                 bool strictMode = _buildParameters.MultiThreaded
                     && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_12);
                 var buildEntryDirectory = strictMode
@@ -903,7 +912,9 @@ namespace Microsoft.Build.Execution
 
                 if (usesInputCaches || _buildParameters.ResetCaches || _configCache!.IsConfigCacheSizeLargerThanThreshold())
                 {
-                    ResetCaches();
+                    // BuildParameters.ResetCaches is on by default, so this runs for most builds. The directory cache drops what
+                    // the last builds didn't use by itself; only an explicit ResetCaches() clears it.
+                    ResetCaches(clearDirectoryListings: false);
                 }
                 else
                 {
@@ -1049,14 +1060,23 @@ namespace Microsoft.Build.Execution
             => (_nodeManager?.GetProcesses() ?? []).Concat(_taskHostNodeManager?.GetProcesses() ?? []);
 
         /// <summary>
-        /// Clears out all of the cached information.
+        /// Clears out all of the cached information, including this build manager's shared directory cache, which
+        /// <see cref="BuildParameters.ResetCaches"/> keeps between builds. Worker nodes keep their own directory caches.
         /// </summary>
         public void ResetCaches()
+            => ResetCaches(clearDirectoryListings: true);
+
+        private void ResetCaches(bool clearDirectoryListings)
         {
             lock (_syncLock)
             {
                 ErrorIfState(BuildManagerState.WaitingForBuildToComplete, "WaitingForEndOfBuild");
                 ErrorIfState(BuildManagerState.Building, "BuildInProgress");
+
+                if (clearDirectoryListings)
+                {
+                    _directoryListingCache?.Clear();
+                }
 
                 _configCache = ((IBuildComponentHost)this).GetComponent<IConfigCache>(BuildComponentType.ConfigCache);
                 _resultsCache = ((IBuildComponentHost)this).GetComponent<IResultsCache>(BuildComponentType.ResultsCache);
@@ -2733,6 +2753,10 @@ namespace Microsoft.Build.Execution
             _nodeIdToKnownConfigurations.Clear();
             _nextUnnamedProjectId = 1;
 
+            // The build is over. The cache stays for the next build, which attaches it again; detached, the parameters, which
+            // outlive the build, don't keep it alive after the build manager is disposed.
+            _buildParameters?.DirectoryListingCache = null;
+
             if (_configCache != null)
             {
                 foreach (BuildRequestConfiguration config in _configCache)
@@ -3774,6 +3798,10 @@ namespace Microsoft.Build.Execution
 
                     // We should always have finished cleaning up before calling Dispose.
                     RequireState(BuildManagerState.Idle, "ShouldNotDisposeWhenBuildManagerActive");
+
+                    // Clearing also closes the change journals the cache holds open.
+                    _directoryListingCache?.Clear();
+                    _directoryListingCache = null;
 
                     _componentFactories?.ShutdownComponents();
 

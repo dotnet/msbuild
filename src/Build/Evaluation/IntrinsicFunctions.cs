@@ -533,8 +533,16 @@ namespace Microsoft.Build.Evaluation
         /// <param name="path">The path to check</param>
         /// <returns></returns>
         public static bool FileExists(string path)
+            => FileExists(path, null);
+
+        /// <summary>
+        /// Like <see cref="FileExists(string)"/>, but asks <paramref name="fileSystem"/> when given. Property functions bind only to
+        /// public methods, so they never see this overload.
+        /// </summary>
+        internal static bool FileExists(string path, IFileSystem fileSystem)
         {
-            return FileUtilities.FileExistsNoThrow(FixSeparatorsAndResolveAgainstThreadWorkingDirectory(path));
+            path = FixSeparatorsAndResolveAgainstThreadWorkingDirectory(path);
+            return FileUtilities.FileExistsNoThrow(path, FileSystemFor(path, fileSystem));
         }
 
         /// <summary>
@@ -543,9 +551,28 @@ namespace Microsoft.Build.Evaluation
         /// <param name="path">The path to check</param>
         /// <returns></returns>
         public static bool DirectoryExists(string path)
+            => DirectoryExists(path, null);
+
+        /// <summary>
+        /// Like <see cref="DirectoryExists(string)"/>, but asks <paramref name="fileSystem"/> when given; see
+        /// <see cref="FileExists(string, IFileSystem)"/>.
+        /// </summary>
+        internal static bool DirectoryExists(string path, IFileSystem fileSystem)
         {
-            return FileUtilities.DirectoryExistsNoThrow(FixSeparatorsAndResolveAgainstThreadWorkingDirectory(path));
+            path = FixSeparatorsAndResolveAgainstThreadWorkingDirectory(path);
+            return FileUtilities.DirectoryExistsNoThrow(path, FileSystemFor(path, fileSystem));
         }
+
+        /// <summary>
+        /// <paramref name="fileSystem"/>, which may remember its answers by path, for a full path; null for any other path, which
+        /// names another file once the working directory changes.
+        /// </summary>
+        private static IFileSystem FileSystemFor(string path, IFileSystem fileSystem)
+#if NETFRAMEWORK
+            => fileSystem is not null && Microsoft.IO.Path.IsPathFullyQualified(path) ? fileSystem : null;
+#else
+            => fileSystem is not null && Path.IsPathFullyQualified(path) ? fileSystem : null;
+#endif
 
         /// <summary>
         /// As <see cref="ResolveAgainstThreadWorkingDirectory"/>, but normalizes directory separators first.
