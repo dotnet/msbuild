@@ -1110,6 +1110,15 @@ namespace Microsoft.Build.Execution
                     return creatableByFactory != null;
                 }
 
+                // Preserve the name check in TaskFactoryWrapper.IsCreatableByFactory before rejecting a candidate.
+                if ((isMultiThreadedBuild || Traits.Instance.ForceTaskFactoryOutOfProc) &&
+                    !String.Equals(TaskFactoryAttributeName, AssemblyTaskFactory, StringComparison.OrdinalIgnoreCase) &&
+                    !String.Equals(TaskFactoryAttributeName, TaskHostFactory, StringComparison.OrdinalIgnoreCase) &&
+                    !String.Equals(taskName, RegisteredName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
                 bool haveTaskFactory = GetTaskFactory(targetLoggingContext, elementLocation, taskProjectFile, isMultiThreadedBuild);
 
                 // Create task Factory will only actually create a factory once.
