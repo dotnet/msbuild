@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Build.BackEnd;
 using Microsoft.Build.Construction;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
@@ -18,6 +19,7 @@ using Microsoft.Build.ProjectCache;
 using Microsoft.Build.Shared;
 using Microsoft.Build.Unittest;
 using Microsoft.Build.UnitTests;
+using Microsoft.Build.UnitTests.BackEnd;
 using Microsoft.Build.UnitTests.Shared;
 using Microsoft.Build.Utilities;
 using Shouldly;
@@ -255,6 +257,7 @@ namespace Microsoft.Build.Engine.UnitTests.ProjectCache
         {
             public Func<CacheContext, PluginLoggerBase, CancellationToken, Task>? BeginBuildImplementation { get; set; }
             public Func<BuildRequestData, PluginLoggerBase, CancellationToken, Task<CacheResult>>? GetCacheResultImplementation { get; set; }
+            public Func<PluginLoggerBase, CancellationToken, Task>? EndBuildImplementation { get; set; }
 
             public override Task BeginBuildAsync(CacheContext context, PluginLoggerBase logger, CancellationToken cancellationToken)
             {
@@ -275,7 +278,9 @@ namespace Microsoft.Build.Engine.UnitTests.ProjectCache
 
             public override Task EndBuildAsync(PluginLoggerBase logger, CancellationToken cancellationToken)
             {
-                return Task.CompletedTask;
+                return EndBuildImplementation != null
+                    ? EndBuildImplementation(logger, cancellationToken)
+                    : Task.CompletedTask;
             }
         }
 
@@ -1113,6 +1118,104 @@ namespace Microsoft.Build.Engine.UnitTests.ProjectCache
             cacheContext.Graph.ShouldBeSameAs(graph);
             cacheContext.GraphEntryPoints.ShouldBeNull();
             cacheContext.RequestedTargets.ShouldBe(new[] { "Build" });
+        }
+
+        [Fact]
+        public async Task ShutdownDoesNotStartAPluginWhoseWarmUpNeverRan()
+        {
+            // The build is cancelled before the warm-up runs: the plugin is registered but was never started.
+            ProjectGraph graph = Helpers.CreateProjectGraph(_env, new Dictionary<int, int[]?> { { 1, null } });
+
+            int beginBuildCalls = 0;
+            var mockCache = new ConfigurableMockCache
+            {
+                BeginBuildImplementation = (_, _, _) =>
+                {
+                    Interlocked.Increment(ref beginBuildCalls);
+                    return Task.CompletedTask;
+                },
+            };
+
+            using var buildManager = new BuildManager();
+            var projectCacheService = new ProjectCacheService(
+                buildManager,
+                new MockLoggingService(_output.WriteLine),
+#if FEATURE_REPORTFILEACCESSES
+                fileAccessManager: null!,
+#endif
+                new ConfigCache(),
+                ProjectCacheDescriptor.FromInstance(mockCache));
+
+            using var cancellationTokenSource = new CancellationTokenSource();
+            cancellationTokenSource.Cancel();
+            projectCacheService.InitializePluginsForGraph(graph, new[] { "Build" }, cancellationTokenSource.Token);
+
+            await projectCacheService.DisposeAsync();
+
+            beginBuildCalls.ShouldBe(0);
+        }
+
+        [Fact]
+        public async Task ShutdownEndsAPluginWhoseStartIsUnderWay()
+        {
+            ProjectGraph graph = Helpers.CreateProjectGraph(_env, new Dictionary<int, int[]?> { { 1, null } });
+
+            var beginBuildEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseBeginBuild = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int beginBuildCalls = 0;
+            int endBuildCalls = 0;
+            var mockCache = new ConfigurableMockCache
+            {
+                BeginBuildImplementation = async (_, _, _) =>
+                {
+                    Interlocked.Increment(ref beginBuildCalls);
+                    beginBuildEntered.TrySetResult(true);
+                    await releaseBeginBuild.Task;
+                },
+                EndBuildImplementation = (_, _) =>
+                {
+                    Interlocked.Increment(ref endBuildCalls);
+                    return Task.CompletedTask;
+                },
+            };
+
+            // On .NET Framework, the plugin's initialization reads BuildParameters.ReportFileAccesses after BeginBuildAsync: BeginBuild sets them.
+            using var buildManager = new BuildManager();
+            buildManager.BeginBuild(new BuildParameters());
+            try
+            {
+                var projectCacheService = new ProjectCacheService(
+                    buildManager,
+                    new MockLoggingService(_output.WriteLine),
+#if FEATURE_REPORTFILEACCESSES
+                    fileAccessManager: null!,
+#endif
+                    new ConfigCache(),
+                    ProjectCacheDescriptor.FromInstance(mockCache));
+
+                projectCacheService.InitializePluginsForGraph(graph, new[] { "Build" }, CancellationToken.None);
+                (await Task.WhenAny(beginBuildEntered.Task, Task.Delay(TimeSpan.FromMinutes(1)))).ShouldBeSameAs(beginBuildEntered.Task, "The warm-up did not start the plugin.");
+
+                // Shutdown starts while BeginBuildAsync is still running: it must wait for it, then end the plugin.
+                Task dispose = projectCacheService.DisposeAsync().AsTask();
+
+                // A negative check: with BeginBuildAsync blocked, it cannot fail however slow the machine is.
+                await Task.Delay(100);
+                dispose.IsCompleted.ShouldBeFalse();
+                endBuildCalls.ShouldBe(0);
+
+                releaseBeginBuild.SetResult(true);
+                (await Task.WhenAny(dispose, Task.Delay(TimeSpan.FromMinutes(1)))).ShouldBeSameAs(dispose, "DisposeAsync did not complete.");
+                await dispose;
+
+                beginBuildCalls.ShouldBe(1);
+                endBuildCalls.ShouldBe(1);
+            }
+            finally
+            {
+                releaseBeginBuild.TrySetResult(true);
+                buildManager.EndBuild();
+            }
         }
 
         [Fact]

@@ -55,7 +55,7 @@ namespace Microsoft.Build.ProjectCache
 
         private bool _isVsScenario;
 
-        private bool _isDisposed;
+        private volatile bool _isDisposed;
 
         private record struct ProjectCachePlugin(
             string Name,
@@ -134,6 +134,12 @@ namespace Microsoft.Build.ProjectCache
                         s_parallelOptions,
                         plugin =>
                         {
+                            // Once the build is cancelled, a plugin no one has started yet stays unstarted.
+                            if (cancellationToken.IsCancellationRequested)
+                            {
+                                return;
+                            }
+
                             // Intentionally fire-and-forget to asynchronously initialize the plugin. Any exceptions will bubble up later when querying.
                             _ = plugin.Value;
                         });
@@ -197,7 +203,35 @@ namespace Microsoft.Build.ProjectCache
                 projectCacheDescriptor,
                 // The use of Lazy is because ConcurrentDictionary doesn't guarantee the value factory executes only once if there are multiple simultaneous callers,
                 // so this ensures that CreateAndInitializePluginAsync is only called exactly once.
-                descriptor => new Lazy<Task<ProjectCachePlugin>>(() => CreateAndInitializePluginAsync(descriptor, projectGraph, buildRequestConfiguration, requestedTargets, cancellationToken)));
+                descriptor => new Lazy<Task<ProjectCachePlugin>>(() => StartPluginUnlessDisposed(descriptor, projectGraph, buildRequestConfiguration, requestedTargets, cancellationToken)));
+
+        /// <summary>
+        /// DisposeAsync forces the Lazy of every registered plugin, to end it. When DisposeAsync is the first to force it, the plugin
+        /// was never started: it is not started then. A plugin whose start already began is awaited and ended instead, since the
+        /// Lazy runs this only once.
+        /// </summary>
+        [RequiresUnreferencedCode("Loads a project cache plugin assembly from disk and reflects over its types, which is incompatible with trimming.")]
+        private Task<ProjectCachePlugin> StartPluginUnlessDisposed(
+            ProjectCacheDescriptor projectCacheDescriptor,
+            ProjectGraph? projectGraph,
+            BuildRequestConfiguration? buildRequestConfiguration,
+            ICollection<string> requestedTargets,
+            CancellationToken cancellationToken)
+        {
+            if (!_isDisposed)
+            {
+                return CreateAndInitializePluginAsync(projectCacheDescriptor, projectGraph, buildRequestConfiguration, requestedTargets, cancellationToken);
+            }
+
+            // No instance: DisposeAsync skips it, and a late query gets this exception.
+            string name = projectCacheDescriptor.PluginInstance?.GetType().Name ?? projectCacheDescriptor.PluginAssemblyPath ?? string.Empty;
+            var notStarted = ExceptionDispatchInfo.Capture(new ObjectDisposedException(nameof(ProjectCacheService)));
+#if FEATURE_REPORTFILEACCESSES
+            return Task.FromResult(new ProjectCachePlugin(name, PluginInstance: null, HandlerRegistration: null, notStarted));
+#else
+            return Task.FromResult(new ProjectCachePlugin(name, PluginInstance: null, notStarted));
+#endif
+        }
 
         private IEnumerable<ProjectCacheDescriptor> GetProjectCacheDescriptors(ProjectInstance projectInstance)
         {
