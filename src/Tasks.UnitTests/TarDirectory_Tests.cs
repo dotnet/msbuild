@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Formats.Tar;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Threading;
 using Microsoft.Build.Utilities;
 using Microsoft.Build.UnitTests;
@@ -19,7 +20,15 @@ namespace Microsoft.Build.Tasks.UnitTests
 {
     public class TarDirectory_Tests
     {
-        private readonly MockEngine _mockEngine = new MockEngine();
+        private readonly ITestOutputHelper _output;
+
+        private readonly MockEngine _mockEngine;
+
+        public TarDirectory_Tests(ITestOutputHelper output)
+        {
+            _output = output;
+            _mockEngine = new MockEngine(output);
+        }
 
         [Theory]
         [InlineData(TarDirectory.TarCompression.None)]
@@ -483,6 +492,389 @@ namespace Microsoft.Build.Tasks.UnitTests
             tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
 
             return File.ReadAllBytes(tarFilePath);
+        }
+
+        [Theory]
+        [InlineData("2001", "2001", null, null, 2001, 2001, "", "")]
+        [InlineData(null, null, "root", "root", 0, 0, "root", "root")]
+        [InlineData("1000", null, "builder", null, 1000, 0, "builder", "")]
+        public void RecordsSpecifiedOwnershipOnEveryEntry(string? ownerId, string? groupId, string? ownerName, string? groupName, int expectedUid, int expectedGid, string expectedUserName, string expectedGroupName)
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            TransientTestFile file = testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+            TransientTestFolder subFolder = testEnvironment.CreateFolder(Path.Combine(sourceFolder.Path, "sub"));
+            testEnvironment.CreateFile(subFolder, "nested.txt", "nested");
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                OwnerId = ownerId,
+                GroupId = groupId,
+                OwnerName = ownerName,
+                GroupName = groupName,
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            List<PosixTarEntry> entries = [];
+            using (FileStream stream = new FileStream(tarFilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (TarReader reader = new TarReader(stream))
+            {
+                for (TarEntry? entry = reader.GetNextEntry(); entry is not null; entry = reader.GetNextEntry())
+                {
+                    entries.Add(entry.ShouldBeAssignableTo<PosixTarEntry>()!);
+                }
+            }
+
+            entries.Select(entry => entry.Name).ShouldBe(["file.txt", "sub/", "sub/nested.txt"]);
+            entries.ShouldAllBe(entry => entry.Uid == expectedUid && entry.Gid == expectedGid && entry.UserName == expectedUserName && entry.GroupName == expectedGroupName);
+
+            // Overriding the ownership must not stamp the entries like DeterministicTimestamp does.
+            entries[0].ModificationTime.ShouldBe(new DateTimeOffset(File.GetLastWriteTimeUtc(file.Path)), TimeSpan.FromSeconds(1));
+        }
+
+        [Theory]
+        [InlineData(nameof(TarDirectory.OwnerId), "-1")]
+        [InlineData(nameof(TarDirectory.OwnerId), "root")]
+        [InlineData(nameof(TarDirectory.GroupId), "99999999999")]
+        public void InvalidOwnershipIdLogsError(string parameterName, string value)
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                OwnerId = parameterName == nameof(TarDirectory.OwnerId) ? value : null,
+                GroupId = parameterName == nameof(TarDirectory.GroupId) ? value : null,
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4328", customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldContain(parameterName, customMessage: _mockEngine.Log);
+            File.Exists(tarFilePath).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void OwnershipNamesAreNotSupportedWithV7Format()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                Format = nameof(TarEntryFormat.V7),
+                GroupName = "root",
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4329", customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldContain(nameof(TarDirectory.GroupName), customMessage: _mockEngine.Log);
+            File.Exists(tarFilePath).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void OwnershipDoesNotChangeEntryModes()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+            testEnvironment.CreateFolder(Path.Combine(sourceFolder.Path, "sub"));
+
+            List<UnixFileMode> GetModes(string? ownerId)
+            {
+                string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+                TarDirectory tarDirectory = new TarDirectory
+                {
+                    BuildEngine = _mockEngine,
+                    DestinationFile = new TaskItem(tarFilePath),
+                    SourceDirectory = new TaskItem(sourceFolder.Path),
+                    OwnerId = ownerId,
+                    TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                };
+
+                tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
+
+                List<UnixFileMode> modes = [];
+                using FileStream stream = new FileStream(tarFilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using TarReader reader = new TarReader(stream);
+                for (TarEntry? entry = reader.GetNextEntry(); entry is not null; entry = reader.GetNextEntry())
+                {
+                    modes.Add(entry.Mode);
+                }
+
+                return modes;
+            }
+
+            GetModes(ownerId: "0").ShouldBe(GetModes(ownerId: null));
+        }
+
+        [Theory]
+        [InlineData(nameof(TarEntryFormat.Ustar), nameof(TarDirectory.OwnerId), "2097152")]
+        [InlineData(nameof(TarEntryFormat.V7), nameof(TarDirectory.GroupId), "3000000")]
+        [InlineData(nameof(TarEntryFormat.Gnu), nameof(TarDirectory.OwnerName), "abcdefghijklmnopqrstuvwxyz0123456")]
+        [InlineData(nameof(TarEntryFormat.Ustar), nameof(TarDirectory.GroupName), "abcdefghijklmnopqrstuvwxyz0123456")]
+        public void OwnershipValueTooLargeForFormatLogsError(string format, string parameterName, string value)
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                Format = format,
+                OwnerId = parameterName == nameof(TarDirectory.OwnerId) ? value : null,
+                GroupId = parameterName == nameof(TarDirectory.GroupId) ? value : null,
+                OwnerName = parameterName == nameof(TarDirectory.OwnerName) ? value : null,
+                GroupName = parameterName == nameof(TarDirectory.GroupName) ? value : null,
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4330", customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldContain(parameterName, customMessage: _mockEngine.Log);
+            File.Exists(tarFilePath).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void DoesNotAddTheArchiveToItself()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            // The archive is written into the directory that is archived, where the archive of a previous build already exists.
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+            TransientTestFile previousArchive = testEnvironment.CreateFile(sourceFolder, "archive.tar", "previous archive");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(previousArchive.Path),
+                Overwrite = true,
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            ReadTarEntries(previousArchive.Path).Select(entry => entry.Name).ShouldBe(["file.txt"]);
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void FollowSymbolicLinksStoresLinkTargets()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            TransientTestFolder realFolder = testEnvironment.CreateFolder(Path.Combine(sourceFolder.Path, "real"));
+            testEnvironment.CreateFile(realFolder, "file.txt", "content");
+            File.CreateSymbolicLink(Path.Combine(sourceFolder.Path, "file-link.txt"), Path.Combine("real", "file.txt"));
+            Directory.CreateSymbolicLink(Path.Combine(sourceFolder.Path, "dir-link"), "real");
+
+            List<TarEntry> CreateArchive(bool followSymbolicLinks, string? ownerId = null)
+            {
+                string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+                TarDirectory tarDirectory = new TarDirectory
+                {
+                    BuildEngine = _mockEngine,
+                    DestinationFile = new TaskItem(tarFilePath),
+                    SourceDirectory = new TaskItem(sourceFolder.Path),
+                    FollowSymbolicLinks = followSymbolicLinks,
+                    OwnerId = ownerId,
+                    TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                };
+
+                tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
+
+                return ReadTarEntries(tarFilePath);
+            }
+
+            CreateArchive(followSymbolicLinks: false).Select(entry => (entry.Name, entry.EntryType)).ShouldBe(
+            [
+                ("dir-link", TarEntryType.SymbolicLink),
+                ("file-link.txt", TarEntryType.SymbolicLink),
+                ("real/", TarEntryType.Directory),
+                ("real/file.txt", TarEntryType.RegularFile),
+            ]);
+
+            List<TarEntry> followed = CreateArchive(followSymbolicLinks: true);
+            followed.Select(entry => (entry.Name, entry.EntryType)).ShouldBe(
+            [
+                ("dir-link/", TarEntryType.Directory),
+                ("dir-link/file.txt", TarEntryType.RegularFile),
+                ("file-link.txt", TarEntryType.RegularFile),
+                ("real/", TarEntryType.Directory),
+                ("real/file.txt", TarEntryType.RegularFile),
+            ]);
+            ReadContent(followed[2]).ShouldBe("content");
+
+            // Overriding the ownership constructs the entries manually, which must follow the links the same way.
+            List<TarEntry> followedWithOwnership = CreateArchive(followSymbolicLinks: true, ownerId: "2001");
+            followedWithOwnership.Select(entry => (entry.Name, entry.EntryType, entry.Uid)).ShouldBe(
+            [
+                ("dir-link/", TarEntryType.Directory, 2001),
+                ("dir-link/file.txt", TarEntryType.RegularFile, 2001),
+                ("file-link.txt", TarEntryType.RegularFile, 2001),
+                ("real/", TarEntryType.Directory, 2001),
+                ("real/file.txt", TarEntryType.RegularFile, 2001),
+            ]);
+            ReadContent(followedWithOwnership[2]).ShouldBe("content");
+        }
+
+        [UnixOnlyFact]
+        public void FollowSymbolicLinksResolvesRelativeTargetsFromTheRealLocation()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            // "source" is a link to "outside/bin", where "tool -> ../lib/tool.txt" leads to "outside/lib/tool.txt". Removing
+            // "source/.." textually would lead to "lib/tool.txt" next to "source" instead.
+            TransientTestFolder root = testEnvironment.CreateFolder(createFolder: true);
+            TransientTestFolder binFolder = testEnvironment.CreateFolder(Path.Combine(root.Path, "outside", "bin"));
+            TransientTestFolder libFolder = testEnvironment.CreateFolder(Path.Combine(root.Path, "outside", "lib"));
+            testEnvironment.CreateFile(libFolder, "tool.txt", "real");
+            testEnvironment.CreateFile(testEnvironment.CreateFolder(Path.Combine(root.Path, "lib")), "tool.txt", "decoy");
+            File.CreateSymbolicLink(Path.Combine(binFolder.Path, "tool"), Path.Combine("..", "lib", "tool.txt"));
+            string sourceLinkPath = Path.Combine(root.Path, "source");
+            Directory.CreateSymbolicLink(sourceLinkPath, binFolder.Path);
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceLinkPath),
+                FollowSymbolicLinks = true,
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            List<TarEntry> entries = ReadTarEntries(tarFilePath);
+            entries.Select(entry => (entry.Name, entry.EntryType)).ShouldBe([("tool", TarEntryType.RegularFile)]);
+            ReadContent(entries[0]).ShouldBe("real");
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void FollowSymbolicLinksDistinguishesCaseOnlySiblingFromCycle()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder root = env.CreateFolder(createFolder: true);
+            TransientTestFolder source = env.CreateFolder(Path.Combine(root.Path, "pack"));
+            string target = Path.Combine(root.Path, "PACK");
+            bool isCycle = Directory.Exists(target);
+            if (!isCycle)
+            {
+                env.CreateFile(env.CreateFolder(target), "file.txt", "content");
+            }
+
+            string link = Path.Combine(source.Path, "payload");
+            Directory.CreateSymbolicLink(link, target);
+            string archive = Path.Combine(env.CreateFolder(createFolder: true).Path, "test.tar");
+            TarDirectory task = new()
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(archive),
+                SourceDirectory = new TaskItem(source.Path),
+                FollowSymbolicLinks = true,
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            task.Execute().ShouldBe(!isCycle, customMessage: _mockEngine.Log);
+            if (isCycle)
+            {
+                _mockEngine.Log.ShouldContain("MSB4341");
+                File.Exists(archive).ShouldBeFalse();
+            }
+            else
+            {
+                ReadTarEntries(archive).Select(entry => entry.Name).ShouldBe(["payload/", "payload/file.txt"]);
+            }
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void FollowSymbolicLinksLogsErrorForLoopsAndMissingTargets()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            TransientTestFolder subFolder = testEnvironment.CreateFolder(Path.Combine(sourceFolder.Path, "sub"));
+            string loopLinkPath = Path.Combine(subFolder.Path, "up");
+            string danglingLinkPath = Path.Combine(sourceFolder.Path, "dangling.txt");
+            Directory.CreateSymbolicLink(loopLinkPath, "..");
+            File.CreateSymbolicLink(danglingLinkPath, "missing.txt");
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                FollowSymbolicLinks = true,
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4341", customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldContain(loopLinkPath, customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldContain(danglingLinkPath, customMessage: _mockEngine.Log);
+            File.Exists(tarFilePath).ShouldBeFalse();
+        }
+
+        internal static List<TarEntry> ReadTarEntries(string tarFilePath)
+        {
+            List<TarEntry> entries = [];
+
+            using FileStream stream = new FileStream(tarFilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using TarReader reader = new TarReader(stream);
+            for (TarEntry? entry = reader.GetNextEntry(copyData: true); entry is not null; entry = reader.GetNextEntry(copyData: true))
+            {
+                entries.Add(entry);
+            }
+
+            return entries;
+        }
+
+        internal static string ReadContent(TarEntry entry)
+        {
+            using StreamReader reader = new StreamReader(entry.DataStream!);
+            return reader.ReadToEnd();
         }
 
         private static List<DateTimeOffset> GetTarEntryModificationTimes(string tarFilePath)
