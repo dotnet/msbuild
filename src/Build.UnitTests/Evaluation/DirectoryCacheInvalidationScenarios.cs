@@ -7,6 +7,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Threading;
 #if FEATURE_WINDOWSINTEROP
 using Microsoft.Build.Shared;
@@ -115,6 +117,16 @@ public sealed partial class DirectoryCacheInvalidation_Tests
         internal string? OptIn { get; init; }
 
         internal Action<ScenarioRun>? Cleanup { get; init; }
+
+        /// <summary>
+        /// Builds the scenario with the shared cache and gets the results to compare, when that isn't one build of the project.
+        /// </summary>
+        internal Func<ScenarioRun, string[]>? EvaluateWithSharedCache { get; init; }
+
+        /// <summary>
+        /// Gets the results to compare from evaluations without the shared cache, when that isn't one evaluation of the project.
+        /// </summary>
+        internal Func<ScenarioRun, string[]>? EvaluateWithoutCache { get; init; }
     }
 
     private static IEnumerable<Scenario> Catalog() =>
@@ -427,6 +439,53 @@ public sealed partial class DirectoryCacheInvalidation_Tests
             Step("src/one/two -> twox", s => s.Move("p/src/one/two", "p/src/one/twox")))
         {
             GlobalProperties = _ => Glob("src/*/t?o/**/*.cs"),
+        },
+        new("C36", "Evaluate 16 projects in parallel while the folders they read change",
+            Step("change 4 folders while building the graph for 3 s", ChangeWhileBuilding),
+            Step("add, delete and rename files the projects glob and probe", s =>
+            {
+                s.Write("p/src/one/two/m0.cs");
+                s.Delete("p/src/a.cs");
+                s.Move("p/src/alt/z.cs", "p/src/one/z2.cs");
+            }))
+        {
+            Setup = SetUpGraph,
+            GlobalProperties = _ => new(),
+            EvaluateWithSharedCache = s => s.BuildGraphWithSharedCache(),
+            EvaluateWithoutCache = s => s.EvaluateGraphWithoutCache(),
+        },
+        new("C37", "A later evaluation in the same build sees the files a target wrote",
+            Step("a target creates src/gen/one.cs and obj/scenario.g.props", s => s.Values["writer"] = "create"),
+            Step("a target deletes them", s => s.Values["writer"] = "delete"),
+            Step("a target creates src/n1/n2/two.cs in new folders", s => s.Values["writer"] = "chain"))
+        {
+            Setup = s =>
+            {
+                Tree(s).Write("templates/generated.txt", "class Generated { }");
+                s.Write("templates/scenario.g.props", Props("S_Generated", "true"));
+                s.Write("p/writer.proj", WriterXml);
+                s.CreateDirectory("p/obj");
+            },
+            GlobalProperties = s => new(Glob()) { ["WildImport"] = "obj/*.g.props", ["ProbePath"] = s.P("p/obj/scenario.g.props") },
+            EvaluateWithSharedCache = s => ScenarioRun.Capture(s.BuildAfterTarget("p/writer.proj", "Generate", WriterProperties(s))),
+        },
+        new("C38", "Probe files in a folder the user can't access, then allow access",
+            Step("deny access to src/one/two and d.cs", s => DenyAccess(s, "p/src/one/two", "d.cs")),
+            Step("allow d.cs, not the folder (Windows)", s => AllowFiles(s, "p/src/one/two", "d.cs")),
+            Step("allow the folder", s => AllowAccess(s, "p/src/one/two")),
+            Step("create the probed new.cs", s => s.Write("p/src/one/two/new.cs")),
+            Step("deny access again, to new.cs too", s => DenyAccess(s, "p/src/one/two", "d.cs", "new.cs")),
+            Step("allow the files, not the folder (Windows)", s => AllowFiles(s, "p/src/one/two", "d.cs", "new.cs")),
+            Step("allow the folder", s => AllowAccess(s, "p/src/one/two")))
+        {
+            GlobalProperties = s => new() { ["ProbePath"] = s.P("p/src/one/two/new.cs"), ["ProbePath2"] = s.P("p/src/one/two/d.cs") },
+            Expect = Reuse.MissingPath,
+            Requires = _ => IsRootOnUnix ? "Root reads folders whatever their permissions." : null,
+            Cleanup = s =>
+            {
+                AllowAccess(s, "p/src/one/two");
+                AllowFiles(s, "p/src/one/two", "d.cs", "new.cs");
+            },
         },
 
         // Windows: the change journal.
@@ -948,6 +1007,166 @@ public sealed partial class DirectoryCacheInvalidation_Tests
         }
     }
 
+    /// <summary>
+    /// Denies the current user access to <paramref name="folder"/> and to <paramref name="files"/> in it, so that existence
+    /// checks report the files missing although they exist. On Windows the files' attributes can't be read and the folder can't
+    /// be listed, so no other route reveals them; elsewhere the folder can't be searched.
+    /// </summary>
+    private static void DenyAccess(ScenarioRun s, string folder, params string[] files)
+    {
+        if (NativeMethodsShared.IsWindows)
+        {
+            foreach (string file in files)
+            {
+                s.Run("icacls.exe", $"\"{s.P($"{folder}/{file}")}\" /deny \"{CurrentUser}:(RA)\"");
+            }
+
+            s.Run("icacls.exe", $"\"{s.P(folder)}\" /deny \"{CurrentUser}:(RD)\"");
+        }
+        else
+        {
+            s.SetUnixMode(folder, "600");
+        }
+
+        foreach (string file in files)
+        {
+            if (File.Exists(s.P($"{folder}/{file}")))
+            {
+                throw new InvalidOperationException($"Denying access didn't hide {file}, so the scenario can't check answers for hidden files.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Allows the current user to access <paramref name="folder"/> again; see <see cref="DenyAccess"/>.
+    /// </summary>
+    private static void AllowAccess(ScenarioRun s, string folder)
+    {
+        if (!Directory.Exists(s.P(folder)))
+        {
+            return;
+        }
+
+        if (NativeMethodsShared.IsWindows)
+        {
+            s.Run("icacls.exe", $"\"{s.P(folder)}\" /remove:d \"{CurrentUser}\"");
+        }
+        else
+        {
+            s.SetUnixMode(folder, "755");
+        }
+    }
+
+    /// <summary>
+    /// On Windows, allows the current user to read the attributes of <paramref name="files"/> again, while their folder may still
+    /// deny listing it. Such a file exists again for existence checks, although nothing in its folder changed. Elsewhere a file's
+    /// own permissions don't affect existence checks, so this does nothing.
+    /// </summary>
+    private static void AllowFiles(ScenarioRun s, string folder, params string[] files)
+    {
+        if (!NativeMethodsShared.IsWindows)
+        {
+            return;
+        }
+
+        foreach (string file in files)
+        {
+            // icacls finds a file through its folder's listing, which the folder may deny, so change the file's rules directly.
+            RemoveDenyRules(s.P($"{folder}/{file}"));
+        }
+    }
+
+    private static void RemoveDenyRules(string file)
+    {
+#if NET
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+#endif
+        try
+        {
+            var rule = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.ReadAttributes, AccessControlType.Deny);
+#if NET
+            var info = new FileInfo(file);
+            FileSecurity security = info.GetAccessControl();
+            security.RemoveAccessRuleAll(rule);
+            info.SetAccessControl(security);
+#else
+            FileSecurity security = File.GetAccessControl(file);
+            security.RemoveAccessRuleAll(rule);
+            File.SetAccessControl(file, security);
+#endif
+        }
+        catch (FileNotFoundException)
+        {
+            // The file was never created, so nothing denies it.
+        }
+    }
+
+    /// <summary>
+    /// Writes the common tree and a graph: <c>p/graph.proj</c> references 16 projects under <c>p/g</c>, which glob and probe
+    /// the folders under <c>p/src</c>, each from its own folder.
+    /// </summary>
+    private static void SetUpGraph(ScenarioRun s)
+    {
+        Tree(s).Write("p/graph.proj", """
+            <Project>
+              <ItemGroup>
+                <ProjectReference Include="g/*/*.proj" />
+                <ProjectReferenceTargets Include="Noop" Targets="Noop" />
+              </ItemGroup>
+              <Target Name="Noop" />
+            </Project>
+            """);
+        string[] parts = ["one", "alt", "one/two", "one/two/three"];
+        for (int i = 0; i < 16; i++)
+        {
+            s.Write($"p/g/g{i}/g{i}.proj", $$"""
+                <Project>
+                  <ItemGroup>
+                    <G Include="../../src/**/*.cs" />
+                    <G2 Include="../../src/{{parts[i % parts.Length]}}/**/*.cs" />
+                  </ItemGroup>
+                  <PropertyGroup>
+                    <S_Exists Condition="Exists('../../src/one/two/m0.cs')">true</S_Exists>
+                    <S_FileExists>$([System.IO.File]::Exists('$(MSBuildProjectDirectory)/../../src/one/m{{i % 8}}.cs'))</S_FileExists>
+                  </PropertyGroup>
+                  <Target Name="Noop" />
+                </Project>
+                """);
+        }
+
+        s.ProjectFile = s.P("p/graph.proj");
+    }
+
+    /// <summary>
+    /// A project whose target copies the templates to the files it is given and deletes others, as code generation or a
+    /// restore does before later projects of the same build are evaluated.
+    /// </summary>
+    private const string WriterXml = """
+        <Project>
+          <Target Name="Generate">
+            <Copy SourceFiles="../templates/generated.txt" DestinationFiles="$(CreateSource)" Condition="'$(CreateSource)' != ''" />
+            <Copy SourceFiles="../templates/scenario.g.props" DestinationFiles="$(CreateProps)" Condition="'$(CreateProps)' != ''" />
+            <Delete Files="$(DeleteFiles)" Condition="'$(DeleteFiles)' != ''" />
+          </Target>
+        </Project>
+        """;
+
+    /// <summary>
+    /// The global properties of the writer project for the change the current step makes.
+    /// </summary>
+    private static Dictionary<string, string> WriterProperties(ScenarioRun s)
+        => s.Values.TryGetValue("writer", out string? change) ? change switch
+        {
+            "create" => new() { ["CreateSource"] = "src/gen/one.cs", ["CreateProps"] = "obj/scenario.g.props" },
+            "delete" => new() { ["DeleteFiles"] = "src/gen/one.cs;obj/scenario.g.props" },
+            "chain" => new() { ["CreateSource"] = "src/n1/n2/two.cs" },
+            _ => throw new ArgumentOutOfRangeException(nameof(s), change, "Unknown change."),
+        }
+        : new();
+
     private static void CreateDenied(ScenarioRun s, string path, bool folder)
     {
         if (folder)
@@ -1014,7 +1233,7 @@ public sealed partial class DirectoryCacheInvalidation_Tests
         {
             while (watch.Elapsed < TimeSpan.FromSeconds(3))
             {
-                s.BuildWithSharedCache();
+                s.EvaluateWithSharedCache();
                 builds++;
             }
         }

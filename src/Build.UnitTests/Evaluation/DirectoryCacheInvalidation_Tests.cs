@@ -13,6 +13,7 @@ using Microsoft.Build.Evaluation;
 using Microsoft.Build.Evaluation.Context;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
+using Microsoft.Build.Graph;
 using Microsoft.Build.Shared;
 using Microsoft.Build.UnitTests.Shared;
 using Shouldly;
@@ -325,36 +326,103 @@ public sealed partial class DirectoryCacheInvalidation_Tests(ITestOutputHelper o
         /// </summary>
         internal void Check(string step, string phase)
         {
-            string[] cached = Capture(BuildWithSharedCache());
-            string[] uncached;
-            using (var collection = new ProjectCollection())
-            {
-                uncached = Capture(ProjectInstance.FromFile(ProjectFile, new ProjectOptions
-                {
-                    GlobalProperties = GlobalProperties,
-                    ProjectCollection = collection,
-                    EvaluationContext = EvaluationContext.Create(EvaluationContext.SharingPolicy.Isolated),
-                }));
-            }
-
+            string[] cached = EvaluateWithSharedCache();
+            string[] uncached = Scenario.EvaluateWithoutCache?.Invoke(this) ?? Capture(EvaluateWithoutCache(ProjectFile, GlobalProperties));
             if (!cached.SequenceEqual(uncached))
             {
                 Stale.Add($"{step} ({phase}): only cached [{string.Join(", ", cached.Except(uncached))}], only uncached [{string.Join(", ", uncached.Except(cached))}]");
             }
         }
 
+        /// <summary>
+        /// Gets the results of the scenario's build through the build manager, which uses the shared cache.
+        /// </summary>
+        internal string[] EvaluateWithSharedCache() => Scenario.EvaluateWithSharedCache?.Invoke(this) ?? Capture(BuildWithSharedCache());
+
+        internal static ProjectInstance EvaluateWithoutCache(string projectFile, Dictionary<string, string> globalProperties)
+        {
+            using var collection = new ProjectCollection();
+            return ProjectInstance.FromFile(projectFile, new ProjectOptions
+            {
+                GlobalProperties = globalProperties,
+                ProjectCollection = collection,
+                EvaluationContext = EvaluationContext.Create(EvaluationContext.SharingPolicy.Isolated),
+            });
+        }
+
         internal ProjectInstance BuildWithSharedCache()
         {
-            var parameters = new BuildParameters { Loggers = [_logger], EnableNodeReuse = false, MaxNodeCount = 1 };
-            BuildResult result = _buildManager!.Build(parameters,
+            BuildResult result = _buildManager!.Build(CreateBuildParameters(),
                 new BuildRequestData(ProjectFile, GlobalProperties!, null, ["Noop"], null, BuildRequestDataFlags.ProvideProjectStateAfterBuild));
+            return CheckSucceeded(result, ProjectFile).ProjectStateAfterBuild!;
+        }
+
+        /// <summary>
+        /// Builds the project and the projects it references as a graph. The build manager evaluates them in parallel with
+        /// the shared cache, as in any graph build.
+        /// </summary>
+        internal string[] BuildGraphWithSharedCache()
+        {
+            GraphBuildResult result = _buildManager!.Build(CreateBuildParameters(),
+                new GraphBuildRequestData(ProjectFile, GlobalProperties!, ["Noop"], null, BuildRequestDataFlags.ProvideProjectStateAfterBuild));
             if (result.OverallResult != BuildResultCode.Success)
             {
-                throw new InvalidOperationException($"The build of {ProjectFile} failed: {result.Exception}{Environment.NewLine}{_logger.FullLog}");
+                throw new InvalidOperationException($"The graph build of {ProjectFile} failed: {result.Exception}{Environment.NewLine}{_logger.FullLog}");
             }
 
-            return result.ProjectStateAfterBuild!;
+            return CaptureGraph(result.ResultsByNode.Select(pair => pair.Value.ProjectStateAfterBuild!));
         }
+
+        /// <summary>
+        /// Evaluates the project and the projects it references as a graph, without the shared cache.
+        /// </summary>
+        internal string[] EvaluateGraphWithoutCache()
+        {
+            using var collection = new ProjectCollection();
+            var graph = new ProjectGraph(
+                [new ProjectGraphEntryPoint(ProjectFile, GlobalProperties)],
+                collection,
+                (path, properties, projectCollection) => ProjectInstance.FromFile(path, new ProjectOptions
+                {
+                    GlobalProperties = properties,
+                    ProjectCollection = projectCollection,
+                    EvaluationContext = EvaluationContext.Create(EvaluationContext.SharingPolicy.Isolated),
+                }));
+            return CaptureGraph(graph.ProjectNodes.Select(node => node.ProjectInstance));
+        }
+
+        /// <summary>
+        /// In one build, evaluates the scenario's project, runs <paramref name="target"/> of another project, then builds the
+        /// scenario's project again, which is evaluated again after the target ran.
+        /// </summary>
+        internal ProjectInstance BuildAfterTarget(string project, string target, Dictionary<string, string> globalProperties)
+        {
+            _buildManager!.BeginBuild(CreateBuildParameters());
+            try
+            {
+                // Another global property makes this a separate evaluation, whose answers the later one may reuse.
+                Dictionary<string, string> before = new(GlobalProperties) { ["EvaluatedBeforeTheTarget"] = "true" };
+                CheckSucceeded(_buildManager.BuildRequest(new BuildRequestData(ProjectFile, before!, null, ["Noop"], null)), ProjectFile);
+                CheckSucceeded(_buildManager.BuildRequest(new BuildRequestData(P(project), globalProperties!, null, [target], null)), P(project));
+                BuildResult result = _buildManager.BuildRequest(
+                    new BuildRequestData(ProjectFile, GlobalProperties!, null, ["Noop"], null, BuildRequestDataFlags.ProvideProjectStateAfterBuild));
+                return CheckSucceeded(result, ProjectFile).ProjectStateAfterBuild!;
+            }
+            finally
+            {
+                _buildManager.EndBuild();
+            }
+        }
+
+        private BuildParameters CreateBuildParameters() => new() { Loggers = [_logger], EnableNodeReuse = false, MaxNodeCount = 1 };
+
+        private BuildResult CheckSucceeded(BuildResult result, string projectFile)
+            => result.OverallResult == BuildResultCode.Success ? result
+                : throw new InvalidOperationException($"The build of {projectFile} failed: {result.Exception}{Environment.NewLine}{_logger.FullLog}");
+
+        private string[] CaptureGraph(IEnumerable<ProjectInstance> projects)
+            => [.. projects.SelectMany(project => Capture(project).Select(line => $"{project.FullPath.Substring(Root.Length)}: {line}"))
+                .OrderBy(line => line, StringComparer.Ordinal)];
 
         internal void ResetBuildManager()
         {
@@ -541,7 +609,7 @@ public sealed partial class DirectoryCacheInvalidation_Tests(ITestOutputHelper o
         /// <summary>
         /// The results the scenarios compare: the items of the globs and the properties named <c>S_*</c>.
         /// </summary>
-        private static string[] Capture(ProjectInstance project)
+        internal static string[] Capture(ProjectInstance project)
             => [.. project.Items.Where(item => item.ItemType is "G" or "G2").Select(item => $"@({item.ItemType}) {item.EvaluatedInclude}")
                 .Concat(project.Properties.Where(property => property.Name.StartsWith("S_", StringComparison.Ordinal))
                     .Select(property => $"$({property.Name}) {property.EvaluatedValue}"))
