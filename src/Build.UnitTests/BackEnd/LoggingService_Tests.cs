@@ -10,9 +10,12 @@ using System.Reflection;
 using System.Threading;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.BackEnd.Logging;
+using Microsoft.Build.Construction;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Exceptions;
 using Microsoft.Build.Execution;
+using Microsoft.Build.Experimental.BuildCheck;
+using Microsoft.Build.Experimental.BuildCheck.Checks;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Logging;
 using Microsoft.Build.UnitTests.BackEnd;
@@ -35,6 +38,7 @@ namespace Microsoft.Build.UnitTests.Logging
         /// used in every test method.
         /// </summary>
         private LoggingService _initializedService;
+        private readonly ITestOutputHelper _output;
 
         #endregion
 
@@ -44,8 +48,9 @@ namespace Microsoft.Build.UnitTests.Logging
         /// This method is run before each test case is run.
         /// We instantiate and initialize a new logging service each time
         /// </summary>
-        public LoggingService_Tests()
+        public LoggingService_Tests(ITestOutputHelper output)
         {
+            _output = output;
             InitializeLoggingService();
         }
 
@@ -847,6 +852,60 @@ namespace Microsoft.Build.UnitTests.Logging
             warningArgs.BuildEventContext = new BuildEventContext(1, 2, BuildEventContext.InvalidProjectContextId, BuildEventContext.InvalidProjectContextId, 5, 6);
             ls.LogBuildEvent(warningArgs);
             ls.HasBuildSubmissionLoggedErrors(1).ShouldBeTrue();
+        }
+
+        [Theory]
+        [InlineData(false, 1)]
+        [InlineData(true, 1)]
+        [InlineData(false, null)]
+        [InlineData(true, null)]
+        public void BuildCheckErrorsAreCountedBeforeDispatch(bool fromNodePacket, int? submissionId)
+        {
+            LoggingService loggingService = (LoggingService)LoggingService.CreateLoggingService(LoggerMode.Asynchronous, 1);
+            loggingService.InitializeComponent(new MockHost());
+
+            MockLogger logger = new(_output);
+            BuildMessageEventArgs trigger = new("Run BuildCheck", null, null, MessageImportance.High);
+            BuildCheckResultError error = new(BuildCheckResult.Create(
+                CopyAlwaysCheck.SupportedRule, ElementLocation.Empty, "Check.proj", "None", "input.txt"))
+            {
+                BuildEventContext = submissionId.HasValue
+                    ? new BuildEventContext(submissionId.Value, 1, BuildEventContext.InvalidProjectInstanceId,
+                        BuildEventContext.InvalidProjectContextId, BuildEventContext.InvalidTargetId, BuildEventContext.InvalidTaskId)
+                    : null,
+            };
+            bool countedBeforeDispatch = false;
+            bool deliveredInline = false;
+
+            logger.AdditionalHandlers.Add((_, e) =>
+            {
+                if (ReferenceEquals(e, trigger))
+                {
+                    // Like the BuildCheck connector, emit an error while the logging thread is delivering another event.
+                    // It cannot dequeue the error until this callback returns.
+                    if (fromNodePacket)
+                    {
+                        int sinkId = loggingService.LoggerDescriptions.Single().LoggerId;
+                        loggingService.PacketReceived(2, new LogMessagePacket(new KeyValuePair<int, BuildEventArgs>(sinkId, error)));
+                    }
+                    else
+                    {
+                        loggingService.LogBuildEvent(error);
+                    }
+
+                    countedBeforeDispatch = loggingService.HasBuildSubmissionLoggedErrors(submissionId ?? BuildEventContext.InvalidSubmissionId);
+                    deliveredInline = logger.Errors.Count != 0;
+                }
+            });
+
+            loggingService.RegisterLogger(logger);
+            loggingService.LogBuildEvent(trigger);
+            loggingService.ShutdownComponent();
+
+            countedBeforeDispatch.ShouldBeTrue("submission completion must see errors emitted by BuildCheck even while they are still queued");
+            deliveredInline.ShouldBeFalse("error accounting must not make logger callbacks reentrant");
+            logger.Errors.ShouldHaveSingleItem().ShouldBeSameAs(error);
+            loggingService.HasBuildSubmissionLoggedErrors(2).ShouldBeFalse();
         }
 
         /// <summary>
