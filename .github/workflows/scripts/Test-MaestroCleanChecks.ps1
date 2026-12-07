@@ -72,10 +72,11 @@ function Test-PrCandidate([object]$Pr, [bool]$IgnoreLabels) {
 
     $labels = @($Pr.labels | ForEach-Object { $_.name })
     if (-not $IgnoreLabels) {
-        if (@($labels | Where-Object { $_ -in @('do-not-merge', 'blocked', 'merge-when-branch-open', 'maestro-ai-ready', 'maestro-ai-needs-review') }).Count -gt 0) {
+        if (@($labels | Where-Object { $_ -in @('do-not-merge', 'blocked', 'merge-when-branch-open') }).Count -gt 0) {
             return $false
         }
-        # Dedupe in comment-only mode: skip if github-actions[bot] already posted an advisor verdict for this exact head.sha.
+        # Dedupe cleanly via structured comment JSON (no custom labels needed): skip if github-actions[bot]
+        # already posted an advisor verdict for this exact head.sha.
         $existingComments = @(Invoke-GhJson "repos/$Repository/issues/$($Pr.number)/comments?per_page=100")
         $alreadyTriaged = @($existingComments | Where-Object {
             $_.user.login -eq 'github-actions[bot]' -and

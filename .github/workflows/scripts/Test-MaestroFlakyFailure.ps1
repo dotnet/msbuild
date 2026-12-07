@@ -33,43 +33,77 @@ if (@($failedJobs | Where-Object { $_.name -eq 'Check Version Bump On Release Br
 foreach ($rec in @($timeline.records | Where-Object { $_.PSObject.Properties['issues'] -and $_.issues })) {
     foreach ($iss in @($rec.issues | Where-Object { $_.type -eq 'error' })) {
         if ([string]$iss.message -match '\berror (CS|MSB|NU|NETSDK)\d+:') {
-            Write-Output (@{ is_known_flaky_only = $false; reason = "Non-test build error detected: $($iss.message)"; matched_tests = @() } | ConvertTo-Json -Compress)
+            Write-Output (@{ is_known_flaky_only = $false; kind = 'build_error'; reason = "Non-test build error detected: $($iss.message)"; matched_tests = @() } | ConvertTo-Json -Compress)
             exit 0
         }
     }
 }
 
-# Collect all failed tests from AzDO Test Runs API.
-$failedTests = New-Object System.Collections.Generic.HashSet[string]
-$runs = Invoke-RestMethod -Uri "$adoApi/test/runs?buildUri=$([System.Uri]::EscapeDataString("vstfs:///Build/Build/$BuildId"))&api-version=7.1" -TimeoutSec 30
-foreach ($tr in @($runs.value | Where-Object { $_.passedTests -lt $_.totalTests })) {
-    $results = Invoke-RestMethod -Uri "$adoApi/test/Runs/$($tr.id)/results?outcomes=Failed&`$top=50&api-version=7.1" -TimeoutSec 30
-    foreach ($r in @($results.value)) {
-        $name = if ($r.automatedTestName) { [string]$r.automatedTestName } else { [string]$r.testCaseTitle }
-        if (-not [string]::IsNullOrWhiteSpace($name)) { [void]$failedTests.Add($name) }
+# Check for known transient AzDO infrastructure / runner communication / network flakes with zero build errors.
+$infraPatterns = @(
+    'The hosted runner lost communication',
+    'The agent .* lost communication',
+    'The job running on agent .* has exceeded the maximum execution time',
+    'The HTTP request timed out',
+    'Response status code does not indicate success: (502|503|504)'
+)
+$infraHit = $null
+foreach ($rec in @($timeline.records | Where-Object { $_.PSObject.Properties['issues'] -and $_.issues })) {
+    foreach ($iss in @($rec.issues | Where-Object { $_.type -eq 'error' })) {
+        foreach ($pat in $infraPatterns) {
+            if ([string]$iss.message -match $pat) { $infraHit = [string]$iss.message; break }
+        }
+        if ($infraHit) { break }
     }
+    if ($infraHit) { break }
 }
 
-if ($failedTests.Count -eq 0 -or $failedTests.Count -gt 5) {
-    Write-Output (@{ is_known_flaky_only = $false; reason = "Failed test count ($($failedTests.Count)) outside flaky-retry bounds (1..5)"; matched_tests = @() } | ConvertTo-Json -Compress)
+# Collect all failed tests from AzDO Test Runs API.
+$failedTests = New-Object System.Collections.Generic.HashSet[string]
+try {
+    $runs = Invoke-RestMethod -Uri "$adoApi/test/runs?buildUri=$([System.Uri]::EscapeDataString("vstfs:///Build/Build/$BuildId"))&api-version=7.1" -TimeoutSec 30
+    foreach ($tr in @($runs.value | Where-Object { $_.passedTests -lt $_.totalTests })) {
+        $results = Invoke-RestMethod -Uri "$adoApi/test/Runs/$($tr.id)/results?outcomes=Failed&`$top=50&api-version=7.1" -TimeoutSec 30
+        foreach ($r in @($results.value)) {
+            $name = if ($r.automatedTestName) { [string]$r.automatedTestName } else { [string]$r.testCaseTitle }
+            if (-not [string]::IsNullOrWhiteSpace($name)) { [void]$failedTests.Add($name) }
+        }
+    }
+} catch {}
+
+if ($failedTests.Count -eq 0) {
+    if ($infraHit) {
+        Write-Output (@{
+            is_known_flaky_only = $true
+            kind                = 'transient_infra'
+            reason              = "Transient AzDO infrastructure error detected with zero build/test errors: $infraHit"
+            matched_tests       = @()
+        } | ConvertTo-Json -Depth 4 -Compress)
+        exit 0
+    }
+    Write-Output (@{ is_known_flaky_only = $false; kind = 'unknown'; reason = 'No failed tests and no recognized transient infra signature'; matched_tests = @() } | ConvertTo-Json -Compress)
+    exit 0
+}
+
+if ($failedTests.Count -gt 5) {
+    Write-Output (@{ is_known_flaky_only = $false; kind = 'many_test_failures'; reason = "Failed test count ($($failedTests.Count)) exceeds flaky-retry bound (5)"; matched_tests = @() } | ConvertTo-Json -Compress)
     exit 0
 }
 
 # Verify 100% of failed tests match an open flaky-test issue in the repository.
 $matched = New-Object System.Collections.Generic.List[object]
 foreach ($fullName in $failedTests) {
-    # Extract unqualified method name (strip theory arguments and namespace)
     $clean = ($fullName -split '\(')[0]
     $method = ($clean -split '\.')[-1]
     if ($method.Length -lt 6) {
-        Write-Output (@{ is_known_flaky_only = $false; reason = "Test name '$fullName' too ambiguous to match flaky issue"; matched_tests = @() } | ConvertTo-Json -Compress)
+        Write-Output (@{ is_known_flaky_only = $false; kind = 'ambiguous_test'; reason = "Test name '$fullName' too ambiguous to match flaky issue"; matched_tests = @() } | ConvertTo-Json -Compress)
         exit 0
     }
     $q = [System.Uri]::EscapeDataString("repo:$Repository is:issue is:open label:flaky-test `"$method`"")
     $search = (& gh api "search/issues?q=$q&per_page=5") -join "`n" | ConvertFrom-Json
     $hit = @($search.items) | Select-Object -First 1
     if ($null -eq $hit) {
-        Write-Output (@{ is_known_flaky_only = $false; reason = "No open flaky-test issue found for '$method'"; matched_tests = @() } | ConvertTo-Json -Compress)
+        Write-Output (@{ is_known_flaky_only = $false; kind = 'unknown_test_failure'; reason = "No open flaky-test issue found for '$method'"; matched_tests = @() } | ConvertTo-Json -Compress)
         exit 0
     }
     $matched.Add([ordered]@{ test = $fullName; issue_number = [int]$hit.number; issue_url = [string]$hit.html_url })
@@ -77,6 +111,7 @@ foreach ($fullName in $failedTests) {
 
 Write-Output (@{
     is_known_flaky_only = $true
+    kind                = 'known_flaky_test'
     reason              = "All $($matched.Count) failing test(s) match open flaky-test issue(s) with zero build errors"
     matched_tests       = $matched.ToArray()
 } | ConvertTo-Json -Depth 6 -Compress)

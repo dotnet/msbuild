@@ -40,11 +40,11 @@ Seeded into `.github/skills/maestro-pr-triage/` (`SKILL.md`, `references/histori
 
 ```mermaid
 flowchart LR
-    subgraph PR1["PR 1 (Stage 1 — This PR: Advisor + Labels + Deterministic Tier 1 Actions)"]
-        A["maestro-pr-advisor.agent.md<br/>hourly + workflow_dispatch<br/>• on.steps zero-LLM candidate gate (per-SHA dedupe)<br/>• Test-MaestroCleanChecks.ps1 (7 deterministic holds)<br/>• Semantic hold agent (MEMBER/OWNER PRs only)<br/>• Live on dotnet/msbuild (staged on forks or mode=shadow)"]
-        A -->|CLEAR| R["maestro-ai-ready + concise comment<br/>(no ping; human approves)"]
-        A -->|HOLD| H["maestro-ai-needs-review + proof comment<br/>tagging only @dotnet/kitten"]
-        T1["maestro-tier1-automation.yml (Zero LLM)<br/>• Byte-exact VersionPrefix bump (vs17.14/18.0/18.9)<br/>  via msbuild-maestro-fixer App -> @dotnet/kitten after CI<br/>• 1x flaky check-suite rerequest for known flaky-test issues<br/>• Auto-clear expired holds & stale maestro-ai-ready"]
+    subgraph PR1["PR 1 (Stage 1 — This PR: Advisor + Deterministic Tier 1 Actions, Zero Custom Labels)"]
+        A["maestro-pr-advisor.agent.md<br/>hourly + workflow_dispatch<br/>• on.steps zero-LLM candidate gate (per-SHA comment dedupe)<br/>• Test-MaestroCleanChecks.ps1 (7 deterministic holds)<br/>• Semantic hold agent (MEMBER/OWNER PRs only)<br/>• Live on dotnet/msbuild (staged on forks or mode=shadow)"]
+        A -->|CLEAR| R["Concise status comment<br/>(no ping; human approves)"]
+        A -->|HOLD| H["Proof-linked hold comment<br/>tagging only @dotnet/kitten"]
+        T1["maestro-tier1-automation.yml (Zero LLM)<br/>• Byte-exact VersionPrefix bump (vs17.14/18.0/18.9)<br/>  via msbuild-maestro-fixer App -> @dotnet/kitten after CI<br/>• 1x flaky/transient-infra check-suite rerequest"]
     end
 
     subgraph PR2["PR 2 (Stage 2 — History-Backed Tier 2 AI Fixer + binlog-mcp)"]
@@ -66,6 +66,6 @@ flowchart LR
 
 ## 4. Incremental Delivery Plan (3 Focused PRs)
 
-- **PR 1 (Stage 1 — current `#15779`):** Curated historical knowledge base (`.github/maestro-branches.json`, `.github/skills/maestro-pr-triage/`), `shared/maestro-copilot-auth.md`, `Test-MaestroCleanChecks.ps1`, `Invoke-MaestroVersionBump.ps1`, `Test-MaestroFlakyFailure.ps1` + tests, `maestro-pr-advisor.agent.{md,lock.yml}` (labels + comments tagging only `@dotnet/kitten` on holds), and `maestro-tier1-automation.yml` (deterministic Tier 1 servicing version bumps, post-bump `@dotnet/kitten` Reporter, single flaky-test check-suite rerequest, and expired-hold cleanup).
+- **PR 1 (Stage 1 — current `#15779`):** Curated historical knowledge base (`.github/maestro-branches.json`, `.github/skills/maestro-pr-triage/`), `shared/maestro-copilot-auth.md`, `Test-MaestroCleanChecks.ps1`, `Invoke-MaestroVersionBump.ps1`, `Test-MaestroFlakyFailure.ps1` + tests, `maestro-pr-advisor.agent.{md,lock.yml}` (zero custom labels; comments tagging only `@dotnet/kitten` on holds), and `maestro-tier1-automation.yml` (deterministic Tier 1 servicing version bumps, post-bump `@dotnet/kitten` Reporter, and single flaky-test / transient-infra check-suite rerequest).
 - **PR 2 (Stage 2 — History-Backed Tier 2 AI Fixer & `binlog-mcp`):** Adds `Get-MaestroPrFailures.ps1` (hardened `.binlog` download + timeline/`.trx`), `Find-MaestroPrecedents.ps1`, `Test-MaestroFixDiff.ps1`, `shared/maestro-ledger.md` (+ `agentics-maintenance.yml` compaction), `maestro-pr-fixer.agent.{md,lock.yml}` (containerized `binlog-mcp`, `safe-outputs.steps` diff linter, `mentions: false`), and serialized Dispatcher + deterministic Reporter.
 - **PR 3 (Stage 3 — Weekly History Curator):** Adds `maestro-history-curator.agent.{md,lock.yml}` to compare bot verdicts/fixes against actual human merges/overrides and open ≤1 human-reviewed PR/week updating `.github/skills/maestro-pr-triage/`.
