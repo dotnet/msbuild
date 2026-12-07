@@ -59,6 +59,8 @@ Stamps can miss a change (a blind spot, such as a clock set back on a filesystem
   - `StaleStampUnchanged`: the stamp didn't change although the entries did, a blind spot.
   - `StaleCoarseTimestamps`: the same on Linux or macOS with whole-second timestamps.
   - `StaleClockSteppedBack`: the same with the stamp's time later than the clock.
+- **Stale globs:** a stale glob result also drops the listings and missing paths it was computed from, both from the cache and from the evaluation that reused it, so later globs read those folders again.
+- **Same matching:** the check lists whole folders and matches names the way a glob over cached listings does, so it doesn't report a difference that only the matching makes, such as case on Linux. A check that can't list a folder or expand the glob is counted as `RecheckInconclusive` and keeps the hit.
 - **Diagnostics:** telemetry carries only the counts. The `DirectoryCacheStaleHit` EventSource event names the folder, glob or path, and how the answers differ.
 
 ## Testing on real filesystems

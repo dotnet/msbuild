@@ -409,12 +409,14 @@ internal sealed class DirectoryListingCache
     /// Compares a glob hit with the glob expanded from the disk just now.
     /// </summary>
     /// <param name="key">The glob's key.</param>
-    /// <param name="cached">The files the hit returned.</param>
+    /// <param name="entry">The stored result the hit returned.</param>
     /// <param name="fresh">The files found just now, or <see langword="null"/> if the glob failed.</param>
-    /// <returns>The files to use: <paramref name="cached"/> if they match or can't be compared; otherwise the fresh ones,
-    /// after the stale result is dropped.</returns>
-    internal string[] RecheckGlob(string key, string[] cached, string[]? fresh)
+    /// <param name="forget">Forgets what the evaluation that reused the result keeps about one of its dependencies.</param>
+    /// <returns>The files to use: the cached ones if they match or can't be compared; otherwise the fresh ones, after the stale
+    /// result and what it was computed from are dropped.</returns>
+    internal string[] RecheckGlob(string key, GlobResultCache.Entry entry, string[]? fresh, Action<GlobResultCache.Dependency>? forget)
     {
+        string[] cached = entry.Files;
         if (fresh is null)
         {
             _statistics.Increment(DirectoryCacheCounter.RecheckInconclusive);
@@ -428,10 +430,30 @@ internal sealed class DirectoryListingCache
         }
 
         DirectoryCacheCounter cause = DirectoryCacheCounter.StaleChangedAfterCheck;
-        if (_globResults.TryGetValue(key, out GlobResultCache.Entry? entry) && ReferenceEquals(entry.Files, cached))
+        if (_globResults.TryGetValue(key, out GlobResultCache.Entry? current) && ReferenceEquals(current, entry))
         {
             cause = ClassifyStaleGlob(entry);
             RemoveGlobResult(key, entry);
+        }
+
+        // The listings and missing paths the result was computed from may be stale too, both here and in the evaluation that
+        // reused them, where a later glob would otherwise still use them.
+        foreach (GlobResultCache.Dependency dependency in entry.Dependencies)
+        {
+            if (dependency.IsListing)
+            {
+                if (_listings.TryGetValue((dependency.Path, dependency.Entities), out Listing? listing) && listing.Version == dependency.ListingVersion)
+                {
+                    RemoveStaleListing((dependency.Path, dependency.Entities), listing.Stamp);
+                }
+            }
+            else if (!dependency.Exists && TryNormalizeProbePath(dependency.Path, out string fullPath)
+                && _missingPaths.TryGetValue(fullPath, out MissingPath? missing))
+            {
+                TryRemoveExact(_missingPaths, fullPath, missing);
+            }
+
+            forget?.Invoke(dependency);
         }
 
         ReportStale(DirectoryCacheCounter.StaleGlobHits, cause, key, DirectoryCacheRecheck.Describe(cached, fresh));

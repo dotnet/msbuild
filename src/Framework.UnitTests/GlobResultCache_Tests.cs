@@ -763,6 +763,68 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void VerifyModeDropsTheListingsAStaleGlobWasComputedFrom()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        File.WriteAllText(Path.Combine(root, "Old.cs"), "");
+        var cache = new DirectoryListingCache(new StampSource().Read, recheck: DirectoryCacheRecheckMode.Always);
+        var enumerator = new CountingDirectoryEnumerator();
+        enumerator.CreateMatcher(cache).GetFiles(root, "*.cs").FileList.ShouldHaveSingleItem();
+        File.WriteAllText(Path.Combine(root, "New.cs"), "");
+        File.WriteAllText(Path.Combine(root, "New.txt"), "");
+
+        // In one evaluation, the check corrects the first glob. The second must not use the listing the first was computed
+        // from, which the evaluation kept when it reused the first glob.
+        FileMatcher evaluation = enumerator.CreateMatcher(cache);
+        evaluation.GetFiles(root, "*.cs").FileList.Select(Path.GetFileName).OrderBy(name => name).ShouldBe(["New.cs", "Old.cs"]);
+        evaluation.GetFiles(root, "*.txt").FileList.Select(Path.GetFileName).ShouldBe(["New.txt"]);
+    }
+
+    [Fact]
+    public void VerifyModeMatchesNamesLikeTheCachedGlob()
+    {
+        // A glob over cached listings matches names without regard to case. On Linux, a pattern passed to the file system
+        // matches case-sensitively, so a check that passed it would find A.CS missing from *.cs.
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        File.WriteAllText(Path.Combine(root, "A.CS"), "");
+        var cache = new DirectoryListingCache(new StampSource().Read, recheck: DirectoryCacheRecheckMode.Always);
+        var enumerator = new CountingDirectoryEnumerator();
+        enumerator.CreateMatcher(cache).GetFiles(root, "*.cs").FileList.Select(Path.GetFileName).ShouldBe(["A.CS"]);
+
+        enumerator.CreateMatcher(cache).GetFiles(root, "*.cs").FileList.Select(Path.GetFileName).ShouldBe(["A.CS"]);
+        cache.Statistics.Peek(DirectoryCacheCounter.RecheckedHits).ShouldBe(1);
+        cache.Statistics.Peek(DirectoryCacheCounter.StaleGlobHits).ShouldBe(0);
+    }
+
+    [Fact]
+    public void ACheckThatCannotListTheFolderKeepsTheCachedListing()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        File.WriteAllText(Path.Combine(root, "Old.cs"), "");
+        var cache = new DirectoryListingCache(new StampSource().Read, recheck: DirectoryCacheRecheckMode.Always);
+        bool folderGone = false;
+        IReadOnlyList<string> Enumerate(FileMatcher.FileSystemEntity kind, string path, out bool succeeded)
+        {
+            succeeded = true;
+            return folderGone ? throw new DirectoryNotFoundException(path) : Directory.GetFiles(path);
+        }
+
+        FileMatcher CreateMatcher() => new(FileSystems.Default, (kind, path, _, _, _) => Enumerate(kind, path, out _),
+            new ConcurrentDictionary<string, IReadOnlyList<string>>(), directoryListingCache: cache, getFileSystemEntriesWithStatus: Enumerate);
+        CreateMatcher().GetFiles(root, "*.cs").FileList.ShouldHaveSingleItem();
+        folderGone = true;
+
+        // Another glob reuses the stored listing; the check can't list the folder, so the hit stands rather than the glob failing.
+        var result = CreateMatcher().GetFiles(root, "*.txt");
+        result.GlobFailure.ShouldBeNull();
+        result.FileList.ShouldBeEmpty();
+        cache.Statistics.Peek(DirectoryCacheCounter.RecheckInconclusive).ShouldBe(1);
+    }
+
+    [Fact]
     public void VerifyModeReplacesAListingTheStampsMissed()
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
