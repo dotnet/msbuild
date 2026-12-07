@@ -96,6 +96,13 @@ namespace Microsoft.Build.Shared.FileSystem
         }
 
         /// <summary>
+        /// Remembers whether a directory exists as a reused glob result shows it, so the rest of the evaluation sees it as it
+        /// would have had it expanded the glob itself.
+        /// </summary>
+        /// <returns>Whether this file system's answer is <paramref name="exists"/>: it may already have found otherwise.</returns>
+        internal bool RememberDirectoryExists(string path, bool exists) => _directoryExistenceCache.GetOrAdd(path, exists) == exists;
+
+        /// <summary>
         /// Answers an existence probe. A path proven missing by an unchanged stamp of its nearest existing ancestor needs no
         /// probe, and a path found missing is recorded for later evaluations, if a stamp can prove it.
         /// </summary>

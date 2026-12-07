@@ -80,13 +80,16 @@ internal sealed class GlobResultCache
 
     /// <summary>
     /// Gets a stored glob result if everything it was computed from still holds. A result that no longer holds is removed;
-    /// one that can't be checked right now is kept for later evaluations.
+    /// one that can't be checked right now is kept for later evaluations. <paramref name="rememberDirectory"/>, when given,
+    /// keeps the evaluation's view of the directories the result depends on; see
+    /// <see cref="CachingFileSystemWrapper.RememberDirectoryExists"/>.
     /// </summary>
-    internal bool TryGet(string key, SnapshotValidator validateSnapshot, Func<string, bool> directoryExists, out string[] files)
+    internal bool TryGet(string key, SnapshotValidator validateSnapshot, Func<string, bool> directoryExists, out string[] files,
+        Func<string, bool, bool>? rememberDirectory = null)
     {
         if (_listings.GlobResults.TryGetValue(key, out Entry? entry))
         {
-            DirectorySnapshotStatus status = Check(entry.Dependencies, validateSnapshot, directoryExists);
+            DirectorySnapshotStatus status = Check(entry.Dependencies, validateSnapshot, directoryExists, rememberDirectory);
             if (status == DirectorySnapshotStatus.Valid)
             {
                 _listings.MarkUsed(entry);
@@ -170,7 +173,8 @@ internal sealed class GlobResultCache
     /// Checks every dependency of a stored result. One mismatch is enough to drop the result; a dependency that can't be
     /// checked right now only prevents its reuse this time.
     /// </summary>
-    private DirectorySnapshotStatus Check(ImmutableArray<Dependency> dependencies, SnapshotValidator validateSnapshot, Func<string, bool> directoryExists)
+    private DirectorySnapshotStatus Check(ImmutableArray<Dependency> dependencies, SnapshotValidator validateSnapshot, Func<string, bool> directoryExists,
+        Func<string, bool, bool>? rememberDirectory)
     {
         DirectorySnapshotStatus result = DirectorySnapshotStatus.Valid;
         foreach (Dependency dependency in dependencies)
@@ -181,6 +185,14 @@ internal sealed class GlobResultCache
                 status = dependency.IsListing ? validateSnapshot(dependency.Path, dependency.Entities, dependency.ListingVersion)
                     : !dependency.Exists ? _listings.ValidateMissingPath(dependency.Path)
                     : directoryExists(dependency.Path) ? DirectorySnapshotStatus.Valid : DirectorySnapshotStatus.Mismatch;
+
+                // A directory found by probing is already remembered. A listed one exists; Store drops the probe a listing
+                // covers. When the evaluation has seen the directory otherwise, the result doesn't fit its view.
+                if (status == DirectorySnapshotStatus.Valid && rememberDirectory is not null && (dependency.IsListing || !dependency.Exists)
+                    && !rememberDirectory(dependency.Path, dependency.IsListing))
+                {
+                    status = DirectorySnapshotStatus.Unavailable;
+                }
             }
             catch (Exception ex) when (FileMatcher.IsIoRelatedExceptionOrAggregate(ex))
             {

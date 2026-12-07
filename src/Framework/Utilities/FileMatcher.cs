@@ -160,6 +160,7 @@ namespace Microsoft.Build.Shared
         private readonly Func<FileSystemEntity, string, IReadOnlyList<string>> _listDirectory;
         private readonly GlobResultCache.SnapshotValidator _validateDirectorySnapshot;
         private readonly Func<string, bool> _directoryExists;
+        private readonly Func<string, bool, bool> _rememberDirectoryExists;
 
         /// <summary>
         /// The Default FileMatcher does not cache directory enumeration.
@@ -230,6 +231,7 @@ namespace Microsoft.Build.Shared
 
                 _globResultCache = new GlobResultCache(directoryListingCache);
                 _directoryExists = fileSystem.DirectoryExists;
+                _rememberDirectoryExists = fileSystem is CachingFileSystemWrapper wrapper ? wrapper.RememberDirectoryExists : null;
                 _usesFileSystemEntryCache = true;
                 _getFileSystemEntries = CreateDirectoryListingEnumeration(
                     directoryListingCache,
@@ -1911,7 +1913,7 @@ namespace Microsoft.Build.Shared
                                 {
                                     bool share = CanShareGlob(projectDirectoryUnescaped, filespecUnescaped);
                                     if (share && _globResultCache is not null
-                                        && _globResultCache.TryGet(enumerationKey, _validateDirectorySnapshot, _directoryExists, out string[] sharedFiles))
+                                        && _globResultCache.TryGet(enumerationKey, _validateDirectorySnapshot, _directoryExists, out string[] sharedFiles, _rememberDirectoryExists))
                                     {
                                         return sharedFiles;
                                     }

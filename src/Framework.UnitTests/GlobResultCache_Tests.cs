@@ -664,6 +664,57 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         Query().Select(Path.GetFileName).ShouldBe(["New.props"]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AReusedGlobLeavesItsEvaluationTheFoldersItSaw(bool folderExists)
+    {
+        // Within one evaluation, a reused glob must leave the same view of its folders as expanding it would: a later glob
+        // over a folder that changed meanwhile still sees the folder as the first glob did.
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        string folder = Path.Combine(root, "folder");
+        if (folderExists)
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "a.cs"), "");
+            File.WriteAllText(Path.Combine(folder, "b.txt"), "");
+        }
+
+        var source = new StampSource { MissingWhenAbsent = true };
+        var cache = new DirectoryListingCache(source.Read);
+        FileMatcher CreateEvaluation()
+        {
+            DirectoryListingCache evaluation = cache.CreateEvaluationCache();
+            return new FileMatcher(new CachingFileSystemWrapper(FileSystems.Default, evaluation),
+                new ConcurrentDictionary<string, IReadOnlyList<string>>(), directoryListingCache: evaluation);
+        }
+
+        string[] expected = folderExists ? ["a.cs"] : [];
+        CreateEvaluation().GetFiles(root, Path.Combine("folder", "*.cs")).FileList.Select(Path.GetFileName).ShouldBe(expected);
+        GlobResultCache.Entry stored = cache.GlobResults.Values.Single();
+        int storedInBuild = stored.LastUsedBuild;
+        cache.BeginBuild();
+        FileMatcher matcher = CreateEvaluation();
+        matcher.GetFiles(root, Path.Combine("folder", "*.cs")).FileList.Select(Path.GetFileName).ShouldBe(expected);
+        stored.LastUsedBuild.ShouldBeGreaterThan(storedInBuild, "The second evaluation must reuse the stored glob.");
+
+        if (folderExists)
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+        else
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "b.txt"), "");
+        }
+
+        source.Change(root);
+        source.Change(folder);
+        string[] expectedLater = folderExists ? ["b.txt"] : [];
+        matcher.GetFiles(root, Path.Combine("folder", "*.txt")).FileList.Select(Path.GetFileName).ShouldBe(expectedLater);
+    }
+
     /// <summary>
     /// Gives each folder its own version, so changing one folder can't invalidate what was recorded against another.
     /// </summary>
