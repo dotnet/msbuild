@@ -43,6 +43,27 @@ public sealed class SupportedFileSystems_Tests
         => SupportedFileSystems.IsSupportedOnLinux(fileSystem).ShouldBe(expected);
 
     [Theory]
+    [InlineData(0x794C7630u, nameof(DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemOverlay))] // OVERLAYFS_SUPER_MAGIC
+    [InlineData(0x01021997u, nameof(DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemPlan9))] // V9FS_MAGIC
+    [InlineData(0x65735546u, nameof(DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemFuse))] // FUSE_SUPER_MAGIC
+    [InlineData(0x4D44u, nameof(DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemFat))] // MSDOS_SUPER_MAGIC
+    [InlineData(0x6969u, nameof(DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemNetwork))] // NFS_SUPER_MAGIC
+    [InlineData(0xFE534D42u, nameof(DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemNetwork))] // SMB2_SUPER_MAGIC
+    [InlineData(0x6B414653u, nameof(DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemNetwork))] // AFS_FS_MAGIC
+    [InlineData(0x9FA0u, nameof(DirectoryCacheCounter.StampUnavailableUnsupportedFileSystem))] // PROC_SUPER_MAGIC
+    public void LinuxUnsupportedFileSystemsReportTheirKind(uint fileSystem, string expected)
+        => SupportedFileSystems.ClassifyUnsupportedOnLinux(fileSystem).ToString().ShouldBe(expected);
+
+    [Theory]
+    [InlineData("apfs", 0u, nameof(DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemNetwork))] // not MNT_LOCAL
+    [InlineData("smbfs", 0x1000u, nameof(DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemNetwork))]
+    [InlineData("exfat", 0x1000u, nameof(DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemFat))]
+    [InlineData("macfuse", 0x1000u, nameof(DirectoryCacheCounter.StampUnavailableUnsupportedFileSystemFuse))]
+    [InlineData("udf", 0x1000u, nameof(DirectoryCacheCounter.StampUnavailableUnsupportedFileSystem))]
+    public void MacOSUnsupportedFileSystemsReportTheirKind(string fileSystem, uint flags, string expected)
+        => SupportedFileSystems.ClassifyUnsupportedOnMacOS(Encoding.UTF8.GetBytes(fileSystem), flags).ToString().ShouldBe(expected);
+
+    [Theory]
     [InlineData("apfs", 0x1000u, true)] // 0x1000 is MNT_LOCAL
     [InlineData("hfs", 0x1000u, true)]
     [InlineData("apfs", 0u, false)]

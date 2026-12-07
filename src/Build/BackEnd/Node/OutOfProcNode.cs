@@ -549,6 +549,12 @@ namespace Microsoft.Build.Execution
 
                 if (_nodeEndpoint.LinkStatus == LinkStatus.Active)
                 {
+                    // The build manager reports the build's directory cache outcomes in its telemetry.
+                    if (_buildRequestEngine?.TakeDirectoryCacheCounters() is long[] directoryCacheCounters)
+                    {
+                        _nodeEndpoint.SendData(new DirectoryCacheReport(directoryCacheCounters));
+                    }
+
                     // Notify the BuildManager that we are done.
                     _nodeEndpoint.SendData(new NodeShutdown(_shutdownReason == NodeEngineShutdownReason.Error ? NodeShutdownReason.Error : NodeShutdownReason.Requested, exception));
 

@@ -108,9 +108,20 @@ namespace Microsoft.Build.Shared.FileSystem
         /// </summary>
         private bool ReadExists(string path, Func<string, bool> probe)
         {
-            if (_directoryListingCache?.ValidateMissingPath(path) == DirectorySnapshotStatus.Valid) { return false; }
+            DirectorySnapshotStatus? recorded = _directoryListingCache?.ProbeMissingPath(path);
+            if (recorded == DirectorySnapshotStatus.Valid)
+            {
+                return false;
+            }
+
             bool exists = probe(path);
-            if (!exists) { _directoryListingCache?.TryRecordMissingPath(path, _fileSystem); }
+
+            // A record whose stamp couldn't be read this evaluation couldn't be replaced either.
+            if (!exists && recorded != DirectorySnapshotStatus.Unavailable)
+            {
+                _directoryListingCache?.TryRecordProbedMissingPath(path, _fileSystem);
+            }
+
             return exists;
         }
 

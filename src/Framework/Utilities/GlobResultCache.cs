@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Threading;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared.FileSystem;
 
@@ -31,6 +32,8 @@ internal sealed class GlobResultCache
     /// </summary>
     internal delegate DirectorySnapshotStatus SnapshotValidator(string path, FileMatcher.FileSystemEntity kind, long listingVersion);
 
+    internal DirectoryCacheStatistics Statistics => _listings.Statistics;
+
     internal bool CanAttemptSharing(string directory) => _listings.CanAttemptSharing(directory);
 
     /// <summary>
@@ -46,7 +49,7 @@ internal sealed class GlobResultCache
 
         if (!_listings.TryGetVersion(path, kind, entries, out long version))
         {
-            collector.Reject();
+            collector.Reject(DirectoryCacheCounter.GlobNotStoredListingNotCached);
             return;
         }
 
@@ -68,10 +71,16 @@ internal sealed class GlobResultCache
             return;
         }
 
-        // A missing path is recorded right away, while its parent's stamp still proves it missing.
-        if (!_listings.CanAttemptSharing(path) || (!exists && !IsProvenMissing(path, fileSystem)))
+        if (!_listings.CanAttemptSharing(path))
         {
-            collector.Reject();
+            collector.Reject(DirectoryCacheCounter.GlobNotStoredUnsupportedPath);
+            return;
+        }
+
+        // A missing path is recorded right away, while its parent's stamp still proves it missing.
+        if (!exists && !IsProvenMissing(path, fileSystem))
+        {
+            collector.Reject(DirectoryCacheCounter.GlobNotStoredMissingPathNotRecorded);
             return;
         }
 
@@ -93,14 +102,24 @@ internal sealed class GlobResultCache
             if (status == DirectorySnapshotStatus.Valid)
             {
                 _listings.MarkUsed(entry);
+                _listings.Statistics.Record(DirectoryCacheCounter.GlobHits, key);
                 files = entry.Files;
                 return true;
             }
 
             if (status == DirectorySnapshotStatus.Mismatch)
             {
+                _listings.Statistics.Record(DirectoryCacheCounter.GlobMissesChanged, key);
                 _listings.RemoveGlobResult(key, entry);
             }
+            else
+            {
+                _listings.Statistics.Record(DirectoryCacheCounter.GlobMissesUnavailable, key);
+            }
+        }
+        else
+        {
+            _listings.Statistics.Record(DirectoryCacheCounter.GlobMissesNotCached, key);
         }
 
         files = [];
@@ -114,9 +133,15 @@ internal sealed class GlobResultCache
     {
         // Other actions log a warning or an error, or return the file spec itself, which a stored file list doesn't reproduce.
         if (failure is not null
-            || action is not (FileMatcher.SearchAction.None or FileMatcher.SearchAction.RunSearch or FileMatcher.SearchAction.ReturnEmptyList)
-            || !collector.Admissible)
+            || action is not (FileMatcher.SearchAction.None or FileMatcher.SearchAction.RunSearch or FileMatcher.SearchAction.ReturnEmptyList))
         {
+            _listings.Statistics.Record(DirectoryCacheCounter.GlobNotStoredFailed, key);
+            return;
+        }
+
+        if (collector.Rejection is DirectoryCacheCounter rejection)
+        {
+            _listings.Statistics.Record(rejection, key);
             return;
         }
 
@@ -131,6 +156,7 @@ internal sealed class GlobResultCache
 
             if (!CanCheckLater(dependency))
             {
+                _listings.Statistics.Record(DirectoryCacheCounter.GlobNotStoredUncheckable, key);
                 return;
             }
 
@@ -138,10 +164,13 @@ internal sealed class GlobResultCache
         }
 
         // A result that depends on nothing could never be invalidated.
-        if (dependencies.Count != 0)
+        if (dependencies.Count == 0)
         {
-            _listings.TryAddGlobResult(key, new Entry(files, dependencies.ToImmutable()));
+            _listings.Statistics.Record(DirectoryCacheCounter.GlobNotStoredNoDependencies, key);
+            return;
         }
+
+        _listings.TryAddGlobResult(key, new Entry(files, dependencies.ToImmutable()));
     }
 
     private bool IsProvenMissing(string path, IFileSystem? fileSystem)
@@ -222,16 +251,21 @@ internal sealed class GlobResultCache
     /// </summary>
     internal sealed class Collector
     {
-        private volatile bool _rejected;
+        // Zero while the result may be shared; otherwise one more than the first rejection reason.
+        private int _rejection;
 
         internal readonly ConcurrentDictionary<(string Path, DependencyKind Kind), Dependency> Dependencies = new();
 
         /// <summary>
-        /// Whether the glob's result may still be shared.
+        /// Why the glob's result can't be shared, or <see langword="null"/> while it still may be.
         /// </summary>
-        internal bool Admissible => !_rejected;
+        internal DirectoryCacheCounter? Rejection
+            => Volatile.Read(ref _rejection) is int rejection and not 0 ? (DirectoryCacheCounter)(rejection - 1) : null;
 
-        internal void Reject() => _rejected = true;
+        /// <summary>
+        /// Prevents sharing the glob's result. Only the first reason is reported.
+        /// </summary>
+        internal void Reject(DirectoryCacheCounter reason) => Interlocked.CompareExchange(ref _rejection, (int)reason + 1, 0);
 
         /// <summary>
         /// Records a dependency. If the glob saw the same path differently twice, the file system changed while it ran, so its
@@ -241,7 +275,7 @@ internal sealed class GlobResultCache
         {
             if (Dependencies.GetOrAdd((dependency.Path, dependency.Kind), dependency) != dependency)
             {
-                Reject();
+                Reject(DirectoryCacheCounter.GlobNotStoredConflict);
             }
         }
 

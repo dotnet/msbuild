@@ -96,7 +96,7 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         GlobResultCache globs = new GlobResultCache(new DirectoryListingCache());
         var collector = new GlobResultCache.Collector();
         globs.RecordExistence(collector, "missing", false, fileSystem: null);
-        collector.Admissible.ShouldBeFalse();
+        collector.Rejection.ShouldNotBeNull();
         globs.Store(Key, [], FileMatcher.SearchAction.ReturnEmptyList, null, collector);
         globs.TryGet(Key, (_, _, _) => DirectorySnapshotStatus.Valid, _ => false, out _).ShouldBeFalse();
     }
@@ -107,7 +107,7 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         GlobResultCache globs = new GlobResultCache(new DirectoryListingCache());
         var collector = new GlobResultCache.Collector();
         globs.RecordExistence(collector, "C:\\a\0b", false, FileSystems.Default);
-        collector.Admissible.ShouldBeFalse();
+        collector.Rejection.ShouldBe(DirectoryCacheCounter.GlobNotStoredUnsupportedPath);
     }
 
     [Fact]
@@ -264,6 +264,7 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         cache.TryGet(plain, FileMatcher.FileSystemEntity.Files, out _).ShouldBeTrue();
         cache.TryGet(linked, FileMatcher.FileSystemEntity.Files, out _).ShouldBeFalse(
             "Replacing a link's target changes how the link is listed without changing the folder's stamp.");
+        cache.Statistics.Peek(DirectoryCacheCounter.ListingNotStoredSymbolicLink).ShouldBeGreaterThan(0);
     }
 
     [UnixOnlyFact]

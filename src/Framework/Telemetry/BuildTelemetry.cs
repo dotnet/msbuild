@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Text;
 using static Microsoft.Build.Framework.Telemetry.BuildInsights;
 
 namespace Microsoft.Build.Framework.Telemetry
@@ -190,6 +191,13 @@ namespace Microsoft.Build.Framework.Telemetry
         public ErrorCountsInfo? ErrorCounts { get; set; }
 
         /// <summary>
+        /// Whether and how the shared directory cache was used. Only <see cref="GetProperties"/> reports it: hosts of the CLI
+        /// and SDK telemetry channel receive only this event's string properties, while activities get the same summary as
+        /// <see cref="BuildInsights.DirectoryCache"/> where node telemetry is collected.
+        /// </summary>
+        public DirectoryCacheInfo? DirectoryCache { get; set; }
+
+        /// <summary>
         /// Create a list of properties sent to VS telemetry.
         /// </summary>
         public Dictionary<string, object> GetActivityProperties()
@@ -258,6 +266,9 @@ namespace Microsoft.Build.Framework.Telemetry
             AddIfNotNull(ResponseFileUsed?.ToString(), nameof(ResponseFileUsed));
             AddIfNotNull(FailureCategory);
             AddIfNotNull(ErrorCounts?.ToString(), nameof(ErrorCounts));
+            AddIfNotNull(DirectoryCache?.Status, $"{nameof(DirectoryCache)}Status");
+            AddIfNotNull(DirectoryCache?.PrimaryUnavailableReason, $"{nameof(DirectoryCache)}PrimaryUnavailableReason");
+            AddIfNotNull(FormatCounters(DirectoryCache?.Counters), $"{nameof(DirectoryCache)}Counters");
 
             // Calculate durations
             if (StartAt.HasValue && FinishedAt.HasValue)
@@ -281,6 +292,30 @@ namespace Microsoft.Build.Framework.Telemetry
                     properties[key] = value;
                 }
             }
+        }
+
+        /// <summary>
+        /// Formats directory cache counters as <c>Name=Value</c> pairs separated by commas.
+        /// </summary>
+        private static string? FormatCounters(Dictionary<string, long>? counters)
+        {
+            if (counters is null || counters.Count == 0)
+            {
+                return null;
+            }
+
+            StringBuilder builder = new();
+            foreach (KeyValuePair<string, long> counter in counters)
+            {
+                if (builder.Length > 0)
+                {
+                    builder.Append(',');
+                }
+
+                builder.Append(counter.Key).Append('=').Append(counter.Value.ToString(CultureInfo.InvariantCulture));
+            }
+
+            return builder.ToString();
         }
 
         /// <summary>

@@ -276,6 +276,12 @@ namespace Microsoft.Build.Execution
         /// </summary>
         private InternalTelemetryConsumingLogger? _telemetryConsumingLogger;
 
+        /// <summary>
+        /// The directory cache outcomes of this build, indexed by <see cref="DirectoryCacheCounter"/>: those of this build
+        /// manager's own evaluations and those that nodes report as they shut down. Collected whether or not node telemetry is.
+        /// </summary>
+        private long[]? _directoryCacheCounters;
+
         private ProjectCacheService? _projectCacheService;
 
         private CoordinatorClient? _coordinatorClient;
@@ -656,6 +662,7 @@ namespace Microsoft.Build.Execution
                 _buildParameters.DirectoryListingCache = _buildParameters.CanShareDirectoryCache
                     ? (_directoryListingCache ??= new DirectoryListingCache()).BeginBuild()
                     : null;
+                _directoryCacheCounters = null;
                 bool strictMode = _buildParameters.MultiThreaded
                     && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_12);
                 var buildEntryDirectory = strictMode
@@ -782,6 +789,7 @@ namespace Microsoft.Build.Execution
                 _nodeManager.RegisterPacketHandler(NodePacketType.BuildRequestConfiguration, BuildRequestConfiguration.FactoryForDeserialization, this);
                 _nodeManager.RegisterPacketHandler(NodePacketType.BuildRequestConfigurationResponse, BuildRequestConfigurationResponse.FactoryForDeserialization, this);
                 _nodeManager.RegisterPacketHandler(NodePacketType.BuildResult, BuildResult.FactoryForDeserialization, this);
+                _nodeManager.RegisterPacketHandler(NodePacketType.DirectoryCacheReport, DirectoryCacheReport.FactoryForDeserialization, this);
                 _nodeManager.RegisterPacketHandler(NodePacketType.FileAccessReport, FileAccessReport.FactoryForDeserialization, this);
                 _nodeManager.RegisterPacketHandler(NodePacketType.NodeShutdown, NodeShutdown.FactoryForDeserialization, this);
                 _nodeManager.RegisterPacketHandler(NodePacketType.ProcessReport, ProcessReport.FactoryForDeserialization, this);
@@ -1386,6 +1394,10 @@ namespace Microsoft.Build.Execution
                 {
                     ILoggingService? loggingService = ((IBuildComponentHost)this).LoggingService;
 
+                    // Outcomes of this process's cache that no in-proc node reported, such as those of graph evaluations or of
+                    // dropping idle entries. The nodes have shut down and reported theirs by now.
+                    ReportDirectoryCacheCounters(loggingService);
+
                     if (loggingService != null)
                     {
                         // Override the build success if the user specified /warnaserror and any errors were logged outside of a build submission.
@@ -1425,6 +1437,10 @@ namespace Microsoft.Build.Execution
                             var sacState = NativeMethodsShared.GetSACState();
                             // The Enforcement would lead to build crash - but let's have the check for completeness sake.
                             _buildTelemetry.SACEnabled = sacState == NativeMethodsShared.SAC_State.Evaluation || sacState == NativeMethodsShared.SAC_State.Enforcement;
+
+                            _buildTelemetry.DirectoryCache = TelemetryDataUtils.GetDirectoryCacheInfo(
+                                _directoryCacheCounters,
+                                ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15));
 
                             loggingService.LogTelemetry(buildEventContext: null, _buildTelemetry.EventName, _buildTelemetry.GetProperties());
 
@@ -1495,6 +1511,50 @@ namespace Microsoft.Build.Execution
                 {
                     LogErrorAndShutdown(errorMessage);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Reports directory cache outcomes counted by this build manager's own evaluations.
+        /// </summary>
+        /// <remarks>
+        /// A snapshot returns only outcomes not yet reported, so counts the in-proc node already sent are not repeated.
+        /// It is taken even without telemetry, so the next build doesn't report this build's outcomes.
+        /// </remarks>
+        private void ReportDirectoryCacheCounters(ILoggingService? loggingService)
+        {
+            if (_directoryListingCache?.Statistics.TakeSnapshot() is not long[] counters)
+            {
+                return;
+            }
+
+            DirectoryCacheStatistics.Report(counters);
+            lock (_syncLock)
+            {
+                AddDirectoryCacheCounters(counters);
+            }
+
+            // Node telemetry gets them through the logging service like the nodes' counts. LogBuildFinished waits until loggers
+            // have processed every event, so the node telemetry summary includes them.
+            if (loggingService is not null && _telemetryConsumingLogger is not null)
+            {
+                WorkerNodeTelemetryData data = new();
+                data.AddDirectoryCacheCounters(counters);
+                loggingService.LogBuildEvent(new WorkerNodeTelemetryEventArgs(data) { BuildEventContext = BuildEventContext.Invalid });
+            }
+        }
+
+        /// <summary>
+        /// Adds directory cache outcomes to this build's totals. The nodes of a build run the same MSBuild, so the counters line up.
+        /// </summary>
+        private void AddDirectoryCacheCounters(long[] counters)
+        {
+            Debug.Assert(Monitor.IsEntered(_syncLock));
+
+            _directoryCacheCounters ??= new long[DirectoryCacheStatistics.CounterCount];
+            for (int i = 0; i < counters.Length && i < _directoryCacheCounters.Length; i++)
+            {
+                _directoryCacheCounters[i] += counters[i];
             }
         }
 
@@ -2174,7 +2234,8 @@ namespace Microsoft.Build.Execution
         {
             lock (_syncLock)
             {
-                if (_shuttingDown && packet.Type != NodePacketType.NodeShutdown)
+                // Nodes report their directory cache outcomes as they shut down.
+                if (_shuttingDown && packet.Type is not (NodePacketType.NodeShutdown or NodePacketType.DirectoryCacheReport))
                 {
                     // Console.WriteLine("Discarding packet {0} from node {1} because we are shutting down.", packet.Type, node);
                     return;
@@ -2206,6 +2267,10 @@ namespace Microsoft.Build.Execution
                         // Remove the node from the list of active nodes.  When they are all done, we have shut down fully
                         NodeShutdown shutdownPacket = ExpectPacketType<NodeShutdown>(packet, NodePacketType.NodeShutdown);
                         HandleNodeShutdown(node, shutdownPacket);
+                        break;
+
+                    case NodePacketType.DirectoryCacheReport:
+                        AddDirectoryCacheCounters(ExpectPacketType<DirectoryCacheReport>(packet, NodePacketType.DirectoryCacheReport).Counters);
                         break;
 
                     case NodePacketType.FileAccessReport:
@@ -2729,6 +2794,7 @@ namespace Microsoft.Build.Execution
             _nodeManager?.UnregisterPacketHandler(NodePacketType.BuildRequestConfiguration);
             _nodeManager?.UnregisterPacketHandler(NodePacketType.BuildRequestConfigurationResponse);
             _nodeManager?.UnregisterPacketHandler(NodePacketType.BuildResult);
+            _nodeManager?.UnregisterPacketHandler(NodePacketType.DirectoryCacheReport);
             _nodeManager?.UnregisterPacketHandler(NodePacketType.NodeShutdown);
 
             _nodeManager?.ClearPerBuildState();
@@ -3575,6 +3641,8 @@ namespace Microsoft.Build.Execution
                 forwardingLoggers = forwardingLoggers?.Concat(forwardingLogger) ?? forwardingLogger;
             }
 
+            // A logger from an earlier build must not collect this build's telemetry.
+            _telemetryConsumingLogger = null;
             if (_buildParameters.IsTelemetryEnabled)
             {
                 // We do want to dictate our own forwarding logger (otherwise CentralForwardingLogger with minimum transferred importance MessageImportance.Low is used)

@@ -8,6 +8,8 @@ namespace Microsoft.Build.Framework.Telemetry;
 
 internal class WorkerNodeTelemetryData : IWorkerNodeTelemetryData
 {
+    private long[]? _directoryCacheCounters;
+
     public WorkerNodeTelemetryData(
         Dictionary<TaskOrTargetTelemetryKey, TaskExecutionStats> tasksExecutionData,
         Dictionary<TaskOrTargetTelemetryKey, TargetExecutionStats> targetsExecutionData,
@@ -52,6 +54,35 @@ internal class WorkerNodeTelemetryData : IWorkerNodeTelemetryData
         SkippedDueToUpToDateCount += other.SkippedDueToUpToDateCount;
         SkippedDueToConditionCount += other.SkippedDueToConditionCount;
         SkippedDueToPreviouslyBuiltCount += other.SkippedDueToPreviouslyBuiltCount;
+
+        if (other.DirectoryCacheCounters is { } directoryCacheCounters)
+        {
+            AddDirectoryCacheCounters(directoryCacheCounters);
+        }
+    }
+
+    /// <summary>
+    /// Adds shared directory cache outcomes, indexed by <see cref="Microsoft.Build.Shared.DirectoryCacheCounter"/>.
+    /// </summary>
+    public void AddDirectoryCacheCounters(IReadOnlyList<long> counters)
+    {
+        if (counters.Count == 0)
+        {
+            return;
+        }
+
+        // Grows to the longest list added, so that no count is dropped.
+        if (_directoryCacheCounters is null || _directoryCacheCounters.Length < counters.Count)
+        {
+            var resized = new long[counters.Count];
+            _directoryCacheCounters?.CopyTo(resized, 0);
+            _directoryCacheCounters = resized;
+        }
+
+        for (int i = 0; i < counters.Count; i++)
+        {
+            _directoryCacheCounters[i] += counters[i];
+        }
     }
 
     /// <summary>
@@ -158,7 +189,10 @@ internal class WorkerNodeTelemetryData : IWorkerNodeTelemetryData
         ExecutedTargetsCount == 0 &&
         SkippedTargetsCount == 0 &&
         UpToDateInputOutputTargetsCount == 0 &&
-        ExecutedInputOutputTargetsCount == 0;
+        ExecutedInputOutputTargetsCount == 0 &&
+        _directoryCacheCounters is null;
+
+    public IReadOnlyList<long>? DirectoryCacheCounters => _directoryCacheCounters;
 
     public Dictionary<TaskOrTargetTelemetryKey, TaskExecutionStats> TasksExecutionData { get; }
 

@@ -13,11 +13,11 @@ using Microsoft.Build.Execution;
 using Microsoft.Build.Experimental.BuildCheck.Infrastructure;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Framework.Utilities;
+using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.Debugging;
 using Microsoft.Build.TelemetryInfra;
 using Microsoft.NET.StringTools;
 #if FEATURE_WINDOWSINTEROP
-using Microsoft.Build.Shared;
 using Windows.Win32.System.SystemInformation;
 #endif
 using BuildAbortedException = Microsoft.Build.Exceptions.BuildAbortedException;
@@ -119,6 +119,11 @@ namespace Microsoft.Build.BackEnd
         /// The logging context for the node
         /// </summary>
         private NodeLoggingContext _nodeLoggingContext;
+
+        /// <summary>
+        /// The shared directory cache outcomes of the last build, until the node sends them to the build manager.
+        /// </summary>
+        private long[] _directoryCacheCounters;
 
         /// <summary>
         /// Flag indicating if we should trace.
@@ -321,6 +326,17 @@ namespace Microsoft.Build.BackEnd
 
                     var buildCheckManager = (_componentHost.GetComponent(BuildComponentType.BuildCheckManagerProvider) as IBuildCheckManagerProvider)!.Instance;
                     buildCheckManager.FinalizeProcessing(_nodeLoggingContext);
+                    // Snapshot the directory cache outcomes even without telemetry, so each build reports only its own, and an
+                    // EventSource listener gets them. In-proc nodes share the build manager's cache; a snapshot takes only outcomes
+                    // not yet reported, so none is repeated. The counts must reach the collector before it sends its data below.
+                    // The node also sends them to the build manager, which reports them in build telemetry.
+                    long[] directoryCacheCounters = _componentHost.BuildParameters.DirectoryListingCache?.Statistics.TakeSnapshot();
+                    _directoryCacheCounters = directoryCacheCounters;
+                    if (directoryCacheCounters is not null)
+                    {
+                        DirectoryCacheStatistics.Report(directoryCacheCounters);
+                        _nodeLoggingContext.TelemetryCollector?.AddDirectoryCacheCounters(directoryCacheCounters);
+                    }
                     // Flush and send the per-BuildRequestEngine telemetry data if any was collected.
                     _nodeLoggingContext.TelemetryCollector?.FinalizeProcessing(_nodeLoggingContext);
                 },
@@ -351,6 +367,14 @@ namespace Microsoft.Build.BackEnd
 
                 ChangeStatus(BuildRequestEngineStatus.Uninitialized);
             }
+        }
+
+        /// <inheritdoc/>
+        public long[] TakeDirectoryCacheCounters()
+        {
+            long[] counters = _directoryCacheCounters;
+            _directoryCacheCounters = null;
+            return counters;
         }
 
         /// <summary>

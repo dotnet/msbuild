@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections.Generic;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Framework.Telemetry;
@@ -45,6 +46,11 @@ internal interface ITelemetryCollector
         long? totalMemoryConsumed,
         string? taskFactoryName,
         string? taskHostRuntime);
+
+    /// <summary>
+    /// Adds shared directory cache outcomes counted by this node, indexed by <see cref="Microsoft.Build.Shared.DirectoryCacheCounter"/>.
+    /// </summary>
+    void AddDirectoryCacheCounters(IReadOnlyList<long> counters);
 
     /// <summary>
     /// Sends accumulated telemetry as a <see cref="WorkerNodeTelemetryEventArgs"/> and resets for the next build.
