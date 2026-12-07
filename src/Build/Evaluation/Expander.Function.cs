@@ -1,4 +1,4 @@
-﻿// Licensed to the .NET Foundation under one or more agreements.
+// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
@@ -285,7 +285,7 @@ internal partial class Expander<P, I>
 
                 var methodStartIndex = indexerEndIndex + 1;
 
-                functionBuilder.SetReceiverType(propertyValue.GetType());
+                functionBuilder.SetReceiverType(GetReceiverBindingType(propertyValue.GetType()));
 
                 ConstructIndexerFunction(expressionFunction, elementLocation, propertyValue, methodStartIndex, indexerEndIndex, ref functionBuilder);
             }
@@ -316,7 +316,7 @@ internal partial class Expander<P, I>
 
                 // If we are recursively acting on a type that has been already produced then pass that type inwards (e.g. we are interpreting a function call chain)
                 // Otherwise, the receiver of the function is a string
-                var receiverType = propertyValue?.GetType() ?? typeof(string);
+                var receiverType = propertyValue is null ? typeof(string) : GetReceiverBindingType(propertyValue.GetType());
 
                 functionBuilder.Receiver = functionReceiver;
                 functionBuilder.SetReceiverType(receiverType);
@@ -1142,6 +1142,8 @@ internal partial class Expander<P, I>
                 return true;
             }
 
+            // Fast path: an allowlisted (type-cache) call is decided without the escape hatch, whose
+            // feature switch can fall back to a live environment-variable read.
             if (AvailableStaticMethods.GetTypeInformationFromTypeCache(receiverType.FullName, methodName) != null)
             {
                 return true;
@@ -1150,13 +1152,7 @@ internal partial class Expander<P, I>
             // The escape hatch opens everything. The feature switch also preserves the legacy
             // MSBUILDENABLEALLPROPERTYFUNCTIONS environment-variable behavior in untrimmed builds; under
             // trimming it is substituted false, so this wide gate is removed.
-            if (FeatureSwitches.EnableAllPropertyFunctions)
-            {
-                // anything goes
-                return true;
-            }
-
-            return false;
+            return FeatureSwitches.EnableAllPropertyFunctions;
         }
 
         /// <summary>
@@ -1170,14 +1166,48 @@ internal partial class Expander<P, I>
 
         private static bool IsInstanceMethodAvailable(Type receiverType, string methodName)
         {
-            if (!string.Equals("GetType", methodName, StringComparison.OrdinalIgnoreCase)
-                && (!FeatureSwitches.RestrictPropertyFunctionReceivers || PropertyFunctionReceiver.IsAllowed(receiverType, methodName)))
+            // GetType is excluded outside the escape hatch: it returns an open-ended Type that would
+            // make the reachable member surface unpredictable.
+            if (!PropertyFunctionReceiver.IsAlwaysExcluded(methodName))
             {
-                return true;
+                // Fast path: decide allowed calls without the escape hatch, whose feature switch can fall
+                // back to a live environment-variable read. Members permitted by the restricted policy are
+                // also permitted in the unrestricted mode.
+                if (receiverType == typeof(string) || PropertyFunctionReceiver.IsAllowed(receiverType, methodName))
+                {
+                    return true;
+                }
+
+                // Restriction limits instance "dotting in" to curated receiver types so the members
+                // reachable by reflection are predictable and statically known. It applies when Change
+                // Wave 18.15 is enabled or RestrictPropertyFunctionReceivers is set. The wave provides a
+                // temporary compatibility opt-out for untrimmed hosts. The feature switch remains
+                // independently sufficient: trimming substitutes true, so only allowlisted receivers
+                // pass and this unrestricted branch is removed even when the wave is disabled at runtime.
+                if (!FeatureSwitches.RestrictPropertyFunctionReceivers
+                    && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+                {
+                    return true;
+                }
             }
 
+            // The escape hatch opens everything (this preserves the historical behavior, including
+            // allowing GetType). The feature switch also preserves the legacy
+            // MSBUILDENABLEALLPROPERTYFUNCTIONS environment-variable behavior in untrimmed builds; under
+            // trimming it is substituted false, so this wide gate is removed.
             return FeatureSwitches.EnableAllPropertyFunctions;
         }
+
+        /// <summary>
+        /// Returns the type to bind a chained receiver against. A non-public receiver type is mapped
+        /// only while the receiver restriction is active, so unrestricted modes keep the runtime type.
+        /// </summary>
+        private static Type GetReceiverBindingType(Type runtimeType)
+            => runtimeType.IsVisible
+                || (!FeatureSwitches.RestrictPropertyFunctionReceivers && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+                || FeatureSwitches.EnableAllPropertyFunctions
+                    ? runtimeType
+                    : PropertyFunctionReceiver.GetBindingType(runtimeType);
 
         /// <summary>
         /// Finds a public method on the receiver type by name (case-insensitive) and exact

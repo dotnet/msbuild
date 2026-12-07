@@ -11,7 +11,7 @@ applyTo: "src/Framework/**"
 * Default to `internal`. Every `public` member is a permanent commitment.
 * New public API **must** be recorded in `PublicAPI.Unshipped.txt`.
 * Add XML doc comments to all public members.
-* Share repeated XML documentation through `<include file="..." path="..." />` instead of copying text. Use a source-relative XML file and an XPath that selects the documentation element.
+* Share repeated XML documentation through `<include file="..." path="..." />` instead of copying text. Use a source-relative XML file and an XPath that selects the documentation element. Add the shared file as a `CustomAdditionalCompileInputs` item so that `CoreCompile` runs again when the file changes.
 * Seal classes unless explicitly designed for inheritance. Prefer interfaces for extensibility.
 
 ## Public API Compatibility
