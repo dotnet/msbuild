@@ -4,7 +4,10 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Threading;
+using Microsoft.Build.Framework;
 
 
 namespace Microsoft.Build.Shared.FileSystem
@@ -17,13 +20,48 @@ namespace Microsoft.Build.Shared.FileSystem
         private readonly ConcurrentDictionary<string, bool> _fileOrDirectoryExistenceCache = new();
         private readonly ConcurrentDictionary<string, DateTime> _lastWriteTimeCache = new();
 
-        public CachingFileSystemWrapper(IFileSystem fileSystem)
+        // Bound once, so that a lookup doesn't allocate a closure.
+        private readonly Func<string, bool> _readDirectoryExists;
+        private readonly Func<string, bool> _readFileExists;
+        private readonly Func<string, bool> _readFileOrDirectoryExists;
+        private readonly Func<string, DateTime> _readLastWriteTime;
+
+        // The evaluation's view of the shared directory cache, which proves paths missing across evaluations; null without one.
+        private readonly DirectoryListingCache? _directoryListingCache;
+        private ConcurrentDictionary<(string Directory, string File), string>? _upwardSearchCache;
+
+        public CachingFileSystemWrapper(IFileSystem fileSystem) : this(fileSystem, null)
+        {
+        }
+
+        internal CachingFileSystemWrapper(IFileSystem fileSystem, DirectoryListingCache? directoryListingCache)
         {
             _fileSystem = fileSystem;
+            ServesBuildEvaluation = directoryListingCache is not null && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15);
+
+            // Directory stamps vouch only for the real file system's answers.
+            _directoryListingCache = ServesBuildEvaluation && FileSystems.SupportsDirectoryCache(fileSystem)
+                ? directoryListingCache?.ForEvaluation() : null;
+            Func<string, bool> directoryExists = fileSystem.DirectoryExists;
+            Func<string, bool> fileExists = fileSystem.FileExists;
+            Func<string, bool> fileOrDirectoryExists = fileSystem.FileOrDirectoryExists;
+            _readDirectoryExists = path => ReadExists(path, directoryExists);
+            _readFileExists = path => ReadExists(path, fileExists);
+            _readFileOrDirectoryExists = path => ReadExists(path, fileOrDirectoryExists);
+            _readLastWriteTime = fileSystem.GetLastWriteTimeUtc;
         }
 
         public bool SupportsDirectEnumeration =>
             _fileSystem is IDirectFileSystemEnumeration { SupportsDirectEnumeration: true };
+
+        /// <summary>
+        /// Whether this file system belongs to a build evaluation, which was given the shared directory cache. Only then do
+        /// property functions reuse its existence answers: other hosts keep a project's file system after evaluation, for
+        /// <c>Project.ExpandString</c>, where answers must stay live.
+        /// </summary>
+        internal bool ServesBuildEvaluation { get; }
+
+        internal IFileSystem UnderlyingFileSystem => _fileSystem;
 
         public bool FileOrDirectoryExists(string path)
         {
@@ -34,7 +72,7 @@ namespace Microsoft.Build.Shared.FileSystem
                 return true;
             }
 
-            return _fileOrDirectoryExistenceCache.GetOrAdd(path, p => _fileSystem.FileOrDirectoryExists(p));
+            return _fileOrDirectoryExistenceCache.GetOrAdd(path, _readFileOrDirectoryExists);
         }
 
         public FileAttributes GetAttributes(string path)
@@ -44,18 +82,47 @@ namespace Microsoft.Build.Shared.FileSystem
 
         public DateTime GetLastWriteTimeUtc(string path)
         {
-            return _lastWriteTimeCache.GetOrAdd(path, p => _fileSystem.GetLastWriteTimeUtc(p));
+            return _lastWriteTimeCache.GetOrAdd(path, _readLastWriteTime);
         }
 
         public bool DirectoryExists(string path)
         {
-            return _directoryExistenceCache.GetOrAdd(path, p => _fileSystem.DirectoryExists(p));
+            return _directoryExistenceCache.GetOrAdd(path, _readDirectoryExists);
         }
 
         public bool FileExists(string path)
         {
-            return _fileExistenceCache.GetOrAdd(path, p => _fileSystem.FileExists(p));
+            return _fileExistenceCache.GetOrAdd(path, _readFileExists);
         }
+
+        /// <summary>
+        /// Answers an existence probe. A path proven missing by an unchanged stamp of its nearest existing ancestor needs no
+        /// probe, and a path found missing is recorded for later evaluations, if a stamp can prove it.
+        /// </summary>
+        private bool ReadExists(string path, Func<string, bool> probe)
+        {
+            if (_directoryListingCache?.ValidateMissingPath(path) == DirectorySnapshotStatus.Valid) { return false; }
+            bool exists = probe(path);
+            if (!exists) { _directoryListingCache?.TryRecordMissingPath(path, _fileSystem); }
+            return exists;
+        }
+
+        /// <summary>
+        /// Gets the result of an earlier <see cref="FileUtilities.GetDirectoryNameOfFileAbove(string, string, IFileSystem)"/> with
+        /// the same arguments. The result follows from this wrapper's cached existence answers, so it is cached for as long.
+        /// </summary>
+        internal bool TryGetUpwardSearch(string directory, string file, [NotNullWhen(true)] out string? result)
+        {
+            result = null;
+            return _upwardSearchCache is { } searches && searches.TryGetValue((directory, file), out result);
+        }
+
+        /// <summary>
+        /// Remembers the result of an upward search; see <see cref="TryGetUpwardSearch"/>.
+        /// </summary>
+        /// <returns>The remembered result, which is the first one if another thread got there first.</returns>
+        internal string CacheUpwardSearch(string directory, string file, string result)
+            => LazyInitializer.EnsureInitialized(ref _upwardSearchCache)!.GetOrAdd((directory, file), result);
 
         public IEnumerable<string> EnumerateDirectories(string path, string searchPattern = "*", SearchOption searchOption = SearchOption.TopDirectoryOnly)
         {

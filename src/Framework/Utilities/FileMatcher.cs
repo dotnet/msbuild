@@ -154,6 +154,13 @@ namespace Microsoft.Build.Shared
 
         private readonly GetFileSystemEntries _getFileSystemEntries;
 
+        // Set only when this matcher uses the shared directory cache: the glob cache, the unfiltered listing that globs record as
+        // their dependencies, and the check of those dependencies.
+        private readonly GlobResultCache _globResultCache;
+        private readonly Func<FileSystemEntity, string, IReadOnlyList<string>> _listDirectory;
+        private readonly GlobResultCache.SnapshotValidator _validateDirectorySnapshot;
+        private readonly Func<string, bool> _directoryExists;
+
         /// <summary>
         /// The Default FileMatcher does not cache directory enumeration.
         /// </summary>
@@ -163,7 +170,8 @@ namespace Microsoft.Build.Shared
             IFileSystem fileSystem,
             ConcurrentDictionary<string, IReadOnlyList<string>> fileEntryExpansionCache = null,
             FileMatcherImplementation implementation = FileMatcherImplementation.Auto,
-            FileMatcherCaseFolding caseFolding = FileMatcherCaseFolding.Auto) : this(
+            FileMatcherCaseFolding caseFolding = FileMatcherCaseFolding.Auto,
+            DirectoryListingCache directoryListingCache = null) : this(
             fileSystem,
             (entityType, path, pattern, projectDirectory, stripProjectDirectory) => GetAccessibleFileSystemEntries(
                 fileSystem,
@@ -175,7 +183,14 @@ namespace Microsoft.Build.Shared
             fileEntryExpansionCache,
             implementation,
             allowDirectEnumeration: true,
-            caseFolding)
+            caseFolding,
+
+            // Directory stamps vouch only for the real file system's answers.
+            FileSystems.SupportsDirectoryCache(fileSystem) ? directoryListingCache : null,
+            directoryListingCache is not null && FileSystems.SupportsDirectoryCache(fileSystem)
+                ? (FileSystemEntity entityType, string path, out bool succeeded) =>
+                    GetAccessibleFileSystemEntries(fileSystem, entityType, path, "*", null, false, out succeeded)
+                : null)
         {
         }
 
@@ -185,7 +200,9 @@ namespace Microsoft.Build.Shared
             ConcurrentDictionary<string, IReadOnlyList<string>> getFileSystemDirectoryEntriesCache = null,
             FileMatcherImplementation implementation = FileMatcherImplementation.Auto,
             bool allowDirectEnumeration = false,
-            FileMatcherCaseFolding caseFolding = FileMatcherCaseFolding.Auto)
+            FileMatcherCaseFolding caseFolding = FileMatcherCaseFolding.Auto,
+            DirectoryListingCache directoryListingCache = null,
+            GetFileSystemEntriesWithStatus getFileSystemEntriesWithStatus = null)
         {
             if (Traits.Instance.MSBuildCacheFileEnumerations)
             {
@@ -201,35 +218,174 @@ namespace Microsoft.Build.Shared
             _implementation = implementation;
             _caseFolding = caseFolding;
             _allowDirectEnumeration = allowDirectEnumeration;
-            _usesFileSystemEntryCache = getFileSystemDirectoryEntriesCache is not null;
-
-            _getFileSystemEntries = getFileSystemDirectoryEntriesCache == null
-                ? getFileSystemEntries
-                : (type, path, pattern, directory, stripProjectDirectory) =>
+            if (directoryListingCache is not null && getFileSystemEntriesWithStatus is not null
+                && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+            {
+                // A matcher with its own listing cache belongs to one evaluation, so it uses that evaluation's view of the
+                // shared cache, which reads each directory's stamp once.
+                if (getFileSystemDirectoryEntriesCache is not null)
                 {
-                    // Always hit the filesystem with "*" pattern, cache the results, and do the filtering here.
-                    string cacheKey = type switch
-                    {
-                        FileSystemEntity.Files => "F",
-                        FileSystemEntity.Directories => "D",
-                        FileSystemEntity.FilesAndDirectories => "A",
-                        _ => throw new NotImplementedException()
-                    } + ";" + path;
-                    IReadOnlyList<string> allEntriesForPath = getFileSystemDirectoryEntriesCache.GetOrAdd(
-                            cacheKey,
-                            s => getFileSystemEntries(
-                                type,
-                                path,
-                                "*",
-                                directory,
-                                false));
-                    IEnumerable<string> filteredEntriesForPath = (pattern != null && !IsAllFilesWildcard(pattern))
-                        ? allEntriesForPath.Where(o => IsFileNameMatch(o, pattern))
-                        : allEntriesForPath;
-                    return stripProjectDirectory
-                        ? RemoveProjectDirectory(filteredEntriesForPath, directory).ToList()
-                        : filteredEntriesForPath.ToList();
+                    directoryListingCache = directoryListingCache.ForEvaluation();
+                }
+
+                _globResultCache = new GlobResultCache(directoryListingCache);
+                _directoryExists = fileSystem.DirectoryExists;
+                _usesFileSystemEntryCache = true;
+                _getFileSystemEntries = CreateDirectoryListingEnumeration(
+                    directoryListingCache,
+                    getFileSystemDirectoryEntriesCache,
+                    getFileSystemEntriesWithStatus,
+                    out _listDirectory,
+                    out _validateDirectorySnapshot);
+            }
+            else if (getFileSystemDirectoryEntriesCache is not null)
+            {
+                _usesFileSystemEntryCache = true;
+                _getFileSystemEntries = CreateFileEntryExpansionEnumeration(getFileSystemDirectoryEntriesCache, getFileSystemEntries);
+            }
+            else
+            {
+                _usesFileSystemEntryCache = false;
+                _getFileSystemEntries = getFileSystemEntries;
+            }
+        }
+
+        /// <summary>
+        /// Lists directories through the shared <paramref name="cache"/> and, when given, this evaluation's
+        /// <paramref name="fileEntryExpansionCache"/>, which keeps the first listing of each directory for the rest of the
+        /// evaluation.
+        /// </summary>
+        /// <param name="cache">The evaluation's view of the shared directory cache.</param>
+        /// <param name="fileEntryExpansionCache">The evaluation's own listing cache, or <see langword="null"/>.</param>
+        /// <param name="enumerate">Lists a directory on disk.</param>
+        /// <param name="listDirectory">Lists all entries of a kind, unfiltered. Globs record these listings as dependencies.</param>
+        /// <param name="validateSnapshot">Checks such a dependency; see <see cref="ValidateSnapshot"/>.</param>
+        private static GetFileSystemEntries CreateDirectoryListingEnumeration(
+            DirectoryListingCache cache,
+            ConcurrentDictionary<string, IReadOnlyList<string>> fileEntryExpansionCache,
+            GetFileSystemEntriesWithStatus enumerate,
+            out Func<FileSystemEntity, string, IReadOnlyList<string>> listDirectory,
+            out GlobResultCache.SnapshotValidator validateSnapshot)
+        {
+            Func<FileSystemEntity, string, IReadOnlyList<string>> listShared = (type, path)
+                => cache.TryGet(path, type, out IReadOnlyList<string> entries) ? entries : ListAndStore(cache, enumerate, type, path);
+
+            Func<FileSystemEntity, string, IReadOnlyList<string>> list = fileEntryExpansionCache is null
+                ? listShared
+                : (type, path) =>
+                {
+                    string key = GetDirectoryEntryCacheKey(type, path);
+                    return fileEntryExpansionCache.TryGetValue(key, out IReadOnlyList<string> entries)
+                        ? entries : fileEntryExpansionCache.GetOrAdd(key, _ => listShared(type, path));
                 };
+
+            listDirectory = list;
+            validateSnapshot = (path, type, version) => ValidateSnapshot(cache, fileEntryExpansionCache, path, type, version);
+            return (type, path, pattern, directory, strip) => FilterDirectoryEntries(list(type, path), pattern, directory, strip);
+        }
+
+        /// <summary>
+        /// Lists a directory, and stores the listing in the shared cache if a later evaluation can check it.
+        /// </summary>
+        private static IReadOnlyList<string> ListAndStore(DirectoryListingCache cache, GetFileSystemEntriesWithStatus enumerate,
+            FileSystemEntity type, string path)
+        {
+            // The stamp is read before listing and again after, so a listing that changed while it was read is never stored.
+            bool canStore = cache.TryReadStamp(path, out DirectoryChangeStamp before) && cache.CanStore(before, DateTime.UtcNow);
+            IReadOnlyList<string> entries = enumerate(type, path, out bool listed);
+            if (canStore
+                // A failed or denied listing returns no entries, which must not be reused as an empty directory.
+                && listed
+                // Unix lists a symbolic link as a file or folder according to its target, which the directory's stamp doesn't cover.
+                && (NativeMethods.IsWindows || !cache.ContainsSymbolicLink(path, before))
+                && cache.TryReadStampAfterEnumeration(path, out DirectoryChangeStamp after)
+                && before == after)
+            {
+                return cache.Store(path, type, entries, before);
+            }
+
+            return entries;
+        }
+
+        /// <summary>
+        /// Checks a glob's dependency on the stored listing with <paramref name="version"/>.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="DirectorySnapshotStatus.Mismatch"/> drops the glob for every evaluation, so it means the stored listing is
+        /// gone. When this evaluation already uses another listing of the directory, the glob just can't be used here:
+        /// <see cref="DirectorySnapshotStatus.Unavailable"/>.
+        /// </remarks>
+        private static DirectorySnapshotStatus ValidateSnapshot(DirectoryListingCache cache,
+            ConcurrentDictionary<string, IReadOnlyList<string>> fileEntryExpansionCache, string path, FileSystemEntity type, long version)
+        {
+            string key = GetDirectoryEntryCacheKey(type, path);
+            if (fileEntryExpansionCache is null || !fileEntryExpansionCache.TryGetValue(key, out IReadOnlyList<string> current))
+            {
+                DirectorySnapshotStatus status = cache.ValidateListing(path, type, version, out IReadOnlyList<string> snapshot);
+                if (status != DirectorySnapshotStatus.Valid || fileEntryExpansionCache is null)
+                {
+                    return status;
+                }
+
+                // Keep the validated listing for the rest of the evaluation, unless another thread kept one first.
+                current = fileEntryExpansionCache.GetOrAdd(key, snapshot);
+                if (ReferenceEquals(current, snapshot))
+                {
+                    return DirectorySnapshotStatus.Valid;
+                }
+            }
+
+            // The glob may be used only if it was computed from the listing this evaluation uses.
+            IReadOnlyList<string> stored = cache.GetSnapshot(path, type, version);
+            return stored is null ? DirectorySnapshotStatus.Mismatch
+                : ReferenceEquals(current, stored) ? DirectorySnapshotStatus.Valid : DirectorySnapshotStatus.Unavailable;
+        }
+
+        private static GetFileSystemEntries CreateFileEntryExpansionEnumeration(
+            ConcurrentDictionary<string, IReadOnlyList<string>> cache,
+            GetFileSystemEntries enumerate)
+        {
+            return (type, path, pattern, directory, stripProjectDirectory) =>
+            {
+                string cacheKey = GetDirectoryEntryCacheKey(type, path);
+                IReadOnlyList<string> entries = cache.GetOrAdd(
+                    cacheKey,
+                    _ => enumerate(type, path, "*", directory, false));
+
+                return FilterDirectoryEntries(entries, pattern, directory, stripProjectDirectory);
+            };
+        }
+
+        private static string GetDirectoryEntryCacheKey(FileSystemEntity type, string path)
+            => (type switch
+            {
+                FileSystemEntity.Files => "F",
+                FileSystemEntity.Directories => "D",
+                FileSystemEntity.FilesAndDirectories => "A",
+                _ => throw new NotImplementedException()
+            }) + ";" + path;
+
+        private IReadOnlyList<string> GetEntriesForGlob(FileSystemEntity kind, string path, string pattern, string directory, bool strip,
+            GlobResultCache.Collector collector)
+        {
+            if (collector is null) { return _getFileSystemEntries(kind, path, pattern, directory, strip); }
+            IReadOnlyList<string> entries = _listDirectory(kind, path);
+            _globResultCache.RecordListing(collector, path, kind, entries);
+            return FilterDirectoryEntries(entries, pattern, directory, strip);
+        }
+
+        private static IReadOnlyList<string> FilterDirectoryEntries(
+            IReadOnlyList<string> entries,
+            string pattern,
+            string projectDirectory,
+            bool stripProjectDirectory)
+        {
+            IEnumerable<string> filteredEntries = pattern is not null && !IsAllFilesWildcard(pattern)
+                ? entries.Where(entry => IsFileNameMatch(entry, pattern))
+                : entries;
+            return stripProjectDirectory
+                ? RemoveProjectDirectory(filteredEntries, projectDirectory).ToList()
+                : filteredEntries.ToList();
         }
 
         /// <summary>
@@ -253,6 +409,12 @@ namespace Microsoft.Build.Shared
         /// <param name="stripProjectDirectory"></param>
         /// <returns>An enumerable of filesystem entries.</returns>
         internal delegate IReadOnlyList<string> GetFileSystemEntries(FileSystemEntity entityType, string path, string pattern, string projectDirectory, bool stripProjectDirectory);
+
+        /// <summary>
+        /// Lists all entries of a kind in a directory, and reports whether the listing completed. A listing that failed or was
+        /// denied returns no entries and must not be cached.
+        /// </summary>
+        internal delegate IReadOnlyList<string> GetFileSystemEntriesWithStatus(FileSystemEntity entityType, string path, out bool succeeded);
 
         internal static void ClearCaches()
         {
@@ -319,13 +481,17 @@ namespace Microsoft.Build.Shared
         /// <param name="fileSystem">The file system abstraction to use that implements file system operations</param>
         /// <returns></returns>
         private static IReadOnlyList<string> GetAccessibleFileSystemEntries(IFileSystem fileSystem, FileSystemEntity entityType, string path, string pattern, string projectDirectory, bool stripProjectDirectory)
+            => GetAccessibleFileSystemEntries(fileSystem, entityType, path, pattern, projectDirectory, stripProjectDirectory, out _);
+
+        private static IReadOnlyList<string> GetAccessibleFileSystemEntries(IFileSystem fileSystem, FileSystemEntity entityType, string path, string pattern, string projectDirectory, bool stripProjectDirectory, out bool succeeded)
         {
+            succeeded = false;
             path = FileUtilities.FixFilePath(path);
             return entityType switch
             {
-                FileSystemEntity.Files => GetAccessibleFiles(fileSystem, path, pattern, projectDirectory, stripProjectDirectory),
-                FileSystemEntity.Directories => GetAccessibleDirectories(fileSystem, path, pattern),
-                FileSystemEntity.FilesAndDirectories => GetAccessibleFilesAndDirectories(fileSystem, path, pattern),
+                FileSystemEntity.Files => GetAccessibleFiles(fileSystem, path, pattern, projectDirectory, stripProjectDirectory, out succeeded),
+                FileSystemEntity.Directories => GetAccessibleDirectories(fileSystem, path, pattern, out succeeded),
+                FileSystemEntity.FilesAndDirectories => GetAccessibleFilesAndDirectories(fileSystem, path, pattern, out succeeded),
 
                 _ => Assumed.Unreachable<IReadOnlyList<string>>("Unexpected filesystem entity type."),
             };
@@ -338,18 +504,22 @@ namespace Microsoft.Build.Shared
         /// <param name="path"></param>
         /// <param name="pattern"></param>
         /// <param name="fileSystem">The file system abstraction to use that implements file system operations</param>
+        /// <param name="succeeded">Whether enumeration completed rather than being skipped or denied.</param>
         /// <returns>An enumerable of matching file system entries (can be empty).</returns>
-        private static IReadOnlyList<string> GetAccessibleFilesAndDirectories(IFileSystem fileSystem, string path, string pattern)
+        private static IReadOnlyList<string> GetAccessibleFilesAndDirectories(IFileSystem fileSystem, string path, string pattern, out bool succeeded)
         {
+            succeeded = false;
             if (fileSystem.DirectoryExists(path))
             {
                 try
                 {
-                    return (ShouldEnforceMatching(pattern)
+                    var entries = (ShouldEnforceMatching(pattern)
                         ? fileSystem.EnumerateFileSystemEntries(path, pattern)
                             .Where(o => IsFileNameMatch(o, pattern))
                         : fileSystem.EnumerateFileSystemEntries(path, pattern))
                         .ToList();
+                    succeeded = true;
+                    return entries;
                 }
                 // for OS security
                 catch (UnauthorizedAccessException)
@@ -403,14 +573,17 @@ namespace Microsoft.Build.Shared
         /// <param name="projectDirectory">The project directory</param>
         /// <param name="stripProjectDirectory"></param>
         /// <param name="fileSystem">The file system abstraction to use that implements file system operations</param>
+        /// <param name="succeeded">Whether enumeration completed without a suppressed security failure.</param>
         /// <returns>Files that can be accessed.</returns>
         private static IReadOnlyList<string> GetAccessibleFiles(
             IFileSystem fileSystem,
             string path,
             string filespec,     // can be null
             string projectDirectory,
-            bool stripProjectDirectory)
+            bool stripProjectDirectory,
+            out bool succeeded)
         {
+            succeeded = false;
             try
             {
                 // look in current directory if no path specified
@@ -446,7 +619,9 @@ namespace Microsoft.Build.Shared
                     files = RemoveInitialDotSlash(files);
                 }
 
-                return files.ToList();
+                var entries = files.ToList();
+                succeeded = true;
+                return entries;
             }
             catch (System.Security.SecurityException)
             {
@@ -469,12 +644,15 @@ namespace Microsoft.Build.Shared
         /// <param name="path">The path.</param>
         /// <param name="pattern">Pattern to match</param>
         /// <param name="fileSystem">The file system abstraction to use that implements file system operations</param>
+        /// <param name="succeeded">Whether enumeration completed without a suppressed security failure.</param>
         /// <returns>Accessible directories.</returns>
         private static IReadOnlyList<string> GetAccessibleDirectories(
             IFileSystem fileSystem,
             string path,
-            string pattern)
+            string pattern,
+            out bool succeeded)
         {
+            succeeded = false;
             try
             {
                 IEnumerable<string> directories = null;
@@ -502,7 +680,9 @@ namespace Microsoft.Build.Shared
                     directories = RemoveInitialDotSlash(directories);
                 }
 
-                return directories.ToList();
+                var entries = directories.ToList();
+                succeeded = true;
+                return entries;
             }
             catch (System.Security.SecurityException)
             {
@@ -909,6 +1089,7 @@ namespace Microsoft.Build.Shared
         /// <param name="searchesToExclude">Patterns to exclude from the results</param>
         /// <param name="searchesToExcludeInSubdirs">exclude patterns that might activate farther down the directory tree. Keys assume paths are normalized with forward slashes and no trailing slashes</param>
         /// <param name="taskOptions">Options for tuning the parallelization of subdirectories</param>
+        /// <param name="collector">Records what the glob reads, so its result can be shared; see <see cref="GlobResultCache"/>.</param>
         private void GetFilesRecursive(
             ConcurrentStack<List<string>> listOfFiles,
             RecursionState recursionState,
@@ -916,7 +1097,8 @@ namespace Microsoft.Build.Shared
             bool stripProjectDirectory,
             IList<RecursionState> searchesToExclude,
             Dictionary<string, List<RecursionState>> searchesToExcludeInSubdirs,
-            TaskOptions taskOptions)
+            TaskOptions taskOptions,
+            GlobResultCache.Collector collector)
         {
 #if FEATURE_SYMLINK_TARGET
             // This is a pretty quick, simple check, but it misses some cases:
@@ -932,6 +1114,8 @@ namespace Microsoft.Build.Shared
                 FileSystemInfo linkTarget = Directory.ResolveLinkTarget(recursionState.BaseDirectory, returnFinalTarget: true);
                 if (linkTarget is not null && IsSubdirectoryOf(recursionState.BaseDirectory, linkTarget.FullName, FileUtilities.PathComparison))
                 {
+                    // The skip depends on where the link points, which no directory stamp covers.
+                    collector?.Reject();
                     return;
                 }
             }
@@ -988,7 +1172,7 @@ namespace Microsoft.Build.Shared
 
             List<string> files = null;
             foreach (string file in GetFilesForStep(nextStep, recursionState, projectDirectory,
-                stripProjectDirectory))
+                stripProjectDirectory, collector))
             {
                 if (excludeNextSteps != null)
                 {
@@ -1078,7 +1262,8 @@ namespace Microsoft.Build.Shared
                     stripProjectDirectory,
                     newSearchesToExclude,
                     searchesToExcludeInSubdirs,
-                    taskOptions);
+                    taskOptions,
+                    collector);
             };
 
             // Calcuate the MaxDegreeOfParallelism value in order to prevent too much tasks being running concurrently.
@@ -1106,7 +1291,7 @@ namespace Microsoft.Build.Shared
             // Use a foreach to avoid the overhead of Parallel.ForEach when we are not running in parallel
             if (dop < 2)
             {
-                foreach (string subdir in _getFileSystemEntries(FileSystemEntity.Directories, recursionState.BaseDirectory, nextStep.DirectoryPattern, null, false))
+                foreach (string subdir in GetEntriesForGlob(FileSystemEntity.Directories, recursionState.BaseDirectory, nextStep.DirectoryPattern, null, false, collector))
                 {
                     processSubdirectory(subdir);
                 }
@@ -1114,7 +1299,7 @@ namespace Microsoft.Build.Shared
             else
             {
                 Parallel.ForEach(
-                    _getFileSystemEntries(FileSystemEntity.Directories, recursionState.BaseDirectory, nextStep.DirectoryPattern, null, false),
+                    GetEntriesForGlob(FileSystemEntity.Directories, recursionState.BaseDirectory, nextStep.DirectoryPattern, null, false, collector),
                     new ParallelOptions { MaxDegreeOfParallelism = dop },
                     processSubdirectory);
             }
@@ -1140,7 +1325,8 @@ namespace Microsoft.Build.Shared
             RecursiveStepResult stepResult,
             RecursionState recursionState,
             string projectDirectory,
-            bool stripProjectDirectory)
+            bool stripProjectDirectory,
+            GlobResultCache.Collector collector)
         {
             if (!stepResult.ConsiderFiles)
             {
@@ -1162,8 +1348,8 @@ namespace Microsoft.Build.Shared
                 filespec = recursionState.SearchData.Filespec;
             }
 
-            IEnumerable<string> files = _getFileSystemEntries(FileSystemEntity.Files, recursionState.BaseDirectory,
-                filespec, projectDirectory, stripProjectDirectory);
+            IEnumerable<string> files = GetEntriesForGlob(FileSystemEntity.Files, recursionState.BaseDirectory,
+                filespec, projectDirectory, stripProjectDirectory, collector);
 
             if (!stepResult.NeedsToProcessEachFile)
             {
@@ -1690,7 +1876,7 @@ namespace Microsoft.Build.Shared
                     category: nameof(FileMatcher));
             }
 
-            if (_cachedGlobExpansions == null)
+            if (_cachedGlobExpansions == null || string.IsNullOrEmpty(projectDirectoryUnescaped))
             {
                 return GetFilesForImplementation(
                     projectDirectoryUnescaped,
@@ -1723,11 +1909,24 @@ namespace Microsoft.Build.Shared
                                 enumerationKey,
                                 (_) =>
                                 {
+                                    bool share = CanShareGlob(projectDirectoryUnescaped, filespecUnescaped);
+                                    if (share && _globResultCache is not null
+                                        && _globResultCache.TryGet(enumerationKey, _validateDirectorySnapshot, _directoryExists, out string[] sharedFiles))
+                                    {
+                                        return sharedFiles;
+                                    }
+                                    var collector = share ? new GlobResultCache.Collector() : null;
                                     (fileList, action, excludeFileSpec, globFailure) = GetFilesForImplementation(
                                         projectDirectoryUnescaped,
                                         filespecUnescaped,
                                         excludeSpecsUnescaped,
-                                        selection);
+                                        selection,
+                                        collector);
+
+                                    if (collector is not null && _globResultCache is not null)
+                                    {
+                                        _globResultCache.Store(enumerationKey, fileList, action, globFailure, collector);
+                                    }
 
                                     return fileList;
                                 });
@@ -1740,7 +1939,34 @@ namespace Microsoft.Build.Shared
 
             return (filesToReturn, action, excludeFileSpec, globFailure);
         }
+
+        /// <summary>
+        /// Whether a glob's result may be shared with other evaluations. Only the directory the glob starts from is checked
+        /// here; every directory it reads is checked again when it is recorded as a dependency.
+        /// </summary>
+        private bool CanShareGlob(string? projectDirectory, string filespec)
+        {
+            if (_globResultCache is null || string.IsNullOrEmpty(projectDirectory)) { return false; }
+            try
+            {
+                // A rooted file spec may contain wildcards, which System.IO.Path.GetFullPath on .NET Framework rejects (the Path here is
+                // Microsoft.IO.Path), so only its root is passed on.
+                string? directory = Path.IsPathRooted(filespec) ? Path.GetPathRoot(filespec) : projectDirectory;
+                return directory is not null && directory.Length != 0 && _globResultCache.CanAttemptSharing(directory);
+            }
+            catch (Exception ex) when (IsIoRelatedExceptionOrAggregate(ex))
+            {
+                return false;
+            }
+        }
 #nullable disable
+
+        private bool DirectoryExistsForGlob(string path, GlobResultCache.Collector collector)
+        {
+            bool exists = _fileSystem.DirectoryExists(path);
+            _globResultCache?.RecordExistence(collector, path, exists, _fileSystem);
+            return exists;
+        }
 
         private static string ComputeFileEnumerationCacheKey(
             string projectDirectoryUnescaped,
@@ -1817,7 +2043,8 @@ namespace Microsoft.Build.Shared
             string filespecUnescaped,
             out bool stripProjectDirectory,
             out RecursionState result,
-            bool createGlobFileMatch = true)
+            bool createGlobFileMatch = true,
+            GlobResultCache.Collector collector = null)
         {
             stripProjectDirectory = false;
             result = new RecursionState();
@@ -1836,6 +2063,13 @@ namespace Microsoft.Build.Shared
             if (!isLegalFileSpec)
             {
                 return SearchAction.ReturnFileSpec;
+            }
+
+            // A '~' part of the fixed directory was resolved through listings that the collector doesn't record; see
+            // GetLongPathName.
+            if (collector is not null && HasShortNamePart(filespecUnescaped))
+            {
+                collector.Reject();
             }
 
             // The projectDirectory is not null only if we are running the evaluation from
@@ -1867,7 +2101,8 @@ namespace Microsoft.Build.Shared
              * If the fixed directory part doesn't exist, then this means no files should be
              * returned.
              */
-            if (fixedDirectoryPart.Length > 0 && !_fileSystem.DirectoryExists(fixedDirectoryPart))
+            // Normalized like the directory the glob lists, so the two dependencies name the same path.
+            if (fixedDirectoryPart.Length > 0 && !DirectoryExistsForGlob(Normalize(fixedDirectoryPart), collector))
             {
                 return SearchAction.ReturnEmptyList;
             }
@@ -1935,6 +2170,18 @@ namespace Microsoft.Build.Shared
             }
 
             return SearchAction.RunSearch;
+        }
+
+        /// <summary>
+        /// Whether the directory part of <paramref name="filespec"/> before its first wildcard has a '~', which
+        /// <see cref="GetLongPathName(string, GetFileSystemEntries)"/> resolves by listing the folders above it.
+        /// </summary>
+        private static bool HasShortNamePart(string filespec)
+        {
+            int wildcard = filespec.IndexOfAny(s_wildcardCharacters);
+            int searchEnd = wildcard < 0 ? filespec.Length : wildcard;
+            int directoryEnd = searchEnd == 0 ? -1 : filespec.LastIndexOfAny(directorySeparatorCharacters, searchEnd - 1);
+            return directoryEnd > 0 && filespec.IndexOf('~', 0, directoryEnd) >= 0;
         }
 
         /// <summary>
@@ -2128,20 +2375,23 @@ namespace Microsoft.Build.Shared
             string? projectDirectoryUnescaped,
             string filespecUnescaped,
             List<string>? excludeSpecsUnescaped,
-            DriverSelection selection)
+            DriverSelection selection,
+            GlobResultCache.Collector? collector = null)
         {
             return selection.Driver switch
             {
                 FileMatcherDriver.Legacy => GetFilesImplementation(
                     projectDirectoryUnescaped,
                     filespecUnescaped,
-                    excludeSpecsUnescaped),
+                    excludeSpecsUnescaped,
+                    collector),
                 FileMatcherDriver.OptimizedCallback or FileMatcherDriver.OptimizedDirect =>
                     GetFilesOptimizedImplementation(
                     projectDirectoryUnescaped,
                     filespecUnescaped,
                     excludeSpecsUnescaped,
-                    selection.Driver),
+                    selection.Driver,
+                    collector),
                 _ => throw new NotSupportedException(selection.Driver.ToString()),
             };
         }
@@ -2601,14 +2851,16 @@ namespace Microsoft.Build.Shared
             string? projectDirectoryUnescaped,
             string filespecUnescaped,
             List<string>? excludeSpecsUnescaped,
-            FileMatcherDriver driver)
+            FileMatcherDriver driver,
+            GlobResultCache.Collector? collector)
         {
             SearchAction action = GetFileSearchData(
                 projectDirectoryUnescaped,
                 filespecUnescaped,
                 out bool stripProjectDirectory,
                 out RecursionState state,
-                createGlobFileMatch: false);
+                createGlobFileMatch: false,
+                collector: collector);
 
             if (action == SearchAction.ReturnEmptyList)
             {
@@ -2627,7 +2879,7 @@ namespace Microsoft.Build.Shared
 
             if (action == SearchAction.LogDriveEnumeratingWildcard)
             {
-                return GetFilesImplementation(projectDirectoryUnescaped, filespecUnescaped, excludeSpecsUnescaped);
+                return GetFilesImplementation(projectDirectoryUnescaped, filespecUnescaped, excludeSpecsUnescaped, collector);
             }
 
             if (action != SearchAction.RunSearch)
@@ -2668,7 +2920,8 @@ namespace Microsoft.Build.Shared
                         excludeSpec,
                         out _,
                         out RecursionState excludeState,
-                        createGlobFileMatch: false);
+                        createGlobFileMatch: false,
+                        collector: collector);
 
                     if (excludeAction == SearchAction.ReturnFileSpec)
                     {
@@ -2681,7 +2934,7 @@ namespace Microsoft.Build.Shared
                     }
                     else if (excludeAction == SearchAction.LogDriveEnumeratingWildcard)
                     {
-                        return GetFilesImplementation(projectDirectoryUnescaped, filespecUnescaped, excludeSpecsUnescaped);
+                        return GetFilesImplementation(projectDirectoryUnescaped, filespecUnescaped, excludeSpecsUnescaped, collector);
                     }
                     else if (excludeAction == SearchAction.RunSearch)
                     {
@@ -2707,6 +2960,8 @@ namespace Microsoft.Build.Shared
             {
                 if (ShouldSkipRecursiveDirectory(state.BaseDirectory))
                 {
+                    // The skip depends on where a link points, which no directory stamp covers.
+                    collector?.Reject();
                     return ([], trackedAction, trackedExcludeFileSpec, null);
                 }
 
@@ -2754,6 +3009,8 @@ namespace Microsoft.Build.Shared
             {
                 if (ShouldSkipRecursiveDirectory(directory))
                 {
+                    // The skip depends on where a link points, which no directory stamp covers.
+                    collector?.Reject();
                     return;
                 }
 
@@ -2777,12 +3034,13 @@ namespace Microsoft.Build.Shared
                         }
                     }
 
-                    IReadOnlyList<string> filesInDirectory = _getFileSystemEntries(
+                    IReadOnlyList<string> filesInDirectory = GetEntriesForGlob(
                         FileSystemEntity.Files,
                         directory,
                         state.SearchData.Filespec,
                         projectDirectoryUnescaped,
-                        stripProjectDirectory);
+                        stripProjectDirectory,
+                        collector);
 
                     foreach (string file in filesInDirectory)
                     {
@@ -2815,12 +3073,13 @@ namespace Microsoft.Build.Shared
                     return;
                 }
 
-                IReadOnlyList<string> subdirectories = _getFileSystemEntries(
+                IReadOnlyList<string> subdirectories = GetEntriesForGlob(
                     FileSystemEntity.Directories,
                     directory,
                     null,
                     null,
-                    false);
+                    false,
+                    collector);
 
                 int maxDegreeOfParallelism = Math.Min(
                     subdirectories.Count,
@@ -3380,11 +3639,13 @@ namespace Microsoft.Build.Shared
         /// <param name="projectDirectoryUnescaped">The project directory.</param>
         /// <param name="filespecUnescaped">Get files that match the given file spec.</param>
         /// <param name="excludeSpecsUnescaped">Exclude files that match this file spec.</param>
+        /// <param name="collector">Records what the glob reads, so its result can be shared; see <see cref="GlobResultCache"/>.</param>
         /// <returns>The search action, array of files, Exclude file spec (if applicable), and glob failure message (if applicable).</returns>
         private (string[] FileList, SearchAction Action, string ExcludeFileSpec, string? globFailureEvent) GetFilesImplementation(
             string? projectDirectoryUnescaped,
             string filespecUnescaped,
-            List<string>? excludeSpecsUnescaped)
+            List<string>? excludeSpecsUnescaped,
+            GlobResultCache.Collector? collector)
         {
             // UNDONE (perf): Short circuit the complex processing when we only have a path and a wildcarded filename
 
@@ -3392,7 +3653,7 @@ namespace Microsoft.Build.Shared
              * Analyze the file spec and get the information we need to do the matching.
              */
             var action = GetFileSearchData(projectDirectoryUnescaped, filespecUnescaped,
-                out bool stripProjectDirectory, out RecursionState state);
+                out bool stripProjectDirectory, out RecursionState state, collector: collector);
 
             if (action == SearchAction.ReturnEmptyList)
             {
@@ -3430,7 +3691,7 @@ namespace Microsoft.Build.Shared
                 {
                     // This is ignored, we always use the include pattern's value for stripProjectDirectory
                     var excludeAction = GetFileSearchData(projectDirectoryUnescaped, excludeSpec,
-                        out _, out RecursionState excludeState);
+                        out _, out RecursionState excludeState, collector: collector);
 
                     if (excludeAction == SearchAction.ReturnFileSpec)
                     {
@@ -3604,7 +3865,8 @@ namespace Microsoft.Build.Shared
                     stripProjectDirectory,
                     searchesToExclude,
                     searchesToExcludeInSubdirs,
-                    taskOptions);
+                    taskOptions,
+                    collector);
             }
             catch (Exception ex) when (IsIoRelatedExceptionOrAggregate(ex))
             {
@@ -3626,7 +3888,7 @@ namespace Microsoft.Build.Shared
         }
 #nullable disable
 
-        private static bool IsIoRelatedExceptionOrAggregate(Exception exception) =>
+        internal static bool IsIoRelatedExceptionOrAggregate(Exception exception) =>
             ExceptionHandling.IsIoRelatedException(exception)
             || (exception is AggregateException aggregateException
                 && aggregateException.Flatten().InnerExceptions.All(ExceptionHandling.IsIoRelatedException));
