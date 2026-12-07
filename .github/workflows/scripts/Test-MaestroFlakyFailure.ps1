@@ -9,8 +9,21 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
 if ($Repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw "Invalid repository: '$Repository'" }
 if ($BuildId -notmatch '^[0-9]+$') { throw "Invalid BuildId: '$BuildId'" }
+
+function Emit-NoRetry([string]$Kind, [string]$Reason) {
+    Write-Output (@{ is_known_flaky_only = $false; kind = $Kind; reason = $Reason; matched_tests = @() } | ConvertTo-Json -Depth 4 -Compress)
+    exit 0
+}
+
+function Get-LegTokens([string]$Name) {
+    $n = $Name.ToLowerInvariant() -replace '[^a-z0-9]+', ' '
+    return @($n -split '\s+' | Where-Object { $_ -in @('windows', 'linux', 'mac', 'macos', 'core', 'full', 'release', 'multithreaded', 'source', 'build') } | Select-Object -Unique)
+}
 
 $adoApi = 'https://dev.azure.com/dnceng-public/public/_apis'
 $build = Invoke-RestMethod -Uri "$adoApi/build/builds/${BuildId}?api-version=7.1" -TimeoutSec 30
@@ -19,27 +32,32 @@ if ([int]$build.definition.id -ne $AdoDefinitionId) {
 }
 
 $timeline = Invoke-RestMethod -Uri "$adoApi/build/builds/${BuildId}/timeline?api-version=7.1" -TimeoutSec 30
-$failedJobs = @($timeline.records | Where-Object {
+$records  = @($timeline.records)
+$failedJobs = @($records | Where-Object {
     $rVal = if ($_.PSObject.Properties['result']) { $_.result } else { $null }
-    $_.type -eq 'Job' -and $rVal -in @('failed', 'canceled', 'partiallySucceeded', 'abandoned')
+    $_.type -eq 'Job' -and (
+        $rVal -in @('failed', 'canceled', 'partiallySucceeded', 'abandoned') -or
+        ($build.status -eq 'completed' -and $_.state -ne 'completed')
+    )
 })
 
-# Never classify as flaky if CheckVersionBumpOnReleaseBranches failed or if any build/compile/restore error occurred.
-if (@($failedJobs | Where-Object { $_.name -eq 'Check Version Bump On Release Branches' }).Count -gt 0) {
-    Write-Output (@{ is_known_flaky_only = $false; reason = 'Version bump check failed'; matched_tests = @() } | ConvertTo-Json -Compress)
-    exit 0
+if ($failedJobs.Count -eq 0) {
+    Emit-NoRetry 'no_failed_jobs' 'No failed jobs found in AzDO build timeline'
 }
 
-foreach ($rec in @($timeline.records | Where-Object { $_.PSObject.Properties['issues'] -and $_.issues })) {
+if (@($failedJobs | Where-Object { $_.name -eq 'Check Version Bump On Release Branches' }).Count -gt 0) {
+    Emit-NoRetry 'version_bump' 'Check Version Bump On Release Branches failed'
+}
+
+# Reject immediately if any compiler / MSBuild / NuGet / SDK diagnostic error appears in timeline issues.
+foreach ($rec in @($records | Where-Object { $_.PSObject.Properties['issues'] -and $_.issues })) {
     foreach ($iss in @($rec.issues | Where-Object { $_.type -eq 'error' })) {
         if ([string]$iss.message -match '\berror (CS|MSB|NU|NETSDK)\d+:') {
-            Write-Output (@{ is_known_flaky_only = $false; kind = 'build_error'; reason = "Non-test build error detected: $($iss.message)"; matched_tests = @() } | ConvertTo-Json -Compress)
-            exit 0
+            Emit-NoRetry 'build_error' "Non-test build error detected: $($iss.message)"
         }
     }
 }
 
-# Check for known transient AzDO infrastructure / runner communication / network flakes with zero build errors.
 $infraPatterns = @(
     'The hosted runner lost communication',
     'The agent .* lost communication',
@@ -47,72 +65,148 @@ $infraPatterns = @(
     'The HTTP request timed out',
     'Response status code does not indicate success: (502|503|504)'
 )
-$infraHit = $null
-foreach ($rec in @($timeline.records | Where-Object { $_.PSObject.Properties['issues'] -and $_.issues })) {
-    foreach ($iss in @($rec.issues | Where-Object { $_.type -eq 'error' })) {
-        foreach ($pat in $infraPatterns) {
-            if ([string]$iss.message -match $pat) { $infraHit = [string]$iss.message; break }
+
+# Fetch anonymously accessible build artifacts (*test logs* contain .trx files — per Get-FlakyTests.ps1,
+# the dnceng-public Test Management API is NOT anonymously accessible).
+try {
+    $artsResp = Invoke-RestMethod -Uri "$adoApi/build/builds/${BuildId}/artifacts?api-version=7.1" -TimeoutSec 30
+} catch {
+    Emit-NoRetry 'artifact_fetch_error' "Could not list AzDO build artifacts (fail closed): $($_.Exception.Message)"
+}
+$testLogArtifacts = @($artsResp.value | Where-Object { $_.name -like '*test logs*' })
+
+$curlCmd = if (Get-Command curl.exe -ErrorAction SilentlyContinue) { 'curl.exe' } else { 'curl' }
+$tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "maestro-trx-$BuildId-$PID"
+New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
+
+$failedTests = New-Object System.Collections.Generic.HashSet[string]
+$infraReasons = New-Object System.Collections.Generic.List[string]
+
+try {
+    # Every SINGLE failed job must be positively attributed to EITHER (a) a recognized transient infra error
+    # OR (b) >=1 failed .trx test in its matching "*test logs*" artifact. Any unexplained failed job fails closed!
+    foreach ($job in $failedJobs) {
+        $jobTasks = @($records | Where-Object { $_.parentId -eq $job.id })
+        $jobErrors = New-Object System.Collections.Generic.List[string]
+        foreach ($t in $jobTasks) {
+            if ($t.PSObject.Properties['issues'] -and $t.issues) {
+                foreach ($iss in @($t.issues | Where-Object { $_.type -eq 'error' })) {
+                    $jobErrors.Add([string]$iss.message)
+                }
+            }
         }
-        if ($infraHit) { break }
+
+        # Check if this failed job is explained by a recognized transient infra failure.
+        $matchedInfra = $null
+        foreach ($msg in $jobErrors) {
+            foreach ($pat in $infraPatterns) {
+                if ($msg -match $pat) { $matchedInfra = $msg; break }
+            }
+            if ($matchedInfra) { break }
+        }
+        if ($matchedInfra) {
+            $infraReasons.Add("$($job.name): $matchedInfra")
+            continue
+        }
+
+        # Otherwise this job MUST have a matching "*test logs*" artifact containing >=1 failed .trx test
+        # AND zero non-test failed tasks (like restore/setup/checkout failing with no TRX).
+        $jobTokens = Get-LegTokens ([string]$job.name)
+        $matchingArt = $null
+        foreach ($art in $testLogArtifacts) {
+            $aTokens = Get-LegTokens ([string]$art.name -replace '(?i)\s*test logs\s*$', '')
+            # Normalize mac -> macos for token intersection
+            $normJ = @($jobTokens | ForEach-Object { if ($_ -eq 'mac') { 'macos' } else { $_ } })
+            $normA = @($aTokens   | ForEach-Object { if ($_ -eq 'mac') { 'macos' } else { $_ } })
+            $allIn = ($normA.Count -gt 0) -and (@($normA | Where-Object { $_ -notin $normJ }).Count -eq 0) -and (@($normJ | Where-Object { $_ -notin $normA }).Count -eq 0)
+            if ($allIn) { $matchingArt = $art; break }
+        }
+
+        if ($null -eq $matchingArt -or [string]::IsNullOrWhiteSpace([string]$matchingArt.resource.downloadUrl)) {
+            Emit-NoRetry 'unexplained_job_failure' "Failed job '$($job.name)' has no matching '*test logs*' artifact and no recognized transient infra error (fail closed)"
+        }
+
+        $zipPath = Join-Path $tempRoot "trx_$(($matchingArt.name -replace '[^A-Za-z0-9._-]','_')).zip"
+        $prevNative = $PSNativeCommandUseErrorActionPreference
+        $PSNativeCommandUseErrorActionPreference = $false
+        & $curlCmd -sSL --fail --retry 3 --retry-delay 2 --max-time 180 --max-filesize 268435456 -o $zipPath $matchingArt.resource.downloadUrl 2>$null
+        $rc = $LASTEXITCODE
+        $PSNativeCommandUseErrorActionPreference = $prevNative
+        if ($rc -ne 0 -or -not (Test-Path $zipPath) -or (Get-Item $zipPath).Length -eq 0) {
+            Emit-NoRetry 'trx_download_failed' "Failed to download '$($matchingArt.name)' for failed job '$($job.name)' (fail closed)"
+        }
+
+        $jobFailedTestCount = 0
+        try {
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+            try {
+                foreach ($entry in $zip.Entries) {
+                    if (-not $entry.FullName.EndsWith('.trx', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                    $sr = New-Object System.IO.StreamReader($entry.Open())
+                    try {
+                        [xml]$doc = $sr.ReadToEnd()
+                    } finally {
+                        $sr.Dispose()
+                    }
+                    $nsm = New-Object System.Xml.XmlNamespaceManager($doc.NameTable)
+                    $nsm.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
+                    foreach ($node in $doc.SelectNodes('//t:UnitTestResult[@outcome="Failed"]', $nsm)) {
+                        $tn = [string]$node.GetAttribute('testName')
+                        if (-not [string]::IsNullOrWhiteSpace($tn)) {
+                            [void]$failedTests.Add($tn)
+                            $jobFailedTestCount++
+                        }
+                    }
+                }
+            } finally {
+                $zip.Dispose()
+            }
+        } catch {
+            Emit-NoRetry 'trx_parse_failed' "Failed to parse TRX in '$($matchingArt.name)' (fail closed): $($_.Exception.Message)"
+        }
+
+        if ($jobFailedTestCount -eq 0) {
+            Emit-NoRetry 'non_test_job_failure' "Failed job '$($job.name)' had 0 failed TRX tests (likely build/restore/script failure; fail closed)"
+        }
     }
-    if ($infraHit) { break }
+} finally {
+    Remove-Item $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# Collect all failed tests from AzDO Test Runs API.
-$failedTests = New-Object System.Collections.Generic.HashSet[string]
-try {
-    $runs = Invoke-RestMethod -Uri "$adoApi/test/runs?buildUri=$([System.Uri]::EscapeDataString("vstfs:///Build/Build/$BuildId"))&api-version=7.1" -TimeoutSec 30
-    foreach ($tr in @($runs.value | Where-Object { $_.passedTests -lt $_.totalTests })) {
-        $results = Invoke-RestMethod -Uri "$adoApi/test/Runs/$($tr.id)/results?outcomes=Failed&`$top=50&api-version=7.1" -TimeoutSec 30
-        foreach ($r in @($results.value)) {
-            $name = if ($r.automatedTestName) { [string]$r.automatedTestName } else { [string]$r.testCaseTitle }
-            if (-not [string]::IsNullOrWhiteSpace($name)) { [void]$failedTests.Add($name) }
-        }
-    }
-} catch {}
-
 if ($failedTests.Count -eq 0) {
-    if ($infraHit) {
+    if ($infraReasons.Count -gt 0) {
         Write-Output (@{
             is_known_flaky_only = $true
             kind                = 'transient_infra'
-            reason              = "Transient AzDO infrastructure error detected with zero build/test errors: $infraHit"
+            reason              = "All failed job(s) matched transient AzDO infra signatures: $($infraReasons -join '; ')"
             matched_tests       = @()
         } | ConvertTo-Json -Depth 4 -Compress)
         exit 0
     }
-    Write-Output (@{ is_known_flaky_only = $false; kind = 'unknown'; reason = 'No failed tests and no recognized transient infra signature'; matched_tests = @() } | ConvertTo-Json -Compress)
-    exit 0
+    Emit-NoRetry 'unknown' 'No failed tests and no transient infra signature'
 }
 
 if ($failedTests.Count -gt 5) {
-    Write-Output (@{ is_known_flaky_only = $false; kind = 'many_test_failures'; reason = "Failed test count ($($failedTests.Count)) exceeds flaky-retry bound (5)"; matched_tests = @() } | ConvertTo-Json -Compress)
-    exit 0
+    Emit-NoRetry 'many_test_failures' "Failed test count ($($failedTests.Count)) exceeds flaky-retry bound (5)"
 }
 
-# Verify 100% of failed tests match an open flaky-test issue in the repository.
+# Verify 100% of failed TRX tests match an open flaky-test issue in the repository.
 $matched = New-Object System.Collections.Generic.List[object]
 foreach ($fullName in $failedTests) {
     $clean = ($fullName -split '\(')[0]
     $method = ($clean -split '\.')[-1]
-    if ($method.Length -lt 6) {
-        Write-Output (@{ is_known_flaky_only = $false; kind = 'ambiguous_test'; reason = "Test name '$fullName' too ambiguous to match flaky issue"; matched_tests = @() } | ConvertTo-Json -Compress)
-        exit 0
-    }
+    if ($method.Length -lt 6) { Emit-NoRetry 'ambiguous_test' "Test name '$fullName' too short to match unambiguously" }
     $q = [System.Uri]::EscapeDataString("repo:$Repository is:issue is:open label:flaky-test `"$method`"")
-    $search = (& gh api "search/issues?q=$q&per_page=5") -join "`n" | ConvertFrom-Json
+    $search = ((& gh api "search/issues?q=$q&per_page=5") -join "`n") | ConvertFrom-Json
     $hit = @($search.items) | Select-Object -First 1
-    if ($null -eq $hit) {
-        Write-Output (@{ is_known_flaky_only = $false; kind = 'unknown_test_failure'; reason = "No open flaky-test issue found for '$method'"; matched_tests = @() } | ConvertTo-Json -Compress)
-        exit 0
-    }
+    if ($null -eq $hit) { Emit-NoRetry 'unknown_test_failure' "No open flaky-test issue found for '$method'" }
     $matched.Add([ordered]@{ test = $fullName; issue_number = [int]$hit.number; issue_url = [string]$hit.html_url })
 }
 
 Write-Output (@{
     is_known_flaky_only = $true
     kind                = 'known_flaky_test'
-    reason              = "All $($matched.Count) failing test(s) match open flaky-test issue(s) with zero build errors"
+    reason              = "All $($failedJobs.Count) failed job(s) and $($matched.Count) failed TRX test(s) match open flaky-test issue(s) with zero unexplained failures"
     matched_tests       = $matched.ToArray()
 } | ConvertTo-Json -Depth 6 -Compress)
 exit 0
