@@ -660,7 +660,7 @@ namespace Microsoft.Build.Execution
                 // Clone off the build parameters.
                 _buildParameters = parameters?.Clone() ?? new BuildParameters();
                 _buildParameters.DirectoryListingCache = _buildParameters.CanShareDirectoryCache
-                    ? (_directoryListingCache ??= new DirectoryListingCache()).BeginBuild()
+                    ? (_directoryListingCache ??= new DirectoryListingCache(DirectoryCacheRecheck.ModeFromEnvironment())).BeginBuild()
                     : null;
                 _directoryCacheCounters = null;
                 bool strictMode = _buildParameters.MultiThreaded

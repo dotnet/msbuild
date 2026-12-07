@@ -6,11 +6,13 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.Tracing;
 using System.IO;
 #if NET
 using System.IO.Enumeration;
 #endif
 using System.Threading;
+using Microsoft.Build.Eventing;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared.FileSystem;
 
@@ -90,6 +92,7 @@ internal sealed class DirectoryListingCache
     // once to find out, for all kinds of listings.
     private readonly Dictionary<string, (DirectoryChangeStamp Stamp, bool HasLink)>? _symbolicLinkChecks;
     private readonly DirectoryCacheStatistics _statistics;
+    private readonly DirectoryCacheRecheck _recheck;
 #if FEATURE_WINDOWSINTEROP
     private readonly DirectoryJournal? _journal;
     private readonly DriveLetterVolumes? _driveLetters;
@@ -99,12 +102,21 @@ internal sealed class DirectoryListingCache
     {
     }
 
+    /// <param name="recheck">Which hits to check against the disk. A build manager or worker node uses
+    /// <see cref="DirectoryCacheRecheck.ModeFromEnvironment"/>.</param>
+    internal DirectoryListingCache(DirectoryCacheRecheckMode recheck) : this(null, DefaultMaximumCachedBytes, recheck)
+    {
+    }
+
     /// <param name="readStamp">Reads directory stamps instead of the native journal or metadata; for tests.</param>
     /// <param name="maximumCachedBytes">The memory budget of listings and glob results; for tests.</param>
-    internal DirectoryListingCache(DirectoryStampReader? readStamp, long maximumCachedBytes = DefaultMaximumCachedBytes)
+    /// <param name="recheck">Which hits to check against the disk.</param>
+    internal DirectoryListingCache(DirectoryStampReader? readStamp, long maximumCachedBytes = DefaultMaximumCachedBytes,
+        DirectoryCacheRecheckMode recheck = DirectoryCacheRecheckMode.Off)
     {
         _listings = new();
         _statistics = new();
+        _recheck = new(recheck);
         _unsupportedDirectories = new(FileUtilities.PathComparer);
         _missingPaths = new(StringComparer.Ordinal);
         _retention = new(maximumCachedBytes);
@@ -123,6 +135,7 @@ internal sealed class DirectoryListingCache
         _owner = owner;
         _listings = owner._listings;
         _statistics = owner._statistics;
+        _recheck = owner._recheck;
         _readStamp = owner._readStamp;
         _unsupportedDirectories = owner._unsupportedDirectories;
         _missingPaths = owner._missingPaths;
@@ -174,6 +187,7 @@ internal sealed class DirectoryListingCache
     /// <returns>This cache.</returns>
     internal DirectoryListingCache BeginBuild()
     {
+        _recheck.BeginBuild();
         int oldest = Interlocked.Increment(ref _retention.Build) - MaximumIdleBuilds;
         int dropped = 0;
         foreach (KeyValuePair<(string Directory, FileMatcher.FileSystemEntity Kind), Listing> pair in _listings)
@@ -349,6 +363,165 @@ internal sealed class DirectoryListingCache
 
         entries = null;
         return false;
+    }
+
+    /// <summary>
+    /// Whether the hit just found should be checked against the disk; see <see cref="DirectoryCacheRecheck"/>.
+    /// </summary>
+    internal bool ShouldRecheckHit() => _recheck.ShouldRecheck();
+
+    /// <summary>
+    /// Compares a listing hit with the folder's entries read just now.
+    /// </summary>
+    /// <param name="directory">The folder.</param>
+    /// <param name="kind">The kind of listing.</param>
+    /// <param name="cached">The entries the hit returned.</param>
+    /// <param name="fresh">The entries read just now, or <see langword="null"/> if the folder couldn't be listed.</param>
+    /// <returns>The entries to use: <paramref name="cached"/> if they match or can't be compared; otherwise the fresh ones,
+    /// after the stale listing is dropped.</returns>
+    internal IReadOnlyList<string> RecheckListing(string directory, FileMatcher.FileSystemEntity kind, IReadOnlyList<string> cached, IReadOnlyList<string>? fresh)
+    {
+        if (fresh is null)
+        {
+            _statistics.Increment(DirectoryCacheCounter.RecheckInconclusive);
+            return cached;
+        }
+
+        _statistics.Increment(DirectoryCacheCounter.RecheckedHits);
+        if (DirectoryCacheRecheck.SameEntries(cached, fresh))
+        {
+            return cached;
+        }
+
+        DirectoryCacheCounter cause = DirectoryCacheCounter.StaleChangedAfterCheck;
+        if (_listings.TryGetValue((directory, kind), out Listing? listing) && ReferenceEquals(listing.Entries, cached))
+        {
+            DirectoryStampStatus status = ReadUncachedStamp(directory, out DirectoryChangeStamp current);
+            cause = DirectoryCacheRecheck.Classify(status, current, listing.Stamp, DateTime.UtcNow);
+            RemoveStaleListing((directory, kind), listing.Stamp);
+        }
+
+        ReportStale(DirectoryCacheCounter.StaleListingHits, cause, directory, DirectoryCacheRecheck.Describe(cached, fresh));
+        return fresh;
+    }
+
+    /// <summary>
+    /// Compares a glob hit with the glob expanded from the disk just now.
+    /// </summary>
+    /// <param name="key">The glob's key.</param>
+    /// <param name="cached">The files the hit returned.</param>
+    /// <param name="fresh">The files found just now, or <see langword="null"/> if the glob failed.</param>
+    /// <returns>The files to use: <paramref name="cached"/> if they match or can't be compared; otherwise the fresh ones,
+    /// after the stale result is dropped.</returns>
+    internal string[] RecheckGlob(string key, string[] cached, string[]? fresh)
+    {
+        if (fresh is null)
+        {
+            _statistics.Increment(DirectoryCacheCounter.RecheckInconclusive);
+            return cached;
+        }
+
+        _statistics.Increment(DirectoryCacheCounter.RecheckedHits);
+        if (DirectoryCacheRecheck.SameEntries(cached, fresh))
+        {
+            return cached;
+        }
+
+        DirectoryCacheCounter cause = DirectoryCacheCounter.StaleChangedAfterCheck;
+        if (_globResults.TryGetValue(key, out GlobResultCache.Entry? entry) && ReferenceEquals(entry.Files, cached))
+        {
+            cause = ClassifyStaleGlob(entry);
+            RemoveGlobResult(key, entry);
+        }
+
+        ReportStale(DirectoryCacheCounter.StaleGlobHits, cause, key, DirectoryCacheRecheck.Describe(cached, fresh));
+        return fresh;
+    }
+
+    /// <summary>
+    /// Records whether a path that a hit reported missing exists on disk, as just probed. One that exists is reported stale,
+    /// and its record dropped.
+    /// </summary>
+    internal void RecheckMissingPath(string path, bool exists)
+    {
+        _statistics.Increment(DirectoryCacheCounter.RecheckedHits);
+        if (!exists)
+        {
+            return;
+        }
+
+        DirectoryCacheCounter cause = DirectoryCacheCounter.StaleChangedAfterCheck;
+        if (TryNormalizeProbePath(path, out string fullPath) && _missingPaths.TryGetValue(fullPath, out MissingPath? missing))
+        {
+            DirectoryStampStatus status = ReadUncachedStamp(missing.Parent, out DirectoryChangeStamp current);
+            cause = DirectoryCacheRecheck.Classify(status, current, missing.Stamp, DateTime.UtcNow);
+            TryRemoveExact(_missingPaths, fullPath, missing);
+        }
+
+        ReportStale(DirectoryCacheCounter.StaleMissingPathHits, cause, path, "cached: missing; on disk: exists");
+    }
+
+    /// <summary>
+    /// Why a glob result was stale: <see cref="DirectoryCacheCounter.StaleChangedAfterCheck"/> if a folder it depends on changed
+    /// since it was stored, otherwise the cause of the first folder it depends on.
+    /// </summary>
+    private DirectoryCacheCounter ClassifyStaleGlob(GlobResultCache.Entry entry)
+    {
+        DateTime utcNow = DateTime.UtcNow;
+        DirectoryCacheCounter? cause = null;
+        foreach (GlobResultCache.Dependency dependency in entry.Dependencies)
+        {
+            string folder;
+            DirectoryChangeStamp stored;
+            if (dependency.IsListing)
+            {
+                if (!_listings.TryGetValue((dependency.Path, dependency.Entities), out Listing? listing) || listing.Version != dependency.ListingVersion)
+                {
+                    return DirectoryCacheCounter.StaleChangedAfterCheck;
+                }
+
+                (folder, stored) = (dependency.Path, listing.Stamp);
+            }
+            else if (!dependency.Exists)
+            {
+                if (!TryNormalizeProbePath(dependency.Path, out string fullPath) || !_missingPaths.TryGetValue(fullPath, out MissingPath? missing))
+                {
+                    return DirectoryCacheCounter.StaleChangedAfterCheck;
+                }
+
+                (folder, stored) = (missing.Parent, missing.Stamp);
+            }
+            else
+            {
+                // An existing folder the glob didn't list has no stamp to compare.
+                continue;
+            }
+
+            DirectoryStampStatus status = ReadUncachedStamp(folder, out DirectoryChangeStamp current);
+            DirectoryCacheCounter folderCause = DirectoryCacheRecheck.Classify(status, current, stored, utcNow);
+            if (folderCause == DirectoryCacheCounter.StaleChangedAfterCheck)
+            {
+                return folderCause;
+            }
+
+            cause ??= folderCause;
+        }
+
+        return cause ?? DirectoryCacheCounter.StaleStampUnchanged;
+    }
+
+    /// <summary>
+    /// Counts a stale hit by its kind and cause and, when a listener asked for directory cache events, reports its path.
+    /// </summary>
+    private void ReportStale(DirectoryCacheCounter kind, DirectoryCacheCounter cause, string path, string difference)
+    {
+        _statistics.Increment(kind);
+        _statistics.Increment(cause);
+        if (MSBuildEventSource.Log.IsEnabled(EventLevel.Warning, MSBuildEventSource.Keywords.DirectoryCache))
+        {
+            MSBuildEventSource.Log.DirectoryCacheStaleHit(
+                DirectoryCacheStatistics.GetName((int)kind), path, DirectoryCacheStatistics.GetName((int)cause), difference);
+        }
     }
 
     /// <summary>

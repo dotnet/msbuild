@@ -1239,6 +1239,53 @@ namespace Microsoft.Build.UnitTests.BackEnd
         }
 
         [Fact]
+        public void VerifyModeChecksEveryDirectoryCacheHitOfABuild()
+        {
+            _env.SetEnvironmentVariable("MSBUILDDIRECTORYCACHEVERIFY", "1");
+            Traits.UpdateFromEnvironment();
+            try
+            {
+                string root = _env.CreateFolder().Path;
+                File.WriteAllText(Path.Combine(root, "a.cs"), "");
+                string projectPath = Path.Combine(root, "test.proj");
+                File.WriteAllText(projectPath, """
+                    <Project>
+                      <ItemGroup>
+                        <Compile Include="*.cs" />
+                      </ItemGroup>
+                      <Target Name="Build" />
+                    </Project>
+                    """);
+
+                // On Linux and macOS a folder is cached only once its timestamps are old enough to compare.
+                if (!NativeMethodsShared.IsWindows)
+                {
+                    Thread.Sleep(1100);
+                }
+
+                for (int i = 0; i < 2; i++)
+                {
+                    _buildManager.Build(_parameters, new BuildRequestData(projectPath, new Dictionary<string, string>(), null, ["Build"], null))
+                        .ShouldHaveSucceeded();
+                }
+
+                DirectoryListingCache shared = SharedDirectoryCache(_buildManager);
+                if (!shared.TryReadStamp(root, out _))
+                {
+                    Assert.Skip($"The directory cache can't stamp folders in {root}.");
+                }
+
+                shared.Statistics.Peek(DirectoryCacheCounter.RecheckedHits).ShouldBeGreaterThan(0, "The second build reuses the glob, and verify mode checks it.");
+                shared.Statistics.Peek(DirectoryCacheCounter.StaleGlobHits).ShouldBe(0);
+            }
+            finally
+            {
+                _env.SetEnvironmentVariable("MSBUILDDIRECTORYCACHEVERIFY", null);
+                Traits.UpdateFromEnvironment();
+            }
+        }
+
+        [Fact]
         public void SharedDirectoryCacheIsKeptAcrossBuildsUntilResetCachesOrDispose()
         {
             string root = _env.CreateFolder().Path;

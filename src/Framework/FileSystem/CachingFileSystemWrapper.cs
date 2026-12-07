@@ -111,7 +111,15 @@ namespace Microsoft.Build.Shared.FileSystem
             DirectorySnapshotStatus? recorded = _directoryListingCache?.ProbeMissingPath(path);
             if (recorded == DirectorySnapshotStatus.Valid)
             {
-                return false;
+                // A sample of hits, or all of them in verify mode, is checked against the disk; see DirectoryCacheRecheck.
+                if (!_directoryListingCache!.ShouldRecheckHit())
+                {
+                    return false;
+                }
+
+                bool existsNow = probe(path);
+                _directoryListingCache.RecheckMissingPath(path, existsNow);
+                return existsNow;
             }
 
             bool exists = probe(path);

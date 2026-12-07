@@ -127,6 +127,16 @@ internal sealed class GlobResultCache
     }
 
     /// <summary>
+    /// Whether the glob hit just found should be checked against the disk; see <see cref="DirectoryCacheRecheck"/>.
+    /// </summary>
+    internal bool ShouldRecheckHit() => _listings.ShouldRecheckHit();
+
+    /// <summary>
+    /// Compares a glob hit with the glob expanded from the disk; see <see cref="DirectoryListingCache.RecheckGlob"/>.
+    /// </summary>
+    internal string[] Recheck(string key, string[] cached, string[]? fresh) => _listings.RecheckGlob(key, cached, fresh);
+
+    /// <summary>
     /// Stores a glob result with the dependencies <paramref name="collector"/> recorded, if a later evaluation can check them.
     /// </summary>
     internal void Store(string key, string[] files, FileMatcher.SearchAction action, string? failure, Collector collector)

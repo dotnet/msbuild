@@ -270,7 +270,9 @@ namespace Microsoft.Build.Shared
             out GlobResultCache.SnapshotValidator validateSnapshot)
         {
             Func<FileSystemEntity, string, IReadOnlyList<string>> listShared = (type, path)
-                => cache.TryGet(path, type, out IReadOnlyList<string> entries) ? entries : ListAndStore(cache, enumerate, type, path);
+                => !cache.TryGet(path, type, out IReadOnlyList<string> entries) ? ListAndStore(cache, enumerate, type, path)
+                    : cache.ShouldRecheckHit() ? RecheckListing(cache, enumerate, type, path, entries)
+                    : entries;
 
             Func<FileSystemEntity, string, IReadOnlyList<string>> list = fileEntryExpansionCache is null
                 ? listShared
@@ -284,6 +286,17 @@ namespace Microsoft.Build.Shared
             listDirectory = list;
             validateSnapshot = (path, type, version) => ValidateSnapshot(cache, fileEntryExpansionCache, path, type, version);
             return (type, path, pattern, directory, strip) => FilterDirectoryEntries(list(type, path), pattern, directory, strip);
+        }
+
+        /// <summary>
+        /// Lists a directory whose cached listing was just reused, and uses that listing only if it still matches the disk; see
+        /// <see cref="DirectoryCacheRecheck"/>.
+        /// </summary>
+        private static IReadOnlyList<string> RecheckListing(DirectoryListingCache cache, GetFileSystemEntriesWithStatus enumerate,
+            FileSystemEntity type, string path, IReadOnlyList<string> cached)
+        {
+            IReadOnlyList<string> fresh = enumerate(type, path, out bool listed);
+            return cache.RecheckListing(path, type, cached, listed ? fresh : null);
         }
 
         /// <summary>
@@ -1926,7 +1939,12 @@ namespace Microsoft.Build.Shared
                                     if (share && _globResultCache is not null
                                         && _globResultCache.TryGet(enumerationKey, _validateDirectorySnapshot, _directoryExists, out string[] sharedFiles, _rememberDirectoryExists))
                                     {
-                                        return sharedFiles;
+                                        return _globResultCache.ShouldRecheckHit()
+                                            ? _globResultCache.Recheck(
+                                                enumerationKey,
+                                                sharedFiles,
+                                                GetFilesWithoutCache(projectDirectoryUnescaped, filespecUnescaped, excludeSpecsUnescaped, selection))
+                                            : sharedFiles;
                                     }
                                     var collector = share ? new GlobResultCache.Collector() : null;
                                     (fileList, action, excludeFileSpec, globFailure) = GetFilesForImplementation(
@@ -1970,6 +1988,37 @@ namespace Microsoft.Build.Shared
             catch (Exception ex) when (IsIoRelatedExceptionOrAggregate(ex))
             {
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Expands a glob from the disk, without the shared directory cache or the evaluation's file system caches, to check a
+        /// glob result that was just reused; see <see cref="DirectoryCacheRecheck"/>.
+        /// </summary>
+        /// <returns>The files, or <see langword="null"/> if the glob failed.</returns>
+        private string[]? GetFilesWithoutCache(string? projectDirectoryUnescaped, string filespecUnescaped, List<string>? excludeSpecsUnescaped, DriverSelection selection)
+        {
+            IFileSystem fileSystem = FileSystems.WithoutCaching(_fileSystem);
+            var matcher = new FileMatcher(
+                fileSystem,
+                (entityType, path, pattern, projectDirectory, stripProjectDirectory) =>
+                    GetAccessibleFileSystemEntries(fileSystem, entityType, path, pattern, projectDirectory, stripProjectDirectory),
+                getFileSystemDirectoryEntriesCache: null,
+                _implementation,
+                _allowDirectEnumeration,
+                _caseFolding);
+            try
+            {
+                (string[] files, _, _, string? globFailure) = matcher.GetFilesForImplementation(
+                    projectDirectoryUnescaped,
+                    filespecUnescaped,
+                    excludeSpecsUnescaped,
+                    selection);
+                return globFailure is null ? files : null;
+            }
+            catch (Exception ex) when (IsIoRelatedExceptionOrAggregate(ex))
+            {
+                return null;
             }
         }
 #nullable disable

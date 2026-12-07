@@ -48,6 +48,19 @@ No other state of the process changes these answers. A stamp identifies the fold
 
 Each cache owner (the build manager and each worker node) counts cache hits, misses with their reasons, and why directories couldn't be cached. At the end of each build the nodes send their counts to the build manager, which reports the totals as strings on the `build` telemetry event of every build; the .NET SDK sends them on for `dotnet build`. Where node telemetry is collected (`MSBuild.exe` and Visual Studio on .NET Framework), the totals are also in the `DirectoryCache` build insights property; see [VS telemetry data](../VS-Telemetry-Data.md#5-shared-directory-cache-telemetry). The opt-in `DirectoryCache` EventSource keyword writes each decision at `Verbose` level and each build's counters at `Informational` level; see [MSBuild EventSource tracing](event-source.md).
 
+## Checking hits against the disk
+
+Stamps can miss a change (a blind spot, such as a clock set back on a filesystem with whole-second timestamps), and a counter can't tell a wrong hit from a right one. So a build manager and each worker node check a sample of hits against the disk: they list the folder, expand the glob without the cache, or probe the path, and compare.
+
+- **Sample:** one hit in 1,000 on each thread, at most 5 per build of each owner, so a build pays for a few listings or probes at most.
+- **Verify mode:** `MSBUILDDIRECTORYCACHEVERIFY=1` checks every hit, to find the exact stale folder on one machine. `MSBUILDDIRECTORYCACHEVERIFY=0` checks none. The variable is read when the build manager or node creates its cache.
+- **On a mismatch:** the build uses the answer from the disk, the stale entry is dropped, and the hit is counted by kind (`StaleListingHits`, `StaleGlobHits`, `StaleMissingPathHits`) and cause:
+  - `StaleChangedAfterCheck`: the folder's stamp changed since the hit was checked, so something changed the folder meanwhile, such as another process. That is a race, not a cache defect.
+  - `StaleStampUnchanged`: the stamp didn't change although the entries did, a blind spot.
+  - `StaleCoarseTimestamps`: the same on Linux or macOS with whole-second timestamps.
+  - `StaleClockSteppedBack`: the same with the stamp's time later than the clock.
+- **Diagnostics:** telemetry carries only the counts. The `DirectoryCacheStaleHit` EventSource event names the folder, glob or path, and how the answers differ.
+
 ## Testing on real filesystems
 
 Native tests run against a real volume. `MSBUILD_DIRECTORY_CACHE_TEST_<FS>_ROOT` names an existing folder on the filesystem `<FS>`: `NTFS`, `REFS`, `EXT2`, `EXT3`, `EXT4`, `XFS`, `BTRFS`, `TMPFS`, `APFS` or `HFS`. Without it, the NTFS, ext4 and APFS tests use the temporary folder when it is on that filesystem, as it is on the Windows, Linux and macOS CI agents, so CI runs them by default. Tests for the other filesystems are skipped without it.

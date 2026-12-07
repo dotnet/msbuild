@@ -185,6 +185,9 @@ Each cache owner counts its own outcomes: the build manager and each worker node
 | `StampUnavailableOther` | Any other failure, such as a directory that changed while its stamp was read. On Linux and macOS this includes denied access and symbolic links |
 | `JournalBytesRead` | Bytes of change journal records read (Windows) |
 | `IdleEntriesDropped` | Listings, glob results and missing paths dropped when a build started because the last 3 builds didn't use them |
+| `RecheckedHits`, `RecheckInconclusive` | Hits checked against the disk (the folder listed, the glob expanded without the cache, or the path probed), and hits whose check couldn't run because listing or expanding failed. By default one hit in 1,000 on each thread is checked, at most 5 per build of each cache owner; `MSBUILDDIRECTORYCACHEVERIFY=1` checks every hit and `0` none |
+| `StaleListingHits`, `StaleGlobHits`, `StaleMissingPathHits` | Checked hits whose answer differed from the disk. The build used the answer from the disk and the stale entry was dropped |
+| `StaleChangedAfterCheck`, `StaleStampUnchanged`, `StaleCoarseTimestamps`, `StaleClockSteppedBack` | Why each stale hit was stale: a folder changed after the hit was checked (a race with another process, not a cache defect); the folder's stamp didn't change although its entries did; the same on Linux or macOS with whole-second timestamps; or with the stamp's time later than the clock, so the clock was set back |
 
 The summary contains counts and fixed names only, no paths. For per-decision details, enable the `DirectoryCache` EventSource keyword; see [MSBuild EventSource tracing](specs/event-source.md). Where node telemetry is collected, setting `MSBUILDFLUSHNODESTELEMETRYINTOCONSOLE=1` also prints the build's counters with the other node telemetry. Builds on .NET don't collect node telemetry, so the variable prints nothing there.
 

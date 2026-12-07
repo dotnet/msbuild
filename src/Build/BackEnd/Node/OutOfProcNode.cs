@@ -790,7 +790,7 @@ namespace Microsoft.Build.Execution
             Traits.UpdateFromEnvironment();
             DotnetHostEnvironmentHelper.ClearBootstrapDotnetRootEnvironment(_buildParameters.BuildProcessEnvironment);
             _buildParameters.DirectoryListingCache = _buildParameters.CanShareDirectoryCache
-                ? (s_directoryListingCache ??= new DirectoryListingCache()).BeginBuild()
+                ? (s_directoryListingCache ??= new DirectoryListingCache(DirectoryCacheRecheck.ModeFromEnvironment())).BeginBuild()
                 : null;
 
             // We want to make sure the global project collection has the toolsets which were defined on the parent
