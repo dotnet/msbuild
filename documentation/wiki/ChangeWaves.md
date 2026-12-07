@@ -37,6 +37,8 @@ Change wave checks around features will be removed in the release that accompani
 
 ### 18.15
 - [Single-entry isolated graph builds predict RID-agnostic project references without the inherited RuntimeIdentifier and SelfContained properties.](https://github.com/dotnet/msbuild/issues/15711) This applies to the standard Build reference protocol when all of the referenced project's target frameworks are RID-agnostic; other graph construction APIs and restore graphs are unchanged.
+- [Untar extracts symbolic and hard link entries instead of skipping them.](https://github.com/dotnet/msbuild/pull/15747) Links that resolve outside the destination directory are rejected with MSB4340. The `Include` and `Exclude` filters ignore the leading `./` that archives created from `.` add to every entry name, and a single pattern is normalized like a list of patterns, so patterns that contain `/` also match on Windows. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to skip link entries and keep the previous filter matching.
+- [Chained property functions enforce the instance receiver allowlist.](https://github.com/dotnet/msbuild/pull/15628) File and directory metadata remain available, but instance methods such as `Delete`, `OpenWrite`, and `GetFiles` are rejected with MSB4185.
 
 ### 18.14
 - [AssignTargetPath recognizes forward slashes in relative path specifiers and correctly handles relative paths outside the root folder cone on Windows.](https://github.com/dotnet/msbuild/pull/15267)

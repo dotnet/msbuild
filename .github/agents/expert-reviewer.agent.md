@@ -393,7 +393,7 @@ See `../../documentation/ProjectReference-Protocol.md`.
 
 **Rules:**
 1. Code comments should explain _why_, not just _what_.
-2. XML doc comments on public and complex internal code.
+2. XML doc comments on public and complex internal code. Prefer `<include file="..." path="..." />` with a shared XML file for repeated documentation.
 3. Use `learn.microsoft.com` URLs, not `docs.microsoft.com`.
 4. Specs need problem statements, non-goals, and concrete examples. See `../../documentation/specs/`.
 
