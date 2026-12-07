@@ -63,8 +63,16 @@ namespace Microsoft.Build.Tasks
 
         /// <summary>
         /// Gets or sets the number of milliseconds to wait before the request times out.
+        /// This applies until the response headers have been received; see <see cref="InactivityTimeout"/> for the response body.
         /// </summary>
         public int Timeout { get; set; } = 100_000;
+
+        /// <summary>
+        /// Gets or sets the maximum number of milliseconds to wait for more response-body data.
+        /// If no data arrives within this time, the attempt fails and is retried according to <see cref="Retries"/>.
+        /// A value of 0 or less disables the check.
+        /// </summary>
+        public int InactivityTimeout { get; set; }
 
         public bool FailIfNotIncremental { get; set; }
 
@@ -215,7 +223,14 @@ namespace Microsoft.Build.Tasks
                             ).ConfigureAwait(false))
 #pragma warning restore SA1111, SA1009 // Closing parenthesis should be on line of last parameter
                             {
-                                await responseStream.CopyToAsync(target, 1024, cancellationToken).ConfigureAwait(false);
+                                if (InactivityTimeout > 0)
+                                {
+                                    await CopyWithInactivityTimeoutAsync(responseStream, target, cancellationToken).ConfigureAwait(false);
+                                }
+                                else
+                                {
+                                    await responseStream.CopyToAsync(target, 1024, cancellationToken).ConfigureAwait(false);
+                                }
                             }
 
                             DownloadedFile = new TaskItem(destinationFile.FullName);
@@ -237,6 +252,61 @@ namespace Microsoft.Build.Tasks
         }
 
         /// <summary>
+        /// Copies the response body to <paramref name="target"/>, failing with a <see cref="TimeoutException"/> if no data
+        /// arrives for <see cref="InactivityTimeout"/> milliseconds.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="HttpClient.Timeout"/> does not apply to reads from a <see cref="HttpCompletionOption.ResponseHeadersRead"/>
+        /// response stream, so a connection that stops sending data would otherwise block the read indefinitely.
+        /// </remarks>
+        private async Task CopyWithInactivityTimeoutAsync(Stream source, Stream target, CancellationToken cancellationToken)
+        {
+            byte[] buffer = new byte[81920];
+            long received = 0;
+
+            using CancellationTokenSource readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+            // Not every response stream observes the token once a read is pending, so dispose the stream to unblock it.
+            using CancellationTokenRegistration registration = readCts.Token.Register(source.Dispose);
+
+            while (true)
+            {
+                readCts.CancelAfter(InactivityTimeout);
+
+                int read;
+                try
+                {
+#if NET
+                    read = await source.ReadAsync(buffer.AsMemory(), readCts.Token).ConfigureAwait(false);
+#else
+                    read = await source.ReadAsync(buffer, 0, buffer.Length, readCts.Token).ConfigureAwait(false);
+#endif
+                }
+                catch (Exception e) when (readCts.IsCancellationRequested)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    throw new TimeoutException(Log.FormatResourceString("DownloadFile.InactivityTimeout", InactivityTimeout, received), e);
+                }
+
+                // The inactivity timer must not cover writes to disk.
+                readCts.CancelAfter(System.Threading.Timeout.Infinite);
+
+                if (read == 0)
+                {
+                    return;
+                }
+
+#if NET
+                await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+#else
+                await target.WriteAsync(buffer, 0, read, cancellationToken).ConfigureAwait(false);
+#endif
+                received += read;
+            }
+        }
+
+        /// <summary>
         /// Determines if the specified exception is considered retriable.
         /// </summary>
         /// <param name="exception">The originally thrown exception.</param>
@@ -250,6 +320,12 @@ namespace Microsoft.Build.Tasks
             if (actualException is AggregateException aggregateException && aggregateException.InnerException != null)
             {
                 actualException = aggregateException.InnerException;
+            }
+
+            // The response body stalled for longer than InactivityTimeout
+            if (actualException is TimeoutException)
+            {
+                return true;
             }
 
             // Some HttpRequestException have an inner exception that has the real error

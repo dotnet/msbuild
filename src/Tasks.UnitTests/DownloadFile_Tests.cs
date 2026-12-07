@@ -282,6 +282,105 @@ namespace Microsoft.Build.Tasks.UnitTests
         }
 
         [Fact]
+        public void RetryOnStalledDownload()
+        {
+            const string content = "Foo";
+            int attempts = 0;
+
+            using (TestEnvironment testEnvironment = TestEnvironment.Create())
+            {
+                TransientTestFolder folder = testEnvironment.CreateFolder(createFolder: false);
+
+                DownloadFile downloadFile = new DownloadFile()
+                {
+                    BuildEngine = _mockEngine,
+                    TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                    DestinationFolder = new TaskItem(folder.Path),
+                    HttpMessageHandler = new MockHttpMessageHandler((message, token) => new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StreamContent(attempts++ == 0 ? new StallingStream() : new MemoryStream(Encoding.UTF8.GetBytes(content))),
+                        RequestMessage = new HttpRequestMessage(HttpMethod.Get, "http://stall/foo.txt")
+                    }),
+                    InactivityTimeout = 200,
+                    Retries = 1,
+                    RetryDelayMilliseconds = 100,
+                    SourceUrl = "http://stall/foo.txt"
+                };
+
+                downloadFile.Execute().ShouldBeTrue(_mockEngine.Log);
+
+                _mockEngine.Log.ShouldContain("MSB3924", customMessage: _mockEngine.Log);
+                File.ReadAllText(Path.Combine(folder.Path, "foo.txt")).ShouldBe(content);
+            }
+        }
+
+        [Fact]
+        public void AbortOnStalledDownloadAfterRetries()
+        {
+            using (TestEnvironment testEnvironment = TestEnvironment.Create())
+            {
+                TransientTestFolder folder = testEnvironment.CreateFolder(createFolder: false);
+
+                DownloadFile downloadFile = new DownloadFile()
+                {
+                    BuildEngine = _mockEngine,
+                    TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                    DestinationFolder = new TaskItem(folder.Path),
+                    HttpMessageHandler = new MockHttpMessageHandler((message, token) => new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StreamContent(new StallingStream()),
+                        RequestMessage = new HttpRequestMessage(HttpMethod.Get, "http://stall/foo.txt")
+                    }),
+                    InactivityTimeout = 200,
+                    Retries = 1,
+                    RetryDelayMilliseconds = 100,
+                    SourceUrl = "http://stall/foo.txt"
+                };
+
+                downloadFile.Execute().ShouldBeFalse(_mockEngine.Log);
+
+                _mockEngine.Log.ShouldContain("MSB3924", customMessage: _mockEngine.Log);
+                _mockEngine.Log.ShouldContain("MSB3923", customMessage: _mockEngine.Log);
+                File.Exists(Path.Combine(folder.Path, "foo.txt")).ShouldBeFalse();
+            }
+        }
+
+        [Fact]
+        public void CanBeCanceledWhileStalled()
+        {
+            using (TestEnvironment testEnvironment = TestEnvironment.Create())
+            {
+                TransientTestFolder folder = testEnvironment.CreateFolder(createFolder: true);
+                using StallingStream stream = new StallingStream();
+
+                DownloadFile downloadFile = new DownloadFile
+                {
+                    BuildEngine = _mockEngine,
+                    TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                    DestinationFolder = new TaskItem(folder.Path),
+                    HttpMessageHandler = new MockHttpMessageHandler((message, token) => new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StreamContent(stream),
+                        RequestMessage = new HttpRequestMessage(HttpMethod.Get, "http://stall/foo.txt")
+                    }),
+                    InactivityTimeout = 60_000,
+                    Retries = 1,
+                    SourceUrl = "http://stall/foo.txt"
+                };
+
+                Task<bool> task = Task.Run(() => downloadFile.Execute());
+
+                stream.Stalled.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue();
+                downloadFile.Cancel();
+
+                task.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue();
+                task.Result.ShouldBeFalse();
+                _mockEngine.Log.ShouldNotContain("MSB3923", customMessage: _mockEngine.Log);
+                _mockEngine.Log.ShouldNotContain("MSB3924", customMessage: _mockEngine.Log);
+            }
+        }
+
+        [Fact]
         public async Task NoRunawayLoop()
         {
             DownloadFile downloadFile = null;
@@ -447,5 +546,52 @@ namespace Microsoft.Build.Tasks.UnitTests
         public override void Write(byte[] buffer, int offset, int count) => throw new NotImplementedException();
 
         public override void Flush() => throw new NotImplementedException();
+    }
+
+    // Stream that returns a single byte and then blocks every later read until it is disposed, ignoring cancellation tokens
+    // like a response stream that does not observe them once a read is pending.
+    public sealed class StallingStream : Stream
+    {
+        private readonly TaskCompletionSource<int> _disposed = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _sentFirstByte;
+
+        public ManualResetEventSlim Stalled { get; } = new ManualResetEventSlim();
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count) => ReadAsync(buffer, offset, count, CancellationToken.None).GetAwaiter().GetResult();
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            if (!_sentFirstByte)
+            {
+                _sentFirstByte = true;
+                buffer[offset] = (byte)'A';
+                return Task.FromResult(1);
+            }
+
+            Stalled.Set();
+            return _disposed.Task;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            _disposed.TrySetException(new ObjectDisposedException(nameof(StallingStream)));
+            base.Dispose(disposing);
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override void Flush()
+        {
+        }
     }
 }

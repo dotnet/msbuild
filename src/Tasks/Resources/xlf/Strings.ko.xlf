@@ -489,6 +489,11 @@
         <target state="translated">MSB3922: URL "{0}"에서 파일 이름을 확인하지 못했습니다. "{1}" 매개 변수를 사용하여 파일 이름을 지정하세요.</target>
         <note>{StrBegin="MSB3922: "}</note>
       </trans-unit>
+      <trans-unit id="DownloadFile.InactivityTimeout">
+        <source>No data was received for {0}ms after {1:N0} bytes.</source>
+        <target state="new">No data was received for {0}ms after {1:N0} bytes.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="DownloadFile.Retrying">
         <source>MSB3924: Failed to download file "{0}". Beginning retry {1} in {2}ms. {3}</source>
         <target state="translated">MSB3924: "{0}" 파일을 다운로드하지 못했습니다. {2}ms 후 {1}을(를) 다시 시도합니다. {3}</target>

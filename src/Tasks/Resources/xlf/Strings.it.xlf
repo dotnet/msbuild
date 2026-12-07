@@ -489,6 +489,11 @@
         <target state="translated">MSB3922: non è stato possibile determinare un nome file dall'URL "{0}". Specificare un nome file con il parametro "{1}".</target>
         <note>{StrBegin="MSB3922: "}</note>
       </trans-unit>
+      <trans-unit id="DownloadFile.InactivityTimeout">
+        <source>No data was received for {0}ms after {1:N0} bytes.</source>
+        <target state="new">No data was received for {0}ms after {1:N0} bytes.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="DownloadFile.Retrying">
         <source>MSB3924: Failed to download file "{0}". Beginning retry {1} in {2}ms. {3}</source>
         <target state="translated">MSB3924: non è stato possibile scaricare il file "{0}". Avvio di un nuovo tentativo {1} tra {2} ms. {3}</target>
