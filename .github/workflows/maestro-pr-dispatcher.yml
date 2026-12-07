@@ -75,7 +75,7 @@ jobs:
           $activeCount = @(@($advisorRuns + $fixerRuns) | Where-Object { $_.status -in @('queued', 'in_progress', 'waiting', 'pending') }).Count
           Write-Output "Active Maestro LLM runs: $activeCount / $maxGlobalActive"
 
-          $openPrs = @(Invoke-GhApiJson "repos/$($env:REPO)/pulls?state=open&per_page=100" | Where-Object {
+          $openPrs = @(Invoke-GhApiPagedJson -Endpoint "repos/$($env:REPO)/pulls?state=open" -MaxPages 5 | Where-Object {
             -not $_.draft -and
             $_.user.login -eq 'dotnet-maestro[bot]' -and
             $null -ne $_.head.repo -and $_.head.repo.full_name -eq $env:REPO -and
@@ -93,10 +93,15 @@ jobs:
 
             if (@($labels | Where-Object { $_ -in @('do-not-merge', 'blocked', 'merge-when-branch-open') }).Count -gt 0) { continue }
 
+            $reviews = @(Invoke-GhApiPagedJson -Endpoint "repos/$($env:REPO)/pulls/$prNum/reviews" -MaxPages 10)
+            $latestRev = @{}
+            foreach ($r in $reviews) { if ($r.state -in @('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED')) { $latestRev[$r.user.login] = $r.state } }
+            if (@($latestRev.Values | Where-Object { $_ -eq 'CHANGES_REQUESTED' }).Count -gt 0) { continue }
+
             $prov = Get-MaestroBranchProvenance -Repository $env:REPO -HeadRef $headRef -ExpectedHeadSha $headSha
             if ($prov.status -notin @('pure_maestro', 'ai_modified')) { continue }
 
-            $comments  = @(Invoke-GhApiJson "repos/$($env:REPO)/issues/$prNum/comments?per_page=100")
+            $comments  = @(Invoke-GhApiPagedJson -Endpoint "repos/$($env:REPO)/issues/$prNum/comments" -MaxPages 20)
             $checkRuns = @((Invoke-GhApiJson "repos/$($env:REPO)/commits/$headSha/check-runs?per_page=100").check_runs)
             $msPr = $checkRuns | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq 9426) } | Sort-Object completed_at -Descending | Select-Object -First 1
             if ($null -eq $msPr -or $msPr.status -ne 'completed') { continue }
@@ -152,7 +157,7 @@ jobs:
               $lines.Add("`n<details><summary>Structured data</summary>`n`n``````json`n$repMarker`n```````n`n</details>")
 
               if ($env:AUTOMATION_MODE -eq 'shadow') {
-                Write-Output "[SHADOW] Would post Tier 2 report on PR #$prNum:`n$($lines -join "`n")"
+                Write-Output "[SHADOW] Would post Tier 2 report on PR #${prNum}:`n$($lines -join "`n")"
               } else {
                 $rf = Join-Path $env:RUNNER_TEMP "tier2-report-$prNum.md"
                 ($lines -join "`n") | Set-Content -Path $rf -Encoding utf8
@@ -193,9 +198,8 @@ jobs:
 
             # --- ROUTE 3: Dispatch Tier 2 Fixer (respecting Tier 1 precedence & attempt caps) ---
             $failJson = & ./.github/workflows/scripts/Get-MaestroPrFailures.ps1 -Repository $env:REPO -PrNumber $prNum -BuildId $buildId -Normalize | ConvertFrom-Json
-            $bProp = $branchesCfg.branches.PSObject.Properties[$baseRef]
-            if ($failJson.version_bump_only -or ($null -ne $bProp -and $bProp.Value.requiresVersionPrefixBump -eq $true -and $prov.last_actor -ne 'msbuild-maestro-fixer[bot]')) {
-              Write-Output "PR #$prNum: deferring to Stage 1 deterministic Tier 1 version bumper."
+            if ($failJson.version_bump_only) {
+              Write-Output "PR #${prNum}: deferring to Stage 1 deterministic Tier 1 version bumper."
               continue
             }
 

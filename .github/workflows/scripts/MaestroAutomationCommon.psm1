@@ -49,6 +49,24 @@ function Invoke-GhApiJson {
     return ($raw -join "`n") | ConvertFrom-Json
 }
 
+function Invoke-GhApiPagedJson {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Endpoint,
+        [int]$MaxPages = 25
+    )
+
+    $sep = if ($Endpoint.Contains('?')) { '&' } else { '?' }
+    $all = New-Object System.Collections.Generic.List[object]
+    for ($page = 1; $page -le $MaxPages; $page++) {
+        $batch = Invoke-GhApiJson -Endpoint "${Endpoint}${sep}per_page=100&page=$page"
+        if ($null -eq $batch -or @($batch).Count -eq 0) { break }
+        foreach ($item in @($batch)) { $all.Add($item) }
+        if (@($batch).Count -lt 100) { break }
+    }
+    return $all.ToArray()
+}
+
 function Get-MaestroUpstreamFromTitle {
     [CmdletBinding()]
     param(
@@ -233,6 +251,7 @@ function Get-NormalizedErrorHash {
 Export-ModuleMember -Function @(
     'Test-MaestroInputFormat',
     'Invoke-GhApiJson',
+    'Invoke-GhApiPagedJson',
     'Get-MaestroUpstreamFromTitle',
     'Get-MaestroBranchProvenance',
     'Get-NormalizedErrorHash'

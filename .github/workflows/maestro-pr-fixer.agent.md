@@ -52,9 +52,9 @@ on:
         FORK_TEST: ${{ github.event.repository.fork && inputs.fork_test_mode == true }}
       run: |
         $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
-        $argsList = @()
-        if ($env:FORK_TEST -eq 'true') { $argsList += '-ForkTestMode' }
-        & ./.maestro-trusted/.github/workflows/scripts/Test-MaestroPrEligible.ps1 @argsList
+        $p = @{}
+        if ($env:FORK_TEST -eq 'true') { $p.ForkTestMode = $true }
+        & ./.maestro-trusted/.github/workflows/scripts/Test-MaestroPrEligible.ps1 @p
 
 if: ${{ (github.event.repository.fork && inputs.fork_test_mode == true || !github.event.repository.fork) && needs.pre_activation.outputs.freshness_result == 'success' }}
 
@@ -102,11 +102,17 @@ pre-agent-steps:
       New-Item -ItemType Directory -Force -Path /tmp/gh-aw/maestro, /tmp/binlogs | Out-Null
       $pushLive = ($env:FORK_TEST -eq 'true') -or ($env:AUTOMATION_MODE -ne 'shadow' -and $env:TIER2_PUSH -eq 'true')
       @{ push_live = $pushLive; fork_test = ($env:FORK_TEST -eq 'true') } | ConvertTo-Json | Set-Content /tmp/gh-aw/maestro/mode.json
-      $failArgs = @('-PrNumber', $env:PR_NUMBER, '-Normalize', '-DownloadBinlogs', '/tmp/binlogs', '-OutputDir', '/tmp/gh-aw/maestro')
-      if ($env:FORK_TEST -eq 'true' -and -not [string]::IsNullOrWhiteSpace($env:SOURCE_BUILD_ID)) {
-        $failArgs += @('-BuildId', $env:SOURCE_BUILD_ID, '-AllowHistoricalReplay')
+      $failParams = @{
+        PrNumber        = $env:PR_NUMBER
+        Normalize       = $true
+        DownloadBinlogs = '/tmp/binlogs'
+        OutputDir       = '/tmp/gh-aw/maestro'
       }
-      & ./.maestro-trusted/.github/workflows/scripts/Get-MaestroPrFailures.ps1 @failArgs
+      if ($env:FORK_TEST -eq 'true' -and -not [string]::IsNullOrWhiteSpace($env:SOURCE_BUILD_ID)) {
+        $failParams.BuildId               = $env:SOURCE_BUILD_ID
+        $failParams.AllowHistoricalReplay = $true
+      }
+      & ./.maestro-trusted/.github/workflows/scripts/Get-MaestroPrFailures.ps1 @failParams
       & ./.maestro-trusted/.github/workflows/scripts/Find-MaestroPrecedents.ps1 -FailureBundle /tmp/gh-aw/maestro/failures.json -Catalog .maestro-trusted/.github/skills/maestro-pr-triage/references/case-catalog.jsonl -Output /tmp/gh-aw/maestro/precedents.json
 
 mcp-servers:
@@ -173,9 +179,9 @@ safe-outputs:
         FORK_TEST: ${{ github.event.repository.fork && inputs.fork_test_mode == true }}
       run: |
         $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
-        $argsList = @()
-        if ($env:FORK_TEST -eq 'true') { $argsList += '-ForkTestMode' }
-        & ./.maestro-trusted-lint/.github/workflows/scripts/Test-MaestroFixDiff.ps1 @argsList
+        $p = @{}
+        if ($env:FORK_TEST -eq 'true') { $p.ForkTestMode = $true }
+        & ./.maestro-trusted-lint/.github/workflows/scripts/Test-MaestroFixDiff.ps1 @p
   push-to-pull-request-branch:
     target: ${{ inputs.pr_number }}
     staged: ${{ !(github.event.repository.fork && inputs.fork_test_mode == true) && (vars.MAESTRO_AUTOMATION_MODE == 'shadow' || vars.MAESTRO_TIER2_PUSH != 'true') }}

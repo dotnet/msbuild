@@ -154,7 +154,7 @@ function Test-SafeZipArchive {
 }
 
 $pr = Invoke-GhApiJson -Endpoint "repos/$Repository/pulls/$PrNumber"
-$prFiles = @(Invoke-GhApiJson -Endpoint "repos/$Repository/pulls/$PrNumber/files?per_page=100" | ForEach-Object { $_.filename })
+$prFiles = @(Invoke-GhApiPagedJson -Endpoint "repos/$Repository/pulls/$PrNumber/files" -MaxPages 35 | ForEach-Object { $_.filename })
 $upstream = Get-MaestroUpstreamFromTitle -Title $pr.title
 
 # Handle merge conflicts (CONFLICTING PRs produce no AzDO build).
@@ -279,21 +279,51 @@ foreach ($job in ($records | Where-Object {
     })
 }
 
-# Check for failed tests via AzDO test runs API (anonymous public project).
+# Collect failed tests from anonymously accessible "*test logs*" TRX artifacts (the dnceng-public Test Management API
+# /_apis/test/runs is NOT anonymously accessible — see Get-FlakyTests.ps1).
 try {
-    $testRuns = Invoke-AdoGetJson -Url "$adoApi/test/runs?buildUri=$([System.Uri]::EscapeDataString("vstfs:///Build/Build/$BuildId"))&api-version=7.1"
-    foreach ($tr in @($testRuns.value | Where-Object { $_.unanalyzedTests -gt 0 -or $_.passedTests -lt $_.totalTests })) {
-        $tRes = Invoke-AdoGetJson -Url "$adoApi/test/Runs/$($tr.id)/results?outcomes=Failed&`$top=50&api-version=7.1"
-        foreach ($r in @($tRes.value)) {
-            $tName = if ($r.automatedTestName) { $r.automatedTestName } else { $r.testCaseTitle }
-            if ($tName) {
-                $failedTests.Add($tName)
-                $allSignatures.Add("test:$tName")
-            }
+    $allArtsResp = Invoke-AdoGetJson -Url "$adoApi/build/builds/${BuildId}/artifacts?api-version=7.1"
+    $testLogArts = @($allArtsResp.value | Where-Object { $_.name -like '*test logs*' })
+    $curlBin = if (Get-Command curl.exe -ErrorAction SilentlyContinue) { 'curl.exe' } else { 'curl' }
+    $trxTmp  = Join-Path ([System.IO.Path]::GetTempPath()) "maestro-fail-trx-$BuildId-$PID"
+    New-Item -ItemType Directory -Force -Path $trxTmp | Out-Null
+    try {
+        foreach ($art in $testLogArts) {
+            if ([string]::IsNullOrWhiteSpace([string]$art.resource.downloadUrl)) { continue }
+            $tz = Join-Path $trxTmp "t_$(($art.name -replace '[^A-Za-z0-9._-]','_')).zip"
+            $prevN = $PSNativeCommandUseErrorActionPreference
+            $PSNativeCommandUseErrorActionPreference = $false
+            & $curlBin -sSL --fail --retry 2 --max-time 120 --max-filesize 268435456 -o $tz $art.resource.downloadUrl 2>$null
+            $trc = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $prevN
+            if ($trc -ne 0 -or -not (Test-Path $tz) -or (Get-Item $tz).Length -eq 0) { continue }
+            try {
+                [void](Test-SafeZipArchive -ZipPath $tz -MaxUncompressedBytes 536870912)
+                $z = [System.IO.Compression.ZipFile]::OpenRead($tz)
+                try {
+                    foreach ($e in $z.Entries) {
+                        if (-not $e.FullName.EndsWith('.trx', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                        $sr = New-Object System.IO.StreamReader($e.Open())
+                        try { [xml]$doc = $sr.ReadToEnd() } finally { $sr.Dispose() }
+                        $nsm = New-Object System.Xml.XmlNamespaceManager($doc.NameTable)
+                        $nsm.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
+                        foreach ($n in $doc.SelectNodes('//t:UnitTestResult[@outcome="Failed"]', $nsm)) {
+                            $tn = [string]$n.GetAttribute('testName')
+                            if (-not [string]::IsNullOrWhiteSpace($tn)) {
+                                $failedTests.Add($tn)
+                                $allSignatures.Add("test:$tn")
+                            }
+                        }
+                    }
+                } finally { $z.Dispose() }
+            } catch {}
+            Remove-Item $tz -Force -ErrorAction SilentlyContinue
         }
+    } finally {
+        Remove-Item $trxTmp -Recurse -Force -ErrorAction SilentlyContinue
     }
 } catch {
-    # Non-fatal: some build failures fail before test runs exist.
+    # Non-fatal: some build failures fail before test log artifacts exist.
 }
 
 $versionBumpOnly = ($failedJobs.Count -eq 1 -and $failedJobs[0].name -eq 'Check Version Bump On Release Branches')

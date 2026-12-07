@@ -55,7 +55,7 @@ if (-not $ForkTestMode) {
         }
     }
 
-    $reviews = @(Invoke-GhApiJson -Endpoint "repos/$Repository/pulls/$PrNumber/reviews?per_page=100")
+    $reviews = @(Invoke-GhApiPagedJson -Endpoint "repos/$Repository/pulls/$PrNumber/reviews" -MaxPages 10)
     $latestByUser = @{}
     foreach ($r in $reviews) {
         if ($r.state -in @('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED')) { $latestByUser[$r.user.login] = $r.state }
