@@ -427,7 +427,9 @@ namespace Microsoft.Build.Utilities
         /// <summary>
         /// Returns unescaped command-line arguments, or null to use GenerateCommandLineCommands.
         /// A non-null sequence takes precedence over the string method, including an empty sequence.
-        /// Argument sequences are not supported with UseCommandProcessor.
+        /// When UseCommandProcessor is true, the first argument is the program to run, and each argument
+        /// is quoted for cmd.exe or /bin/sh so that the shell does not expand or split it.
+        /// On Windows, arguments that contain line breaks cannot be used with UseCommandProcessor.
         /// </summary>
         protected virtual IEnumerable<string> GenerateCommandLineArguments() => null;
 
@@ -442,7 +444,7 @@ namespace Microsoft.Build.Utilities
         /// <summary>
         /// Returns unescaped response-file arguments, or null to use GenerateResponseFileCommands.
         /// A non-null sequence takes precedence over the string method, including an empty sequence.
-        /// Argument sequences are not supported with UseCommandProcessor.
+        /// As with GenerateResponseFileCommands, the response file is not passed to the command when UseCommandProcessor is true.
         /// </summary>
         protected virtual IEnumerable<string> GenerateResponseFileArguments() => null;
 
@@ -821,6 +823,7 @@ namespace Microsoft.Build.Utilities
 
 #if NETCOREAPP
                 if (_commandLineArguments is not null
+                    && !UseCommandProcessor
                     && UseProcessStartInfoArgumentList)
                 {
                     proc.StartInfo.Arguments = string.Empty;
@@ -1557,21 +1560,23 @@ namespace Microsoft.Build.Utilities
                 _commandLineArguments = commandLineArguments is null ? null : new List<string>(commandLineArguments);
                 _usingResponseFileArguments = responseFileArguments is not null;
 
-                if (UseCommandProcessor && (_commandLineArguments is not null || _usingResponseFileArguments))
+                bool runningOnWindows = NativeMethodsShared.IsWindows;
+                if (UseCommandProcessor && runningOnWindows && _commandLineArguments is not null && ContainsLineBreak(_commandLineArguments))
                 {
-                    LogPrivate.LogErrorWithCodeFromResources("ToolTask.ArgumentListsWithCommandProcessor");
+                    LogPrivate.LogErrorWithCodeFromResources("ToolTask.CommandProcessorArgumentLineBreak");
                     return false;
                 }
 
                 string commandLineCommands = _commandLineArguments is null
                     ? GenerateCommandLineCommands()
-                    : FormatArguments(_commandLineArguments, responseFile: false);
+                    : UseCommandProcessor
+                        ? FormatShellCommand(_commandLineArguments, runningOnWindows)
+                        : FormatArguments(_commandLineArguments, responseFile: false);
                 // If there are response file commands, then we need a response file later.
                 string batchFileContents = commandLineCommands;
                 string responseFileCommands = responseFileArguments is null
                     ? GenerateResponseFileCommands()
                     : FormatArguments(responseFileArguments, responseFile: true);
-                bool runningOnWindows = NativeMethodsShared.IsWindows;
 
                 if (UseCommandProcessor)
                 {
@@ -1595,7 +1600,10 @@ namespace Microsoft.Build.Utilities
                         // Use sh rather than bash, as not all 'nix systems necessarily have Bash installed
                         File.AppendAllText(_temporaryBatchFile, "#!/bin/sh\n"); // first line for UNIX is ANSI
                         // This is a hack..!
-                        File.AppendAllText(_temporaryBatchFile, AdjustCommandsForOperatingSystem(commandLineCommands), EncodingUtilities.CurrentSystemOemEncoding);
+                        File.AppendAllText(
+                            _temporaryBatchFile,
+                            _commandLineArguments is null ? AdjustCommandsForOperatingSystem(commandLineCommands) : commandLineCommands,
+                            EncodingUtilities.CurrentSystemOemEncoding);
 
                         commandLineCommands = $"\"{_temporaryBatchFile}\"";
                     }
@@ -1823,6 +1831,66 @@ namespace Microsoft.Build.Utilities
             }
 
             return commands.ToString();
+        }
+
+        private static bool ContainsLineBreak(List<string> arguments)
+        {
+            foreach (string argument in arguments)
+            {
+                if (argument.IndexOfAny(['\r', '\n']) >= 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Formats arguments as one command for the batch file that UseCommandProcessor runs.
+        /// The first argument is the program to run.
+        /// </summary>
+        private static string FormatShellCommand(List<string> arguments, bool forCmd)
+        {
+            StringBuilder command = new();
+            bool inCmdQuotes = false;
+            for (int i = 0; i < arguments.Count; i++)
+            {
+                if (i > 0)
+                {
+                    command.Append(' ');
+                }
+
+                if (!forCmd)
+                {
+                    command.Append('\'').Append(arguments[i].Replace("'", "'\\''")).Append('\'');
+                    continue;
+                }
+
+                // cmd.exe parses the line before the program parses its argv, so escape the argv form for cmd.
+                // cmd.exe toggles its quote state on every quote, including quotes that argv escapes with a backslash.
+                foreach (char c in CommandLineBuilder.EscapeArgument(arguments[i]))
+                {
+                    switch (c)
+                    {
+                        case '"':
+                            inCmdQuotes = !inCmdQuotes;
+                            command.Append(c);
+                            break;
+                        case '%':
+                            command.Append("%%");
+                            break;
+                        case '&' or '|' or '<' or '>' or '^' or '(' or ')' when !inCmdQuotes:
+                            command.Append('^').Append(c);
+                            break;
+                        default:
+                            command.Append(c);
+                            break;
+                    }
+                }
+            }
+
+            return command.ToString();
         }
 
         /// <summary>

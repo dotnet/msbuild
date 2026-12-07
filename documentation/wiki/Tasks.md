@@ -76,10 +76,10 @@ Override `FormatResponseFileArgument(string)` when the tool requires different r
 Its default uses `EscapeArgument`, without the legacy `ResponseFileEscape` transformation.
 The tool still controls response-file encoding through `ResponseFileEncoding`.
 
-Argument sequences cannot use `UseCommandProcessor`.
-That combination reports `MSB6013`, including for empty sequences.
-Command logging uses the escaped, space-separated form.
-This form is not shell escaping and is not safe for arbitrary copy-and-paste into POSIX shells or `cmd.exe`.
+When `UseCommandProcessor` is true, command-line arguments are quoted for `cmd.exe` or `/bin/sh`; the first argument is the program to run.
+On Windows, an argument containing a line break reports `MSB6013`.
+For direct execution, command logging uses the argv-escaped, space-separated form, which is not shell escaping.
+With `UseCommandProcessor`, the logged batch command uses shell-specific quoting.
 
 ## Diagram of task lifecycle
 

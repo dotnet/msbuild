@@ -251,23 +251,61 @@ namespace Microsoft.Build.UnitTests
             engine.Log.ShouldContain("--link-attributes \"a b\\\\\" \"\" \"a\\\"b\"");
         }
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void ArgumentSequences_RejectCommandProcessor(bool responseOnly)
+        private sealed class ShellArgumentTool : ArgumentTool
         {
+            protected override IEnumerable<string> GenerateCommandLineArguments()
+            {
+                IEnumerable<string> arguments = base.GenerateCommandLineArguments();
+                return arguments is null ? null : WithProgram(arguments);
+            }
+
+            private IEnumerable<string> WithProgram(IEnumerable<string> arguments)
+            {
+                yield return GenerateFullPathToTool();
+                foreach (string argument in arguments)
+                {
+                    yield return argument;
+                }
+            }
+        }
+
+        [Fact]
+        public void ArgumentSequences_CommandProcessorQuotesForShell()
+        {
+            string[] arguments = ["a b", "a\"b", "a b\\", "", "100%", "%PATH%", "a&b|c<d>e^f(g)", "\"&\"", "$HOME", "`x`", "'q'", "*", "\u03bb"];
             MockEngine engine = new(_output);
-            ArgumentTool tool = new()
+            ShellArgumentTool tool = new()
             {
                 BuildEngine = engine,
                 UseCommandProcessor = true,
-                Arguments = responseOnly ? null : [],
-                ResponseArguments = responseOnly ? [] : null
+                EchoOff = true,
+                Arguments = arguments,
+                ResponseArguments = [],
+                RejectCommandAdjustment = true,
+                LegacyCommands = "must not be used"
             };
 
-            tool.Execute().ShouldBeFalse();
-            engine.AssertLogContains("MSB6013");
-            tool.StartInfo.ShouldBeNull();
+            tool.Execute().ShouldBeTrue();
+            tool.ReceivedArguments.ShouldBe(arguments);
+        }
+
+        [Fact]
+        public void ArgumentSequences_CommandProcessorLineBreak()
+        {
+            MockEngine engine = new(_output);
+            ShellArgumentTool tool = new() { BuildEngine = engine, UseCommandProcessor = true, EchoOff = true, Arguments = ["a\nb"] };
+
+            if (NativeMethodsShared.IsWindows)
+            {
+                tool.Execute().ShouldBeFalse();
+                engine.AssertLogContains("MSB6013");
+                tool.StartInfo.ShouldBeNull();
+            }
+            else
+            {
+                tool.Execute().ShouldBeTrue();
+                tool.ReceivedArguments.ShouldBe(["a\nb"]);
+            }
         }
 
         private class MyTool : ToolTask, IDisposable
