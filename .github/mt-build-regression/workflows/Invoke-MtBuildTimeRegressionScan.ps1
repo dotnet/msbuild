@@ -45,10 +45,10 @@ if (-not (Test-Path -LiteralPath $QueryPath))
     throw "Kusto query file not found: $QueryPath"
 }
 
-# Discover all production runs before selecting the latest pair or calculating any baselines.
+# Discover all GOLD production runs before selecting the latest pair or calculating any baselines.
 $client = New-KustoClient -ClusterUri $ClusterUri -Database $Database -AccessToken $accessToken
 $query = Get-Content -LiteralPath $QueryPath -Raw
-$runs = @(Invoke-KustoQuery -Client $client -Query "$query`nproductionRows() | distinct BuildId, Backend" -MaximumAttempts 4 -RequirePrimaryTable $true)
+$runs = @(Invoke-KustoQuery -Client $client -Query "$query`nproductionRows() | distinct BuildId" -MaximumAttempts 4 -RequirePrimaryTable $true)
 
 # Raw data can include running or canceled builds. Resolve the entire input set, not just
 # candidates: otherwise a newer unusable run can hide a regression or pollute its baseline.
@@ -67,12 +67,12 @@ $eligibleBuildIds = @(
             -AzureDevOpsClient $azureDevOpsClient `
             -RunCache $runCache `
             -BuildId ([string]$run.BuildId) `
-            -Backend ([string]$run.Backend)
+            -Backend 'Gold'
 
         if (-not (Test-PerfStarRunUsable -Run $metadata))
         {
             $excluded.Add([pscustomobject][ordered]@{
-                backend = [string]$run.Backend
+                backend = 'Gold'
                 os = 'all'
                 scenarioPair = 'all'
                 run = 'input'
@@ -102,18 +102,17 @@ if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_OUTPUT))
 }
 
 # A scheduled run is read after the fact, so record how the detector reached this candidate set.
-Write-Host "Detector returned $($candidates.Count) pair(s) from $Database on $ClusterUri."
-Write-Host "Resolved $($runCache.Count) PerfStar run(s) through $OrganizationUri/$Project."
-Write-Host "Excluded $($excluded.Count) of $($runs.Count) production run(s) before detection; $($eligibleBuildIds.Count) run(s) were eligible."
+Write-Host "Detector returned $($candidates.Count) GOLD pair(s) from $Database on $ClusterUri."
+Write-Host "Resolved $($runCache.Count) PerfStar GOLD run(s) through $OrganizationUri/$Project."
+Write-Host "Excluded $($excluded.Count) of $($runs.Count) GOLD production run(s) before detection; $($eligibleBuildIds.Count) run(s) were eligible."
 foreach ($entry in $excluded)
 {
-    Write-Host "  excluded $($entry.run) run $($entry.perfStarBuildNumber) for $($entry.backend)/$($entry.os) '$($entry.scenarioPair)' (state '$($entry.perfStarBuildState)', result '$($entry.perfStarBuildResult)')."
+    Write-Host "  excluded $($entry.run) run $($entry.perfStarBuildNumber) for $($entry.os) '$($entry.scenarioPair)' (state '$($entry.perfStarBuildState)', result '$($entry.perfStarBuildResult)')."
 }
 
-foreach ($candidate in $candidates)
+foreach ($candidate in @($report.candidates))
 {
-    Write-Host "  candidate $($candidate.Severity) $($candidate.Backend)/$($candidate.Os) '$($candidate.ScenarioPair)' current build $($candidate.CurrentBuildNumber), $($candidate.CurrentMtSamples) MT sample(s)."
+    Write-Host "  candidate $($candidate.Severity) $($candidate.Os) '$($candidate.ScenarioPair)' [key $($candidate.ScenarioKey)] current build $($candidate.CurrentBuildNumber), $($candidate.CurrentMtSamples) MT sample(s)."
 }
 
-Write-Host "Candidate-set key $($report.candidateSetKey)."
-Write-Host "Wrote $($candidates.Count) candidate(s) to $OutputDirectory."
+Write-Host "Wrote $($candidates.Count) candidate(s) across $(@($report.scenarios).Count) scenario(s) to $OutputDirectory."

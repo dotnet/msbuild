@@ -1,3 +1,8 @@
+// Keep these detector thresholds synchronized with:
+// - .github/mt-build-regression/components/evidence/RegressionDetection.psm1 (New-RegressionDetectionReport)
+// - .github/mt-build-regression/components/evidence/DiagnosticEvidence.psm1 (default lookback window)
+// - .github/docs/mt-build-regression-agent.md and .github/workflows/mt-build-regression.agent.md
+// .github/mt-build-regression/tests/run-tests.ps1 enforces the KQL-to-module synchronization.
 let lookback = 21d;
 let freshness = 2d;
 let minBaselineRuns = 4;
@@ -8,10 +13,9 @@ let productionRows = () {
     | where Timestamp >= ago(lookback)
     | where SourceBranch == "refs/heads/main"
     | where MsbuildBranch == "refs/heads/main"
-    | where RunKind in ("Gold", "Hosted")
+    | where Backend == "Gold" and RunKind == "Gold"
     | where BinlogCollected == false and TraceCollected == false
-    | where Backend in ("Gold", "Hosted") and Os in ("Windows", "Linux")
-    | where Backend == RunKind
+    | where Os in ("Windows", "Linux")
     | where Stage == "build-time" and isfinite(ValueMs) and ValueMs > 0;
 };
 let detectRegressions = (eligibleBuildIds: dynamic) {
@@ -28,13 +32,12 @@ let productionRuns =
         SampleCount = count(),
         RunTimestamp = max(Timestamp),
         BuildNumber = take_any(BuildNumber)
-      by BuildId, Backend, Os, ScenarioPair, Scenario, IsMt;
+      by BuildId, Os, ScenarioPair, Scenario, IsMt;
 let mtRuns =
     productionRuns
     | where IsMt
     | project
         BuildId,
-        Backend,
         Os,
         ScenarioPair,
         MtScenario = Scenario,
@@ -47,7 +50,6 @@ let nonMtRuns =
     | where not(IsMt)
     | project
         BuildId,
-        Backend,
         Os,
         ScenarioPair,
         NonMtScenario = Scenario,
@@ -56,20 +58,20 @@ let nonMtRuns =
         NonMtTimestamp = RunTimestamp;
 let pairedRuns =
     mtRuns
-    | join kind=inner nonMtRuns on BuildId, Backend, Os, ScenarioPair
+    | join kind=inner nonMtRuns on BuildId, Os, ScenarioPair
     | extend
         RunTimestamp = max_of(MtTimestamp, NonMtTimestamp),
         MtVsNonMtDeltaMs = MtMedianMs - NonMtMedianMs;
 let current =
     pairedRuns
-    | summarize arg_max(RunTimestamp, *) by Backend, Os, ScenarioPair
+    | summarize arg_max(RunTimestamp, *) by Os, ScenarioPair
     | where RunTimestamp >= ago(freshness);
 let baselineRuns =
     pairedRuns
     | join kind=leftanti (
         current
-        | project BuildId, Backend, Os, ScenarioPair)
-      on BuildId, Backend, Os, ScenarioPair;
+        | project BuildId, Os, ScenarioPair)
+      on BuildId, Os, ScenarioPair;
 let baseline =
     baselineRuns
     | summarize
@@ -81,14 +83,13 @@ let baseline =
         BaselineDeltaP90Ms = percentile(MtVsNonMtDeltaMs, 90),
         BaselineFirstTimestamp = min(RunTimestamp),
         BaselineLastTimestamp = max(RunTimestamp)
-      by Backend, Os, ScenarioPair;
+      by Os, ScenarioPair;
 let healthyBaseline =
     baselineRuns
-    | join kind=inner baseline on Backend, Os, ScenarioPair
+    | join kind=inner baseline on Os, ScenarioPair
     | where MtMedianMs <= BaselineMtP90Ms and MtVsNonMtDeltaMs <= BaselineDeltaP90Ms
-    | summarize arg_max(RunTimestamp, *) by Backend, Os, ScenarioPair
+    | summarize arg_max(RunTimestamp, *) by Os, ScenarioPair
     | project
-        Backend,
         Os,
         ScenarioPair,
         HealthyBuildId = BuildId,
@@ -98,8 +99,8 @@ let healthyBaseline =
         HealthyNonMtMedianMs = round(NonMtMedianMs, 1),
         HealthyMtVsNonMtDeltaMs = round(MtVsNonMtDeltaMs, 1);
 current
-| join kind=inner baseline on Backend, Os, ScenarioPair
-| join kind=leftouter healthyBaseline on Backend, Os, ScenarioPair
+| join kind=inner baseline on Os, ScenarioPair
+| join kind=leftouter healthyBaseline on Os, ScenarioPair
 | extend
     MtRegressionMs = MtMedianMs - BaselineMtMedianMs,
     MtRegressionPercent = 100.0 * (MtMedianMs - BaselineMtMedianMs) / BaselineMtMedianMs,
@@ -114,6 +115,7 @@ current
         MtRegressionPercent >= 15.0 and DifferentialRegressionMs >= 1000.0, "high",
         MtRegressionPercent >= 10.0, "medium",
         "low"),
+    Backend = "Gold",
     BuildUrl = strcat("https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=", BuildId)
 | project
     Severity,

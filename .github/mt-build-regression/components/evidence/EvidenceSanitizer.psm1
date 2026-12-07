@@ -21,7 +21,9 @@ function Test-SafeMetricName
     [OutputType([bool])]
     param([Parameter(Mandatory)][string]$Name)
 
-    $Name -match '^(build-time|evaluation-time(?:-.+)?|exit-code|recollected-attempts|msbuild-(?:display-)?version|dotnet-version|crank-netSdkVersion|info/(?:test-asset|test-scenario|msbuild-app|test-version|iterations-number))\z'
+    # Allow only bounded scalar metrics emitted by live PerfStar GOLD runs.
+    # Explicitly excludes *-jsonlist strings, evaluation-extrema-metrics-* blobs, and local paths.
+    $Name -match '^(build-time|(?:outside-build-submission-)?evaluation-(?:metrics-count|time-(?:metrics|pass(?:0|1|2|3|3dot1|4|5)-metrics))|evaluation-(?:metrics-available|time-(?:minimum|maximum)-metrics)|exit-code|recollected-attempts|msbuild-(?:display-)?version|dotnet-version|crank-netSdkVersion|info/(?:test-asset|test-scenario|msbuild-app|msbuild-runtime-type|test-version|iterations-number))\z'
 }
 
 function ConvertTo-AllowlistedMetrics
@@ -47,62 +49,6 @@ function ConvertTo-AllowlistedMetrics
     $metrics
 }
 
-function Read-HostedMetrics
-{
-    [OutputType([System.Collections.Specialized.OrderedDictionary])]
-    param([Parameter(Mandatory)][string]$Path)
-
-    $metrics = [ordered]@{}
-    foreach ($line in Get-Content -LiteralPath $Path)
-    {
-        if ($line -match '^##METRIC##\s+([^=]+)=(.*)$')
-        {
-            $name = $Matches[1].Trim()
-            if (Test-SafeMetricName -Name $name)
-            {
-                $metrics[$name] = $Matches[2].Trim()
-            }
-        }
-    }
-
-    $metrics
-}
-
-function Get-HostedLogExcerpt
-{
-    [OutputType([string])]
-    param([Parameter(Mandatory)][string]$Path)
-
-    # Only status, heartbeat, and timing lines cross the trusted-job boundary.
-    $safeLinePattern = '(?i)^\s*(\[heartbeat\].*|Build succeeded\.|Build FAILED\.|Time Elapsed .+|\d+\s+Warning\(s\)|\d+\s+Error\(s\)|Shutting down .+|.+ server shut down successfully\.|Test .+ run was completed\.|Clean up for test .+ was completed\.)\s*$'
-    $selected = [System.Collections.Generic.List[string]]::new()
-
-    foreach ($line in Get-Content -LiteralPath $Path)
-    {
-        if ($line -match $safeLinePattern)
-        {
-            $selected.Add($line.Trim())
-        }
-    }
-
-    $bounded = if ($selected.Count -le 80)
-    {
-        @($selected)
-    }
-    else
-    {
-        @($selected | Select-Object -First 40) + @('[... excerpt truncated ...]') + @($selected | Select-Object -Last 40)
-    }
-
-    $excerpt = $bounded -join "`n"
-    if ($excerpt.Length -gt 8000)
-    {
-        $excerpt = $excerpt.Substring(0, 8000) + "`n[... excerpt truncated by character limit ...]"
-    }
-
-    $excerpt
-}
-
 function Expand-BoundedArchive
 {
     [OutputType([bool])]
@@ -120,7 +66,24 @@ function Expand-BoundedArchive
         return $false
     }
 
+    $destinationFullPath = [IO.Path]::GetFullPath($DestinationPath)
+    $destinationRoot = $destinationFullPath.TrimEnd(
+        [IO.Path]::DirectorySeparatorChar,
+        [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    $pathComparison = if ([OperatingSystem]::IsWindows())
+    {
+        [StringComparison]::OrdinalIgnoreCase
+    }
+    else
+    {
+        [StringComparison]::Ordinal
+    }
+
     $archive = $null
+    $plannedEntries = [System.Collections.Generic.List[pscustomobject]]::new()
+    $createdDestination = -not (Test-Path -LiteralPath $destinationFullPath)
+    $createdFiles = [System.Collections.Generic.List[string]]::new()
+    $extractedOk = $false
     try
     {
         $archive = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
@@ -132,42 +95,125 @@ function Expand-BoundedArchive
 
         $entryNames = [System.Collections.Generic.HashSet[string]]::new(
             [StringComparer]::OrdinalIgnoreCase)
-        $totalBytes = 0L
+        $declaredTotalBytes = 0L
         foreach ($entry in $archive.Entries)
         {
-            $entryName = $entry.FullName.Replace('\', '/')
-            if ([string]::IsNullOrWhiteSpace($entryName) -or -not $entryNames.Add($entryName))
+            $rawName = [string]$entry.FullName
+            $normalizedName = $rawName.Replace('\', '/')
+            if ([string]::IsNullOrWhiteSpace($normalizedName) -or
+                $normalizedName.StartsWith('/') -or
+                $normalizedName -match '^[A-Za-z]:' -or
+                [IO.Path]::IsPathRooted($rawName))
             {
-                Write-Warning 'Artifact archive contains an empty or duplicate entry name.'
+                Write-Warning 'Artifact archive contains an invalid or rooted entry path.'
                 return $false
             }
 
-            if ($entry.Length -gt $MaximumUncompressedBytes - $totalBytes)
+            $isDirectory = $normalizedName.EndsWith('/')
+            $trimmedName = $normalizedName.TrimEnd('/')
+            if ([string]::IsNullOrWhiteSpace($trimmedName))
+            {
+                Write-Warning 'Artifact archive contains an empty entry path.'
+                return $false
+            }
+
+            $segments = $trimmedName.Split('/')
+            if (@($segments | Where-Object { $_ -eq '' -or $_ -eq '.' -or $_ -eq '..' -or $_.Contains(':') }).Count -gt 0)
+            {
+                Write-Warning 'Artifact archive contains a path-traversal or invalid entry segment.'
+                return $false
+            }
+
+            if (-not $entryNames.Add($trimmedName))
+            {
+                Write-Warning 'Artifact archive contains a duplicate entry name.'
+                return $false
+            }
+
+            $relativePath = [IO.Path]::Combine([string[]]$segments)
+            $candidatePath = [IO.Path]::GetFullPath([IO.Path]::Combine($destinationFullPath, $relativePath))
+            if (-not $candidatePath.StartsWith($destinationRoot, $pathComparison))
+            {
+                Write-Warning 'Artifact archive contains an entry resolving outside the destination directory.'
+                return $false
+            }
+
+            if ($entry.Length -lt 0 -or $entry.Length -gt $MaximumUncompressedBytes - $declaredTotalBytes)
             {
                 Write-Warning 'Artifact archive exceeds the uncompressed-size limit.'
                 return $false
             }
 
-            $totalBytes += $entry.Length
+            $declaredTotalBytes += $entry.Length
+            $plannedEntries.Add([pscustomobject]@{
+                Entry = $entry
+                TargetPath = $candidatePath
+                IsDirectory = $isDirectory
+            })
         }
-    }
-    catch
-    {
-        Write-Warning "Artifact archive could not be inspected safely ($($_.Exception.GetType().Name))."
-        return $false
-    }
-    finally
-    {
-        if ($null -ne $archive)
-        {
-            $archive.Dispose()
-        }
-    }
 
-    try
-    {
-        # The .NET extractor rejects entries that resolve outside DestinationPath.
-        [IO.Compression.ZipFile]::ExtractToDirectory($ArchivePath, $DestinationPath, $true)
+        # Extract from the same verified archive handle while enforcing the actual decompressed byte limit.
+        New-Item -ItemType Directory -Force -Path $destinationFullPath | Out-Null
+        $buffer = [byte[]]::new(64KB)
+        $actualTotalBytes = 0L
+        foreach ($planned in $plannedEntries)
+        {
+            if ($planned.IsDirectory)
+            {
+                New-Item -ItemType Directory -Force -Path $planned.TargetPath | Out-Null
+                continue
+            }
+
+            $parentDirectory = [IO.Path]::GetDirectoryName($planned.TargetPath)
+            if (-not [string]::IsNullOrWhiteSpace($parentDirectory))
+            {
+                New-Item -ItemType Directory -Force -Path $parentDirectory | Out-Null
+            }
+
+            $entryStream = $null
+            $fileStream = $null
+            try
+            {
+                $entryStream = $planned.Entry.Open()
+                $fileStream = [IO.File]::Open(
+                    $planned.TargetPath,
+                    [IO.FileMode]::Create,
+                    [IO.FileAccess]::Write,
+                    [IO.FileShare]::None)
+                $createdFiles.Add($planned.TargetPath)
+                while ($true)
+                {
+                    $remaining = $MaximumUncompressedBytes - $actualTotalBytes
+                    $toRead = [int][Math]::Min($buffer.Length, $remaining)
+                    if ($toRead -eq 0)
+                    {
+                        $toRead = 1
+                    }
+
+                    $read = $entryStream.Read($buffer, 0, $toRead)
+                    if ($read -eq 0)
+                    {
+                        break
+                    }
+
+                    if ($read -gt $MaximumUncompressedBytes - $actualTotalBytes)
+                    {
+                        Write-Warning 'Artifact archive exceeded the uncompressed-size limit during extraction.'
+                        return $false
+                    }
+
+                    $fileStream.Write($buffer, 0, $read)
+                    $actualTotalBytes += $read
+                }
+            }
+            finally
+            {
+                if ($null -ne $fileStream) { $fileStream.Dispose() }
+                if ($null -ne $entryStream) { $entryStream.Dispose() }
+            }
+        }
+
+        $extractedOk = $true
         $true
     }
     catch
@@ -176,13 +222,33 @@ function Expand-BoundedArchive
         Write-Warning "Artifact archive could not be extracted safely ($($_.Exception.GetType().Name))."
         $false
     }
+    finally
+    {
+        if ($null -ne $archive)
+        {
+            $archive.Dispose()
+        }
+
+        if (-not $extractedOk)
+        {
+            if ($createdDestination)
+            {
+                Remove-Item -LiteralPath $destinationFullPath -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            else
+            {
+                foreach ($createdFile in $createdFiles)
+                {
+                    Remove-Item -LiteralPath $createdFile -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
 }
 
 Export-ModuleMember -Function @(
     'Get-SafeFileName',
     'Test-SafeMetricName',
     'ConvertTo-AllowlistedMetrics',
-    'Read-HostedMetrics',
-    'Get-HostedLogExcerpt',
     'Expand-BoundedArchive'
 )

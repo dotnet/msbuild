@@ -1,9 +1,11 @@
 # PerfStar MT build regression agent
 
 The `PerfStar MT Build Regression Investigator` GitHub Agentic Workflow scans production PerfStar
-data for possible multithreaded (`/mt`) build-time regressions across both Gold and Hosted machines.
-It investigates all candidates as one batch, creates at most one aggregate tracking issue per run,
-and can open one draft pull request containing all high-confidence fixes.
+GOLD data for possible multithreaded (`/mt`) build-time regressions across all active Windows and
+Linux scenarios (core `.NET`, `maui-sample-content`, `xunit`, and Windows `.NET Framework`
+`*-msbuild`). It investigates all candidates together, deduplicates tracking per scenario
+(`Os/ScenarioPair`), creates at most one aggregate tracking issue per run, and can open one draft
+pull request containing all high-confidence fixes.
 
 Generated issues and pull requests use the `[AW] [PerfStar MT Regression] ` title prefix and
 the `Area: PerfStar`, `Area: Performance`, `automation`, and `agentic-workflows` labels.
@@ -34,33 +36,30 @@ DevOps credentials; the only PerfStar data it receives is the derived evidence a
 
 ```mermaid
 flowchart TD
-    trigger["Schedule 17:19 UTC / workflow_dispatch"] --> scan
+    trigger["Schedule 21:17 UTC / workflow_dispatch"] --> scan
 
     subgraph sources["External data sources (credentialed access only)"]
         direction TB
         kusto[("Kusto perfstar-dev<br/>PerfStarDataRaw +<br/>gold_runs / gold_task_runs / gold_target_runs /<br/>gold_project_evaluations / gold_task_inventory")]
-        azdoGold[["Azure DevOps 25429<br/>PerfStar-Scheduled (Gold)"]]
-        azdoHosted[["Azure DevOps 28338<br/>PerfStar-DevOpsHosted-Worker (Hosted)"]]
+        azdoGold[["Azure DevOps 25429<br/>PerfStar-Scheduled (GOLD clean &amp; paired diagnostics)"]]
         azdoMsbuild[["Azure DevOps 9434<br/>MSBuild (selected build source SHA)"]]
-        azdoDiag[["Azure DevOps 25429<br/>GOLD paired diagnostics"]]
     end
 
     subgraph scan["Job: mt_regression_scan (trusted, has secrets)"]
         direction TB
         oidc["GitHub OIDC -> Entra<br/>Kusto + Azure DevOps tokens<br/>(msbuild-azdo-reader)"]
-        step1["1. Get-MtBuildTimeRegressions.kql<br/>detect MT/non-MT paired regressions"]
-        step2["2. Invoke-MtBuildTimeRegressionScan.ps1<br/>write bounded JSON + Markdown stats"]
-        step3["3. Add-MtBuildTimeRegressionEvidence.ps1<br/>resolve current/healthy SHAs, download<br/>candidate artifacts, allowlist + delete raw"]
-        step4["4. Add-MtBuildTimeDiagnosticEvidence.ps1<br/>match diagnostics by SHA, query task/target/<br/>eval/migration deltas"]
-        step5["5. Add-MtBuildTimeExistingWork.ps1<br/>validate bot-authored open items by markers;<br/>emit metadata only, never comments"]
+        step1["1. Get-MtBuildTimeRegressions.kql<br/>detect GOLD MT/non-MT paired regressions"]
+        step2["2. Invoke-MtBuildTimeRegressionScan.ps1<br/>write bounded JSON + Markdown stats + per-scenario keys"]
+        step3["3. Add-MtBuildTimeRegressionEvidence.ps1<br/>resolve current/healthy SHAs, validate size + zip-slip,<br/>allowlist GOLD Crank metrics + delete raw"]
+        step4["4. Add-MtBuildTimeDiagnosticEvidence.ps1<br/>match GOLD diagnostics by SHA over lookback,<br/>query task/target/eval/migration deltas"]
+        step5["5. Add-MtBuildTimeExistingWork.ps1<br/>validate bot-authored open items per scenario;<br/>emit metadata only, never comments"]
         oidc --> step1 --> step2 --> step3 --> step4 --> step5
     end
 
     kusto --> step1
     azdoMsbuild --> step3
     azdoGold --> step3
-    azdoHosted --> step3
-    azdoDiag --> step4
+    azdoGold --> step4
     kusto --> step4
 
     step5 --> artifact[["Derived evidence artifact<br/>mt-regressions.json / -context.md<br/>mt-regression-evidence.json / .md<br/>mt-regression-diagnostics.json / .md<br/>mt-regression-existing-work.json<br/>(bounded, no raw logs/binlogs/discussion prose)"]]
@@ -70,41 +69,52 @@ flowchart TD
     subgraph agent["Job: agent (no Azure/Kusto/AzDO credentials)"]
         direction TB
         investigate["Read evidence, group candidates,<br/>inspect source range, classify each"]
-        decide{"Complete high-confidence<br/>fix possible?"}
+        decide{"Complete high-confidence<br/>fix for untracked regressions?"}
         investigate --> decide
     end
 
-    decide -->|actionable, all fixable| pr["&lt;= 1 draft PR (src/** only)"]
-    decide -->|new candidates to track| issue["exactly 1 aggregate issue"]
-    decide -->|already tracked / all noise| noop["noop"]
+    decide -->|actionable untracked, all fixable| pr["&lt;= 1 draft PR (src/** only)"]
+    decide -->|untracked candidates to track| issue["exactly 1 aggregate issue"]
+    decide -->|all tracked / all noise| noop["noop"]
 ```
 
 ## Execution flow
 
-1. A deterministic custom job runs daily or through an authorized `workflow_dispatch`. Dispatches
-   carrying pull-request `aw_context` are rejected.
-2. The job uses GitHub OIDC to authenticate as `msbuild-azdo-reader`.
-3. `queries/Get-MtBuildTimeRegressions.kql` queries `perfstar-dev/PerfStarDataRaw`.
-4. `workflows/Invoke-MtBuildTimeRegressionScan.ps1` resolves all production PerfStar runs before
-   selecting current/healthy runs or calculating baselines, then writes bounded JSON and Markdown
-   statistical evidence.
-5. `workflows/Add-MtBuildTimeRegressionEvidence.ps1` resolves the exact current and last-healthy MSBuild
-   revisions, downloads only candidate-specific artifacts, extracts allowlisted metrics plus safe
-   Hosted timing/completion lines, then deletes the raw files.
+1. A deterministic custom job runs daily at `21:17 UTC` (`cron: "17 21 * * *"`, providing headroom
+   after GOLD paired binlog diagnostics start at `12:00 UTC` and finish around `16:15–16:45 UTC`) or
+   through an authorized `workflow_dispatch`. Dispatches carrying pull-request `aw_context` are
+   rejected.
+2. `workflows/Get-EntraOidcTokens.ps1` (backed by `components/clients/EntraOidcClient.psm1`) uses
+   GitHub OIDC to authenticate as `msbuild-azdo-reader` and acquire masked Kusto and Azure DevOps
+   access tokens.
+3. `queries/Get-MtBuildTimeRegressions.kql` queries `perfstar-dev/PerfStarDataRaw` for GOLD clean
+   production runs.
+4. `workflows/Invoke-MtBuildTimeRegressionScan.ps1` resolves all GOLD production PerfStar runs
+   before selecting current/healthy runs or calculating baselines, then writes bounded JSON and
+   Markdown statistical evidence with per-scenario `(Os, ScenarioPair)` keys.
+5. `workflows/Add-MtBuildTimeRegressionEvidence.ps1` resolves the exact current and last-healthy
+   MSBuild revisions, checks AzDO artifact size metadata before downloading, validates ZIP entries
+   against path traversal and total uncompressed size, extracts allowlisted GOLD Crank JSON metrics,
+   and deletes the raw files.
 6. `workflows/Add-MtBuildTimeDiagnosticEvidence.ps1` discovers recent qualified GOLD diagnostics in
-   `gold_runs()` from worker definition 25429. It matches the exact selected current or last-healthy
-   MSBuild source SHA and queries completed, deduplicated task, target, evaluation-pass, and
-   task-migration partitions. It never joins partition metadata on `run_key` alone.
+   `gold_runs()` from worker definition 25429 across the full 21-day lookback window (inspecting up
+   to `LookbackDays * 5 = 105` recent diagnostic runs by default so last-healthy baseline SHAs are
+   not skipped). It matches the exact selected current or last-healthy MSBuild source SHA and
+   queries completed, deduplicated task, target, evaluation (`pass == "total"`), and task-migration
+   partitions. Clean-only scenarios without diagnostic runs remain gracefully unavailable.
 7. `workflows/Add-MtBuildTimeExistingWork.ps1` lists only open items authored by
-   `github-actions[bot]`, validates the workflow and candidate-set markers in their descriptions,
-   and writes only item type, number, and URL. It does not request comments or reviews.
+   `github-actions[bot]`, validates the workflow and per-scenario markers in their descriptions, and
+   writes only per-scenario tracking status plus trusted item type, number, and URL. It does not
+   request comments or reviews.
 8. The complete derived evidence is uploaded as a workflow artifact.
 9. The Agentic Workflow downloads only the derived evidence into its sandbox, which has no Azure,
    Kusto, or Azure DevOps credentials.
-10. The agent investigates every candidate and:
-   - creates one aggregate issue when new candidates need tracking;
-   - opens one draft PR only when it can safely address every actionable regression; or
-   - emits a no-op when the complete candidate set is already tracked.
+10. The agent investigates every candidate together and:
+   - emits a no-op when every candidate scenario is already tracked (`allTracked: true`) or all
+     untracked candidates are noise;
+   - creates one aggregate issue for untracked candidates that warrant tracking, carrying one
+     `perfstar-mt-regression-scenario:` marker per untracked scenario; and
+   - opens one draft PR only when it can safely address every actionable untracked regression.
 
 The workflow does not queue PerfStar validation runs. Automated experimental-build and targeted
 PerfStar verification are intentionally deferred.
@@ -130,13 +140,25 @@ remain encapsulated behind purpose-specific module functions.
 
 ## Detector scope
 
-The detector uses production `build-time` rows from:
+The detector uses clean production `build-time` rows from:
 
-- `Backend == "Gold"` with `RunKind == "Gold"`
-- `Backend == "Hosted"` with `RunKind == "Hosted"`
+- `Backend == "Gold"` with `RunKind == "Gold"` (retired Hosted definitions `28338` and `28394` are
+  no longer queried or supported)
 - Windows and Linux
 - `SourceBranch == "refs/heads/main"` and `MsbuildBranch == "refs/heads/main"`
 - `BinlogCollected == false` and `TraceCollected == false`
+
+All active GOLD paired MT/non-MT scenarios are included:
+
+- Core `.NET` scenarios (`orchard-core-rebuild-dotnet`, `azure-core-rebuild-dotnet`,
+  `net8-console-app-rebuild-dotnet` on Windows and Linux; also run in scheduled paired diagnostics)
+- `maui-sample-content-rebuild-dotnet` (standard `.NET 11` MAUI template app; clean-only, emits
+  EventSource evaluation metrics, no scheduled binlog diagnostics)
+- `xunit-rebuild-dotnet` (clean-only, emits EventSource evaluation metrics, no scheduled binlog
+  diagnostics)
+- Windows `.NET Framework (MSBuild.exe)` `*-msbuild` pairs (clean-only, emit `build-time` only with
+  `evaluation-metrics-available = 0` and no EventSource evaluation metrics or scheduled binlog
+  diagnostics)
 
 MT and non-MT scenarios are paired by removing the `-mt-` infix or trailing `-mt`. Per-build medians
 are used so runs with more iterations do not receive extra weight.
@@ -152,38 +174,50 @@ A pair is emitted only when:
 The output remains a possible-regression signal. The agent must still evaluate measurement noise,
 shared infrastructure, SDK or asset changes, and recent source changes.
 
-The Hosted definitions (28338 clean and 28394 diagnostics) are disabled as of November 2026.
-Their historical clean data remains supported but cannot satisfy the two-day freshness gate.
-The GOLD orchestrator (28436) schedules worker 25429 at 01:00 UTC for clean measurements and
-09:00 UTC for paired diagnostics; the detector deliberately excludes both diagnostic arms.
+The GOLD orchestrator (28436) schedules worker 25429 at `01:00 UTC` for clean measurements and
+`12:00 UTC` for paired binlog diagnostics (finishing around `16:15–16:45 UTC`); the detector
+deliberately excludes both diagnostic arms.
 
-Actual GOLD metrics come from `CrankAssetsGOLDWIN` / `CrankAssetsGOLDLIN`, not the retired thinned
-artifacts. Full `jobResults.jobs.application.results` (or historical `jobs.application.results`)
-is reduced to the existing scalar metric allowlist; per-iteration arrays and raw files never
-reach the agent. Baseline/diagnostic result roots are excluded and duplicate clean results are
-reported as unavailable.
-Downloads are streamed with a 100 MiB limit, including responses without a length header, and
-a 600-second per-attempt deadline covering headers and body. Partial downloads are deleted.
-The existing 500 MiB expanded-size and 10,000-entry archive limits remain; individual GOLD scenario
-JSON files over 16 MiB are rejected before reading or parsing and reported as unavailable.
+Actual GOLD metrics come from `CrankAssetsGOLDWIN` / `CrankAssetsGOLDLIN`. Full
+`jobResults.jobs.application.results` (or historical `jobs.application.results`) is reduced to an
+explicit scalar metric allowlist covering `build-time`, the live EventSource evaluation metrics
+(`evaluation-time-metrics`, `evaluation-metrics-count`, `evaluation-metrics-available`,
+`evaluation-time-minimum-metrics`, `evaluation-time-maximum-metrics`,
+`evaluation-time-pass0-metrics` through `evaluation-time-pass5-metrics` including
+`evaluation-time-pass3dot1-metrics`, and `outside-build-submission-evaluation-*`), version fields,
+and scenario info metadata. Legacy retired `evaluation-time` / `evaluation-time-globbing` /
+`evaluation-time-pass0..5` names, per-iteration `*-jsonlist` strings, `evaluation-extrema-metrics-*`
+chunks, nested objects/arrays, executable paths, and raw files never reach the agent.
+Baseline/diagnostic result roots are excluded and duplicate clean results are reported as
+unavailable.
+
+Artifact safety limits are enforced before download, during download, and during extraction:
+- Azure DevOps artifact metadata (`resource.properties.artifactsize`) is checked against the 500 MiB
+  uncompressed-size limit before downloading any bytes;
+- downloads are streamed with a 100 MiB compressed limit (including responses without a
+  `Content-Length` header) and a 600-second per-attempt deadline, deleting partial files on failure;
+- ZIP archives are validated entry-by-entry before creating files (rejecting rooted paths, Windows
+  drive prefixes, `.`/`..` traversal segments, duplicates, entry counts above 10,000, and declared
+  or actual decompressed totals above 500 MiB) and extracted from the same archive handle; and
+- individual GOLD scenario JSON files over 16 MiB are rejected before reading or parsing.
 
 MSBuild identity follows `MSBuildBuildIDOverride`: an explicit build ID selects that build;
 `default` can identify the pipeline resource only when its version matches the resolved successful
 mainline build number, as in the current scheduled worker's pinned selection. Bundled, deleted,
-missing, unsupported, or unverifiable
-selections remain unavailable rather than attributing the resource build to another MSBuild.
-`gold_runs().source_version` is the PerfStar revision, not the measured MSBuild revision.
+missing, unsupported, or unverifiable selections remain unavailable rather than attributing the
+resource build to another MSBuild. `gold_runs().source_version` is the PerfStar revision, not the
+measured MSBuild revision.
 
 `PerfStarDataRaw` is ingested while a run executes, so the newest rows can belong to a build that has
 not finished and has therefore reported only part of its scenarios. Those scenarios are also measured
-while the remaining ones still compete for the same machine. The scan first discovers all production
-build IDs in the lookback window and resolves them through Azure DevOps. Only runs that reached state
-`completed` with result `succeeded` or `failed` enter the detector, before aggregation, latest-run
-selection, baseline statistics, or healthy-run selection. Other runs are recorded in `excludedRuns`
-as whole-run `input` exclusions. Run-level
-failure is retained because it is the most common outcome for these pipelines and the scenarios that
-did report may still be complete. `productionRows()` and `detectRegressions(eligibleBuildIds)` in the
-KQL file share the same production filters; an empty eligible-ID set selects no measurements.
+while the remaining ones still compete for the same machine. The scan first discovers all GOLD
+production build IDs in the lookback window and resolves them through Azure DevOps. Only runs that
+reached state `completed` with result `succeeded` or `failed` enter the detector, before
+aggregation, latest-run selection, baseline statistics, or healthy-run selection. Other runs are
+recorded in `excludedRuns` as whole-run `input` exclusions. Run-level failure is retained because it
+is the most common outcome for these pipelines and the scenarios that did report may still be
+complete. `productionRows()` and `detectRegressions(eligibleBuildIds)` in the KQL file share the
+same production filters; an empty eligible-ID set selects no measurements.
 
 ## Required setup
 
@@ -203,30 +237,37 @@ Confirm the OIDC setup inherited from #13743:
 
 It also needs Azure DevOps `View builds` access to:
 
-- PerfStar-Scheduled, definition 25429;
-- PerfStar-DevOpsHosted-Worker, definition 28338; and
+- PerfStar-Scheduled, definition 25429; and
 - MSBuild, definition 9434, to resolve the selected build's source revision.
 
 No Azure DevOps queue permission is required for the initial workflow.
 
 The workflow reuses the repository's existing `copilot-pat-pool` environment and PAT rotation
 mechanism used by the other Agentic Workflows.
-The engine explicitly selects `gpt-6.2-sol` with `max` reasoning. The PAT-pool import accepts
-the run ID as a string seed so its optional input resolves to a valid Actions expression.
+The engine explicitly selects `gpt-6.2-sol` with `max` reasoning.
 Regenerate the lock file with the repository-matching
-gh-aw compiler (v0.92.3, Copilot 1.0.98): `gh aw compile mt-build-regression.agent --validate`.
+gh-aw compiler (v1.4.0, Copilot 1.0.103): `gh aw compile mt-build-regression.agent --validate`.
 
 ## Issue deduplication
 
-The deterministic scan hashes the sorted unique `Backend/Os/ScenarioPair` candidate set into a
-stable `candidateSetKey`. Before the AI runs, deterministic code lists open items created by
-`github-actions[bot]` with the workflow's title prefix and three routing labels
-(`Area: PerfStar`, `Area: Performance`, and `automation`), then accepts coverage only when
-the description contains both the hidden `gh-aw-workflow-id: mt-build-regression.agent` marker and
-the exact visible candidate-set marker.
-The AI receives only `alreadyTracked`, item type, number, URL, and the candidate-set key. Item
-descriptions, comments, reviews, and review comments never enter the AI evidence. Issue and
-pull-request safe outputs explicitly use `GITHUB_TOKEN`, making the author check stable.
+The deterministic scan hashes each detected `Os/ScenarioPair` into a stable 16-hex `ScenarioKey`.
+Because deduplication is tracked per scenario rather than hashing the whole batch together, an
+existing open tracking issue continues to cover its scenario even when another scenario starts or
+stops regressing on a later day.
+
+Before the AI runs, deterministic code lists open items created by `github-actions[bot]` with the
+workflow's title prefix and three routing labels (`Area: PerfStar`, `Area: Performance`, and
+`automation`), then accepts coverage for a scenario only when the description contains both the
+hidden `gh-aw-workflow-id: mt-build-regression.agent` marker and a standalone
+`perfstar-mt-regression-scenario: <scenarioKey>` marker line.
+
+The AI receives only `schemaVersion: 2`, `allTracked`, `trackedCount`, `untrackedCount`,
+per-scenario `scenarios[]` (`scenarioId`, `scenarioKey`, `alreadyTracked`, `items`),
+`untrackedScenarioKeys`, and deduplicated trusted item metadata (`type`, `number`, `url`). New
+issues emit `perfstar-mt-regression-scenario:` markers only for untracked scenarios that warrant
+tracking (omitting already-tracked and noise/skipped scenarios so future genuine regressions are not
+suppressed). Item descriptions, comments, reviews, and review comments never enter the AI evidence.
+Issue and pull-request safe outputs explicitly use `GITHUB_TOKEN`, making the author check stable.
 The `agentic-workflows` categorization label is applied to new items but is not required for
 deduplication, so removing it does not cause duplicate tracking items.
 
@@ -241,13 +282,17 @@ unreachable.
 
 - The detector uses robust thresholds but cannot prove causality.
 - The source comparison narrows the candidate commit range but does not prove causality.
-- The agent receives allowlisted metrics and bounded timing/completion excerpts, not raw logs or
-  binlogs.
-- GOLD scheduled binlog evidence is same-backend supporting evidence for Gold candidates and
-  cross-backend corroboration for Hosted. Exact-source evidence is unavailable when either mode
-  lacks a qualified partition or the SDK hash, MSBuild version, or expected iteration counts differ.
+- The agent receives allowlisted GOLD Crank JSON metrics and bounded Kusto diagnostic summaries,
+  not raw logs or binlogs.
+- Clean-only GOLD scenarios (`maui-sample-content-*`, `xunit-*`, and Windows `.NET Framework`
+  `*-msbuild`) do not have scheduled binlog diagnostics, and `*-msbuild` scenarios emit `build-time`
+  only without EventSource evaluation metrics.
+- Diagnostic `gold_project_evaluations()` currently reports `pass == "total"` per project; per-pass
+  (`pass0`..`pass5`) breakdowns are sourced from clean `evaluation-time-pass*-metrics`.
+- Exact-source diagnostic evidence is unavailable when either mode lacks a qualified partition or
+  the SDK hash, MSBuild version, or expected iteration counts differ.
 - Task and target wall-clock totals can include nested or repeated work; migrated task controls are
   included as the contention/noise floor.
 - The workflow creates candidate fixes but does not run PerfStar against them.
-- A draft PR is opened only when the agent can address every actionable candidate without claiming
-  that noisy or insufficient-evidence candidates were fixed.
+- A draft PR is opened only when the agent can address every actionable untracked candidate without
+  claiming that noisy or insufficient-evidence candidates were fixed.

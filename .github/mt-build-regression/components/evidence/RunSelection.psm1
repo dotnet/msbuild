@@ -8,13 +8,12 @@ Import-Module (Join-Path $PSScriptRoot '..\clients\HttpRetry.psm1')
 function Get-PerfStarPipelineDefinitionId
 {
     [OutputType([int])]
-    param([Parameter(Mandatory)][string]$Backend)
+    param([string]$Backend = 'Gold')
 
     switch ($Backend)
     {
         'Gold' { return 25429 }
-        'Hosted' { return 28338 }
-        default { throw "Unsupported PerfStar backend '$Backend'." }
+        default { throw "Unsupported PerfStar backend '$Backend'. Only 'Gold' is supported." }
     }
 }
 
@@ -82,7 +81,7 @@ function Get-PerfStarRunMetadata
         [Parameter(Mandatory)]$AzureDevOpsClient,
         [Parameter(Mandatory)][hashtable]$RunCache,
         [Parameter(Mandatory)][string]$BuildId,
-        [Parameter(Mandatory)][string]$Backend,
+        [string]$Backend = 'Gold',
         [int]$DefinitionId = 0
     )
 

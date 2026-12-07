@@ -18,7 +18,8 @@ param(
     [string]$ClusterUri = 'https://perfstar-experimental.swedencentral.kusto.windows.net',
     [string]$Database = 'perfstar-dev',
     [int]$DiagnosticPipelineId = 25429,
-    [ValidateRange(1, 100)][int]$MaximumRunsToInspect = 24
+    [ValidateRange(1, 90)][int]$LookbackDays = 21,
+    [ValidateRange(0, 500)][int]$MaximumRunsToInspect = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,6 +47,15 @@ if (-not (Test-Path -LiteralPath $InputEvidence))
     throw "Actual-run evidence not found: $InputEvidence"
 }
 
+$effectiveRunLimit = if ($MaximumRunsToInspect -gt 0)
+{
+    $MaximumRunsToInspect
+}
+else
+{
+    Get-DiagnosticRunInspectLimit -LookbackDays $LookbackDays
+}
+
 # Create read-only clients for run discovery and already-ingested diagnostic data.
 $azureDevOpsClient = New-AzureDevOpsClient `
     -OrganizationUri $OrganizationUri `
@@ -64,21 +74,23 @@ $candidates = @(
         -AzureDevOpsClient $azureDevOpsClient `
         -KustoClient $kustoClient `
         -DiagnosticPipelineId $DiagnosticPipelineId `
-        -MaximumRunsToInspect $MaximumRunsToInspect)
+        -LookbackDays $LookbackDays `
+        -MaximumRunsToInspect $effectiveRunLimit)
 
 # Publish supporting evidence only; raw binlogs are never downloaded by this workflow.
 Write-DiagnosticEvidenceReport `
     -Candidates $candidates `
     -DiagnosticPipelineId $DiagnosticPipelineId `
-    -MaximumRunsToInspect $MaximumRunsToInspect `
+    -LookbackDays $LookbackDays `
+    -MaximumRunsToInspect $effectiveRunLimit `
     -OutputDirectory $OutputDirectory
 
 foreach ($candidate in $candidates)
 {
     $current = if ($null -ne $candidate.currentDiagnostic -and $candidate.currentDiagnostic.available) { $candidate.currentDiagnostic.diagnosticBuildNumber } else { 'none' }
     $healthy = if ($null -ne $candidate.healthyDiagnostic -and $candidate.healthyDiagnostic.available) { $candidate.healthyDiagnostic.diagnosticBuildNumber } else { 'none' }
-    Write-Host "  $($candidate.Backend)/$($candidate.Os) '$($candidate.ScenarioPair)': current-source diagnostic $current, last-healthy-source diagnostic $healthy."
+    Write-Host "  $($candidate.Os) '$($candidate.ScenarioPair)': current-source diagnostic $current, last-healthy-source diagnostic $healthy."
 }
 
-Write-Host "Inspected up to $MaximumRunsToInspect run(s) of diagnostic pipeline $DiagnosticPipelineId."
+Write-Host "Inspected up to $effectiveRunLimit run(s) across the $LookbackDays-day lookback of diagnostic pipeline $DiagnosticPipelineId."
 Write-Host "Wrote scheduled-binlog evidence for $($candidates.Count) candidate(s) to $OutputDirectory."

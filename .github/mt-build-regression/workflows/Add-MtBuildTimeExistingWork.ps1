@@ -34,15 +34,15 @@ if (-not (Test-Path -LiteralPath $InputReport))
 }
 
 $regressionReport = Get-Content -LiteralPath $InputReport -Raw | ConvertFrom-Json
-$candidateSetKey = [string]$regressionReport.candidateSetKey
-if ($candidateSetKey -notmatch '^[0-9a-f]{16}$')
-{
-    throw 'Regression report contains an invalid candidate-set key.'
-}
-
 if ([int]$regressionReport.candidateCount -le 0)
 {
     throw 'Existing-work discovery requires at least one regression candidate.'
+}
+
+$scenarios = @($regressionReport.scenarios)
+if ($scenarios.Count -eq 0)
+{
+    throw 'Regression report contains no scenario identities.'
 }
 
 $client = New-GitHubClient -Repository $Repository -AccessToken $accessToken
@@ -52,9 +52,9 @@ $items = @(Get-GitHubOpenItemsByCreator `
     -Labels @('Area: PerfStar', 'Area: Performance', 'automation'))
 $report = New-ExistingWorkReport `
     -Items $items `
-    -CandidateSetKey $candidateSetKey `
+    -Scenarios $scenarios `
     -Repository $Repository
 Write-ExistingWorkReport -Report $report -OutputDirectory $OutputDirectory
 
 Write-Host "Inspected $($items.Count) open workflow-authored GitHub item(s)."
-Write-Host "Found $(@($report.items).Count) trusted item(s) for candidate set $candidateSetKey."
+Write-Host "Tracked $($report.trackedCount)/$($scenarios.Count) scenario(s); $($report.untrackedCount) untracked; $(@($report.items).Count) trusted item(s)."

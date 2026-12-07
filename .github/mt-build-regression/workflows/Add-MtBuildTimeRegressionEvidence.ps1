@@ -60,7 +60,7 @@ foreach ($candidate in $candidates)
         $candidate.currentNonMtEvidence,
         $candidate.healthyMtEvidence,
         $candidate.healthyNonMtEvidence) | Where-Object { $null -ne $_ -and $_.available }
-    Write-Host ("  $($candidate.Backend)/$($candidate.Os) '$($candidate.ScenarioPair)': current $($candidate.currentRun.perfStarBuildNumber) " +
+    Write-Host ("  $($candidate.Os) '$($candidate.ScenarioPair)': current $($candidate.currentRun.perfStarBuildNumber) " +
         "(MSBuild $($candidate.currentRun.componentBuildNumber)), healthy $(if ($null -ne $candidate.healthyRun) { $candidate.healthyRun.perfStarBuildNumber } else { 'none' }), " +
         "$(@($available).Count)/4 artifact set(s) available.")
 }

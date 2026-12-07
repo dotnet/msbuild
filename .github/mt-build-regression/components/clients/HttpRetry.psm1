@@ -34,7 +34,40 @@ function Test-RetryableHttpStatusCode
     $StatusCode -in @(0, 408, 429, 500, 502, 503, 504)
 }
 
+function Invoke-WithHttpRetry
+{
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][scriptblock]$ScriptBlock,
+        [string]$OperationName = 'HTTP request',
+        [ValidateRange(1, 5)][int]$MaximumAttempts = 4,
+        [scriptblock]$SleepSecondsAction = { param([int]$Seconds) Start-Sleep -Seconds $Seconds }
+    )
+
+    for ($attempt = 1; $attempt -le $MaximumAttempts; $attempt++)
+    {
+        try
+        {
+            return (& $ScriptBlock)
+        }
+        catch
+        {
+            $statusCode = Get-HttpExceptionStatusCode -Exception $_.Exception
+            $retryable = Test-RetryableHttpStatusCode -StatusCode $statusCode
+            if (-not $retryable -or $attempt -eq $MaximumAttempts)
+            {
+                throw
+            }
+
+            $delaySeconds = [int][Math]::Pow(2, $attempt)
+            Write-Warning "$OperationName failed with retryable status $statusCode (attempt $attempt of $MaximumAttempts); retrying in ${delaySeconds}s."
+            & $SleepSecondsAction $delaySeconds
+        }
+    }
+}
+
 Export-ModuleMember -Function @(
     'Get-HttpExceptionStatusCode',
-    'Test-RetryableHttpStatusCode'
+    'Test-RetryableHttpStatusCode',
+    'Invoke-WithHttpRetry'
 )

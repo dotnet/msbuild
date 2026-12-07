@@ -25,6 +25,18 @@ function Get-RequiredSourceVersions
     return ,$versions
 }
 
+function Get-DiagnosticRunInspectLimit
+{
+    [OutputType([int])]
+    param(
+        [ValidateRange(1, 90)][int]$LookbackDays = 21
+    )
+
+    # Scheduled GOLD diagnostics run daily plus occasional ad-hoc diagnostic builds; five runs per
+    # lookback day gives ample headroom to reach last-healthy baseline SHAs across the full window.
+    [Math]::Min(500, $LookbackDays * 5)
+}
+
 function Find-DiagnosticRuns
 {
     [OutputType([hashtable])]
@@ -33,8 +45,18 @@ function Find-DiagnosticRuns
         [Parameter(Mandatory)]$KustoClient,
         [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.Generic.HashSet[string]]$RequiredSourceVersions,
         [Parameter(Mandatory)][int]$DiagnosticPipelineId,
-        [Parameter(Mandatory)][ValidateRange(1, 100)][int]$MaximumRunsToInspect
+        [ValidateRange(1, 90)][int]$LookbackDays = 21,
+        [ValidateRange(0, 500)][int]$MaximumRunsToInspect = 0
     )
+
+    $effectiveRunLimit = if ($MaximumRunsToInspect -gt 0)
+    {
+        $MaximumRunsToInspect
+    }
+    else
+    {
+        Get-DiagnosticRunInspectLimit -LookbackDays $LookbackDays
+    }
 
     $runsBySource = @{}
     foreach ($sourceVersion in $RequiredSourceVersions)
@@ -51,12 +73,12 @@ function Find-DiagnosticRuns
     # Collapse partition-level metadata before resolving the selected MSBuild build through AzDO.
     $query = @"
 gold_runs()
-| where ingested_at >= ago(21d)
+| where ingested_at >= ago($($LookbackDays)d)
 | where source_branch == "refs/heads/main" and msbuild_branch == "refs/heads/main"
 | where run_kind in ("GoldDiagnostic", "GoldPairedDiagnostic")
 | summarize last_ingested_at = max(ingested_at) by run_key, build_id
 | order by last_ingested_at desc, build_id desc, run_key asc
-| take $MaximumRunsToInspect
+| take $effectiveRunLimit
 "@
     $runCache = New-PerfStarRunCache
     $runs = @(Invoke-KustoQuery -Client $KustoClient -Query $query -MaximumAttempts 4 -RequirePrimaryTable $true)
@@ -325,7 +347,7 @@ function Add-DiagnosticProperties
         $properties[$property.Name] = $property.Value
     }
 
-    $relationship = if ($Candidate.Backend -eq 'Gold') { 'same-backend-gold' } else { 'gold-corroboration-for-hosted' }
+    $relationship = 'same-backend-gold'
     if ($null -ne $CurrentDiagnostic)
     {
         $CurrentDiagnostic.relationship = $relationship
@@ -348,7 +370,8 @@ function Get-DiagnosticEvidenceCandidates
         [Parameter(Mandatory)]$AzureDevOpsClient,
         [Parameter(Mandatory)]$KustoClient,
         [Parameter(Mandatory)][int]$DiagnosticPipelineId,
-        [Parameter(Mandatory)][int]$MaximumRunsToInspect
+        [ValidateRange(1, 90)][int]$LookbackDays = 21,
+        [ValidateRange(0, 500)][int]$MaximumRunsToInspect = 0
     )
 
     $requiredSourceVersions = Get-RequiredSourceVersions -Evidence $Evidence
@@ -357,6 +380,7 @@ function Get-DiagnosticEvidenceCandidates
         -KustoClient $KustoClient `
         -RequiredSourceVersions $requiredSourceVersions `
         -DiagnosticPipelineId $DiagnosticPipelineId `
+        -LookbackDays $LookbackDays `
         -MaximumRunsToInspect $MaximumRunsToInspect
     $queryCache = @{}
 
@@ -394,6 +418,7 @@ function Get-DiagnosticEvidenceCandidates
 }
 
 Export-ModuleMember -Function @(
+    'Get-DiagnosticRunInspectLimit',
     'Test-SafeKustoDimension',
     'Get-RequiredSourceVersions',
     'Get-DiagnosticEvidenceCandidates'

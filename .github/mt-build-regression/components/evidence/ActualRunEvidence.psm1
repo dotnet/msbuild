@@ -20,13 +20,40 @@ function New-ActualRunEvidenceContext
     }
 }
 
+function Test-ArtifactMetadataSize
+{
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        $Artifact,
+        [long]$MaximumUncompressedBytes = 500MB
+    )
+
+    $rawArtifactSize = Get-OptionalValue -InputObject $Artifact -Path 'resource', 'properties', 'artifactsize'
+    if ($null -eq $rawArtifactSize -or [string]::IsNullOrWhiteSpace([string]$rawArtifactSize))
+    {
+        # Metadata did not report a size; download and extraction limits still apply.
+        return $true
+    }
+
+    $artifactSizeBytes = 0L
+    [long]::TryParse(
+        [string]$rawArtifactSize,
+        [System.Globalization.NumberStyles]::Integer,
+        [System.Globalization.CultureInfo]::InvariantCulture,
+        [ref]$artifactSizeBytes) -and
+        $artifactSizeBytes -ge 0 -and
+        $artifactSizeBytes -le $MaximumUncompressedBytes
+}
+
 function Get-ArtifactDirectory
 {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)]$Context,
         [Parameter(Mandatory)][string]$BuildId,
-        [Parameter(Mandatory)][string]$ArtifactName
+        [Parameter(Mandatory)][string]$ArtifactName,
+        [long]$MaximumUncompressedBytes = 500MB
     )
 
     $cacheKey = "$BuildId/$ArtifactName"
@@ -51,9 +78,16 @@ function Get-ArtifactDirectory
         return $null
     }
 
+    # Check AzDO's reported uncompressed artifact size before downloading any bytes.
+    if (-not (Test-ArtifactMetadataSize -Artifact $artifact -MaximumUncompressedBytes $MaximumUncompressedBytes))
+    {
+        Write-Warning "Artifact '$safeName' exceeds the uncompressed-size limit or reported an invalid size."
+        $Context.ArtifactCache[$cacheKey] = $null
+        return $null
+    }
+
     $zipPath = Join-Path $Context.RawDirectory "$safeName.zip"
     $extractPath = Join-Path $Context.RawDirectory $safeName
-    New-Item -ItemType Directory -Force -Path $extractPath | Out-Null
 
     try
     {
@@ -62,7 +96,10 @@ function Get-ArtifactDirectory
             -DownloadUrl $downloadUrl `
             -DestinationPath $zipPath
 
-        if (-not $downloaded -or -not (Expand-BoundedArchive -ArchivePath $zipPath -DestinationPath $extractPath))
+        if (-not $downloaded -or -not (Expand-BoundedArchive `
+            -ArchivePath $zipPath `
+            -DestinationPath $extractPath `
+            -MaximumUncompressedBytes $MaximumUncompressedBytes))
         {
             Remove-Item -LiteralPath $extractPath -Recurse -Force -ErrorAction SilentlyContinue
             $Context.ArtifactCache[$cacheKey] = $null
@@ -76,42 +113,6 @@ function Get-ArtifactDirectory
 
     $Context.ArtifactCache[$cacheKey] = $extractPath
     $extractPath
-}
-
-function Get-HostedScenarioEvidence
-{
-    [OutputType([pscustomobject])]
-    param(
-        [Parameter(Mandatory)]$Context,
-        [Parameter(Mandatory)][string]$BuildId,
-        [Parameter(Mandatory)][string]$Os,
-        [Parameter(Mandatory)][string]$Scenario,
-        [bool]$IncludeLog
-    )
-
-    $artifactName = "HostedPerfResults-$Os-$Scenario"
-    $artifactDirectory = Get-ArtifactDirectory -Context $Context -BuildId $BuildId -ArtifactName $artifactName
-    if ($null -eq $artifactDirectory)
-    {
-        return [pscustomobject][ordered]@{
-            available = $false
-            artifactName = $artifactName
-            message = 'Artifact was not available.'
-        }
-    }
-
-    $files = @(Get-ChildItem -LiteralPath $artifactDirectory -Recurse -File)
-    $metricsFile = $files | Where-Object Name -eq "$Scenario.metrics.txt" | Select-Object -First 1
-    $logFile = $files | Where-Object Name -eq "$Scenario.log" | Select-Object -First 1
-    $metrics = if ($null -ne $metricsFile) { Read-HostedMetrics -Path $metricsFile.FullName } else { [ordered]@{} }
-    $logExcerpt = if ($IncludeLog -and $null -ne $logFile) { Get-HostedLogExcerpt -Path $logFile.FullName } else { '' }
-
-    [pscustomobject][ordered]@{
-        available = $true
-        artifactName = $artifactName
-        metrics = $metrics
-        logExcerpt = $logExcerpt
-    }
 }
 
 function Get-GoldScenarioEvidence
@@ -185,33 +186,7 @@ function Get-GoldScenarioEvidence
         artifactName = $artifactName
         timestamp = [string](Get-OptionalValue -InputObject $result -Path 'timestamp')
         metrics = ConvertTo-AllowlistedMetrics -Properties $results.PSObject.Properties
-        logExcerpt = ''
     }
-}
-
-function Get-ScenarioEvidence
-{
-    [OutputType([pscustomobject])]
-    param(
-        [Parameter(Mandatory)]$Context,
-        [Parameter(Mandatory)][string]$Backend,
-        [Parameter(Mandatory)][string]$BuildId,
-        [Parameter(Mandatory)][string]$Os,
-        [Parameter(Mandatory)][string]$Scenario,
-        [bool]$IncludeLog
-    )
-
-    if ($Backend -eq 'Hosted')
-    {
-        return Get-HostedScenarioEvidence `
-            -Context $Context `
-            -BuildId $BuildId `
-            -Os $Os `
-            -Scenario $Scenario `
-            -IncludeLog $IncludeLog
-    }
-
-    Get-GoldScenarioEvidence -Context $Context -BuildId $BuildId -Os $Os -Scenario $Scenario
 }
 
 function Add-ActualRunProperties
@@ -259,11 +234,17 @@ function Get-ActualRunEvidenceCandidates
         @(
             foreach ($candidate in @($Report.candidates))
             {
+                $candidateBackend = [string](Get-OptionalValue -InputObject $candidate -Path 'Backend')
+                if ([string]::IsNullOrWhiteSpace($candidateBackend))
+                {
+                    $candidateBackend = 'Gold'
+                }
+
                 $currentRun = Get-PerfStarRunMetadata `
                     -AzureDevOpsClient $context.AzureDevOpsClient `
                     -RunCache $context.RunCache `
                     -BuildId ([string]$candidate.CurrentBuildId) `
-                    -Backend ([string]$candidate.Backend)
+                    -Backend $candidateBackend
 
                 # Step 1 already excluded unusable runs; a violation here means the evidence input
                 # and the detector report disagree, which must fail rather than silently diverge.
@@ -271,7 +252,7 @@ function Get-ActualRunEvidenceCandidates
                 {
                     throw ("Current PerfStar run {0} for {1}/{2} '{3}' is not usable (state '{4}', result '{5}'). The detector report and this step disagree." -f `
                         $currentRun.perfStarBuildNumber,
-                        $candidate.Backend,
+                        $candidateBackend,
                         $candidate.Os,
                         $candidate.ScenarioPair,
                         $currentRun.perfStarBuildState,
@@ -284,36 +265,30 @@ function Get-ActualRunEvidenceCandidates
                         -AzureDevOpsClient $context.AzureDevOpsClient `
                         -RunCache $context.RunCache `
                         -BuildId ([string]$candidate.HealthyBuildId) `
-                        -Backend ([string]$candidate.Backend)
+                        -Backend $candidateBackend
                 }
                 else
                 {
                     $null
                 }
 
-                $currentMtEvidence = Get-ScenarioEvidence `
+                $currentMtEvidence = Get-GoldScenarioEvidence `
                     -Context $context `
-                    -Backend $candidate.Backend `
                     -BuildId $candidate.CurrentBuildId `
                     -Os $candidate.Os `
-                    -Scenario $candidate.MtScenario `
-                    -IncludeLog $true
-                $currentNonMtEvidence = Get-ScenarioEvidence `
+                    -Scenario $candidate.MtScenario
+                $currentNonMtEvidence = Get-GoldScenarioEvidence `
                     -Context $context `
-                    -Backend $candidate.Backend `
                     -BuildId $candidate.CurrentBuildId `
                     -Os $candidate.Os `
-                    -Scenario $candidate.NonMtScenario `
-                    -IncludeLog $true
+                    -Scenario $candidate.NonMtScenario
                 $healthyMtEvidence = if ($null -ne $healthyRun)
                 {
-                    Get-ScenarioEvidence `
+                    Get-GoldScenarioEvidence `
                         -Context $context `
-                        -Backend $candidate.Backend `
                         -BuildId $candidate.HealthyBuildId `
                         -Os $candidate.Os `
-                        -Scenario $candidate.MtScenario `
-                        -IncludeLog $false
+                        -Scenario $candidate.MtScenario
                 }
                 else
                 {
@@ -321,13 +296,11 @@ function Get-ActualRunEvidenceCandidates
                 }
                 $healthyNonMtEvidence = if ($null -ne $healthyRun)
                 {
-                    Get-ScenarioEvidence `
+                    Get-GoldScenarioEvidence `
                         -Context $context `
-                        -Backend $candidate.Backend `
                         -BuildId $candidate.HealthyBuildId `
                         -Os $candidate.Os `
-                        -Scenario $candidate.NonMtScenario `
-                        -IncludeLog $false
+                        -Scenario $candidate.NonMtScenario
                 }
                 else
                 {
@@ -352,4 +325,7 @@ function Get-ActualRunEvidenceCandidates
     }
 }
 
-Export-ModuleMember -Function 'Get-ActualRunEvidenceCandidates'
+Export-ModuleMember -Function @(
+    'Test-ArtifactMetadataSize',
+    'Get-ActualRunEvidenceCandidates'
+)
