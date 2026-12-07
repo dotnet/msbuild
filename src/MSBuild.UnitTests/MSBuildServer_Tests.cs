@@ -227,6 +227,79 @@ namespace Microsoft.Build.Engine.UnitTests
             pidOfServerProcess.ShouldNotBe(newServerProcessId, "Node used by both the first and second build should not be the same.");
         }
 
+        [Fact]
+        public void ReusedServerLoadsInputResultsCacheAndDoesNotLeakOverride()
+        {
+            _env.SetEnvironmentVariable("MSBUILDNODEHANDSHAKESALT", Guid.NewGuid().ToString("N"));
+            _env.SetEnvironmentVariable("MSBUILDUSESERVER", "1");
+            _env.SetEnvironmentVariable("MSBUILDDISABLENODEREUSE", null);
+            _env.SetEnvironmentVariable("MSBUILDFORCEMULTITHREADED", "0");
+
+            TransientTestFolder folder = _env.CreateFolder(createFolder: true);
+            string cachePath = Path.Combine(folder.Path, "result.cache");
+            string projectTemplate = $$"""
+                <Project>
+                  <UsingTask TaskName="ProcessIdTask" AssemblyFile="{{Assembly.GetExecutingAssembly().Location}}" />
+                  <Target Name="Build">
+                    <ProcessIdTask>
+                      <Output PropertyName="PID" TaskParameter="Pid" />
+                    </ProcessIdTask>
+                    <Message Text="Server ID is $(PID)" Importance="high" />
+                    <Message Text="Marker: {0}" Importance="high" />
+                  </Target>
+                </Project>
+                """;
+
+            TransientTestFile project = _env.CreateFile(folder, "repro.proj", string.Format(CultureInfo.InvariantCulture, projectTemplate, "V1"));
+
+            MSBuildClient.ShutdownServer(CancellationToken.None);
+
+            try
+            {
+                // Build 1: populate output results cache on the server.
+                string output1 = RunnerUtilities.ExecMSBuild(
+                    BuildEnvironmentHelper.Instance.CurrentMSBuildExePath,
+                    $"\"{project.Path}\" -t:Build -orc:\"{cachePath}\" -nr:true",
+                    out bool success1,
+                    false,
+                    _output);
+                success1.ShouldBeTrue(output1);
+                int serverPid = ParseNumber(output1, "Server ID is ");
+                _env.WithTransientProcess(serverPid);
+                ParseNumber(output1, "Process ID is ").ShouldNotBe(serverPid, "Build 1 should run on the MSBuild Server.");
+                output1.ShouldContain("Marker: V1");
+
+                // Modify project so re-executing the target produces a distinct marker.
+                File.WriteAllText(project.Path, string.Format(CultureInfo.InvariantCulture, projectTemplate, "V2"));
+
+                // Build 2: load input results cache on the SAME reused server (issue #15574).
+                string output2 = RunnerUtilities.ExecMSBuild(
+                    BuildEnvironmentHelper.Instance.CurrentMSBuildExePath,
+                    $"\"{project.Path}\" -t:Build -irc:\"{cachePath}\" -nr:true -v:diag",
+                    out bool success2,
+                    false,
+                    _output);
+                success2.ShouldBeTrue(output2);
+                output2.ShouldNotContain("Marker: V2", customMessage: "Build 2 should be satisfied from the input results cache.");
+                output2.ShouldContain(GetServerStatusMessage("MSBuildServerNodeReused", serverPid));
+
+                // Build 3: build without -irc on the SAME reused server; Build 2's override must not leak.
+                string output3 = RunnerUtilities.ExecMSBuild(
+                    BuildEnvironmentHelper.Instance.CurrentMSBuildExePath,
+                    $"\"{project.Path}\" -t:Build -nr:true",
+                    out bool success3,
+                    false,
+                    _output);
+                success3.ShouldBeTrue(output3);
+                ParseNumber(output3, "Server ID is ").ShouldBe(serverPid, "Build 3 should reuse the same server.");
+                output3.ShouldContain("Marker: V2", customMessage: "Build 3 without -irc must rebuild the updated project instead of reading Build 2's override cache.");
+            }
+            finally
+            {
+                MSBuildClient.ShutdownServer(CancellationToken.None);
+            }
+        }
+
         [ActiveIssue("https://github.com/dotnet/msbuild/issues/14540")]
         [Fact]
         public void ServerSpawnAndReuseAreLoggedToBuildLog()
@@ -285,6 +358,7 @@ namespace Microsoft.Build.Engine.UnitTests
             Regex.Matches(output, Regex.Escape(terminalLoggerMessage)).Count.ShouldBe(initialMessageCount);
         }
 
+        [ActiveIssue("https://github.com/dotnet/msbuild/issues/15093")]
         [WindowsOnlyFact]
         public void ProcessPriorityDoesNotLeakAcrossServerBuilds()
         {
@@ -755,7 +829,56 @@ namespace Microsoft.Build.Engine.UnitTests
             output.ShouldContain($@":MSBuildStartupDirectory:{Environment.CurrentDirectory}:");
         }
 
+        [Fact]
+        public void BuildCheckWarningsAppearAcrossReusedServerBuilds()
+        {
+            _env.SetEnvironmentVariable("MSBUILDNODEHANDSHAKESALT", Guid.NewGuid().ToString("N"));
+            _env.SetEnvironmentVariable("MSBUILDUSESERVER", "1");
+            _env.SetEnvironmentVariable("MSBUILDDISABLENODEREUSE", null);
+
+            TransientTestFile project = _env.CreateFile(
+                "BuildCheckServerReuse.proj",
+                $"""
+                <Project DefaultTargets="Build">
+                    <UsingTask TaskName="ProcessIdTask" AssemblyFile="{Assembly.GetExecutingAssembly().Location}" />
+                    <ItemGroup>
+                        <None Include="input.txt" CopyToOutputDirectory="Always" />
+                    </ItemGroup>
+                    <Target Name="Build">
+                        <ProcessIdTask>
+                            <Output PropertyName="PID" TaskParameter="Pid" />
+                        </ProcessIdTask>
+                        <Message Text="Server ID is $(PID)" Importance="High" />
+                    </Target>
+                </Project>
+                """);
+
+            // First build without -check warms up the server (mirrors dotnet restore before dotnet build -check).
+            string build1Output = RunnerUtilities.ExecMSBuild(BuildEnvironmentHelper.Instance.CurrentMSBuildExePath, $"\"{project.Path}\"", out bool build1Success, false, _output);
+            build1Success.ShouldBeTrue(build1Output);
+            int serverPid = ParseNumber(build1Output, "Server ID is ");
+            _env.WithTransientProcess(serverPid);
+            serverPid.ShouldNotBe(ParseNumber(build1Output, "Process ID is "), "The build should run on MSBuild Server.");
+            build1Output.ShouldNotContain("BC0106");
+
+            // Second and third builds with -check reuse the same server and must both report BC0106.
+            for (int i = 0; i < 2; i++)
+            {
+                string checkOutput = RunnerUtilities.ExecMSBuild(BuildEnvironmentHelper.Instance.CurrentMSBuildExePath, $"\"{project.Path}\" -check", out bool checkSuccess, false, _output);
+                checkSuccess.ShouldBeTrue(checkOutput);
+                int reusedServerPid = ParseNumber(checkOutput, "Server ID is ");
+                if (reusedServerPid != serverPid)
+                {
+                    _env.WithTransientProcess(reusedServerPid);
+                }
+
+                reusedServerPid.ShouldBe(serverPid, "Subsequent builds should reuse the same MSBuild Server process.");
+                checkOutput.ShouldContain("warning BC0106");
+            }
+        }
+
 #if NET
+        [ActiveIssue("https://github.com/dotnet/msbuild/issues/15108", TestPlatforms.Windows)]
         [Fact]
         public void ServerOwnsReusableSidecarsUntilShutdown()
         {

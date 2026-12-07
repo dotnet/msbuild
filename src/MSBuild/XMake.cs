@@ -301,8 +301,50 @@ namespace Microsoft.Build.CommandLine
             // Initialize new build telemetry and record start of this build.
             KnownTelemetry.PartialBuildTelemetry = new BuildTelemetry { StartAt = DateTime.UtcNow, IsStandaloneExecution = true };
 
-            TelemetryManager.Instance.Initialize(isStandalone: true);
+            // This process may create and own a telemetry session. It does so lazily, right before it builds
+            // (see InitializeTelemetryForInProcessBuild), or when it crashes (see CrashTelemetryRecorder).
+            TelemetryManager.IsStandaloneProcess = true;
 
+            try
+            {
+                return RunMain(args);
+            }
+            finally
+            {
+                // No-op if no session was created.
+                TelemetryManager.Instance.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Only the entry process and the server node report builds, so worker, task host and RAR nodes don't create a session for builds.
+        /// </summary>
+        /// <remarks>
+        /// The node mode comes from the command line (see <see cref="DebugUtils.GetProcessNodeMode"/>),
+        /// so a node mode that is supplied only through a response file is not detected and the process is treated as an entry process.
+        /// MSBuild itself always launches nodes with <c>/nodemode:N</c> on the command line.
+        /// </remarks>
+        internal static bool OwnsProcessTelemetrySession(NodeMode? nodeMode) => nodeMode is null or NodeMode.OutOfProcServerNode;
+
+        /// <summary>
+        /// Creates this process's telemetry session right before it runs a build in-process, unless the process doesn't report builds.
+        /// </summary>
+        /// <remarks>
+        /// Creating a session takes about 200 ms and, in automated environments, shutting it down can wait for the network.
+        /// So a process that doesn't report a build doesn't create one: worker, task host and RAR nodes (see <see cref="OwnsProcessTelemetrySession"/>),
+        /// and the thin client while the MSBuild server runs the build. The client creates its session only if it falls back to building in-process.
+        /// This is not done in <see cref="Execute(string[])"/> because tests call it in-process without wanting a session.
+        /// </remarks>
+        internal static void InitializeTelemetryForInProcessBuild()
+        {
+            if (OwnsProcessTelemetrySession(DebugUtils.GetProcessNodeMode()))
+            {
+                TelemetryManager.Instance.Initialize(isStandalone: true);
+            }
+        }
+
+        private static int RunMain(string[] args)
+        {
             using PerformanceLogEventListener eventListener = PerformanceLogEventListener.Create();
 
             if (Environment.GetEnvironmentVariable("MSBUILDDUMPPROCESSCOUNTERS") == "1")
@@ -360,6 +402,9 @@ namespace Microsoft.Build.CommandLine
                         : serverDisabled;
                 }
 
+                // This process builds, so (unless it is a worker, task host or RAR node) it reports the build and needs a telemetry session.
+                InitializeTelemetryForInProcessBuild();
+
                 // return 0 on success, non-zero on failure. Reuse the switches already gathered above (when the
                 // parse succeeded) so the command line is not parsed a second time; on parse failure they are null
                 // and Execute re-parses to surface the error.
@@ -370,8 +415,6 @@ namespace Microsoft.Build.CommandLine
             {
                 DumpCounters(false /* log to console */);
             }
-
-            TelemetryManager.Instance.Dispose();
 
             return exitCode;
         }
@@ -428,6 +471,8 @@ namespace Microsoft.Build.CommandLine
                 {
                     commandLineSwitches = CombineSwitchesRespectingPriority(switchesFromAutoResponseFile, switchesNotFromAutoResponseFile, fullCommandLine);
                 }
+
+                UpdateResponseFileTelemetry();
 
                 // From here the switches are fully gathered (including any project Directory.Build.rsp), so the
                 // in-proc build path can safely reuse them - and the gather's response-file bookkeeping
@@ -798,7 +843,7 @@ namespace Microsoft.Build.CommandLine
                     break;
                 case "3":
                     // Value "3" debugs the main MSBuild process but skips debugging child TaskHost processes
-                    if (!FrameworkDebugUtils.IsInTaskHostNode())
+                    if (!DebugUtils.IsInTaskHostNode())
                     {
                         Debugger.Launch();
                     }
@@ -920,6 +965,7 @@ namespace Microsoft.Build.CommandLine
 #endif
                 int cpuCount = 1;
                 bool multiThreaded = false;
+                bool precompute = false;
                 bool enableNodeReuse = true;
                 bool detailedSummary = false;
                 ISet<string> warningsAsErrors = null;
@@ -942,6 +988,7 @@ namespace Microsoft.Build.CommandLine
                 string[] getTargetResult = [];
                 string getResultOutputFile = string.Empty;
                 BuildResult result = null;
+                FilteredBinlogReplay filteredReplay = null;
 #if FEATURE_REPORTFILEACCESSES
                 bool reportFileAccesses = false;
 #endif
@@ -980,6 +1027,7 @@ namespace Microsoft.Build.CommandLine
 #endif
                                             ref cpuCount,
                                             ref multiThreaded,
+                                            ref precompute,
                                             ref enableNodeReuse,
                                             ref preprocessWriter,
                                             ref targetsWriter,
@@ -1007,10 +1055,12 @@ namespace Microsoft.Build.CommandLine
                                             ref getItem,
                                             ref getTargetResult,
                                             ref getResultOutputFile,
+                                            ref filteredReplay,
                                             recursing: false,
                                             string.Join(" ", commandLine),
                                             switchesAlreadyGathered);
 
+                UpdateResponseFileTelemetry();
                 CommandLineSwitches.SwitchesFromResponseFiles = null;
 
                 if (buildCanBeInvoked)
@@ -1041,7 +1091,18 @@ namespace Microsoft.Build.CommandLine
 
                     // If the primary file passed to MSBuild is a .binlog file, play it back into passed loggers
                     // as if a build is happening
-                    if (FileUtilities.IsBinaryLogFilename(projectFile))
+                    if (filteredReplay is not null)
+                    {
+                        ILogger[] replayLoggers = distributedLoggerRecords
+                            .Select(record => record.CentralLogger)
+                            .Where(logger => logger is not null)
+                            .Concat(loggers)
+                            .ToArray();
+                        exitType = filteredReplay.Replay(replayLoggers, cpuCount, s_buildCancellationSource.Token)
+                            ? ExitType.Success
+                            : ExitType.BuildError;
+                    }
+                    else if (FileUtilities.IsBinaryLogFilename(projectFile))
                     {
                         ReplayBinaryLog(projectFile, loggers, distributedLoggerRecords, cpuCount, isBuildCheckEnabled);
                     }
@@ -1130,6 +1191,7 @@ namespace Microsoft.Build.CommandLine
 #endif
                                     cpuCount,
                                     multiThreaded,
+                                    precompute,
                                     enableNodeReuse,
                                     preprocessWriter,
                                     targetsWriter,
@@ -1181,7 +1243,7 @@ namespace Microsoft.Build.CommandLine
                         }
                     }
 
-                    if (!string.IsNullOrEmpty(timerOutputFilename))
+                    if (filteredReplay is null && !string.IsNullOrEmpty(timerOutputFilename))
                     {
                         AppendOutputFile(timerOutputFilename, (long)elapsedTime.TotalMilliseconds);
                     }
@@ -1507,6 +1569,10 @@ namespace Microsoft.Build.CommandLine
                     // Server node shall terminate after it received CancelKey press.
                     if (s_isServerNode)
                     {
+                        // Environment.Exit skips the finally block of Main, so the server saves or uploads its telemetry here.
+                        // This is bounded by the shutdown budget, and a second call from Main waits for this one instead of repeating it.
+                        TelemetryManager.Instance.Dispose();
+
                         Environment.Exit(0); // the process can now be terminated as everything has already been gracefully cancelled.
                     }
                 }
@@ -1534,6 +1600,14 @@ namespace Microsoft.Build.CommandLine
                 }
                 // Restoring priority can fail due to platform permissions; priority changes are best effort.
                 catch (Win32Exception) { }
+            }
+        }
+
+        private static void UpdateResponseFileTelemetry()
+        {
+            if (KnownTelemetry.PartialBuildTelemetry is not null)
+            {
+                KnownTelemetry.PartialBuildTelemetry.ResponseFileUsed = commandLineParser.IncludedResponseFiles.Count > 0;
             }
         }
 
@@ -1590,6 +1664,7 @@ namespace Microsoft.Build.CommandLine
 #endif
             int cpuCount,
             bool multiThreaded,
+            bool precompute,
             bool enableNodeReuse,
             TextWriter preprocessWriter,
             TextWriter targetsWriter,
@@ -1806,6 +1881,7 @@ namespace Microsoft.Build.CommandLine
                     parameters.NodeExeLocation = BuildEnvironmentHelper.Instance.CurrentMSBuildExePath;
                     parameters.MaxNodeCount = cpuCount;
                     parameters.MultiThreaded = multiThreaded;
+                    parameters.Precompute = precompute;
                     parameters.Loggers = projectCollection.Loggers;
                     parameters.ForwardingLoggers = remoteLoggerRecords;
                     parameters.ToolsetDefinitionLocations = Microsoft.Build.Evaluation.ToolsetDefinitionLocations.ConfigurationFile | Microsoft.Build.Evaluation.ToolsetDefinitionLocations.Registry;
@@ -2130,7 +2206,7 @@ namespace Microsoft.Build.CommandLine
                     new BuildManager.DeferredBuildMessage(
                         ResourceUtilities.FormatResourceStringIgnoreCodeAndKeyword(
                         "MSBuildDebugPath",
-                        FrameworkDebugUtils.DebugPath),
+                        DebugUtils.DebugPath),
                         MessageImportance.High));
             }
 
@@ -2321,19 +2397,16 @@ namespace Microsoft.Build.CommandLine
                     && !CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("en", StringComparison.InvariantCultureIgnoreCase))
 #endif
                 {
-                    try
-                    {
-                        // Setting both encodings causes a change in the CHCP, making it so we don't need to P-Invoke CHCP ourselves.
-                        Console.OutputEncoding = Encoding.UTF8;
-                        // If the InputEncoding is not set, the encoding will work in CMD but not in PowerShell, as the raw CHCP page won't be changed.
-                        Console.InputEncoding = Encoding.UTF8;
-                    }
-                    catch (Exception ex) when (ex is IOException || ex is SecurityException)
-                    {
-                        // The encoding is unavailable. Do nothing.
-                    }
+                    EncodingUtilities.TrySetConsoleUtf8Encoding();
                 }
             }
+
+#if NETFRAMEWORK
+            if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+            {
+                EncodingUtilities.TryNormalizeUtf8ConsoleInputEncoding();
+            }
+#endif
 
             // Determine if the language can be displayed in the current console codepage, otherwise set to US English
             int codepage;
@@ -2438,6 +2511,7 @@ namespace Microsoft.Build.CommandLine
 #endif
             ref int cpuCount,
             ref bool multiThreaded,
+            ref bool precompute,
             ref bool enableNodeReuse,
             ref TextWriter preprocessWriter,
             ref TextWriter targetsWriter,
@@ -2465,6 +2539,7 @@ namespace Microsoft.Build.CommandLine
             ref string[] getItem,
             ref string[] getTargetResult,
             ref string getResultOutputFile,
+            ref FilteredBinlogReplay filteredReplay,
             bool recursing,
             string commandLine,
             bool switchesAlreadyGathered = false)
@@ -2597,6 +2672,7 @@ namespace Microsoft.Build.CommandLine
 #endif
                                                            ref cpuCount,
                                                            ref multiThreaded,
+                                                           ref precompute,
                                                            ref enableNodeReuse,
                                                            ref preprocessWriter,
                                                            ref targetsWriter,
@@ -2624,6 +2700,7 @@ namespace Microsoft.Build.CommandLine
                                                            ref getItem,
                                                            ref getTargetResult,
                                                            ref getResultOutputFile,
+                                                           ref filteredReplay,
                                                            recursing: true,
                                                            commandLine);
                     }
@@ -2633,6 +2710,18 @@ namespace Microsoft.Build.CommandLine
                             commandLineSwitches[CommandLineSwitches.ParameterizedSwitch.Project],
                             commandLineSwitches[CommandLineSwitches.ParameterizedSwitch.IgnoreProjectExtensions],
                             Directory.GetFiles));
+
+                    if (FilteredBinlogReplay.IsRequested(projectFile, commandLineSwitches))
+                    {
+                        filteredReplay = FilteredBinlogReplay.Create(projectFile, commandLineSwitches);
+                        string terminalLoggerArgument = commandLineSwitches[CommandLineSwitches.ParameterizedSwitch.TerminalLogger].LastOrDefault();
+                        CommandLineSwitchException.VerifyThrow(
+                            !string.Equals(terminalLoggerArgument, "true", StringComparison.OrdinalIgnoreCase)
+                                && !string.Equals(terminalLoggerArgument, "on", StringComparison.OrdinalIgnoreCase),
+                            "ReplayFilterUnsupportedSwitch",
+                            "-terminalLogger");
+                        useTerminalLogger = false;
+                    }
 
                     // figure out which targets we are building
                     targets = ProcessTargetSwitch(commandLineSwitches[CommandLineSwitches.ParameterizedSwitch.Target]);
@@ -2665,6 +2754,8 @@ namespace Microsoft.Build.CommandLine
 
                     // figure out if we should use in-proc nodes for parallel build, effectively running the build multi-threaded
                     multiThreaded = IsMultiThreadedEnabled(commandLineSwitches);
+
+                    precompute = IsPrecomputeEnabled(commandLineSwitches);
 
                     // figure out if we should reuse nodes
                     enableNodeReuse = ProcessNodeReuseSwitch(commandLineSwitches[CommandLineSwitches.ParameterizedSwitch.NodeReuse]);
@@ -2732,7 +2823,8 @@ namespace Microsoft.Build.CommandLine
                         cpuCount,
                         out profilerLogger,
                         out enableProfiler,
-                        ref detailedSummary);
+                        ref detailedSummary,
+                        filteredReplay is not null);
 
                     var isLoggerThatRequiresTaskInputsConfigured = loggers.Any(l => l is TerminalLogger || l is BinaryLogger);
                     isTaskInputLoggingRequired = isTaskInputLoggingRequired || isLoggerThatRequiresTaskInputsConfigured || isBuildCheckEnabled;
@@ -2801,6 +2893,19 @@ namespace Microsoft.Build.CommandLine
             return Traits.Instance.EnableMultiThreaded;
         }
 
+        internal static bool IsPrecomputeEnabled(CommandLineSwitches commandLineSwitches)
+        {
+            if (commandLineSwitches.IsParameterizedSwitchSet(CommandLineSwitches.ParameterizedSwitch.Precompute))
+            {
+                return ProcessBooleanSwitch(
+                    commandLineSwitches[CommandLineSwitches.ParameterizedSwitch.Precompute],
+                    defaultValue: true,
+                    resourceName: "InvalidPrecomputeValue");
+            }
+
+            return false;
+        }
+
 #if FEATURE_REPORTFILEACCESSES
         internal static void VerifyBuildModeCompatibility(bool multiThreaded, bool reportFileAccesses)
         {
@@ -2837,7 +2942,7 @@ namespace Microsoft.Build.CommandLine
             static bool CheckIfTerminalIsSupportedAndTryEnableAnsiColorCodes()
             {
                 // TerminalLogger is not used in automated environments (CI, GitHub Actions, GitHub Copilot, etc.)
-                if (IsAutomatedEnvironment())
+                if (BuildEnvironmentState.IsAutomatedEnvironment())
                 {
                     s_globalMessagesToLogInBuildLoggers.Add(
                         new BuildManager.DeferredBuildMessage(ResourceUtilities.GetResourceString("TerminalLoggerNotUsedAutomated"), MessageImportance.Low));
@@ -3016,39 +3121,6 @@ namespace Microsoft.Build.CommandLine
 
                 useTerminalLogger = CheckIfTerminalIsSupportedAndTryEnableAnsiColorCodes();
             }
-        }
-
-        /// <summary>
-        /// Determines if the current environment is an automated environment where terminal logger should be disabled.
-        /// This includes CI systems, GitHub Actions, GitHub Copilot, and other automated build environments.
-        /// </summary>
-        /// <returns>True if running in an automated environment, false otherwise.</returns>
-        private static bool IsAutomatedEnvironment()
-        {
-            // Check for common CI environment indicators that use boolean values
-            if (EnvironmentUtilities.IsValueOneOrTrue("CI") ||
-                EnvironmentUtilities.IsValueOneOrTrue("GITHUB_ACTIONS"))
-            {
-                return true;
-            }
-
-            // Check for environment variables that indicate automated environments
-            string[] automatedEnvironmentVariables =
-            {
-                "COPILOT_API_URL",    // GitHub Copilot
-                "BUILD_ID",           // Jenkins, Google Cloud Build
-                "BUILDKITE",          // Buildkite
-                "CIRCLECI",           // CircleCI
-                "TEAMCITY_VERSION",   // TeamCity
-                "TF_BUILD",           // Azure DevOps
-                "APPVEYOR",           // AppVeyor
-                "TRAVIS",             // Travis CI
-                "GITLAB_CI",          // GitLab CI
-                "JENKINS_URL",        // Jenkins
-                "BAMBOO_BUILD_NUMBER" // Atlassian Bamboo
-            };
-
-            return automatedEnvironmentVariables.Any(envVar => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(envVar)));
         }
 
         internal static CommandLineSwitches CombineSwitchesRespectingPriority(CommandLineSwitches switchesFromAutoResponseFile, CommandLineSwitches switchesNotFromAutoResponseFile, string commandLine)
@@ -3839,7 +3911,8 @@ namespace Microsoft.Build.CommandLine
             int cpuCount,
             out ProfilerLogger profilerLogger,
             out bool enableProfiler,
-            ref bool detailedSummary)
+            ref bool detailedSummary,
+            bool filteredReplay)
         {
             string[] loggerSwitchParameters = commandLineSwitches[CommandLineSwitches.ParameterizedSwitch.Logger];
             string[] distributedLoggerSwitchParameters = commandLineSwitches[CommandLineSwitches.ParameterizedSwitch.DistributedLogger];
@@ -3873,7 +3946,7 @@ namespace Microsoft.Build.CommandLine
             var loggers = new List<ILogger>();
 
             var binlogVerbosity = verbosity;
-            ProcessBinaryLogger(binaryLoggerParameters, loggers, ref binlogVerbosity);
+            ProcessBinaryLogger(binaryLoggerParameters, loggers, ref binlogVerbosity, disableCopies: filteredReplay);
 
             // When returning the result of evaluation from the command line, do not use custom loggers.
             if (!useSimpleErrorLogger)
@@ -3882,7 +3955,12 @@ namespace Microsoft.Build.CommandLine
             }
 
             // Add any loggers which have been specified on the command line
-            distributedLoggerRecords = ProcessDistributedLoggerSwitch(distributedLoggerSwitchParameters, verbosity);
+            // Replay does not run a build for dotnet's injected logger to track.
+            distributedLoggerRecords = ProcessDistributedLoggerSwitch(
+                filteredReplay
+                    ? distributedLoggerSwitchParameters.Where(parameter => !FilteredBinlogReplay.IsSdkLogger([parameter])).ToArray()
+                    : distributedLoggerSwitchParameters,
+                verbosity);
 
             // Otherwise choose default console logger: None, TerminalLogger, or the older ConsoleLogger
             if (useSimpleErrorLogger)
@@ -4003,7 +4081,7 @@ namespace Microsoft.Build.CommandLine
             }
         }
 
-        private static void ProcessBinaryLogger(string[] binaryLoggerParameters, List<ILogger> loggers, ref LoggerVerbosity verbosity)
+        private static void ProcessBinaryLogger(string[] binaryLoggerParameters, List<ILogger> loggers, ref LoggerVerbosity verbosity, bool disableCopies)
         {
             if (binaryLoggerParameters == null || binaryLoggerParameters.Length == 0)
             {
@@ -4029,7 +4107,7 @@ namespace Microsoft.Build.CommandLine
                 Console.WriteLine(ResourceUtilities.FormatResourceStringStripCodeAndKeyword("DuplicateBinaryLoggerPathsIgnored", string.Join(", ", processedParams.DuplicateFilePaths)));
             }
 
-            if (processedParams.AllConfigurationsIdentical && processedParams.AdditionalFilePaths.Count > 0)
+            if (!disableCopies && processedParams.AllConfigurationsIdentical && processedParams.AdditionalFilePaths.Count > 0)
             {
                 // Optimized approach: single logger writing to one file, then copy to additional locations
                 BinaryLogger logger = new() { Parameters = processedParams.DistinctParameterSets[0], AdditionalFilePaths = processedParams.AdditionalFilePaths };

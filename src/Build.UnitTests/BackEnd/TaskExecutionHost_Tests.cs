@@ -33,8 +33,11 @@ namespace Microsoft.Build.UnitTests.BackEnd
     /// <summary>
     /// The test class for the TaskExecutionHost
     /// </summary>
+    [Collection("TelemetryManagerTests")]
     public class TaskExecutionHost_Tests : ITestTaskHost, IBuildEngine2, IDisposable
     {
+        private readonly ITestOutputHelper _output;
+
         /// <summary>
         /// The set of parameters which have been initialized on the task.
         /// </summary>
@@ -118,8 +121,9 @@ namespace Microsoft.Build.UnitTests.BackEnd
         /// <summary>
         /// Prepares the environment for the test.
         /// </summary>
-        public TaskExecutionHost_Tests()
+        public TaskExecutionHost_Tests(ITestOutputHelper output)
         {
+            _output = output;
             InitializeHost();
         }
 
@@ -1662,6 +1666,28 @@ namespace Microsoft.Build.UnitTests.BackEnd
         }
 
         /// <summary>
+        /// Validate that a null entry in a task item array output is ignored while preserving item order and metadata.
+        /// </summary>
+        [Fact]
+        public void TestOutputItemArrayWithNullToItems()
+        {
+            SetTaskParameter("ItemArrayParam", "@(ItemListContainingTwoItems)");
+
+            _host.GatherTaskOutputs("ItemArrayWithNullOutput", ElementLocation.Create(".", 1, 1), true, "output").ShouldBeTrue();
+            _outputsReadFromTask.ShouldContainKey("ItemArrayWithNullOutput");
+
+            ICollection<ProjectItemInstance> outputItems = _bucket.Lookup.GetItems("output");
+            outputItems.Count.ShouldBe(_twoItems.Length);
+
+            int index = 0;
+            foreach (ProjectItemInstance outputItem in outputItems)
+            {
+                TaskItemComparer.Instance.Compare(_twoItems[index], new TaskItem(outputItem)).ShouldBe(0);
+                index++;
+            }
+        }
+
+        /// <summary>
         /// Validate that an item array output to a property produces the correct semi-colon-delimited evaluated value.
         /// </summary>
         [Fact]
@@ -1797,6 +1823,85 @@ namespace Microsoft.Build.UnitTests.BackEnd
             Assert.NotNull((_host as TaskExecutionHost)._UNITTESTONLY_TaskFactoryWrapper);
             _host.CleanupForTask();
             Assert.Null((_host as TaskExecutionHost)._UNITTESTONLY_TaskFactoryWrapper);
+        }
+
+        [Fact]
+        public void MultiThreadedBuildRejectsUnsupportedFactoryWithAttributedTask()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", null);
+            using TaskExecutionHost host = new(new MockHost(new BuildParameters { MultiThreaded = true }));
+            var factory = new UnsupportedAttributedTaskFactory();
+            var loadedType = new LoadedType(
+                factory.GetType(),
+                AssemblyLoadInfo.Create(null, factory.GetType().Assembly.Location),
+                factory.GetType().Assembly,
+                typeof(ITaskFactory));
+            host._UNITTESTONLY_TaskFactoryWrapper = new TaskFactoryWrapper(
+                factory, loadedType, nameof(AttributedFactoryTask), TaskHostParameters.Empty);
+            var targetContext = new TargetLoggingContext(
+                _loggingService, new BuildEventContext(1, 1, BuildEventContext.InvalidProjectContextId, 1));
+            host.InitializeForTask(
+                this,
+                targetContext,
+                CreateTestProject(),
+                nameof(AttributedFactoryTask),
+                ElementLocation.Create("factory.proj", 1, 1),
+                null,
+                false,
+                "factory.proj",
+#if FEATURE_APPDOMAIN
+                null,
+#endif
+                null,
+                false,
+                CancellationToken.None,
+                TaskEnvironmentHelper.CreateForTest());
+            host.FindTask(TaskHostParameters.Empty).taskFactoryWrapper.ShouldNotBeNull();
+
+            host.InitializeForBatch(
+                new TaskLoggingContext(_loggingService, targetContext.BuildEventContext),
+                _bucket,
+                TaskHostParameters.Empty,
+                scheduledNodeId: 1).ShouldBeFalse();
+
+            factory.CreateTaskCalls.ShouldBe(0);
+            _logger.Errors.ShouldHaveSingleItem().Message.ShouldBe(
+                ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                    "CustomTaskFactoryOutOfProcNotSupported",
+                    factory.FactoryName,
+                    nameof(AttributedFactoryTask)));
+        }
+
+        [MSBuildMultiThreadableTask]
+        private sealed class AttributedFactoryTask : Utilities.Task
+        {
+            public override bool Execute() => true;
+        }
+
+        private sealed class UnsupportedAttributedTaskFactory : ITaskFactory
+        {
+            public string FactoryName => nameof(UnsupportedAttributedTaskFactory);
+            public Type TaskType => typeof(AttributedFactoryTask);
+            public int CreateTaskCalls { get; private set; }
+
+            public bool Initialize(
+                string taskName,
+                IDictionary<string, TaskPropertyInfo> parameterGroup,
+                string taskBody,
+                IBuildEngine taskFactoryLoggingHost) => true;
+
+            public TaskPropertyInfo[] GetTaskParameters() => [];
+
+            public ITask CreateTask(IBuildEngine taskFactoryLoggingHost)
+            {
+                CreateTaskCalls++;
+                return new AttributedFactoryTask();
+            }
+
+            public void CleanupTask(ITask task)
+            {
+            }
         }
 
         /// <summary>
@@ -1947,7 +2052,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
             // Force initing the DebugPath from the env var - as we need it to be unique for those tests.
             // The ProjectCacheTests DataMemberAttribute usages (specifically SuccessfulGraphsWithBuildParameters) lead
             //  to the DebugPath being set before this test runs - and hence the env var is ignored.
-            FrameworkDebugUtils.SetDebugPath();
+            DebugUtils.SetDebugPath();
 
             ObjectModelHelpers.BuildProjectExpectFailure($"""
                      <Project ToolsVersion=`msbuilddefaulttoolsversion` xmlns=`msbuildnamespace`>
@@ -1976,7 +2081,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
 
             // Reset DebugPath to not affect other tests
             transientEnvVar.Revert();
-            FrameworkDebugUtils.SetDebugPath();
+            DebugUtils.SetDebugPath();
         }
 
         [Fact]
@@ -2104,7 +2209,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
         private void InitializeHost()
         {
             _loggingService = LoggingService.CreateLoggingService(LoggerMode.Synchronous, 1);
-            _logger = new MockLogger();
+            _logger = new MockLogger(_output);
             _loggingService.RegisterLogger(_logger);
             _host = new TaskExecutionHost();
             TargetLoggingContext tlc = new TargetLoggingContext(_loggingService, new BuildEventContext(1, 1, BuildEventContext.InvalidProjectContextId, 1));

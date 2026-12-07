@@ -19,7 +19,6 @@ using System.Runtime.Remoting;
 #endif
 using System.Text;
 using System.Threading;
-
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Collections;
 using Microsoft.Build.Construction;
@@ -27,10 +26,10 @@ using Microsoft.Build.Evaluation;
 using Microsoft.Build.Exceptions;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
+using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
-
-using TaskItem = Microsoft.Build.Execution.ProjectItemInstance.TaskItem;
 using Task = System.Threading.Tasks.Task;
+using TaskItem = Microsoft.Build.Execution.ProjectItemInstance.TaskItem;
 
 #nullable disable
 
@@ -589,7 +588,7 @@ namespace Microsoft.Build.BackEnd
                 catch (Exception e) when (!ExceptionHandling.NotExpectedReflectionException(e))
                 {
                     // Reflection related exception
-                    _taskLoggingContext.LogError(new BuildEventFileInfo(_taskLocation), "TaskParametersError", _taskName, e.Message);
+                    _taskLoggingContext.LogError(_taskLocation, "TaskParametersError", _taskName, e.Message);
 
                     success = false;
                 }
@@ -699,7 +698,7 @@ namespace Microsoft.Build.BackEnd
             {
                 // handle invalid TaskItems in task outputs
                 _targetLoggingContext.LogError(
-                    new BuildEventFileInfo(parameterLocation),
+                    parameterLocation,
                     "InvalidTaskItemsInTaskOutputs",
                     _taskName,
                     parameterName,
@@ -716,7 +715,7 @@ namespace Microsoft.Build.BackEnd
                 // because this will be a hard error anyway.
                 _targetLoggingContext.LogFatalTaskError(
                     e.InnerException,
-                    new BuildEventFileInfo(parameterLocation),
+                    parameterLocation,
                     _taskName);
 
                 // We do not recover from a task exception while getting outputs,
@@ -879,7 +878,7 @@ namespace Microsoft.Build.BackEnd
                 {
                     try
                     {
-                        _taskLoggingContext.LogFatalTaskError(e, new BuildEventFileInfo(_taskLocation), ((ProjectTaskInstance)_taskLoggingContext.Task).Name);
+                        _taskLoggingContext.LogFatalTaskError(e, _taskLocation, ((ProjectTaskInstance)_taskLoggingContext.Task).Name);
                     }
 
                     // If this fails it could be due to the task logging context no longer being valid due to a race condition where the task completes while we
@@ -1216,7 +1215,7 @@ namespace Microsoft.Build.BackEnd
                             if (returnClass == null)
                             {
                                 _targetLoggingContext.LogError(
-                                        new BuildEventFileInfo(_taskLocation),
+                                        _taskLocation,
                                         "MissingTaskError",
                                         _taskName,
                                         _projectInstance.TaskRegistry.Toolset.ToolsPath);
@@ -1226,7 +1225,7 @@ namespace Microsoft.Build.BackEnd
                         }
 
                         _targetLoggingContext.LogError(
-                                new BuildEventFileInfo(_taskLocation),
+                                _taskLocation,
                                 "TaskExistsButHasMismatchedIdentityError",
                                 _taskName,
                                 returnClass.FactoryIdentityParameters.Runtime ?? XMakeAttributes.MSBuildRuntimeValues.any,
@@ -1288,26 +1287,29 @@ namespace Microsoft.Build.BackEnd
                     bool isTaskHost = false;
                     try
                     {
-                        // Check if we should force out-of-process execution for non-AssemblyTaskFactory instances
-                        // This happens when: 1) Environment variable is set, OR 2) MultiThreaded build is enabled
-                        // IntrinsicTaskFactory tasks run in proc always
                         bool shouldRunOutOfProc = TaskFactoryUtilities.ShouldCompileForOutOfProcess(taskFactoryEngineContext)
                                                   && _taskFactoryWrapper.TaskFactory is not IntrinsicTaskFactory;
 
                         if (shouldRunOutOfProc)
                         {
-                            // Custom Task factories are not supported, internal TaskFactories implement this marker interface
-                            if (_taskFactoryWrapper.TaskFactory is not IOutOfProcTaskFactory outOfProcTaskFactory)
+                            // A task's attribute does not establish that its factory is safe to use in MT mode.
+                            if (_taskFactoryWrapper.TaskFactory is not IOutOfProcTaskFactory)
                             {
                                 _taskLoggingContext.LogError(
-                                    new BuildEventFileInfo(_taskLocation),
+                                    _taskLocation,
                                     "CustomTaskFactoryOutOfProcNotSupported",
                                     _taskFactoryWrapper.TaskFactory.FactoryName,
                                     _taskName);
                                 return null;
                             }
 
-                            task = CreateTaskHostTaskForOutOfProcFactory(taskIdentityParameters, taskFactoryEngineContext, outOfProcTaskFactory, scheduledNodeId);
+                            shouldRunOutOfProc = taskFactoryEngineContext.ForceOutOfProcessExecution
+                                                 || TaskRouter.NeedsTaskHostInMultiThreadedMode(_taskFactoryWrapper.TaskFactory.TaskType);
+                        }
+
+                        if (shouldRunOutOfProc)
+                        {
+                            task = CreateTaskHostTaskForOutOfProcFactory(taskIdentityParameters, taskFactoryEngineContext, (IOutOfProcTaskFactory)_taskFactoryWrapper.TaskFactory, scheduledNodeId);
                             isTaskHost = true;
                         }
 
@@ -1341,7 +1343,7 @@ namespace Microsoft.Build.BackEnd
             catch (InvalidCastException e)
             {
                 _taskLoggingContext.LogError(
-                    new BuildEventFileInfo(_taskLocation),
+                    _taskLocation,
                     "TaskInstantiationFailureErrorInvalidCast",
                     _taskName,
                     _taskFactoryWrapper.TaskFactory.FactoryName,
@@ -1352,7 +1354,7 @@ namespace Microsoft.Build.BackEnd
                 // Exception thrown by the called code itself
                 // Log the stack, so the task vendor can fix their code
                 _taskLoggingContext.LogError(
-                    new BuildEventFileInfo(_taskLocation),
+                    _taskLocation,
                     "TaskInstantiationFailureError",
                     _taskName,
                     _taskFactoryWrapper.TaskFactory.FactoryName,
@@ -1362,7 +1364,7 @@ namespace Microsoft.Build.BackEnd
             {
                 // Reflection related exception
                 _taskLoggingContext.LogError(
-                    new BuildEventFileInfo(_taskLocation),
+                    _taskLocation,
                     "TaskInstantiationFailureError",
                     _taskName,
                     _taskFactoryWrapper.TaskFactory.FactoryName,
@@ -1483,7 +1485,7 @@ namespace Microsoft.Build.BackEnd
                     else
                     {
                         _taskLoggingContext.LogError(
-                            new BuildEventFileInfo(parameterLocation),
+                            parameterLocation,
                             "UnsupportedTaskParameterTypeError",
                             GetTaskParameterTypeName(parameter),
                             parameter.Name,
@@ -1494,7 +1496,7 @@ namespace Microsoft.Build.BackEnd
                     {
                         // flag an error if the parameter could not be set
                         _taskLoggingContext.LogError(
-                            new BuildEventFileInfo(parameterLocation),
+                            parameterLocation,
                             "InvalidTaskAttributeError",
                             parameterName,
                             parameterValue,
@@ -1505,7 +1507,7 @@ namespace Microsoft.Build.BackEnd
                 {
                     // flag an error if we find a parameter that has no .NET property equivalent
                     _taskLoggingContext.LogError(
-                        new BuildEventFileInfo(parameterLocation),
+                        parameterLocation,
                         "UnexpectedTaskAttribute",
                         parameterName,
                         _taskName,
@@ -1516,7 +1518,7 @@ namespace Microsoft.Build.BackEnd
             catch (AmbiguousMatchException)
             {
                 _taskLoggingContext.LogError(
-                    new BuildEventFileInfo(parameterLocation),
+                    parameterLocation,
                     "AmbiguousTaskParameterError",
                     _taskName,
                     parameterName);
@@ -1873,7 +1875,7 @@ namespace Microsoft.Build.BackEnd
                 // Log the stack, so the task vendor can fix their code
                 _taskLoggingContext.LogFatalTaskError(
                     e.InnerException,
-                    new BuildEventFileInfo(_taskLocation),
+                    _taskLocation,
                     _taskName);
             }
             // If a logger has failed, abort immediately. This is the polite LoggerException.
@@ -1882,7 +1884,7 @@ namespace Microsoft.Build.BackEnd
             {
                 _taskLoggingContext.LogFatalTaskError(
                     e,
-                    new BuildEventFileInfo(_taskLocation),
+                    _taskLocation,
                     _taskName);
             }
 
@@ -1900,87 +1902,7 @@ namespace Microsoft.Build.BackEnd
                 if (outputTargetIsItem)
                 {
                     // Only count non-null elements. We sometimes have a single-element array where the element is null
-                    bool hasElements = false;
-
-                    foreach (ITaskItem output in outputs)
-                    {
-                        // if individual items in the array are null, ignore them
-                        if (output != null)
-                        {
-                            hasElements = true;
-
-                            ProjectItemInstance newItem;
-
-                            TaskItem outputAsProjectItem = output as TaskItem;
-                            string parameterLocationEscaped = EscapingUtilities.Escape(parameterLocation.File, cache: true);
-
-                            if (outputAsProjectItem != null)
-                            {
-                                // The common case -- all items involved are Microsoft.Build.Execution.ProjectItemInstance.TaskItems.
-                                // Furthermore, because that is true, we know by definition that they also implement ITaskItem2.
-                                newItem = new ProjectItemInstance(_projectInstance, outputTargetName, outputAsProjectItem.IncludeEscaped, parameterLocationEscaped);
-
-                                newItem.SetMetadata(outputAsProjectItem.MetadataCollection); // copy-on-write!
-                            }
-                            else
-                            {
-                                if (output is ITaskItem2 outputAsITaskItem2)
-                                {
-                                    // Probably a Microsoft.Build.Utilities.TaskItem.  Not quite as good, but we can still preserve escaping.
-                                    newItem = new ProjectItemInstance(_projectInstance, outputTargetName, outputAsITaskItem2.EvaluatedIncludeEscaped, parameterLocationEscaped);
-
-                                    // If found, directly pass the backing copy-on-write dictionary.
-                                    // Otherwise, retrieve a cloned dictionary from the task item.
-                                    IMetadataContainer outputAsMetadataContainer = output as IMetadataContainer;
-                                    SerializableMetadata backingMetadata = outputAsMetadataContainer?.BackingMetadata ?? default;
-
-                                    if (backingMetadata.HasValue)
-                                    {
-                                        newItem.SetMetadataOnTaskOutput(backingMetadata.Dictionary);
-                                    }
-                                    else
-                                    {
-                                        newItem.SetMetadataOnTaskOutput(outputAsITaskItem2.CloneCustomMetadataEscaped().Cast<KeyValuePair<string, string>>());
-                                    }
-                                }
-                                else
-                                {
-                                    // Not a ProjectItemInstance.TaskItem or even a ITaskItem2, so we have to fake it.
-                                    // Setting an item spec expects the escaped value, as does setting metadata.
-                                    newItem = new ProjectItemInstance(_projectInstance, outputTargetName, EscapingUtilities.Escape(output.ItemSpec), parameterLocationEscaped);
-
-                                    newItem.SetMetadataOnTaskOutput(EnumerateMetadata(output.CloneCustomMetadata()));
-
-                                    static IEnumerable<KeyValuePair<string, string>> EnumerateMetadata(IDictionary customMetadata)
-                                    {
-                                        if (customMetadata is CopyOnWriteDictionary<string> copyOnWriteDictionary)
-                                        {
-                                            foreach (KeyValuePair<string, string> kvp in copyOnWriteDictionary)
-                                            {
-                                                yield return new KeyValuePair<string, string>(kvp.Key, EscapingUtilities.Escape(kvp.Value));
-                                            }
-                                        }
-                                        else if (customMetadata is Dictionary<string, string> dictionary)
-                                        {
-                                            foreach (KeyValuePair<string, string> kvp in dictionary)
-                                            {
-                                                yield return new KeyValuePair<string, string>(kvp.Key, EscapingUtilities.Escape(kvp.Value));
-                                            }
-                                        }
-                                        else
-                                        {
-                                            foreach (DictionaryEntry de in customMetadata)
-                                            {
-                                                yield return new KeyValuePair<string, string>((string)de.Key, EscapingUtilities.Escape((string)de.Value));
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            _batchBucket.Lookup.AddNewItem(newItem);
-                        }
-                    }
+                    bool hasElements = GatherProjectItemInstanceTaskItemOutputs(outputTargetName, outputs, parameterLocation);
 
                     if (hasElements && LogTaskInputs && !_taskLoggingContext.LoggingService.OnlyLogCriticalEvents && parameter.Log)
                     {
@@ -2049,6 +1971,103 @@ namespace Microsoft.Build.BackEnd
         }
 
         /// <summary>
+        /// Converts a task's <see cref="ITaskItem"/> array outputs into <see cref="ProjectItemInstance"/>s and bulk-adds
+        /// them to the batch bucket's lookup in a single call, regardless of the outputs' backing item type.
+        /// </summary>
+        /// <returns>True if any non-null items were added.</returns>
+        private bool GatherProjectItemInstanceTaskItemOutputs(string outputTargetName, ITaskItem[] outputs, ElementLocation parameterLocation)
+        {
+            // Items are appended straight into the lookup's add table, so there is no intermediate collection
+            // and the destination is looked up once, whatever the number of outputs.
+            Lookup.NewItemAppender appender = _batchBucket.Lookup.BeginAddNewItems(outputTargetName, outputs.Length);
+            string parameterLocationEscaped = null;
+
+            foreach (ITaskItem output in outputs)
+            {
+                // if individual items in the array are null, ignore them
+                if (output != null)
+                {
+                    parameterLocationEscaped ??= EscapingUtilities.Escape(parameterLocation.File, cache: true);
+                    appender.Add(CreateProjectItemInstanceFromTaskItem(output, outputTargetName, parameterLocationEscaped));
+                }
+            }
+
+            return appender.Count > 0;
+        }
+
+        /// <summary>
+        /// Creates a single <see cref="ProjectItemInstance"/> from a task output <see cref="ITaskItem"/>, choosing the
+        /// cheapest available construction strategy for the item's concrete backing type.
+        /// </summary>
+        private ProjectItemInstance CreateProjectItemInstanceFromTaskItem(ITaskItem output, string outputTargetName, string parameterLocationEscaped)
+        {
+            ProjectItemInstance newItem;
+
+            if (output is TaskItem outputAsProjectItem)
+            {
+                // The common case -- all items involved are Microsoft.Build.Execution.ProjectItemInstance.TaskItems.
+                // Furthermore, because that is true, we know by definition that they also implement ITaskItem2.
+                newItem = new ProjectItemInstance(_projectInstance, outputTargetName, outputAsProjectItem.IncludeEscaped, parameterLocationEscaped);
+
+                newItem.SetMetadata(outputAsProjectItem.MetadataCollection); // copy-on-write!
+            }
+            else if (output is ITaskItem2 outputAsITaskItem2)
+            {
+                // Probably a Microsoft.Build.Utilities.TaskItem.  Not quite as good, but we can still preserve escaping.
+                newItem = new ProjectItemInstance(_projectInstance, outputTargetName, outputAsITaskItem2.EvaluatedIncludeEscaped, parameterLocationEscaped);
+
+                // If found, directly pass the backing copy-on-write dictionary.
+                // Otherwise, retrieve a cloned dictionary from the task item.
+                IMetadataContainer outputAsMetadataContainer = output as IMetadataContainer;
+                SerializableMetadata backingMetadata = outputAsMetadataContainer?.BackingMetadata ?? default;
+
+                if (backingMetadata.HasValue)
+                {
+                    newItem.SetMetadataOnTaskOutput(backingMetadata.Dictionary);
+                }
+                else
+                {
+                    newItem.SetMetadataOnTaskOutput(outputAsITaskItem2.CloneCustomMetadataEscaped().Cast<KeyValuePair<string, string>>());
+                }
+            }
+            else
+            {
+                // Not a ProjectItemInstance.TaskItem or even a ITaskItem2, so we have to fake it.
+                // Setting an item spec expects the escaped value, as does setting metadata.
+                newItem = new ProjectItemInstance(_projectInstance, outputTargetName, EscapingUtilities.Escape(output.ItemSpec), parameterLocationEscaped);
+
+                newItem.SetMetadataOnTaskOutput(EnumerateMetadata(output.CloneCustomMetadata()));
+
+                static IEnumerable<KeyValuePair<string, string>> EnumerateMetadata(IDictionary customMetadata)
+                {
+                    if (customMetadata is CopyOnWriteDictionary<string> copyOnWriteDictionary)
+                    {
+                        foreach (KeyValuePair<string, string> kvp in copyOnWriteDictionary)
+                        {
+                            yield return new KeyValuePair<string, string>(kvp.Key, EscapingUtilities.Escape(kvp.Value));
+                        }
+                    }
+                    else if (customMetadata is Dictionary<string, string> dictionary)
+                    {
+                        foreach (KeyValuePair<string, string> kvp in dictionary)
+                        {
+                            yield return new KeyValuePair<string, string>(kvp.Key, EscapingUtilities.Escape(kvp.Value));
+                        }
+                    }
+                    else
+                    {
+                        foreach (DictionaryEntry de in customMetadata)
+                        {
+                            yield return new KeyValuePair<string, string>((string)de.Key, EscapingUtilities.Escape((string)de.Value));
+                        }
+                    }
+                }
+            }
+
+            return newItem;
+        }
+
+        /// <summary>
         /// Gather task outputs in array form
         /// </summary>
         private void GatherArrayStringAndValueOutputs(bool outputTargetIsItem, string outputTargetName, string[] outputs, ElementLocation parameterLocation, TaskPropertyInfo parameter)
@@ -2058,14 +2077,19 @@ namespace Microsoft.Build.BackEnd
             {
                 if (outputTargetIsItem)
                 {
-                    // to store the outputs as items, use the string representations of the outputs as item-specs
+                    // to store the outputs as items, use the string representations of the outputs as item-specs.
+                    // Items are appended straight into the lookup's add table; attempting to put an empty string
+                    // into an item is a no-op.
+                    Lookup.NewItemAppender appender = _batchBucket.Lookup.BeginAddNewItems(outputTargetName, outputs.Length);
+                    string parameterLocationEscaped = null;
+
                     foreach (string output in outputs)
                     {
                         // if individual outputs in the array are null, ignore them
-                        // attempting to put an empty string into an item is a no-op.
                         if (output?.Length > 0)
                         {
-                            _batchBucket.Lookup.AddNewItem(new ProjectItemInstance(_projectInstance, outputTargetName, EscapingUtilities.Escape(output), EscapingUtilities.Escape(parameterLocation.File)));
+                            parameterLocationEscaped ??= EscapingUtilities.Escape(parameterLocation.File, cache: true);
+                            appender.Add(new ProjectItemInstance(_projectInstance, outputTargetName, EscapingUtilities.Escape(output), parameterLocationEscaped));
                         }
                     }
 
@@ -2153,9 +2177,9 @@ namespace Microsoft.Build.BackEnd
             catch (Exception e) when (!ExceptionHandling.NotExpectedReflectionException(e))
             {
                 // Reflection related exception
-                _targetLoggingContext.LogError(new BuildEventFileInfo(_taskLocation), "AttributeTypeLoadError", _taskName, e.Message);
+                _targetLoggingContext.LogError(_taskLocation, "AttributeTypeLoadError", _taskName, e.Message);
 
-                ProjectErrorUtilities.VerifyThrowInvalidProject(false, _taskLocation, "TaskDeclarationOrUsageError", _taskName);
+                ProjectErrorUtilities.ThrowInvalidProject(_taskLocation, "TaskDeclarationOrUsageError", _taskName);
             }
 
             return requiredParameters;
@@ -2169,7 +2193,7 @@ namespace Microsoft.Build.BackEnd
             string message = ResourceUtilities.FormatResourceStringStripCodeAndKeyword(out string warningCode, out string helpKeyword, "UnableToCancelTask", _taskName);
             try
             {
-                _taskLoggingContext.LogWarningFromText(null, warningCode, helpKeyword, new BuildEventFileInfo(_taskLocation), message);
+                _taskLoggingContext.LogWarningFromText(DiagnosticSubcategory.None, warningCode, helpKeyword, _taskLocation, message);
             }
             catch (InternalErrorException) when (!_taskLoggingContext.IsValid)
             {

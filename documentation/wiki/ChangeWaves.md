@@ -35,6 +35,21 @@ Change wave checks around features will be removed in the release that accompani
 
 ## Current Rotation of Change Waves
 
+### 18.15
+- [Untar extracts symbolic and hard link entries instead of skipping them.](https://github.com/dotnet/msbuild/pull/15747) Links that resolve outside the destination directory are rejected with MSB4340. The `Include` and `Exclude` filters ignore the leading `./` that archives created from `.` add to every entry name, and a single pattern is normalized like a list of patterns, so patterns that contain `/` also match on Windows. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to skip link entries and keep the previous filter matching.
+- [Chained property functions enforce the instance receiver allowlist.](https://github.com/dotnet/msbuild/pull/15628) File and directory metadata remain available, but instance methods such as `Delete`, `OpenWrite`, and `GetFiles` are rejected with MSB4185.
+- [On .NET Framework with an attached console, when MSBuild selects UTF-8 console input encoding or starts with a pre-existing BOM-emitting UTF-8 input encoding, use UTF-8 without a BOM so redirected child stdin does not receive an unintended preamble.](https://github.com/dotnet/msbuild/pull/15170) Set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to restore the previous BOM-emitting input encoding (`MSBUILD_CONSOLE_USE_DEFAULT_ENCODING` does not disable normalization of an already-UTF-8 input encoding). Output encoding and explicit input redirection are unchanged; processes without an attached console are unaffected.
+
+### 18.14
+- [AssignTargetPath recognizes forward slashes in relative path specifiers and correctly handles relative paths outside the root folder cone on Windows.](https://github.com/dotnet/msbuild/pull/15267)
+- [AddToWin32Manifest preserves the generated manifest's timestamp when its contents are unchanged, allowing CoreCompile to skip unchanged builds with PreferNativeArm64 enabled.](https://github.com/dotnet/msbuild/issues/15417) Set `MSBUILDDISABLEFEATURESFROMVERSION=18.14` to retain unconditional manifest writes.
+
+### 18.13
+- [Task hosts preserve ordinary task-environment variables while retaining Windows bitness adjustments.](https://github.com/dotnet/msbuild/pull/15032)
+- [ResolveAssemblyReference discovers redist and subset lists relative to the project directory when `TargetFrameworkDirectories` contains relative paths.](https://github.com/dotnet/msbuild/pull/15089)
+- [ClickOnce application manifest generation resolves relative sentinel assembly dependencies against the task project directory before reading their identities, preventing duplicate .NET Framework 3.0/3.5 prerequisite entries.](https://github.com/dotnet/msbuild/pull/15222)
+- [The logging event queue grows from its default 200,000 events instead of blocking the threads that log, as long as the memory that the GC reports as still available could hold the added capacity. This prevents stalls such as the one of ResolveAssemblyReference in multithreaded builds, and applies to .NET only.](https://github.com/dotnet/msbuild/pull/15281) Setting `MSBUILDLOGGINGQUEUECAPACITY` keeps the queue at a fixed capacity.
+
 ### 18.12
 - [Multi-threaded builds use an empty sentinel current directory, check CWD after tasks, and detect unresolved relative-path writes at project/build completion.](https://github.com/dotnet/msbuild/pull/14917)
 - [TaskHosts used to run a task out of process under `-mt` stay connected to the process that launched them and exit with it, instead of remaining available for any other process to reuse. TaskHosts of a different runtime or architecture are unaffected.](https://github.com/dotnet/msbuild/pull/14584)

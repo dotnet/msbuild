@@ -125,7 +125,7 @@ namespace Microsoft.Build.TaskAuthoring.Analyzer
 
                 // Other temp helpers - depend on environment variables
                 new BannedApi("M:System.IO.Path.GetTempFileName",
-                    ApiCategory.TaskEnvironment, "depends on TMP/TEMP environment variables; suppress with a justification until a TaskEnvironment alternative is available"),
+                    ApiCategory.TaskEnvironment, "create a unique file under TaskEnvironment.GetTempPath() with Path.GetRandomFileName() and FileMode.CreateNew"),
                 new BannedApi("M:System.IO.Directory.CreateTempSubdirectory(System.String)",
                     ApiCategory.TaskEnvironment, "depends on TMP/TEMP environment variables; suppress with a justification until a TaskEnvironment alternative is available"),
                 new BannedApi("M:System.CodeDom.Compiler.TempFileCollection.#ctor",
@@ -141,6 +141,19 @@ namespace Microsoft.Build.TaskAuthoring.Analyzer
                 new BannedApi("M:System.Diagnostics.Process.Start(System.Diagnostics.ProcessStartInfo)",
                     ApiCategory.TaskEnvironment, "use TaskEnvironment.GetProcessStartInfo instead"),
                 new BannedApi("M:System.Diagnostics.Process.Start(System.String,System.String,System.String,System.Security.SecureString,System.String)",
+                    ApiCategory.TaskEnvironment, "use TaskEnvironment.GetProcessStartInfo instead"),
+
+                // .NET 11+ process start APIs. The ProcessStartInfo overloads are allowed: they have no instance equivalent,
+                // so tasks pass TaskEnvironment.GetProcessStartInfo() to them.
+                new BannedApi("M:System.Diagnostics.Process.StartAndForget(System.String,System.Collections.Generic.IEnumerable{System.String})",
+                    ApiCategory.TaskEnvironment, "use TaskEnvironment.GetProcessStartInfo instead"),
+                new BannedApi("M:System.Diagnostics.Process.Run(System.String,System.Collections.Generic.IEnumerable{System.String},System.Boolean,System.Nullable{System.TimeSpan})",
+                    ApiCategory.TaskEnvironment, "use TaskEnvironment.GetProcessStartInfo instead"),
+                new BannedApi("M:System.Diagnostics.Process.RunAsync(System.String,System.Collections.Generic.IEnumerable{System.String},System.Boolean,System.Threading.CancellationToken)",
+                    ApiCategory.TaskEnvironment, "use TaskEnvironment.GetProcessStartInfo instead"),
+                new BannedApi("M:System.Diagnostics.Process.RunAndCaptureText(System.String,System.Collections.Generic.IEnumerable{System.String},System.Nullable{System.TimeSpan})",
+                    ApiCategory.TaskEnvironment, "use TaskEnvironment.GetProcessStartInfo instead"),
+                new BannedApi("M:System.Diagnostics.Process.RunAndCaptureTextAsync(System.String,System.Collections.Generic.IEnumerable{System.String},System.Threading.CancellationToken)",
                     ApiCategory.TaskEnvironment, "use TaskEnvironment.GetProcessStartInfo instead"),
 
                 // ProcessStartInfo constructors

@@ -33,6 +33,16 @@ namespace Microsoft.Build.Logging
     {
         private const int StringReferenceCacheSize = 256; // Must remain a power of two.
         private const int MaxCachedStringLength = 4096;
+        private const int LargeStringReferenceCacheSize = 4; // Must remain a power of two.
+        private const int MaxCachedLargeStringLength = 131072;
+        // Must remain a power of two; 2-way set-associative (4,096 entries, 48 KiB SOH < 85 KB LOH).
+        // Hit-rate knee measured on OrchardCore/MSBuild /mt builds (~60% vs ~70-75% unbounded).
+        internal const int MetadataReferenceCacheSetCount = 2048;
+
+        // Heuristic retention caps (~32 KiB UTF-16) to avoid pinning huge dictionaries across events;
+        // oversized shared dicts are still reused within a single item list via listMetadataCache.
+        internal const int MaxCachedMetadataCount = 256;
+        internal const int MaxCachedMetadataLength = 16384;
 
         private readonly Stream originalStream;
 
@@ -92,6 +102,7 @@ namespace Microsoft.Build.Logging
         /// </summary>
         private readonly StringReferenceCacheEntry[] stringReferenceCache = new StringReferenceCacheEntry[StringReferenceCacheSize];
         private readonly StringSliceSourceCache stringSliceSources = new();
+        private readonly StringReferenceCacheEntry[] largeStringReferenceCache = new StringReferenceCacheEntry[LargeStringReferenceCacheSize];
 
         /// <summary>
         /// Hashtable used for deduplicating name-value lists. Same as strings.
@@ -101,10 +112,9 @@ namespace Microsoft.Build.Logging
         private readonly ItemSequenceCache itemSequences = new();
 
         /// <summary>
-        /// Avoid repeatedly enumerating and hashing metadata dictionaries shared across items (because they're copy-on-write and frequently unmodified).
+        /// Avoid repeatedly enumerating and hashing metadata dictionaries shared across items without allocating GC handles or retaining unbounded dictionaries.
         /// </summary>
-        private readonly ConditionalWeakTable<ImmutableDictionary<string, string>, StrongBox<int>> metadataRecordIds =
-            new ConditionalWeakTable<ImmutableDictionary<string, string>, StrongBox<int>>();
+        private readonly MetadataReferenceCacheSet[] metadataReferenceCache = new MetadataReferenceCacheSet[MetadataReferenceCacheSetCount];
 
 #if DEBUG
         internal int MetadataReferenceCacheHits { get; private set; }
@@ -171,9 +181,14 @@ namespace Microsoft.Build.Logging
         }
 
         /// <summary>
+        /// Clears cached metadata dictionary references so a writer retained after shutdown does not root them.
+        /// </summary>
+        internal void ClearMetadataReferenceCache() => Array.Clear(metadataReferenceCache, 0, metadataReferenceCache.Length);
+
+        /// <summary>
         /// Write a provided instance of BuildEventArgs to the BinaryWriter
         /// </summary>
-        public void Write(BuildEventArgs e)
+        public void Write(BuildEventArgs e, BinaryLogRecordKind? originalRecordKind = null)
         {
             // A reset must precede the entire event, never a list nested inside it.
             if (itemSequences.ResetRequired)
@@ -187,6 +202,15 @@ namespace Microsoft.Build.Logging
             // reset the temp stream (in case last usage forgot to do so).
             this.currentRecordStream.SetLength(0);
             BinaryLogRecordKind eventKind = WriteCore(e);
+
+            // Legacy BuildCheck diagnostics share ordinary payloads, but retain distinct record kinds.
+            eventKind = (originalRecordKind, eventKind) switch
+            {
+                (BinaryLogRecordKind.BuildCheckMessage, BinaryLogRecordKind.Message) => BinaryLogRecordKind.BuildCheckMessage,
+                (BinaryLogRecordKind.BuildCheckWarning, BinaryLogRecordKind.Warning) => BinaryLogRecordKind.BuildCheckWarning,
+                (BinaryLogRecordKind.BuildCheckError, BinaryLogRecordKind.Error) => BinaryLogRecordKind.BuildCheckError,
+                _ => eventKind,
+            };
 
             FlushRecordToFinalStream(eventKind, currentRecordStream);
         }
@@ -312,6 +336,44 @@ namespace Microsoft.Build.Logging
             Write((int)stream.Length);
             WriteToOriginalStream(stream);
         }
+
+        internal static BinaryLogRecordKind GetRecordKind(BuildEventArgs e) => e switch
+        {
+            ResponseFileUsedEventArgs => BinaryLogRecordKind.ResponseFileUsed,
+            TaskParameterEventArgs => BinaryLogRecordKind.TaskParameter,
+            ProjectImportedEventArgs => BinaryLogRecordKind.ProjectImported,
+            TargetSkippedEventArgs => BinaryLogRecordKind.TargetSkipped,
+            PropertyReassignmentEventArgs => BinaryLogRecordKind.PropertyReassignment,
+            TaskCommandLineEventArgs => BinaryLogRecordKind.TaskCommandLine,
+            UninitializedPropertyReadEventArgs => BinaryLogRecordKind.UninitializedPropertyRead,
+            EnvironmentVariableReadEventArgs => BinaryLogRecordKind.EnvironmentVariableRead,
+            PropertyInitialValueSetEventArgs => BinaryLogRecordKind.PropertyInitialValueSet,
+            CriticalBuildMessageEventArgs => BinaryLogRecordKind.CriticalBuildMessage,
+            AssemblyLoadBuildEventArgs => BinaryLogRecordKind.AssemblyLoad,
+            MSBuildServerLifecycleEventArgs => BinaryLogRecordKind.MSBuildServerLifecycle,
+            AssemblyResolutionSearchTraceEventArgs => BinaryLogRecordKind.AssemblyResolutionSearchTrace,
+            AssemblyConflictDependencyDetailsMessageEventArgs => BinaryLogRecordKind.AssemblyConflictDependencyDetails,
+            BuildMessageEventArgs => BinaryLogRecordKind.Message,
+            TaskStartedEventArgs => BinaryLogRecordKind.TaskStarted,
+            TaskFinishedEventArgs => BinaryLogRecordKind.TaskFinished,
+            TargetStartedEventArgs => BinaryLogRecordKind.TargetStarted,
+            TargetFinishedEventArgs => BinaryLogRecordKind.TargetFinished,
+            BuildErrorEventArgs => BinaryLogRecordKind.Error,
+            AssemblyConflictWarningEventArgs => BinaryLogRecordKind.AssemblyConflictWarning,
+            BuildWarningEventArgs => BinaryLogRecordKind.Warning,
+            ProjectStartedEventArgs => BinaryLogRecordKind.ProjectStarted,
+            ProjectFinishedEventArgs => BinaryLogRecordKind.ProjectFinished,
+            BuildSubmissionStartedEventArgs => BinaryLogRecordKind.BuildSubmissionStarted,
+            BuildStartedEventArgs => BinaryLogRecordKind.BuildStarted,
+            BuildFinishedEventArgs => BinaryLogRecordKind.BuildFinished,
+            BuildCanceledEventArgs => BinaryLogRecordKind.BuildCanceled,
+            ProjectEvaluationStartedEventArgs => BinaryLogRecordKind.ProjectEvaluationStarted,
+            ProjectEvaluationFinishedEventArgs => BinaryLogRecordKind.ProjectEvaluationFinished,
+            BuildCheckTracingEventArgs => BinaryLogRecordKind.BuildCheckTracing,
+            BuildCheckAcquisitionEventArgs => BinaryLogRecordKind.BuildCheckAcquisition,
+            LoggersRegisteredEventArgs => BinaryLogRecordKind.LoggersRegistered,
+            _ => BinaryLogRecordKind.Message,
+        };
 
         /// <summary>
         /// Switches the binaryWriter used by the Write* methods to the direct underlying stream writer
@@ -806,12 +868,32 @@ namespace Microsoft.Build.Logging
             WriteTaskItemList(e.Items, e.LogItemMetadata);
             WriteDeduplicatedString(e.ParameterName);
             WriteDeduplicatedString(e.PropertyName);
-            if (e.Kind == TaskParameterMessageKind.AddItem
-               || e.Kind == TaskParameterMessageKind.TaskOutput)
+            CheckForFilesToEmbed(e);
+            return BinaryLogRecordKind.TaskParameter;
+        }
+
+        internal void CheckForFilesToEmbed(TaskParameterEventArgs e)
+        {
+            if (e.Kind is TaskParameterMessageKind.AddItem or TaskParameterMessageKind.TaskOutput)
             {
                 CheckForFilesToEmbed(e.ItemType, e.Items, e.ProjectFile);
             }
-            return BinaryLogRecordKind.TaskParameter;
+        }
+
+        internal void CheckForFilesToEmbed(ProjectEvaluationFinishedEventArgs e)
+        {
+            if (EmbedFile == null)
+            {
+                return;
+            }
+
+            foreach (var item in Internal.Utilities.EnumerateItems(e.Items))
+            {
+                if (string.Equals(item.Type, ItemTypeNames.EmbedInBinlog, StringComparison.OrdinalIgnoreCase))
+                {
+                    CheckForFileToEmbed(item.Value, e.ProjectFile);
+                }
+            }
         }
 
         private void WriteBuildEventArgsFields(BuildEventArgs e, bool writeMessage = true, bool writeLineAndColumn = false)
@@ -1109,11 +1191,12 @@ namespace Microsoft.Build.Logging
             int sequenceStart = (int)currentRecordStream.Position;
             Write(count);
 
+            MetadataReferenceCacheSet listMetadataCache = default;
             foreach (var item in items)
             {
                 if (item is ITaskItem taskItem)
                 {
-                    Write(taskItem, writeMetadata);
+                    Write(taskItem, writeMetadata, ref listMetadataCache);
                 }
                 else if (item is IItemData itemData)
                 {
@@ -1253,14 +1336,19 @@ namespace Microsoft.Build.Logging
 
             foreach (var item in list)
             {
-                if (item is ITaskItem taskItem && !string.IsNullOrEmpty(taskItem.ItemSpec))
-                {
-                    EmbedFile.Invoke(ResolveEmbedPath(taskItem.ItemSpec, projectFile));
-                }
-                else if (item is string itemSpec && !string.IsNullOrEmpty(itemSpec))
-                {
-                    EmbedFile.Invoke(ResolveEmbedPath(itemSpec, projectFile));
-                }
+                CheckForFileToEmbed(item, projectFile);
+            }
+        }
+
+        private void CheckForFileToEmbed(object item, string projectFile)
+        {
+            if (item is ITaskItem taskItem && !string.IsNullOrEmpty(taskItem.ItemSpec))
+            {
+                EmbedFile.Invoke(ResolveEmbedPath(taskItem.ItemSpec, projectFile));
+            }
+            else if (item is string itemSpec && !string.IsNullOrEmpty(itemSpec))
+            {
+                EmbedFile.Invoke(ResolveEmbedPath(itemSpec, projectFile));
             }
         }
 
@@ -1293,7 +1381,7 @@ namespace Microsoft.Build.Logging
             }
         }
 
-        private void Write(ITaskItem item, bool writeMetadata = true)
+        private void Write(ITaskItem item, bool writeMetadata, ref MetadataReferenceCacheSet listMetadataCache)
         {
             WriteDeduplicatedString(item.ItemSpec);
             if (!writeMetadata)
@@ -1303,6 +1391,8 @@ namespace Microsoft.Build.Logging
             }
 
             ImmutableDictionary<string, string> backingMetadata = null;
+            int metadataCacheSetIndex = -1;
+            long metadataLength = 0;
             IMetadataContainer metadataContainer = item as IMetadataContainer;
             if (metadataContainer != null
 #if FEATURE_APPDOMAIN
@@ -1320,17 +1410,32 @@ namespace Microsoft.Build.Logging
                         return;
                     }
 
-                    if (metadataRecordIds.TryGetValue(backingMetadata, out StrongBox<int> cachedRecord))
+                    if (listMetadataCache.TryGet(backingMetadata, out int cachedRecordId))
                     {
 #if DEBUG
                         MetadataReferenceCacheHits++;
 #endif
-                        Write(cachedRecord.Value);
+                        Write(cachedRecordId);
                         return;
+                    }
+
+                    if (backingMetadata.Count <= MaxCachedMetadataCount)
+                    {
+                        metadataCacheSetIndex = RuntimeHelpers.GetHashCode(backingMetadata) & (MetadataReferenceCacheSetCount - 1);
+                        if (metadataReferenceCache[metadataCacheSetIndex].TryGet(backingMetadata, out cachedRecordId))
+                        {
+#if DEBUG
+                            MetadataReferenceCacheHits++;
+#endif
+                            listMetadataCache.Add(backingMetadata, cachedRecordId);
+                            Write(cachedRecordId);
+                            return;
+                        }
                     }
 
                     foreach (KeyValuePair<string, string> kvp in backingMetadata)
                     {
+                        metadataLength += kvp.Key.Length + (kvp.Value?.Length ?? 0);
                         nameValueListBuffer.Add(new KeyValuePair<string, string>(
                             kvp.Key,
                             EscapingUtilities.UnescapeAll(kvp.Value)));
@@ -1361,7 +1466,11 @@ namespace Microsoft.Build.Logging
 
             if (backingMetadata != null)
             {
-                metadataRecordIds.Add(backingMetadata, new StrongBox<int>(metadataRecordId));
+                listMetadataCache.Add(backingMetadata, metadataRecordId);
+                if (metadataCacheSetIndex >= 0 && metadataLength <= MaxCachedMetadataLength)
+                {
+                    metadataReferenceCache[metadataCacheSetIndex].Add(backingMetadata, metadataRecordId);
+                }
             }
         }
 
@@ -1601,6 +1710,7 @@ namespace Microsoft.Build.Logging
             }
 
             int referenceCacheIndex = -1;
+            int largeReferenceCacheIndex = -1;
             if (text.Length <= MaxCachedStringLength)
             {
                 // The CLR caches the identity hash, so reference-cache hits avoid
@@ -1608,6 +1718,16 @@ namespace Microsoft.Build.Logging
                 int identityHash = RuntimeHelpers.GetHashCode(text);
                 referenceCacheIndex = identityHash & (StringReferenceCacheSize - 1);
                 ref StringReferenceCacheEntry cachedEntry = ref stringReferenceCache[referenceCacheIndex];
+                if (ReferenceEquals(cachedEntry.Text, text))
+                {
+                    return (cachedEntry.RecordId, cachedEntry.Hash);
+                }
+            }
+            else if (text.Length <= MaxCachedLargeStringLength)
+            {
+                // Large solution properties repeat often, but need a separate, tightly bounded retention budget.
+                largeReferenceCacheIndex = RuntimeHelpers.GetHashCode(text) & (LargeStringReferenceCacheSize - 1);
+                ref StringReferenceCacheEntry cachedEntry = ref largeStringReferenceCache[largeReferenceCacheIndex];
                 if (ReferenceEquals(cachedEntry.Text, text))
                 {
                     return (cachedEntry.RecordId, cachedEntry.Hash);
@@ -1626,6 +1746,13 @@ namespace Microsoft.Build.Logging
             if (referenceCacheIndex >= 0)
             {
                 ref StringReferenceCacheEntry cachedEntry = ref stringReferenceCache[referenceCacheIndex];
+                cachedEntry.RecordId = recordId;
+                cachedEntry.Hash = hash;
+                cachedEntry.Text = text;
+            }
+            else if (largeReferenceCacheIndex >= 0)
+            {
+                ref StringReferenceCacheEntry cachedEntry = ref largeStringReferenceCache[largeReferenceCacheIndex];
                 cachedEntry.RecordId = recordId;
                 cachedEntry.Hash = hash;
                 cachedEntry.Text = text;
@@ -1720,6 +1847,42 @@ namespace Microsoft.Build.Logging
             internal string Text;
             internal int RecordId;
             internal HashKey Hash;
+        }
+
+        private struct MetadataReferenceCacheSet
+        {
+            private ImmutableDictionary<string, string> metadata0;
+            private ImmutableDictionary<string, string> metadata1;
+            private int recordId0;
+            private int recordId1;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal bool TryGet(ImmutableDictionary<string, string> metadata, out int recordId)
+            {
+                if (ReferenceEquals(metadata0, metadata))
+                {
+                    recordId = recordId0;
+                    return true;
+                }
+
+                if (ReferenceEquals(metadata1, metadata))
+                {
+                    recordId = recordId1;
+                    (metadata0, metadata1) = (metadata, metadata0);
+                    (recordId0, recordId1) = (recordId, recordId0);
+                    return true;
+                }
+
+                recordId = 0;
+                return false;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal void Add(ImmutableDictionary<string, string> metadata, int recordId)
+            {
+                (metadata0, metadata1) = (metadata, metadata0);
+                (recordId0, recordId1) = (recordId, recordId0);
+            }
         }
 
         internal readonly struct HashKey : IEquatable<HashKey>

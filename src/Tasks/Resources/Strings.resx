@@ -3033,6 +3033,10 @@
   <data name="AddToWin32Manifest.ManifestCanNotBeOpenedWithException">
     <value>The manifest file opening has failed with exception: '{0}'. Please make sure it exists and has relevant content.</value>
   </data>
+  <data name="AddToWin32Manifest.SkippingUnchangedFile">
+    <value>Skipping write to file "{0}" because content would not change.</value>
+    <comment>{0} is the path to the generated Win32 manifest file.</comment>
+  </data>
 
   <!--
         MSB4311 - MSB4320   Task: FormatUrl
@@ -3043,7 +3047,7 @@
   </data>
 
   <!--
-        MSB4321 - MSB4330   Task: TarDirectory
+        MSB4321 - MSB4330   Tasks: TarDirectory and TarFiles
   -->
   <data name="TarDirectory.ErrorDirectoryDoesNotExist">
     <value>MSB4321: Failed to tar directory "{0}" because it does not exist or is inaccessible.</value>
@@ -3073,8 +3077,91 @@
     <value>MSB4327: The Compression value "{0}" is not valid. Specify one of "None", "GZip" or "ZStandard".</value>
     <comment>{StrBegin="MSB4327: "}</comment>
   </data>
+  <data name="TarDirectory.InvalidOwnershipId">
+    <value>MSB4328: The {0} value "{1}" is not valid. Specify a non-negative integer.</value>
+    <comment>{StrBegin="MSB4328: "}{0} is the name of the parameter ("OwnerId" or "GroupId"), which should not be translated. {1} is the specified value.</comment>
+  </data>
+  <data name="TarDirectory.OwnershipNameNotSupportedByFormat">
+    <value>MSB4329: The {0} parameter is not supported when Format is "V7" because V7 tar archives don't store user or group names. Remove the {0} parameter or specify a different Format.</value>
+    <comment>{StrBegin="MSB4329: "}{0} is the name of the parameter ("OwnerName" or "GroupName"), which should not be translated. "Format" and "V7" should not be translated.</comment>
+  </data>
+  <data name="TarDirectory.OwnershipValueTooLargeForFormat">
+    <value>MSB4330: The {0} value "{1}" is too large for the "{2}" tar format. Specify a smaller value, or set Format to "Pax", which supports any value.</value>
+    <comment>{StrBegin="MSB4330: "}{0} is the name of the parameter ("OwnerId", "GroupId", "OwnerName" or "GroupName"), which should not be translated. {1} is the specified value. {2} is the tar format. "Format" and "Pax" should not be translated.</comment>
+  </data>
   <data name="TarDirectory.Comment">
     <value>Creating tar archive from directory "{0}" to "{1}".</value>
+  </data>
+  <data name="TarFiles.Comment">
+    <value>Creating tar archive "{0}" with {1} entries.</value>
+    <comment>{0} is the path of the archive. {1} is the number of entries.</comment>
+  </data>
+  <data name="TarFiles.DidNotAddDestinationFile">
+    <value>Did not add "{0}" to the tar archive because it is the archive itself.</value>
+    <comment>{0} is the path of the archive.</comment>
+  </data>
+
+  <!--
+        MSB4341 - MSB4350   Tasks: TarDirectory and TarFiles (continued)
+  -->
+  <data name="TarTask.ErrorCannotAddEntry">
+    <value>MSB4341: Failed to add "{0}" to the tar archive. {1}</value>
+    <comment>{StrBegin="MSB4341: "}{0} is the path of the file, directory or link. {1} is the reason, which is already localized.</comment>
+  </data>
+  <data name="TarFiles.ErrorNothingToArchive">
+    <value>MSB4342: Failed to create tar file "{0}" because SourceFiles doesn't contain any items. Make sure that SourceFiles contains at least one item.</value>
+    <comment>{StrBegin="MSB4342: "}{0} is the path of the archive. "SourceFiles" is a parameter name and should not be translated.</comment>
+  </data>
+  <data name="TarFiles.ErrorDuplicateArchivePath">
+    <value>MSB4343: Failed to create the tar archive because more than one item would be stored as "{0}": "{1}" and "{2}". Set different ArchivePath metadata on one of the items, or remove the duplicate.</value>
+    <comment>{StrBegin="MSB4343: "}{0} is the path in the archive. {1} and {2} are the paths of the items. "ArchivePath" is a metadata name and should not be translated.</comment>
+  </data>
+  <data name="TarFiles.ErrorFailed">
+    <value>MSB4344: Failed to create tar file "{0}".  {1} {2}</value>
+    <comment>{StrBegin="MSB4344: "}{0} is the path of the archive. {1} is the error message. {2} is information about processes that lock the file, if any.</comment>
+  </data>
+  <data name="TarFiles.ErrorFailIfNotIncremental">
+    <value>MSB4345: Failed to create tar file "{0}" because the archive is out of date and incremental build was requested.</value>
+    <comment>{StrBegin="MSB4345: "}{0} is the path of the archive.</comment>
+  </data>
+  <data name="TarFiles.ErrorDuplicateItemWithDifferentMetadata">
+    <value>MSB4346: Failed to create the tar archive because "{0}" is included more than once in SourceFiles, at "{1}" in the archive, with different UnixFileMode, OwnerId, GroupId, OwnerName or GroupName metadata. Remove the duplicate item, or set the metadata on the existing item with the Update attribute instead.</value>
+    <comment>{StrBegin="MSB4346: "}{0} is the path of the item. {1} is the path in the archive. "SourceFiles" is a parameter name, "Update" an attribute name, and "UnixFileMode", "OwnerId", "GroupId", "OwnerName" and "GroupName" are metadata names; none should be translated.</comment>
+  </data>
+  <data name="TarFiles.ErrorEntryInsideFile">
+    <value>MSB4347: Failed to create the tar archive because "{1}" would be stored as "{0}", which isn't a directory, and "{3}" would be stored inside it as "{2}". Only directories can contain other entries, so change the ArchivePath metadata of one of the items.</value>
+    <comment>{StrBegin="MSB4347: "}{0} and {2} are paths in the archive. {1} and {3} are the paths of the items. "ArchivePath" is a metadata name and should not be translated.</comment>
+  </data>
+  <data name="TarFiles.ReasonNoArchivePath">
+    <value>Its path in the archive can't be determined because it has no ArchivePath metadata and isn't under the SourceFilesRoot directory. Set its ArchivePath metadata, or set SourceFilesRoot to a directory that contains it.</value>
+    <comment>"ArchivePath" is a metadata name and "SourceFilesRoot" a parameter name; neither should be translated.</comment>
+  </data>
+  <data name="TarFiles.ReasonInvalidArchivePath">
+    <value>"{0}" is not a valid path inside the archive. Set ArchivePath to a relative path without a drive prefix or ".." segments, for example "lib/file.dll".</value>
+    <comment>{0} is the specified value. "ArchivePath" is a metadata name and should not be translated.</comment>
+  </data>
+  <data name="TarFiles.ReasonDoesNotExist">
+    <value>It does not exist or is inaccessible.</value>
+  </data>
+  <data name="TarFiles.ReasonInvalidUnixFileMode">
+    <value>Its UnixFileMode metadata "{0}" is not valid. Specify an octal file mode, for example "755".</value>
+    <comment>{0} is the specified value. "UnixFileMode" is a metadata name and should not be translated.</comment>
+  </data>
+  <data name="TarTask.ReasonOwnershipNameNotSupportedByFormat">
+    <value>Its {0} metadata is not supported when Format is "V7" because V7 tar archives don't store user or group names.</value>
+    <comment>{0} is the name of the metadata ("OwnerName" or "GroupName"), which should not be translated. "Format" and "V7" should not be translated.</comment>
+  </data>
+  <data name="TarTask.ReasonSymbolicLinkTargetDoesNotExist">
+    <value>It's a symbolic link to "{0}", which does not exist, and FollowSymbolicLinks is set.</value>
+    <comment>{0} is the target of the link. "FollowSymbolicLinks" is a parameter name and should not be translated.</comment>
+  </data>
+  <data name="TarTask.ReasonSymbolicLinkCannotBeResolved">
+    <value>It's a symbolic link to "{0}" that can't be followed. {1}</value>
+    <comment>{0} is the target of the link. {1} is the error message.</comment>
+  </data>
+  <data name="TarDirectory.ReasonSymbolicLinkLoop">
+    <value>It's a symbolic link to "{0}", which contains the link itself, so following it would never end.</value>
+    <comment>{0} is the target of the link.</comment>
   </data>
 
   <!--
@@ -3127,6 +3214,21 @@
   </data>
   <data name="Untar.FileComment">
     <value>Untarring file "{0}" to "{1}".</value>
+  </data>
+  <data name="Untar.ErrorLinkTargetOutsideDestination">
+    <value>MSB4340: Failed to untar link "{0}" because its target "{1}" is outside the destination directory "{2}". Links can only point to files and directories inside the destination directory.</value>
+    <comment>{StrBegin="MSB4340: "}{0} is the name of the link entry in the archive. {1} is the path the link points to. {2} is the destination directory.</comment>
+  </data>
+  <data name="Untar.HardLinkTargetNotFound">
+    <value>The hard link target "{0}" does not exist or isn't a regular file. Hard links can only refer to files that are extracted before them, so make sure the target isn't excluded by the Include or Exclude parameters.</value>
+    <comment>{0} is the path of the file that the hard link refers to. "Include" and "Exclude" are parameter names and should not be translated.</comment>
+  </data>
+  <data name="Untar.SymbolicLinkCannotBeResolved">
+    <value>The symbolic link can't be resolved because it's part of a cycle of links or of a chain of more than {0} links.</value>
+    <comment>{0} is the maximum number of links that are followed.</comment>
+  </data>
+  <data name="Untar.DidNotUntarLinkBecauseOfLinkMatch">
+    <value>Did not untar link "{0}" to "{1}" because the "{2}" parameter was set to "{3}" in the project and the existing link has the same target.</value>
   </data>
 
   <!--
@@ -3294,8 +3396,9 @@
             MSB3991 - MSB3999   Task: CombineTargetFrameworkInfoProperties
             MSB4300 - MSB4310   Task: AddToWin32Manifest
             MSB4311 - MSB4320   Task: FormatUrl
-            MSB4321 - MSB4330   Task: TarDirectory
+            MSB4321 - MSB4330   Tasks: TarDirectory and TarFiles
             MSB4331 - MSB4340   Task: Untar
+            MSB4341 - MSB4350   Tasks: TarDirectory and TarFiles (continued)
             MSB4000 - MSB4200   Portable targets & tasks (vsproject\flavors\portable\msbuild)
             MSB9000 - MSB9900   MSBuild targets files (C++)
 

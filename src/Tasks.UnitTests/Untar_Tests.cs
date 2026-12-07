@@ -5,7 +5,10 @@
 #if NET
 
 using System;
+using System.Formats.Tar;
 using System.IO;
+using System.Text;
+using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
 using Microsoft.Build.UnitTests;
 using Shouldly;
@@ -47,6 +50,36 @@ namespace Microsoft.Build.Tasks.UnitTests
                 File.ReadAllText(Path.Combine(destination.Path, "F1.txt")).ShouldBe("F1");
                 File.ReadAllText(Path.Combine(destination.Path, "F2.txt")).ShouldBe("F2");
             }
+        }
+
+        /// <summary>
+        /// Regression test for https://github.com/dotnet/msbuild/issues/15331: Yield() and Reacquire() must be called on
+        /// the same thread even when the asynchronous extraction resumes on a thread-pool thread.
+        /// </summary>
+        [Fact]
+        public void YieldAndReacquireOnSameThread()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            File.WriteAllBytes(Path.Combine(sourceFolder.Path, "large.bin"), new byte[1024 * 1024]);
+
+            string tarFilePath = CreateTar(testEnvironment, sourceFolder);
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            Untar untar = new Untar
+            {
+                BuildEngine = _mockEngine,
+                DestinationFolder = new TaskItem(destination.Path),
+                SkipUnchangedFiles = false,
+                SourceFiles = [new TaskItem(tarFilePath)],
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            TarDirectory_Tests.ExecuteOnDedicatedThread(untar).ShouldBeTrue(_mockEngine.Log);
+
+            new FileInfo(Path.Combine(destination.Path, "large.bin")).Length.ShouldBe(1024 * 1024);
         }
 
         [Fact]
@@ -338,6 +371,334 @@ namespace Microsoft.Build.Tasks.UnitTests
                 (extractedMode & UnixFileMode.SetUser).ShouldBe(UnixFileMode.None);
                 (extractedMode & UnixFileMode.StickyBit).ShouldBe(UnixFileMode.None);
             }
+        }
+
+        [Theory]
+        [InlineData("shared/a/*", null)]
+        [InlineData("./shared/a/*", null)]
+        [InlineData("shared/a/*;missing", null)]
+        [InlineData(null, "other.txt")]
+        public void FiltersMatchEntriesPrefixedWithCurrentDirectory(string? include, string? exclude)
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            // Archives created from "." (for example, with "tar -czf archive.tar.gz .") prefix every entry with "./".
+            string tarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                new PaxTarEntry(TarEntryType.Directory, "./"),
+                CreateFileEntry("./other.txt", "other"),
+                CreateFileEntry("./shared/a/x.txt", "x"));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            Untar untar = CreateUntar(tarFilePath, destination);
+            untar.Include = include;
+            untar.Exclude = exclude;
+
+            untar.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            File.ReadAllText(Path.Combine(destination.Path, "shared", "a", "x.txt")).ShouldBe("x");
+            File.Exists(Path.Combine(destination.Path, "other.txt")).ShouldBeFalse(_mockEngine.Log);
+        }
+
+        [Fact]
+        public void ExtractsHardLinks()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            string tarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                CreateFileEntry("./dir/original.txt", "content"),
+                CreateLinkEntry(TarEntryType.HardLink, "./dir/link.txt", "./dir/original.txt"));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            CreateUntar(tarFilePath, destination).Execute().ShouldBeTrue(_mockEngine.Log);
+
+            string originalPath = Path.Combine(destination.Path, "dir", "original.txt");
+            string linkPath = Path.Combine(destination.Path, "dir", "link.txt");
+            File.ReadAllText(linkPath).ShouldBe("content");
+
+            // Both names refer to the same file.
+            File.AppendAllText(originalPath, "+");
+            File.ReadAllText(linkPath).ShouldBe("content+");
+        }
+
+        [Theory]
+        [InlineData("../outside.txt", "MSB4340")]
+        [InlineData("missing.txt", "MSB4336")]
+        public void LogsErrorForInvalidHardLinkTarget(string linkName, string expectedCode)
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            string tarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                CreateLinkEntry(TarEntryType.HardLink, "link.txt", linkName));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            CreateUntar(tarFilePath, destination).Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain(expectedCode, customMessage: _mockEngine.Log);
+            File.Exists(Path.Combine(destination.Path, "link.txt")).ShouldBeFalse();
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void ExtractsSymbolicLinks()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            string tarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                CreateLinkEntry(TarEntryType.SymbolicLink, "nested/up-link.txt", "../dir/file.txt"),
+                CreateFileEntry("dir/file.txt", "content"),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "dir/file-link.txt", "file.txt"),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "dir-link", "dir"));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            // Extracting again must replace or keep the existing links rather than fail on them.
+            CreateUntar(tarFilePath, destination).Execute().ShouldBeTrue(_mockEngine.Log);
+            CreateUntar(tarFilePath, destination).Execute().ShouldBeTrue(_mockEngine.Log);
+            Untar skippingUntar = CreateUntar(tarFilePath, destination);
+            skippingUntar.SkipUnchangedFiles = true;
+            skippingUntar.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            new FileInfo(Path.Combine(destination.Path, "dir", "file-link.txt")).LinkTarget.ShouldBe("file.txt");
+            new FileInfo(Path.Combine(destination.Path, "nested", "up-link.txt")).LinkTarget.ShouldBe(Path.Combine("..", "dir", "file.txt"));
+            File.ReadAllText(Path.Combine(destination.Path, "dir", "file-link.txt")).ShouldBe("content");
+            File.ReadAllText(Path.Combine(destination.Path, "nested", "up-link.txt")).ShouldBe("content");
+            File.ReadAllText(Path.Combine(destination.Path, "dir-link", "file.txt")).ShouldBe("content");
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void RejectsSymbolicLinksThatResolveOutsideDestination()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            TransientTestFolder outside = testEnvironment.CreateFolder(createFolder: true);
+
+            string tarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                CreateLinkEntry(TarEntryType.SymbolicLink, "relative-escape", "../outside"),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "absolute-escape", outside.Path),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "a", "."),
+                // Through the "a" link this is created next to "a", so ".." refers to the destination's parent.
+                CreateLinkEntry(TarEntryType.SymbolicLink, "a/b", ".."),
+                // This only escapes once the following "y" link exists.
+                CreateLinkEntry(TarEntryType.SymbolicLink, "x", "y/.."),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "y", "."));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            CreateUntar(tarFilePath, destination).Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4340", customMessage: _mockEngine.Log);
+
+            foreach (string rejectedLink in new[] { "relative-escape", "absolute-escape", "b", "x" })
+            {
+                new FileInfo(Path.Combine(destination.Path, rejectedLink)).LinkTarget.ShouldBeNull(rejectedLink);
+            }
+
+            new FileInfo(Path.Combine(destination.Path, "a")).LinkTarget.ShouldBe(".");
+            new FileInfo(Path.Combine(destination.Path, "y")).LinkTarget.ShouldBe(".");
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void ExtractsLinkToLaterDirectoryLinkAsDirectory()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            // "first" only points to a directory once "second" exists. Windows can open files through a file link to a
+            // directory, but can't use the link itself as a directory, so check that it can be enumerated.
+            string tarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                new PaxTarEntry(TarEntryType.Directory, "target"),
+                CreateFileEntry("target/file.txt", "content"),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "first", "second"),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "second", "target"));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            CreateUntar(tarFilePath, destination).Execute().ShouldBeTrue(_mockEngine.Log);
+
+            string firstPath = Path.Combine(destination.Path, "first");
+            new DirectoryInfo(firstPath).LinkTarget.ShouldBe("second");
+            Directory.Exists(firstPath).ShouldBeTrue();
+            Directory.GetFiles(firstPath).ShouldBe([Path.Combine(firstPath, "file.txt")]);
+            File.ReadAllText(Path.Combine(firstPath, "file.txt")).ShouldBe("content");
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void RevalidatesSymbolicLinksFromEarlierArchives()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            // Each archive is harmless on its own: "x" only escapes once the second archive turns "y" into a link to ".",
+            // and the third archive would then write through "x".
+            string firstTarFilePath = CreateTarWithEntries(testEnvironment, CreateLinkEntry(TarEntryType.SymbolicLink, "x", "y/.."));
+            string secondTarFilePath = CreateTarWithEntries(testEnvironment, CreateLinkEntry(TarEntryType.SymbolicLink, "y", "."));
+            string thirdTarFilePath = CreateTarWithEntries(testEnvironment, CreateFileEntry("x/escaped.txt", "content"));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            Untar untar = CreateUntar(firstTarFilePath, destination);
+            untar.SourceFiles = [new TaskItem(firstTarFilePath), new TaskItem(secondTarFilePath), new TaskItem(thirdTarFilePath)];
+
+            untar.Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4340", customMessage: _mockEngine.Log);
+            File.Exists(Path.Combine(Path.GetDirectoryName(destination.Path)!, "escaped.txt")).ShouldBeFalse();
+            new DirectoryInfo(Path.Combine(destination.Path, "x")).LinkTarget.ShouldBeNull();
+            File.ReadAllText(Path.Combine(destination.Path, "x", "escaped.txt")).ShouldBe("content");
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void RejectsSymbolicLinksThatLeaveDestinationUnderWindowsRules()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            // On Linux and macOS, "l -> a/../.." leads to the destination, because ".." applies to "sub/deep" that "a" leads
+            // to. Windows removes "a/.." textually instead, so there "l" leads to the destination's parent.
+            string firstTarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                new PaxTarEntry(TarEntryType.Directory, "sub/deep/"),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "a", "sub/deep"),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "l", "a/../.."));
+            string secondTarFilePath = CreateTarWithEntries(testEnvironment, CreateFileEntry("l/escaped.txt", "content"));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            Untar untar = CreateUntar(firstTarFilePath, destination);
+            untar.SourceFiles = [new TaskItem(firstTarFilePath), new TaskItem(secondTarFilePath)];
+
+            untar.Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4340", customMessage: _mockEngine.Log);
+            File.Exists(Path.Combine(Path.GetDirectoryName(destination.Path)!, "escaped.txt")).ShouldBeFalse();
+            new DirectoryInfo(Path.Combine(destination.Path, "l")).LinkTarget.ShouldBeNull();
+            new DirectoryInfo(Path.Combine(destination.Path, "a")).LinkTarget.ShouldNotBeNull();
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void RevalidatesSymbolicLinksWhenCreatingALinkFails()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            // "x" only escapes once "y" exists, and the invalid target of "n" must not prevent "x" from being removed.
+            string tarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                CreateLinkEntry(TarEntryType.SymbolicLink, "x", "y/.."),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "y", "."),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "n", "a\0b"));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            CreateUntar(tarFilePath, destination).Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4336", customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldContain("MSB4340", customMessage: _mockEngine.Log);
+            new FileInfo(Path.Combine(destination.Path, "x")).LinkTarget.ShouldBeNull();
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void RejectsAbsoluteSymbolicLinkTargetsOutsideDestinationWithoutFollowingThem()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: true);
+
+            // The target is outside the destination as written, even though following it would lead back inside.
+            TransientTestFolder outside = testEnvironment.CreateFolder(createFolder: true);
+            string outsideLinkPath = Path.Combine(outside.Path, "back");
+            Directory.CreateSymbolicLink(outsideLinkPath, destination.Path);
+
+            string tarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                CreateLinkEntry(TarEntryType.SymbolicLink, "l", outsideLinkPath));
+
+            CreateUntar(tarFilePath, destination).Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4340", customMessage: _mockEngine.Log);
+            new FileInfo(Path.Combine(destination.Path, "l")).LinkTarget.ShouldBeNull();
+        }
+
+        [RequiresSymbolicLinksFact]
+        public void ReportsSymbolicLinkCyclesAsUnresolvable()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            string tarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                CreateLinkEntry(TarEntryType.SymbolicLink, "a", "b"),
+                CreateLinkEntry(TarEntryType.SymbolicLink, "b", "a"));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            CreateUntar(tarFilePath, destination).Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4336", customMessage: _mockEngine.Log);
+            _mockEngine.Log.ShouldNotContain("MSB4340", customMessage: _mockEngine.Log);
+        }
+
+        [Fact]
+        public void RetainsPreviousBehaviorWhenChangeWaveIsDisabled()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+            testEnvironment.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            string tarFilePath = CreateTarWithEntries(
+                testEnvironment,
+                CreateFileEntry("./dir/original.txt", "content"),
+                CreateLinkEntry(TarEntryType.HardLink, "./dir/link.txt", "./dir/original.txt"));
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+            CreateUntar(tarFilePath, destination).Execute().ShouldBeTrue(_mockEngine.Log);
+
+            File.Exists(Path.Combine(destination.Path, "dir", "original.txt")).ShouldBeTrue();
+            File.Exists(Path.Combine(destination.Path, "dir", "link.txt")).ShouldBeFalse();
+
+            TransientTestFolder filteredDestination = testEnvironment.CreateFolder(createFolder: false);
+            Untar filteredUntar = CreateUntar(tarFilePath, filteredDestination);
+            filteredUntar.Include = "dir/*;missing";
+            filteredUntar.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            File.Exists(Path.Combine(filteredDestination.Path, "dir", "original.txt")).ShouldBeFalse();
+        }
+
+        private Untar CreateUntar(string tarFilePath, TransientTestFolder destination) => new Untar
+        {
+            BuildEngine = _mockEngine,
+            DestinationFolder = new TaskItem(destination.Path),
+            SkipUnchangedFiles = false,
+            SourceFiles = [new TaskItem(tarFilePath)],
+            TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+        };
+
+        private static PaxTarEntry CreateFileEntry(string entryName, string content) => new PaxTarEntry(TarEntryType.RegularFile, entryName)
+        {
+            DataStream = new MemoryStream(Encoding.UTF8.GetBytes(content)),
+        };
+
+        private static PaxTarEntry CreateLinkEntry(TarEntryType entryType, string entryName, string linkName) => new PaxTarEntry(entryType, entryName)
+        {
+            LinkName = linkName,
+        };
+
+        private static string CreateTarWithEntries(TestEnvironment testEnvironment, params TarEntry[] entries)
+        {
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "entries.tar");
+
+            using FileStream tarStream = new FileStream(tarFilePath, FileMode.Create, FileAccess.Write);
+            using TarWriter writer = new TarWriter(tarStream);
+
+            foreach (TarEntry entry in entries)
+            {
+                writer.WriteEntry(entry);
+            }
+
+            return tarFilePath;
         }
 
         private string CreateTarWithMode(TestEnvironment testEnvironment, string entryName, string content, UnixFileMode mode)

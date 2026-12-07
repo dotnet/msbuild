@@ -376,31 +376,7 @@ namespace Microsoft.Build.BackEnd
                     taskLocation = _taskType?.Assembly?.AssemblyLocation ?? string.Empty;
                 }
 
-                TaskHostConfiguration hostConfiguration =
-                    new TaskHostConfiguration(
-                            _buildComponentHost.BuildParameters.NodeId,
-                            _taskEnvironment.ProjectDirectory,
-                            (IDictionary<string, string>)_taskEnvironment.GetEnvironmentVariables(),
-                            _buildComponentHost.BuildParameters.Culture,
-                            _buildComponentHost.BuildParameters.UICulture,
-                            _hostServices,
-#if FEATURE_APPDOMAIN
-                            _appDomainSetup,
-#endif
-                            BuildEngine.LineNumberOfTaskNode,
-                            BuildEngine.ColumnNumberOfTaskNode,
-                            BuildEngine.ProjectFileOfTaskNode,
-                            BuildEngine.ContinueOnError,
-                            _taskType.Type.FullName,
-                            taskLocation,
-                            _taskLoggingContext?.TargetLoggingContext?.Target?.Name,
-                            _projectFile,
-                            _buildComponentHost.BuildParameters.LogTaskInputs,
-                            _setParameters,
-                            GetGlobalPropertiesForTaskHost(),
-                            _taskLoggingContext.GetWarningsAsErrors(),
-                            _taskLoggingContext.GetWarningsNotAsErrors(),
-                            _taskLoggingContext.GetWarningsAsMessages());
+                TaskHostConfiguration hostConfiguration = CreateConfiguration(taskLocation);
 
                 try
                 {
@@ -457,17 +433,7 @@ namespace Microsoft.Build.BackEnd
                             while (!taskFinished)
                             {
                                 _packetReceivedEvent.WaitOne();
-
-                                INodePacket packet = null;
-
-                                // Handle the packet that's coming in
-                                while (_receivedPackets.TryDequeue(out packet))
-                                {
-                                    if (packet != null)
-                                    {
-                                        HandlePacket(packet, out taskFinished);
-                                    }
-                                }
+                                taskFinished = DrainReceivedPackets();
                             }
                         }
                         finally
@@ -501,6 +467,54 @@ namespace Microsoft.Build.BackEnd
 
             return _taskExecutionSucceeded;
         }
+
+        private TaskHostConfiguration CreateConfiguration(string taskLocation)
+#if FEATURE_APPDOMAIN
+            => new(
+                _buildComponentHost.BuildParameters.NodeId,
+                _taskEnvironment.ProjectDirectory,
+                (IDictionary<string, string>)_taskEnvironment.GetEnvironmentVariables(),
+                _buildComponentHost.BuildParameters.Culture,
+                _buildComponentHost.BuildParameters.UICulture,
+                _hostServices?.ToHostServicesData(),
+                _appDomainSetup,
+                BuildEngine.LineNumberOfTaskNode,
+                BuildEngine.ColumnNumberOfTaskNode,
+                BuildEngine.ProjectFileOfTaskNode,
+                BuildEngine.ContinueOnError,
+                _taskType.Type.FullName,
+                taskLocation,
+                _taskLoggingContext?.TargetLoggingContext?.Target?.Name,
+                _projectFile,
+                _buildComponentHost.BuildParameters.LogTaskInputs,
+                _setParameters,
+                GetGlobalPropertiesForTaskHost(),
+                _taskLoggingContext.GetWarningsAsErrors(),
+                _taskLoggingContext.GetWarningsNotAsErrors(),
+                _taskLoggingContext.GetWarningsAsMessages());
+#else
+            => new(
+                _buildComponentHost.BuildParameters.NodeId,
+                _taskEnvironment.ProjectDirectory,
+                (IDictionary<string, string>)_taskEnvironment.GetEnvironmentVariables(),
+                _buildComponentHost.BuildParameters.Culture,
+                _buildComponentHost.BuildParameters.UICulture,
+                _hostServices?.ToHostServicesData(),
+                BuildEngine.LineNumberOfTaskNode,
+                BuildEngine.ColumnNumberOfTaskNode,
+                BuildEngine.ProjectFileOfTaskNode,
+                BuildEngine.ContinueOnError,
+                _taskType.Type.FullName,
+                taskLocation,
+                _taskLoggingContext?.TargetLoggingContext?.Target?.Name,
+                _projectFile,
+                _buildComponentHost.BuildParameters.LogTaskInputs,
+                _setParameters,
+                GetGlobalPropertiesForTaskHost(),
+                _taskLoggingContext.GetWarningsAsErrors(),
+                _taskLoggingContext.GetWarningsNotAsErrors(),
+                _taskLoggingContext.GetWarningsAsMessages());
+#endif
 
         /// <summary>
         /// Gets the global properties to send to the out-of-proc TaskHost.
@@ -589,6 +603,22 @@ namespace Microsoft.Build.BackEnd
             _packetReceivedEvent.Set();
         }
 
+        internal bool DrainReceivedPackets()
+        {
+            bool taskFinished = false;
+
+            // A packet after completion would reset taskFinished and keep Execute waiting.
+            while (!taskFinished && _receivedPackets.TryDequeue(out INodePacket packet))
+            {
+                if (packet is not null)
+                {
+                    HandlePacket(packet, out taskFinished);
+                }
+            }
+
+            return taskFinished;
+        }
+
         /// <summary>
         /// Called by TaskHostFactory to let the task know that if it needs to do any additional cleanup steps,
         /// now would be the time.
@@ -602,7 +632,7 @@ namespace Microsoft.Build.BackEnd
         {
             ParameterConversionRequirement requirement = _parameterConversionRequirement.Value;
             _taskLoggingContext.LogError(
-                new BuildEventFileInfo(requirement.Location),
+                requirement.Location,
                 "UnsupportedTaskParameterTypeError",
                 requirement.ParameterType,
                 requirement.ParameterName,
@@ -709,7 +739,7 @@ namespace Microsoft.Build.BackEnd
                         string.Empty];
                 }
 
-                _taskLoggingContext.LogFatalError(taskHostTaskComplete.TaskException, new BuildEventFileInfo(_taskLocation), taskHostTaskComplete.TaskExceptionMessage, taskHostTaskComplete.TaskExceptionMessageArgs);
+                _taskLoggingContext.LogFatalError(taskHostTaskComplete.TaskException, _taskLocation, taskHostTaskComplete.TaskExceptionMessage, taskHostTaskComplete.TaskExceptionMessageArgs);
             }
 
             // Set the output parameters for later
@@ -733,7 +763,7 @@ namespace Microsoft.Build.BackEnd
                 // nothing much else to say.
                 _taskExecutionSucceeded = false;
 
-                _taskLoggingContext.LogError(new BuildEventFileInfo(_taskLocation), "TaskHostExitedPrematurely", (nodeShutdown.Exception == null) ? String.Empty : nodeShutdown.Exception.ToString());
+                _taskLoggingContext.LogError(_taskLocation, "TaskHostExitedPrematurely", (nodeShutdown.Exception == null) ? String.Empty : nodeShutdown.Exception.ToString());
             }
         }
 
@@ -861,6 +891,14 @@ namespace Microsoft.Build.BackEnd
                     request.ToolsVersions,
                     request.ReturnTargetOutputs);
 
+                // Cancellation can return before Cancel() runs, without reacquiring the node.
+                // Only an active request may restore its handler before resuming the remote task.
+                if (!_taskCancelled && _buildEngine is TaskHost { IsRequestActive: true }
+                    && !_taskHostProvider.TryReactivateTaskHandler(_taskHostConnection, this))
+                {
+                    CommunicationsUtilities.Trace(_taskHostConnection.NodeId, "The returning build callback no longer has an attached TaskHost handler.");
+                }
+
                 response = TaskHostBuildResponse.FromBuildEngineResult(request.RequestId, result);
             }
             finally
@@ -898,18 +936,18 @@ namespace Microsoft.Build.BackEnd
             string msbuildLocation = taskHostLocation ??
                 // We don't know the path -- probably we're trying to get a 64-bit assembly on a
                 // 32-bit machine.  At least give them the exe name to look for, though ...
-                ((requiredContext & HandshakeOptions.CLR2) == HandshakeOptions.CLR2 
-                ? "MSBuildTaskHost.exe" 
+                ((requiredContext & HandshakeOptions.CLR2) == HandshakeOptions.CLR2
+                ? "MSBuildTaskHost.exe"
                 : NodeProviderOutOfProcTaskHost.GetTaskHostNameFromHostContext(requiredContext));
 
             if (e == null)
             {
-                _taskLoggingContext.LogError(new BuildEventFileInfo(_taskLocation), "TaskHostAcquireFailed", _taskType.Type.Name, runtime, architecture, msbuildLocation);
+                _taskLoggingContext.LogError(_taskLocation, "TaskHostAcquireFailed", _taskType.Type.Name, runtime, architecture, msbuildLocation);
             }
             else
             {
                 _taskLoggingContext.LogError(
-                    new BuildEventFileInfo(_taskLocation),
+                    _taskLocation,
                     "TaskHostNodeFailedToLaunch",
                     _taskType.Type.Name,
                     runtime,

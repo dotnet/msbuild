@@ -21,6 +21,7 @@ using Microsoft.Build.Framework;
 using Microsoft.Build.Graph;
 using Microsoft.Build.Logging;
 using Microsoft.Build.Shared;
+using Microsoft.Build.Shared.Debugging;
 using Microsoft.Build.Utilities;
 using Shouldly;
 using Xunit;
@@ -409,6 +410,62 @@ namespace Microsoft.Build.UnitTests.BackEnd
         public void DisableInProcNode()
         {
             RunOutOfProcBuild(buildParameters => buildParameters.DisableInProcNode = true);
+        }
+
+        [Fact]
+        public void OutOfProcRequestAffinityIsPreservedForChildBuilds()
+        {
+            _env.SetEnvironmentVariable("MSBUILDENABLEALLPROPERTYFUNCTIONS", "1");
+
+            string parentPath = _env.CreateFile(".proj").Path;
+            string firstChildPath = _env.CreateFile(".proj").Path;
+            string secondChildPath = _env.CreateFile(".proj").Path;
+            string childContents = CleanupFileContents($$"""
+                <Project xmlns='msbuildnamespace' ToolsVersion='msbuilddefaulttoolsversion'>
+                  <Target Name='Build' Returns='@(ProcessIds)'>
+                    <ItemGroup>
+                      <ProcessIds Include='$([System.Diagnostics.Process]::GetCurrentProcess().Id)' />
+                    </ItemGroup>
+                    <Exec Command='{{Helpers.GetSleepCommand(TimeSpan.FromMilliseconds(250))}}' />
+                  </Target>
+                </Project>
+                """);
+            File.WriteAllText(firstChildPath, childContents);
+            File.WriteAllText(secondChildPath, childContents);
+            File.WriteAllText(parentPath, CleanupFileContents($$"""
+                <Project xmlns='msbuildnamespace' ToolsVersion='msbuilddefaulttoolsversion'>
+                  <Target Name='Build' Returns='@(ProcessIds)'>
+                    <ItemGroup>
+                      <ProcessIds Include='$([System.Diagnostics.Process]::GetCurrentProcess().Id)' />
+                    </ItemGroup>
+                    <MSBuild Projects='{{firstChildPath}};{{secondChildPath}}' Targets='Build' BuildInParallel='true'>
+                      <Output TaskParameter='TargetOutputs' ItemName='ProcessIds' />
+                    </MSBuild>
+                  </Target>
+                </Project>
+                """));
+
+            HostServices hostServices = new();
+            hostServices.SetNodeAffinity(string.Empty, NodeAffinity.OutOfProc);
+            BuildParameters parameters = new(_projectCollection)
+            {
+                EnableNodeReuse = false,
+                ShutdownInProcNodeOnBuildFinish = true,
+                Loggers = [_logger],
+                MaxNodeCount = 2,
+                DisableInProcNode = false
+            };
+            BuildRequestData request = new(parentPath, new Dictionary<string, string>(), null, ["Build"], hostServices);
+
+            BuildResult result = _buildManager.Build(parameters, request);
+
+            Assert.Equal(BuildResultCode.Success, result.OverallResult);
+            ITaskItem[] processIds = result.ResultsByTarget["Build"].Items;
+            Assert.Equal(3, processIds.Length);
+            foreach (ITaskItem processId in processIds)
+            {
+                Assert.NotEqual(Process.GetCurrentProcess().Id, int.Parse(processId.ItemSpec, CultureInfo.InvariantCulture));
+            }
         }
 
         /// <summary>
@@ -4110,6 +4167,40 @@ namespace Microsoft.Build.UnitTests.BackEnd
             projectInstance.GetPropertyValue("MyProp").ShouldBe("FromB");
         }
 
+        [Theory]
+        [InlineData("build", true)]
+        [InlineData("BUILD", true)]
+        [InlineData("Build", true)]
+        [InlineData("build", false)]
+        public void EntireProjectInstancePreservesCaseInsensitiveTargetHooks(string requestedTarget, bool outOfProc)
+        {
+            string contents = """
+                <Project>
+                  <Target Name="BeforeBuildHook" BeforeTargets="Build">
+                    <Message Text="[before-build-hook]" Importance="High" />
+                  </Target>
+                  <Target Name="Build">
+                    <Message Text="[build-body]" Importance="High" />
+                  </Target>
+                  <Target Name="AfterBuildHook" AfterTargets="Build">
+                    <Message Text="[after-build-hook]" Importance="High" />
+                  </Target>
+                </Project>
+                """.Cleanup();
+            BuildRequestData request = GetBuildRequestData(contents, [requestedTarget]);
+            request.ProjectInstance.TranslateEntireState = true;
+            _parameters.DisableInProcNode = outOfProc;
+
+            BuildResult result = _buildManager.Build(_parameters, request);
+
+            result.ShouldHaveSucceeded();
+            _logger.AssertLogContains("[build-body]");
+            _logger.AssertLogContains("[before-build-hook]");
+            _logger.AssertLogContains("[after-build-hook]");
+            _logger.TargetStartedEvents.Count(e => e.TargetName == "BeforeBuildHook").ShouldBe(1);
+            _logger.TargetStartedEvents.Count(e => e.TargetName == "AfterBuildHook").ShouldBe(1);
+        }
+
         /// <summary>
         /// When a <see cref="ProjectInstance"/> based <see cref="BuildRequestData"/> is built out of proc, the node should
         /// not reload it from disk but instead fully utilize the entire translate project instance state
@@ -4508,6 +4599,140 @@ $@"<Project InitialTargets=`Sleep`>
             var node2 = graph.ProjectNodes.First(node => node.ProjectInstance.FullPath.Equals(project2, StringComparison.OrdinalIgnoreCase));
             result.ResultsByNode.ContainsKey(node2).ShouldBeTrue();
             result.ResultsByNode[node2].OverallResult.ShouldBe(BuildResultCode.Success);
+        }
+
+        [Fact]
+        public void GraphBuildPreservesTransitiveThenDirectTargetOrder()
+        {
+            TransientTestFile leaf = _env.CreateFile("leaf.proj", """
+                <Project DefaultTargets="LeafDefault">
+                  <PropertyGroup>
+                    <GeneratedInput>$(MSBuildProjectDirectory)/generated-input.txt</GeneratedInput>
+                  </PropertyGroup>
+                  <Target Name="LeafDefault">
+                    <WriteLinesToFile File="$(GeneratedInput)" Lines="generated" Overwrite="true" />
+                  </Target>
+                  <Target Name="LeafExplicit">
+                    <Error Condition="!Exists('$(GeneratedInput)')"
+                           Text="LeafDefault must run before LeafExplicit." />
+                  </Target>
+                </Project>
+                """.Cleanup());
+
+            TransientTestFile middle = _env.CreateFile("middle.proj", $"""
+                <Project DefaultTargets="MiddleDefault">
+                  <PropertyGroup>
+                    <AddTransitiveProjectReferencesInStaticGraph>true</AddTransitiveProjectReferencesInStaticGraph>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <ProjectReference Include="{leaf.Path}" />
+                    <ProjectReferenceTargets Include="Build"
+                                             Targets="{MSBuildConstants.ProjectReferenceTargetsOrDefaultTargetsMarker}" />
+                  </ItemGroup>
+                  <Target Name="MiddleDefault" />
+                </Project>
+                """.Cleanup());
+
+            TransientTestFile root = _env.CreateFile("root.proj", $"""
+                <Project DefaultTargets="Build">
+                  <PropertyGroup>
+                    <AddTransitiveProjectReferencesInStaticGraph>true</AddTransitiveProjectReferencesInStaticGraph>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <ProjectReference Include="{middle.Path}" />
+                    <ProjectReference Include="{leaf.Path}" Targets="LeafExplicit" />
+                    <ProjectReferenceTargets Include="Build"
+                                             Targets="{MSBuildConstants.ProjectReferenceTargetsOrDefaultTargetsMarker}" />
+                  </ItemGroup>
+                  <Target Name="Build" />
+                </Project>
+                """.Cleanup());
+
+            string generatedInput = Path.Combine(_env.DefaultTestDirectory.Path, "generated-input.txt");
+            File.Exists(generatedInput).ShouldBeFalse();
+
+            var graph = new ProjectGraph(root.Path);
+            ProjectGraphNode leafNode = graph.ProjectNodes.Single(node => node.ProjectInstance.FullPath == leaf.Path);
+            graph.GetTargetLists(["Build"])[leafNode].ShouldBe(["LeafDefault", "LeafExplicit"]);
+
+            var data = new GraphBuildRequestData(graph, ["Build"]);
+
+            GraphBuildResult result = _buildManager.Build(_parameters, data);
+            result.OverallResult.ShouldBe(BuildResultCode.Success);
+            File.Exists(generatedInput).ShouldBeTrue();
+            _logger.AssertNoErrors();
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void GraphBuildDoesNotRunArtificialDefaultTargetOnExplicitInnerReference(bool explicitReferenceFirst)
+        {
+            TransientTestFile child = _env.CreateFile("child.proj", """
+                <Project DefaultTargets="ChildDefault">
+                  <PropertyGroup>
+                    <InnerBuildProperty>TargetFramework</InnerBuildProperty>
+                    <InnerBuildPropertyValues>TargetFrameworks</InnerBuildPropertyValues>
+                    <TargetFrameworks>net8.0;net9.0</TargetFrameworks>
+                  </PropertyGroup>
+                  <Target Name="ChildDefault">
+                    <Error Text="ChildDefault should not run." />
+                  </Target>
+                  <Target Name="OuterTarget" />
+                  <Target Name="ExplicitTarget" />
+                </Project>
+                """.Cleanup());
+
+            string outerReference = $"""<ProjectReference Include="{child.Path}" Targets="OuterTarget" />""";
+            string explicitReference = $"""
+                <ProjectReference Include="{child.Path}"
+                                  SetTargetFramework="TargetFramework=net8.0"
+                                  Targets="ExplicitTarget" />
+                """;
+            string projectReferences = explicitReferenceFirst
+                ? $"{explicitReference}{Environment.NewLine}{outerReference}"
+                : $"{outerReference}{Environment.NewLine}{explicitReference}";
+
+            TransientTestFile root = _env.CreateFile("root.proj", $"""
+                <Project DefaultTargets="Build">
+                  <PropertyGroup>
+                    <AddTransitiveProjectReferencesInStaticGraph>true</AddTransitiveProjectReferencesInStaticGraph>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    {projectReferences}
+                    <ProjectReferenceTargets Include="Build"
+                                             Targets="{MSBuildConstants.ProjectReferenceTargetsOrDefaultTargetsMarker}"
+                                             OuterBuild="true" />
+                    <ProjectReferenceTargets Include="Build"
+                                             Targets="{MSBuildConstants.ProjectReferenceTargetsOrDefaultTargetsMarker}" />
+                  </ItemGroup>
+                  <Target Name="Build" />
+                </Project>
+                """.Cleanup());
+
+            var graph = new ProjectGraph(root.Path);
+            ProjectGraphNode outerBuild = graph.ProjectNodes.Single(
+                node => node.ProjectInstance.FullPath == child.Path &&
+                        !node.ProjectInstance.GlobalProperties.ContainsKey("TargetFramework"));
+            ProjectGraphNode net8Build = graph.ProjectNodes.Single(
+                node => node.ProjectInstance.FullPath == child.Path &&
+                        node.ProjectInstance.GlobalProperties.TryGetValue("TargetFramework", out string targetFramework) &&
+                        targetFramework == "net8.0");
+            ProjectGraphNode net9Build = graph.ProjectNodes.Single(
+                node => node.ProjectInstance.FullPath == child.Path &&
+                        node.ProjectInstance.GlobalProperties.TryGetValue("TargetFramework", out string targetFramework) &&
+                        targetFramework == "net9.0");
+            var targetLists = graph.GetTargetLists(["Build"]);
+
+            targetLists[outerBuild].ShouldBe(["OuterTarget"]);
+            targetLists[net8Build].ShouldBe(["ExplicitTarget", "OuterTarget"]);
+            targetLists[net9Build].ShouldBe(["OuterTarget"]);
+
+            var data = new GraphBuildRequestData(graph, ["Build"]);
+
+            GraphBuildResult result = _buildManager.Build(_parameters, data);
+            result.OverallResult.ShouldBe(BuildResultCode.Success);
+            _logger.AssertNoErrors();
         }
 
         [Fact]
@@ -4913,7 +5138,7 @@ $@"<Project InitialTargets=`Sleep`>
                 string debugPath = _env.CreateFolder().Path;
                 _env.SetEnvironmentVariable("MSBUILDDEBUGSCHEDULER", "1");
                 _env.SetEnvironmentVariable("MSBUILDDEBUGPATH", debugPath);
-                FrameworkDebugUtils.SetDebugPath();
+                DebugUtils.SetDebugPath();
 
                 // Create a root project that builds several independent child projects in parallel.
                 // This forces multiple in-proc nodes to run concurrently, which triggers
@@ -4977,6 +5202,83 @@ $@"<Project InitialTargets=`Sleep`>
 
                 hasNonEmptyTraceFile.ShouldBeTrue("Expected at least one EngineTrace_*.txt file to contain trace data.");
             });
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ReusedBuildManager_ReinitializesBuildCheckPerBuild(bool disableInProcNode)
+        {
+            TransientTestFolder folder = _env.CreateFolder();
+            TransientTestFile editorConfigFile = _env.CreateFile(folder, ".editorconfig", """
+                root = true
+
+                [*.proj]
+                build_check.BC0106.severity = warning
+                build_check.BC0201.severity = warning
+                """);
+            TransientTestFile projectFile = _env.CreateFile(folder, "CheckReuse.proj", """
+                <Project DefaultTargets="Build">
+                  <PropertyGroup>
+                    <UsedProp>$(UninitializedProp)</UsedProp>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <None Include="input.txt" CopyToOutputDirectory="Always" />
+                  </ItemGroup>
+                  <Target Name="Build" />
+                </Project>
+                """);
+
+            BuildResult RunBuild(bool isBuildCheckEnabled, out MockLogger logger)
+            {
+                logger = new MockLogger(_output);
+                BuildParameters parameters = new()
+                {
+                    Loggers = [logger],
+                    IsBuildCheckEnabled = isBuildCheckEnabled,
+                    DisableInProcNode = disableInProcNode,
+                    EnableNodeReuse = false,
+                };
+                BuildRequestData request = new(
+                    projectFile.Path,
+                    new Dictionary<string, string>(),
+                    MSBuildDefaultToolsVersion,
+                    ["Build"],
+                    null);
+
+                return _buildManager.Build(parameters, request);
+            }
+
+            // Build 1 without BuildCheck must not poison subsequent BuildCheck-enabled builds.
+            BuildResult build1 = RunBuild(isBuildCheckEnabled: false, out MockLogger logger1);
+            build1.ShouldHaveSucceeded();
+            logger1.Warnings.ShouldNotContain(w => w.Code == "BC0106" || w.Code == "BC0201");
+
+            // Build 2 with BuildCheck must report both EventArgs-based (BC0106) and BuildExecution-based (BC0201) checks.
+            BuildResult build2 = RunBuild(isBuildCheckEnabled: true, out MockLogger logger2);
+            build2.ShouldHaveSucceeded();
+            logger2.Warnings.ShouldContain(w => w.Code == "BC0106");
+            logger2.Warnings.ShouldContain(w => w.Code == "BC0201");
+
+            // Updating .editorconfig must take effect on Build 3, proving BuildCheck configuration and per-check state are reset per build.
+            File.WriteAllText(editorConfigFile.Path, """
+                root = true
+
+                [*.proj]
+                build_check.BC0106.severity = error
+                build_check.BC0201.severity = warning
+                """);
+
+            BuildResult build3 = RunBuild(isBuildCheckEnabled: true, out MockLogger logger3);
+            build3.ShouldHaveFailed();
+            logger3.Errors.ShouldContain(e => e.Code == "BC0106");
+            logger3.Warnings.ShouldContain(w => w.Code == "BC0201");
+
+            // Build 4 without BuildCheck must not inherit Build 3's BuildCheckManager.
+            BuildResult build4 = RunBuild(isBuildCheckEnabled: false, out MockLogger logger4);
+            build4.ShouldHaveSucceeded();
+            logger4.Errors.ShouldBeEmpty();
+            logger4.Warnings.ShouldNotContain(w => w.Code == "BC0106" || w.Code == "BC0201");
         }
     }
 }
