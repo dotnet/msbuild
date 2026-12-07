@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -100,6 +101,12 @@ public sealed partial class DirectoryCacheInvalidation_Tests
         internal Func<ScenarioRun, Dictionary<string, string>> GlobalProperties { get; init; } = _ => Glob();
 
         internal Reuse Expect { get; init; } = Reuse.Glob;
+
+        /// <summary>
+        /// The file specs of the globs whose stored results the baseline must reuse, when not all the globs that the global
+        /// properties choose; see <see cref="ProjectGlobs"/>.
+        /// </summary>
+        internal Func<ScenarioRun, IEnumerable<string>>? ReusedGlobs { get; init; }
 
         /// <summary>
         /// The path whose missing record shows that the cache was used, when it isn't the <c>ProbePath</c> property.
@@ -453,6 +460,7 @@ public sealed partial class DirectoryCacheInvalidation_Tests
             GlobalProperties = _ => new(),
             EvaluateWithSharedCache = s => s.BuildGraphWithSharedCache(),
             EvaluateWithoutCache = s => s.EvaluateGraphWithoutCache(),
+            ReusedGlobs = _ => ["../../src/**/*.cs"],
         },
         new("C37", "A later evaluation in the same build sees the files a target wrote",
             Step("a target creates src/gen/one.cs and obj/scenario.g.props", s => s.Values["writer"] = "create"),
@@ -674,6 +682,8 @@ public sealed partial class DirectoryCacheInvalidation_Tests
             },
             Setup = s => Tree(s, "p/src/LongDirectoryNameForShortNames/s.cs"),
             GlobalProperties = s => Glob("src/**/*.cs", Path.Combine(s.Values["short"], "*.cs")),
+            // The short name isn't cached; the glob over the long name is.
+            ReusedGlobs = _ => ["src/**/*.cs"],
         },
         new("W15", "Change NTFS or ReFS folders from WSL",
             Step("create a file from WSL", s => s.Run("wsl.exe", $"--exec touch {WslPath(s.P("p/src/one/from-wsl.cs"))}")),
@@ -867,6 +877,7 @@ public sealed partial class DirectoryCacheInvalidation_Tests
                 s.Shell($"mount -t overlay overlay -o lowerdir='{s.P("lower")}',upperdir='{s.P("upper")}',workdir='{s.P("work")}' '{s.P("ov")}'");
             },
             GlobalProperties = s => Glob("src/**/*.cs", Path.Combine(s.P("ov"), "**", "*.cs")),
+            ReusedGlobs = _ => ["src/**/*.cs"],
             Cleanup = s => s.Shell($"umount '{s.P("ov")}'", check: false),
         },
         new("M04", "Change a cached folder through a bind mount of it",
@@ -904,6 +915,15 @@ public sealed partial class DirectoryCacheInvalidation_Tests
 
         return properties;
     }
+
+    /// <summary>
+    /// The file specs of the globs that a scenario's global properties choose: <c>GlobSpec</c>, <c>GlobSpec2</c> and
+    /// <c>WildImport</c>.
+    /// </summary>
+    private static IEnumerable<string> ProjectGlobs(ScenarioRun s)
+        => s_globProperties.Where(s.GlobalProperties.ContainsKey).Select(name => s.GlobalProperties[name]);
+
+    private static readonly string[] s_globProperties = ["GlobSpec", "GlobSpec2", "WildImport"];
 
     private static string Props(string name, string value) => $"<Project><PropertyGroup><{name}>{value}</{name}></PropertyGroup></Project>";
 
@@ -1246,8 +1266,11 @@ public sealed partial class DirectoryCacheInvalidation_Tests
         s.Log.Add($"{changes} changes during {builds} builds.");
     }
 
+    /// <summary>
+    /// Gets the WSL path of a Windows path, quoted for a command line, since the scenario root may contain spaces.
+    /// </summary>
     private static string WslPath(string windowsPath)
-        => $"/mnt/{char.ToLowerInvariant(windowsPath[0])}{windowsPath.Substring(2).Replace('\\', '/')}";
+        => $"\"/mnt/{char.ToLowerInvariant(windowsPath[0])}{windowsPath.Substring(2).Replace('\\', '/')}\"";
 
     private const string WindowsShell = "/mnt/c/Windows/System32/cmd.exe";
 

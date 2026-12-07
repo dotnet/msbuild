@@ -87,6 +87,7 @@ public sealed partial class DirectoryCacheInvalidation_Tests(ITestOutputHelper o
         {
             case Reuse.Glob:
                 run.ReusedGlob.ShouldBeTrue("The baseline's second build must reuse a stored glob result.");
+                run.GlobsNotReused.ShouldBeEmpty("The baseline's second build must reuse the stored result of each glob the scenario checks.");
                 break;
             case Reuse.MissingPath:
                 run.RecordedMissingPath.ShouldBeTrue("The baseline must record the probed path as missing.");
@@ -258,6 +259,11 @@ public sealed partial class DirectoryCacheInvalidation_Tests(ITestOutputHelper o
 
         internal bool ReusedGlob { get; private set; }
 
+        /// <summary>
+        /// The file specs of the scenario's globs whose stored results the baseline's second build didn't reuse.
+        /// </summary>
+        internal string[] GlobsNotReused { get; private set; } = [];
+
         internal bool RecordedMissingPath { get; private set; }
 
         internal bool IsActive => SkipReason is null && Error is null;
@@ -313,12 +319,21 @@ public sealed partial class DirectoryCacheInvalidation_Tests(ITestOutputHelper o
         {
             Dictionary<GlobResultCache.Entry, int> before = GetGlobResultUses();
             Check("baseline", "second build");
-            ReusedGlob = GetGlobResultUses().Any(pair => before.TryGetValue(pair.Key, out int lastUsed) && pair.Value > lastUsed);
+            string[] reused = SharedCache is { } shared
+                ? [.. shared.GlobResults.Where(pair => before.TryGetValue(pair.Value, out int lastUsed) && pair.Value.LastUsedBuild > lastUsed)
+                    .Select(pair => pair.Key)]
+                : [];
+            ReusedGlob = reused.Length != 0;
+
+            // Another glob of the project, over folders the scenario doesn't change, mustn't stand in for the scenario's own.
+            GlobsNotReused = [.. (Scenario.ReusedGlobs ?? ProjectGlobs)(this)
+                .Where(spec => !reused.Any(key => key.Contains($";i:{spec.Length}:{spec};", StringComparison.Ordinal)))];
             string? probe = Scenario.Probe is not null ? P(Scenario.Probe)
                 : GlobalProperties.TryGetValue("ProbePath", out string? path) ? path
                 : null;
             RecordedMissingPath = probe is not null && SharedCache?.ValidateMissingPath(probe) == DirectorySnapshotStatus.Valid;
-            Log.Add($"Baseline: {SharedCache?.GlobResults.Count} glob results stored, one reused: {ReusedGlob}; probed path recorded missing: {RecordedMissingPath}.");
+            Log.Add($"Baseline: {SharedCache?.GlobResults.Count} glob results stored, one reused: {ReusedGlob}, "
+                + $"not reused: [{string.Join(", ", GlobsNotReused)}]; probed path recorded missing: {RecordedMissingPath}.");
         }
 
         /// <summary>
@@ -609,6 +624,10 @@ public sealed partial class DirectoryCacheInvalidation_Tests(ITestOutputHelper o
         /// <summary>
         /// The results the scenarios compare: the items of the globs and the properties named <c>S_*</c>.
         /// </summary>
+        /// <remarks>
+        /// Sorted, because the order of a recursive glob's items isn't stable even without a cache: the glob lists sibling
+        /// folders in parallel and collects their files in a stack.
+        /// </remarks>
         internal static string[] Capture(ProjectInstance project)
             => [.. project.Items.Where(item => item.ItemType is "G" or "G2").Select(item => $"@({item.ItemType}) {item.EvaluatedInclude}")
                 .Concat(project.Properties.Where(property => property.Name.StartsWith("S_", StringComparison.Ordinal))
