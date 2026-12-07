@@ -1,0 +1,114 @@
+{
+  "$comment": "Machine-readable companion to documentation/release.md#maintained-branches. Keep synchronized when cutting or retiring release branches.",
+  "lastUpdated": "2026-12-07",
+  "branches": {
+    "main": {
+      "status": "active",
+      "requiresVersionPrefixBump": false,
+      "allowedAutoDeps": [
+        "dotnet/arcade",
+        "dotnet/roslyn",
+        "nuget/nuget.client",
+        "dotnet/source-build-reference-packages",
+        "dotnet/dotnet"
+      ],
+      "sdkBand": "11.0.1xx",
+      "notes": "Primary development branch"
+    },
+    "vs18.14": {
+      "status": "active",
+      "requiresVersionPrefixBump": false,
+      "allowedAutoDeps": [
+        "dotnet/arcade",
+        "dotnet/source-build-reference-packages",
+        "dotnet/dotnet"
+      ],
+      "sdkBand": null,
+      "notes": "Visual Studio 18.14"
+    },
+    "vs18.13": {
+      "status": "active",
+      "requiresVersionPrefixBump": false,
+      "allowedAutoDeps": [
+        "dotnet/arcade",
+        "dotnet/source-build-reference-packages",
+        "dotnet/dotnet"
+      ],
+      "sdkBand": null,
+      "notes": "Visual Studio 18.13"
+    },
+    "vs18.12": {
+      "status": "active",
+      "requiresVersionPrefixBump": false,
+      "allowedAutoDeps": [
+        "dotnet/arcade",
+        "dotnet/source-build-reference-packages",
+        "dotnet/dotnet"
+      ],
+      "sdkBand": "11.0.1xx",
+      "notes": "SDK 11.0.1xx (GA lifecycle)"
+    },
+    "vs18.11": {
+      "status": "active",
+      "requiresVersionPrefixBump": false,
+      "allowedAutoDeps": [
+        "dotnet/arcade",
+        "dotnet/source-build-reference-packages",
+        "dotnet/dotnet"
+      ],
+      "sdkBand": "10.0.4xx",
+      "notes": "LTSC 18.11 (unification with SDK 10.0.4xx tracked in #15540)"
+    },
+    "vs18.9": {
+      "status": "active",
+      "requiresVersionPrefixBump": true,
+      "allowedAutoDeps": [
+        "dotnet/arcade",
+        "dotnet/source-build-reference-packages",
+        "dotnet/dotnet"
+      ],
+      "sdkBand": "10.0.4xx",
+      "notes": "SDK 10.0.4xx; CheckVersionBumpOnReleaseBranches active"
+    },
+    "vs18.0": {
+      "status": "active",
+      "requiresVersionPrefixBump": true,
+      "allowedAutoDeps": [
+        "dotnet/arcade",
+        "dotnet/source-build-reference-packages",
+        "dotnet/dotnet"
+      ],
+      "sdkBand": "10.0.1xx",
+      "notes": "SDK 10.0.1xx; CheckVersionBumpOnReleaseBranches active"
+    },
+    "vs17.14": {
+      "status": "active",
+      "requiresVersionPrefixBump": true,
+      "allowedAutoDeps": [
+        "dotnet/arcade",
+        "dotnet/source-build-reference-packages",
+        "dotnet/dotnet"
+      ],
+      "sdkBand": null,
+      "notes": "Visual Studio 2022 17.14 LTSC; CheckVersionBumpOnReleaseBranches active"
+    },
+    "vs16.11": {
+      "status": "active",
+      "requiresVersionPrefixBump": false,
+      "allowedAutoDeps": [
+        "dotnet/arcade"
+      ],
+      "sdkBand": null,
+      "notes": "Visual Studio 2019 16.11 LTSC (servicing only when needed)"
+    },
+    "vs15.9": {
+      "status": "active",
+      "requiresVersionPrefixBump": false,
+      "allowedAutoDeps": [
+        "dotnet/arcade"
+      ],
+      "sdkBand": null,
+      "notes": "Visual Studio 2017 15.9 LTSC (servicing only when needed)"
+    }
+  }
+}

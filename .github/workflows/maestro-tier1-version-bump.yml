@@ -1,0 +1,159 @@
+name: "Maestro Tier 1 Servicing Version Bump"
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Servicing branch to sweep (e.g. vs18.9, vs18.0, vs17.14)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+concurrency:
+  group: maestro-version-bump-${{ inputs.base_ref }}
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    if: ${{ !github.event.repository.fork && vars.MAESTRO_AUTOMATION_MODE != 'off' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: maestro-fixer
+      deployment: false
+    steps:
+      - name: Validate base_ref input
+        shell: pwsh
+        env:
+          BASE_REF: ${{ inputs.base_ref }}
+        run: |
+          Set-StrictMode -Version Latest; $ErrorActionPreference = 'Stop'
+          if ($env:BASE_REF -notmatch '^vs[0-9]+\.[0-9]+$') {
+            throw "Invalid servicing base_ref: '$($env:BASE_REF)'"
+          }
+
+      - name: Checkout trusted scripts from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .maestro-trusted
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/scripts
+            .github/maestro-branches.json
+          sparse-checkout-cone-mode: false
+
+      - name: Mint Fixer GitHub App token (live mode only)
+        if: ${{ vars.MAESTRO_AUTOMATION_MODE == 'live' }}
+        id: fixer-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.MAESTRO_FIXER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MAESTRO_FIXER_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: read
+          permission-metadata: read
+
+      - name: Sweep open Maestro PRs targeting base_ref and apply byte-exact VersionPrefix bump
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIXER_TOKEN: ${{ steps.fixer-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          BASE_REF: ${{ inputs.base_ref }}
+          AUTOMATION_MODE: ${{ vars.MAESTRO_AUTOMATION_MODE }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          Import-Module ./.maestro-trusted/.github/workflows/scripts/MaestroAutomationCommon.psm1 -Force
+
+          $workDir = Join-Path $env:RUNNER_TEMP 'tier1-bump-repo'
+          if (Test-Path $workDir) { Remove-Item $workDir -Recurse -Force }
+          git clone --filter=blob:none --no-checkout "https://github.com/$($env:REPO).git" $workDir
+          git -C $workDir fetch origin $env:BASE_REF --depth=1
+
+          $baseCiPath = Join-Path $env:RUNNER_TEMP 'base-ci.yml'
+          $baseVpPath = Join-Path $env:RUNNER_TEMP 'base-versions.props'
+          git -C $workDir show "origin/$($env:BASE_REF):.vsts-dotnet-ci.yml" | Set-Content -Path $baseCiPath -Encoding utf8
+          git -C $workDir show "origin/$($env:BASE_REF):eng/Versions.props" | Set-Content -Path $baseVpPath -Encoding utf8
+
+          if ((Get-Content $baseCiPath -Raw) -notmatch 'CheckVersionBumpOnReleaseBranches') {
+            Write-Output "Branch $($env:BASE_REF) does not enforce CheckVersionBumpOnReleaseBranches; exiting."
+            exit 0
+          }
+
+          $prs = @(Invoke-GhApiJson -Endpoint "repos/$($env:REPO)/pulls?state=open&base=$([System.Uri]::EscapeDataString($env:BASE_REF))&per_page=30")
+          foreach ($pr in $prs) {
+            if ($pr.draft -or $pr.user.login -ne 'dotnet-maestro[bot]') { continue }
+            if ($null -eq $pr.head.repo -or $pr.head.repo.full_name -ne $env:REPO) { continue }
+            $labels = @($pr.labels | ForEach-Object { $_.name })
+            if (@($labels | Where-Object { $_ -in @('do-not-merge', 'blocked', 'merge-when-branch-open', 'maestro-ai-escalated') }).Count -gt 0) { continue }
+
+            $prov = Get-MaestroBranchProvenance -Repository $env:REPO -HeadRef $pr.head.ref -ExpectedHeadSha $pr.head.sha
+            if ($prov.status -notin @('pure_maestro', 'ai_modified') -or $prov.last_actor -eq 'msbuild-maestro-fixer[bot]') {
+              Write-Output "Skipping PR #$($pr.number): provenance=$($prov.status), last_actor=$($prov.last_actor)"
+              continue
+            }
+
+            git -C $workDir fetch origin $pr.head.ref --depth=5
+            git -C $workDir checkout -B $pr.head.ref "origin/$($pr.head.ref)"
+            $prVpPath = Join-Path $workDir 'eng/Versions.props'
+            $whatIf = ($env:AUTOMATION_MODE -ne 'live')
+            $res = (& ./.maestro-trusted/.github/workflows/scripts/Invoke-MaestroVersionBump.ps1 `
+              -BaseVersionsPropsPath $baseVpPath `
+              -PrVersionsPropsPath $prVpPath `
+              -TargetCiYamlPath $baseCiPath `
+              -WhatIfBump:$whatIf) | ConvertFrom-Json
+
+            if ($res.action -ne 'bumped') {
+              Write-Output "PR #$($pr.number): $($res.action) ($($res.reason))"
+              continue
+            }
+
+            if ($env:AUTOMATION_MODE -ne 'live') {
+              Write-Output "[SHADOW] Would bump PR #$($pr.number) ($($env:BASE_REF)) from $($res.old_version) to $($res.new_version)."
+              continue
+            }
+
+            git -C $workDir config user.name 'msbuild-maestro-fixer[bot]'
+            git -C $workDir config user.email 'msbuild-maestro-fixer[bot]@users.noreply.github.com'
+            git -C $workDir add eng/Versions.props
+            git -C $workDir commit -m "Bump servicing VersionPrefix to $($res.new_version)"
+            $pushedSha = (git -C $workDir rev-parse HEAD).Trim()
+
+            $basicAuth = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("x-access-token:$($env:FIXER_TOKEN)"))
+            git -C $workDir -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basicAuth" push origin "HEAD:refs/heads/$($pr.head.ref)"
+
+            $stateJson = [ordered]@{
+              tier        = 1
+              run_id      = [long]$env:RUN_ID
+              pushed_sha  = $pushedSha
+              old_version = $res.old_version
+              new_version = $res.new_version
+              base_ref    = $env:BASE_REF
+              rule_url    = "https://github.com/$($env:REPO)/blob/$($env:BASE_REF)/.vsts-dotnet-ci.yml"
+            } | ConvertTo-Json -Compress
+
+            $body = @"
+          Applied servicing ``VersionPrefix`` bump (``$($res.old_version)`` → ``$($res.new_version)``) in ``$($pushedSha.Substring(0,8))``. Waiting for ``msbuild-pr`` verification before notifying maintainers.
+
+          <details>
+          <summary>Structured data</summary>
+
+          ``````json
+          $stateJson
+          ``````
+
+          </details>
+          "@
+            $bodyFile = Join-Path $env:RUNNER_TEMP "tier1-comment-$($pr.number).md"
+            $body | Set-Content -Path $bodyFile -Encoding utf8
+            gh pr comment $pr.number --repo $env:REPO --body-file $bodyFile
+          }
+          exit 0

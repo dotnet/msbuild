@@ -60,15 +60,21 @@ on:
           - 'update_pull_request_branches'
           - 'validate'
           - 'forecast'
+          - 'compact_ledger'
       run_url:
         description: 'Run URL or run ID to replay safe outputs from (e.g. https://github.com/owner/repo/actions/runs/12345 or 12345). Required when operation is safe_outputs.'
+        required: false
+        type: string
+        default: ''
+      ledger:
+        description: 'Ledger name to compact when operation is compact_ledger (empty compacts every due ledger).'
         required: false
         type: string
         default: ''
   workflow_call:
     inputs:
       operation:
-        description: 'Optional maintenance operation to run (disable, enable, update, upgrade, safe_outputs, create_labels, activity_report, close_agentic_workflows_issues, update_pull_request_branches, validate, forecast)'
+        description: 'Optional maintenance operation to run (disable, enable, update, upgrade, safe_outputs, create_labels, activity_report, close_agentic_workflows_issues, update_pull_request_branches, validate, forecast, compact_ledger)'
         required: false
         type: string
         default: ''
@@ -77,10 +83,15 @@ on:
         required: false
         type: string
         default: ''
+      ledger:
+        description: 'Ledger name to compact when operation is compact_ledger (empty compacts every due ledger).'
+        required: false
+        type: string
+        default: ''
     outputs:
       operation_completed:
         description: 'The maintenance operation that was completed (empty when none ran or a scheduled job ran)'
-        value: ${{ jobs.run_operation.outputs.operation || (inputs.operation == 'safe_outputs' || inputs.operation == 'create_labels' || inputs.operation == 'activity_report' || inputs.operation == 'close_agentic_workflows_issues' || inputs.operation == 'update_pull_request_branches' || inputs.operation == 'validate' || inputs.operation == 'forecast') && inputs.operation || '' }}
+        value: ${{ jobs.run_operation.outputs.operation || (inputs.operation == 'safe_outputs' || inputs.operation == 'create_labels' || inputs.operation == 'activity_report' || inputs.operation == 'close_agentic_workflows_issues' || inputs.operation == 'update_pull_request_branches' || inputs.operation == 'validate' || inputs.operation == 'forecast' || inputs.operation == 'compact_ledger') && inputs.operation || '' }}
       applied_run_url:
         description: 'The run URL that safe outputs were applied from'
         value: ${{ jobs.apply_safe_outputs.outputs.run_url }}
@@ -166,7 +177,7 @@ jobs:
 
   run_operation:
     name: Run maintenance operation
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.operation != '' && inputs.operation != 'none' && inputs.operation != 'safe_outputs' && inputs.operation != 'create_labels' && inputs.operation != 'activity_report' && inputs.operation != 'close_agentic_workflows_issues' && inputs.operation != 'clean_cache_memories' && inputs.operation != 'update_pull_request_branches' && inputs.operation != 'validate' && inputs.operation != 'forecast' && (!(github.event.repository.fork)) }}
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.operation != '' && inputs.operation != 'none' && inputs.operation != 'safe_outputs' && inputs.operation != 'create_labels' && inputs.operation != 'activity_report' && inputs.operation != 'close_agentic_workflows_issues' && inputs.operation != 'clean_cache_memories' && inputs.operation != 'update_pull_request_branches' && inputs.operation != 'validate' && inputs.operation != 'forecast' && inputs.operation != 'compact_ledger' && (!(github.event.repository.fork)) }}
     runs-on: ubuntu-slim
     # Updates, upgrades, and workflow enable/disable operations need repository write access.
     permissions:
@@ -677,3 +688,268 @@ jobs:
             setupGlobals(core, github, context, exec, io, getOctokit);
             const { main } = require(path.join(actionsDir, 'run_validate_workflows.cjs'));
             await main();
+
+  ledger_compaction_plan:
+    name: Plan ledger compaction
+    if: ${{ (!(github.event.repository.fork)) && github.event_name != 'push' && (github.event_name != 'workflow_dispatch' && github.event_name != 'workflow_call' || inputs.operation == '' || inputs.operation == 'none' || inputs.operation == 'compact_ledger') }}
+    runs-on: ubuntu-slim
+    # Planning treats ledger content as untrusted and must remain read-only.
+    permissions:
+      contents: read
+    outputs:
+      plan_created: ${{ steps.plan_0.outputs.plan_created == 'true' }}
+      plans_uploaded: ${{ steps.upload_plans.outcome == 'success' }}
+      plan_0_created: ${{ steps.plan_0.outputs.plan_created }}
+    steps:
+      - name: Setup Scripts
+        uses: github/gh-aw-actions/setup@b907753c079ddd7d6829a0d8c24e02e818b4b45f # v1.4.0
+        with:
+          destination: ${{ runner.temp }}/gh-aw/actions
+
+      - name: Plan ledger compaction (maestro-resolutions, untrusted, read-only)
+        if: ${{ inputs.operation != 'compact_ledger' || inputs.ledger == '' || inputs.ledger == 'maestro-resolutions' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        id: plan_0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_AW_LEDGER_COMPACTION_CONFIG: |-
+            {
+              "branch_name": "ledgers/maestro-resolutions",
+              "compaction": {
+                "schedule": "weekly",
+                "min_segments": 32,
+                "max_segments": 128
+              },
+              "key": "record_key",
+              "max_patch_kb": 10,
+              "max_record_kb": 32,
+              "max_segment_kb": 100,
+              "name": "maestro-resolutions",
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "ready_labeled",
+                      "hold_flagged",
+                      "fix_pushed",
+                      "escalated",
+                      "curated"
+                    ],
+                    "type": "string"
+                  },
+                  "base_branch": {
+                    "type": "string"
+                  },
+                  "blocking_ref": {
+                    "type": "string"
+                  },
+                  "category": {
+                    "enum": [
+                      "A",
+                      "B",
+                      "C",
+                      "D",
+                      "E",
+                      "F",
+                      "G",
+                      "H",
+                      "I",
+                      "HOLD",
+                      "CLEAN"
+                    ],
+                    "type": "string"
+                  },
+                  "error_hash": {
+                    "type": "string"
+                  },
+                  "head_sha": {
+                    "type": "string"
+                  },
+                  "pr_number": {
+                    "type": "integer"
+                  },
+                  "proof_urls": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "record_key": {
+                    "type": "string"
+                  },
+                  "timestamp": {
+                    "type": "string"
+                  },
+                  "upstream_repo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "record_key",
+                  "pr_number",
+                  "base_branch",
+                  "upstream_repo",
+                  "head_sha",
+                  "action",
+                  "category",
+                  "timestamp"
+                ],
+                "type": "object"
+              },
+              "type": "table"
+            }
+          GH_AW_LEDGER_COMPACTION_TRIGGER: ${{ inputs.operation == 'compact_ledger' && 'requested' || 'scheduled' }}
+          GH_AW_LEDGER_COMPACTION_PLAN_FILE: ${{ runner.temp }}/gh-aw/ledger-compaction/plan-0.json
+        with:
+          script: |
+            const path = require('path');
+            const actionsDir = path.join(process.env.RUNNER_TEMP, 'gh-aw', 'actions');
+            const { setupGlobals } = require(path.join(actionsDir, 'setup_globals.cjs'));
+            setupGlobals(core, github, context, exec, io, getOctokit);
+            const { main } = require(path.join(actionsDir, 'ledger_compaction_plan.cjs'));
+            await main();
+
+      - name: Upload ledger compaction plans
+        if: ${{ steps.plan_0.outputs.plan_created == 'true' }}
+        id: upload_plans
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ledger-compaction-plans
+          path: ${{ runner.temp }}/gh-aw/ledger-compaction
+          retention-days: ${{ vars.GH_AW_DEFAULT_ARTIFACT_RETENTION_DAYS || '1' }}
+          if-no-files-found: error
+      - name: Report ledger compaction planning failures
+        if: ${{ steps.plan_0.outcome == 'failure' }}
+        run: exit 1
+
+  ledger_compaction_apply:
+    name: Apply ledger compaction
+    needs: ledger_compaction_plan
+    if: ${{ !cancelled() && needs.ledger_compaction_plan.outputs.plans_uploaded == 'true' && needs.ledger_compaction_plan.outputs.plan_created == 'true' }}
+    runs-on: ubuntu-slim
+    # Applying a validated plan commits updated ledger content.
+    permissions:
+      contents: write # Create or update repository contents.
+    steps:
+      - name: Setup Scripts
+        uses: github/gh-aw-actions/setup@b907753c079ddd7d6829a0d8c24e02e818b4b45f # v1.4.0
+        with:
+          destination: ${{ runner.temp }}/gh-aw/actions
+
+      - name: Download ledger compaction plans
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ledger-compaction-plans
+          path: ${{ runner.temp }}/gh-aw/ledger-compaction
+
+      - name: Validate and apply ledger compaction (maestro-resolutions, trusted)
+        if: ${{ needs.ledger_compaction_plan.outputs.plan_0_created == 'true' }}
+        id: apply_0
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_AW_LEDGER_COMPACTION_CONFIG: |-
+            {
+              "branch_name": "ledgers/maestro-resolutions",
+              "compaction": {
+                "schedule": "weekly",
+                "min_segments": 32,
+                "max_segments": 128
+              },
+              "key": "record_key",
+              "max_patch_kb": 10,
+              "max_record_kb": 32,
+              "max_segment_kb": 100,
+              "name": "maestro-resolutions",
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "ready_labeled",
+                      "hold_flagged",
+                      "fix_pushed",
+                      "escalated",
+                      "curated"
+                    ],
+                    "type": "string"
+                  },
+                  "base_branch": {
+                    "type": "string"
+                  },
+                  "blocking_ref": {
+                    "type": "string"
+                  },
+                  "category": {
+                    "enum": [
+                      "A",
+                      "B",
+                      "C",
+                      "D",
+                      "E",
+                      "F",
+                      "G",
+                      "H",
+                      "I",
+                      "HOLD",
+                      "CLEAN"
+                    ],
+                    "type": "string"
+                  },
+                  "error_hash": {
+                    "type": "string"
+                  },
+                  "head_sha": {
+                    "type": "string"
+                  },
+                  "pr_number": {
+                    "type": "integer"
+                  },
+                  "proof_urls": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "record_key": {
+                    "type": "string"
+                  },
+                  "timestamp": {
+                    "type": "string"
+                  },
+                  "upstream_repo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "record_key",
+                  "pr_number",
+                  "base_branch",
+                  "upstream_repo",
+                  "head_sha",
+                  "action",
+                  "category",
+                  "timestamp"
+                ],
+                "type": "object"
+              },
+              "type": "table"
+            }
+          GH_AW_LEDGER_COMPACTION_TRIGGER: ${{ inputs.operation == 'compact_ledger' && 'requested' || 'scheduled' }}
+          GH_AW_LEDGER_COMPACTION_PLAN_FILE: ${{ runner.temp }}/gh-aw/ledger-compaction/plan-0.json
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const path = require('path');
+            const actionsDir = path.join(process.env.RUNNER_TEMP, 'gh-aw', 'actions');
+            const { setupGlobals } = require(path.join(actionsDir, 'setup_globals.cjs'));
+            setupGlobals(core, github, context, exec, io, getOctokit);
+            const { main } = require(path.join(actionsDir, 'ledger_compaction_apply.cjs'));
+            await main();
+      - name: Report ledger compaction application failures
+        if: ${{ steps.apply_0.outcome == 'failure' }}
+        run: exit 1

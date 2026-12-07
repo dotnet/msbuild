@@ -1,0 +1,355 @@
+name: "Maestro PR Automation Dispatcher"
+
+on:
+  check_run:
+    types: [completed]
+  pull_request_target:
+    types: [opened, synchronize, reopened, unlabeled]
+  push:
+    branches:
+      - main
+      - 'vs*'
+  schedule:
+    - cron: "17 * * * *"   # Hourly safety-net sweep
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Optional single PR number to inspect (leave blank for full sweep)"
+        required: false
+        type: string
+
+permissions:
+  actions: write
+  checks: write
+  contents: read
+  issues: write
+  pull-requests: write
+
+# Single serialized sweep prevents concurrent double-dispatch races and strictly enforces the global PAT-pool cap.
+concurrency:
+  group: maestro-dispatch
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    if: >-
+      !github.event.repository.fork &&
+      vars.MAESTRO_AUTOMATION_MODE != 'off' &&
+      (
+        github.event_name != 'check_run' ||
+        (github.event.check_run.app.id == 9426 && github.event.check_run.name == 'msbuild-pr')
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout trusted scripts & branch config from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/scripts
+            .github/maestro-branches.json
+          sparse-checkout-cone-mode: false
+
+      - name: Run serialized idempotent Maestro PR sweep
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          AUTOMATION_MODE: ${{ vars.MAESTRO_AUTOMATION_MODE || 'shadow' }}
+          FILTER_PR: ${{ inputs.pr_number || '' }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          Import-Module ./.github/workflows/scripts/MaestroAutomationCommon.psm1 -Force
+
+          $branchesCfg = Get-Content ./.github/maestro-branches.json -Raw | ConvertFrom-Json
+          $maxGlobalActiveRuns = 3
+          $maxAttemptsPerSha   = 2
+          $maxAttempts14d      = 2
+          $maxDispatches24h    = 3
+
+          # Count active (queued + in_progress) runs across Advisor & Fixer to protect copilot-pat-pool.
+          function Get-WorkflowRuns([string]$WorkflowFile) {
+            try {
+              $r = Invoke-GhApiJson -Endpoint "repos/$($env:REPO)/actions/workflows/$WorkflowFile/runs?per_page=100"
+              return @($r.workflow_runs)
+            } catch {
+              return @()
+            }
+          }
+
+          $advisorRuns = @(Get-WorkflowRuns 'maestro-pr-advisor.agent.lock.yml')
+          $fixerRuns   = @(Get-WorkflowRuns 'maestro-pr-fixer.agent.lock.yml')
+          $activeCount = @(@($advisorRuns + $fixerRuns) | Where-Object { $_.status -in @('queued', 'in_progress', 'waiting', 'pending') }).Count
+          Write-Output "Active Maestro LLM runs: $activeCount / $maxGlobalActiveRuns (mode=$($env:AUTOMATION_MODE))"
+
+          $openPrs = @(Invoke-GhApiJson -Endpoint "repos/$($env:REPO)/pulls?state=open&per_page=100") | Where-Object {
+            -not $_.draft -and
+            $_.user.login -eq 'dotnet-maestro[bot]' -and
+            $null -ne $_.head.repo -and $_.head.repo.full_name -eq $env:REPO -and
+            $_.head.ref -match '^darc-' -and
+            ($env:FILTER_PR -eq '' -or $_.number -eq [int]$env:FILTER_PR)
+          }
+
+          $stalledPrs = New-Object System.Collections.Generic.List[object]
+          $tier1BranchesToSweep = New-Object System.Collections.Generic.HashSet[string]
+
+          foreach ($pr in $openPrs) {
+            $prNum   = [int]$pr.number
+            $headSha = [string]$pr.head.sha
+            $headRef = [string]$pr.head.ref
+            $baseRef = [string]$pr.base.ref
+            $upstream = Get-MaestroUpstreamFromTitle -Title $pr.title
+            $labels  = @($pr.labels | ForEach-Object { $_.name })
+
+            if (@($labels | Where-Object { $_ -in @('do-not-merge', 'blocked', 'merge-when-branch-open') }).Count -gt 0) {
+              Write-Output "PR #$prNum ($baseRef): hard-stop label present; skipping."
+              continue
+            }
+
+            $prov = Get-MaestroBranchProvenance -Repository $env:REPO -HeadRef $headRef -ExpectedHeadSha $headSha
+            if ($prov.status -eq 'api_lag') {
+              Write-Output "PR #$prNum ($baseRef): Activity API lagging behind $headSha; deferring."
+              continue
+            }
+            if ($prov.status -notin @('pure_maestro', 'ai_modified')) {
+              Write-Output "PR #$prNum ($baseRef): provenance=$($prov.status) ($($prov.reason)); hands off."
+              continue
+            }
+
+            # 1. Auto-clear expired holds (all blocking_refs closed/merged) and compute generation counter.
+            $generation = 1
+            if ($labels -contains 'maestro-ai-needs-review') {
+              $comments = @(Invoke-GhApiJson -Endpoint "repos/$($env:REPO)/issues/$prNum/comments?per_page=50")
+              $holdComment = $comments | Where-Object { $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"verdict"\s*:\s*"HOLD"' } | Select-Object -Last 1
+              if ($null -ne $holdComment -and $holdComment.body -match '```json\s*(\{[\s\S]*?\})\s*```') {
+                try {
+                  $holdData = $Matches[1] | ConvertFrom-Json
+                  $refs = @($holdData.blocking_refs | Where-Object { $_ -match '^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)$' })
+                  if ($refs.Count -gt 0) {
+                    $allClosed = $true
+                    foreach ($ref in $refs) {
+                      $null = $ref -match '^([^#]+)#([0-9]+)$'
+                      $refIssue = Invoke-GhApiJson -Endpoint "repos/$($Matches[1])/issues/$($Matches[2])"
+                      if ($refIssue.state -eq 'open') { $allClosed = $false; break }
+                    }
+                    if ($allClosed -and $env:AUTOMATION_MODE -eq 'live') {
+                      Write-Output "PR #$prNum: all blocking_refs closed; clearing maestro-ai-needs-review and re-evaluating."
+                      gh pr edit $prNum --repo $env:REPO --remove-label 'maestro-ai-needs-review'
+                      $labels = @($labels | Where-Object { $_ -ne 'maestro-ai-needs-review' })
+                    }
+                  }
+                } catch {
+                  Write-Warning "PR #$prNum: could not parse HOLD comment data: $($_.Exception.Message)"
+                }
+              }
+            }
+
+            # Compute next generation for Advisor runs on this (PR, headSha)
+            $priorAdvisorOnSha = @($advisorRuns | Where-Object { $_.display_title -match "^maestro-hold #$prNum sha=$headSha g=(\d+)$" })
+            $generation = $priorAdvisorOnSha.Count + 1
+
+            # Inspect msbuild-pr check run on current headSha
+            $checksResp = Invoke-GhApiJson -Endpoint "repos/$($env:REPO)/commits/$headSha/check-runs?per_page=100"
+            $msbuildPr  = @($checksResp.check_runs) | Where-Object { $_.name -eq 'msbuild-pr' -and $_.app.id -eq 9426 } | Sort-Object completed_at -Descending | Select-Object -First 1
+
+            # Check for missing msbuild-pr outage (>2h old PR with zero msbuild-pr check runs)
+            $prAgeHours = ((Get-Date).ToUniversalTime() - ([DateTime]$pr.updated_at).ToUniversalTime()).TotalHours
+            if ($null -eq $msbuildPr) {
+              if ($prAgeHours -gt 2 -and $pr.mergeable -ne $false) {
+                $stalledPrs.Add([pscustomobject]@{ number = $prNum; base = $baseRef; title = $pr.title; url = $pr.html_url })
+              }
+              # Pre-emptive Tier 1 servicing version bump on legacy vs* branches even before CI finishes!
+              $bProp = $branchesCfg.branches.PSObject.Properties[$baseRef]
+              if ($null -ne $bProp -and $bProp.Value.requiresVersionPrefixBump -eq $true -and $prov.last_actor -ne 'msbuild-maestro-fixer[bot]') {
+                [void]$tier1BranchesToSweep.Add($baseRef)
+              }
+              continue
+            }
+
+            if ($msbuildPr.status -ne 'completed') {
+              Write-Output "PR #$prNum ($baseRef): msbuild-pr still $($msbuildPr.status); waiting."
+              continue
+            }
+
+            # Validate AzDO build PR binding & dual-SHA staleness
+            $buildId = $null
+            if ($msbuildPr.details_url -match 'buildId=(\d+)') { $buildId = $Matches[1] }
+
+            # --- ROUTE A: Green + AI-Modified (Fixer pushed) -> Deterministic Reporter (NO auto-approve!) ---
+            if ($msbuildPr.conclusion -eq 'success' -and $prov.status -eq 'ai_modified') {
+              if ($labels -contains 'maestro-ai-fixed-needs-review') { continue }
+              $fixerSha = $prov.fixer_shas[-1]
+              $commitUrl = "https://github.com/$($env:REPO)/pull/$prNum/commits/$fixerSha"
+              $passingUrl = [string]$msbuildPr.details_url
+
+              # Find latest silent comment verified via gh-aw footer or Tier 1 JSON run_id
+              $comments = @(Invoke-GhApiJson -Endpoint "repos/$($env:REPO)/issues/$prNum/comments?per_page=100")
+              $analysisUrl = $null
+              $tier1Data   = $null
+              $tier2Data   = $null
+              foreach ($c in ($comments | Sort-Object id -Descending)) {
+                if ($c.user.login -ne 'github-actions[bot]') { continue }
+                if ($c.body -match '```json\s*(\{[\s\S]*?"tier"\s*:\s*1[\s\S]*?\})\s*```') {
+                  try {
+                    $d = $Matches[1] | ConvertFrom-Json
+                    $run = Invoke-GhApiJson -Endpoint "repos/$($env:REPO)/actions/runs/$($d.run_id)"
+                    if ($run.path -eq '.github/workflows/maestro-tier1-version-bump.yml') {
+                      $tier1Data = $d; $analysisUrl = $c.html_url; break
+                    }
+                  } catch {}
+                }
+                $runLinks = @([regex]::Matches($c.body, "https://github\.com/$([regex]::Escape($env:REPO))/actions/runs/(\d+)"))
+                if ($runLinks.Count -gt 0) {
+                  $lastRunId = $runLinks[-1].Groups[1].Value
+                  try {
+                    $run = Invoke-GhApiJson -Endpoint "repos/$($env:REPO)/actions/runs/$lastRunId"
+                    if ($run.path -eq '.github/workflows/maestro-pr-fixer.agent.lock.yml' -and $run.display_title -match "^maestro-fix #$prNum ") {
+                      if ($c.body -match '```json\s*(\{[\s\S]*?"category"[\s\S]*?\})\s*```') {
+                        $tier2Data = $Matches[1] | ConvertFrom-Json
+                      }
+                      $analysisUrl = $c.html_url; break
+                    }
+                  } catch {}
+                }
+              }
+
+              $msgLines = New-Object System.Collections.Generic.List[string]
+              if ($null -ne $tier1Data) {
+                $ruleUrl = if ($tier1Data.rule_url -match '^https://github\.com/dotnet/') { $tier1Data.rule_url } else { "https://github.com/$($env:REPO)/blob/$baseRef/.vsts-dotnet-ci.yml" }
+                $msgLines.Add("@dotnet/kitten Applied servicing ``VersionPrefix`` bump (``$($tier1Data.old_version)`` → ``$($tier1Data.new_version)``) per [``.vsts-dotnet-ci.yml``]($ruleUrl) and ``msbuild-pr`` is green. **Human review and approval required.**")
+                $msgLines.Add('')
+                $msgLines.Add("- **Change:** [``eng/Versions.props`` commit ``$($fixerSha.Substring(0,8))``]($commitUrl)")
+                $msgLines.Add("- **Verification:** [``msbuild-pr`` build #$buildId]($passingUrl) succeeded on ``$($headSha.Substring(0,8))``.")
+              } else {
+                $cat = if ($tier2Data -and $tier2Data.category -match '^[B-I]$') { $tier2Data.category } else { 'Tier 2' }
+                $msgLines.Add("@dotnet/kitten Automated fix applied (Category ``$cat``) and ``msbuild-pr`` is green. **Human review and approval required.**")
+                $msgLines.Add('')
+                if ($tier2Data -and $tier2Data.PSObject.Properties['failing_log_url'] -and $tier2Data.failing_log_url -match '^https://dev\.azure\.com/dnceng-public/') {
+                  $msgLines.Add("- **Failing CI:** [original ``msbuild-pr`` log]($($tier2Data.failing_log_url))")
+                } elseif ($tier2Data -and $tier2Data.error_hash -match '^conflict:') {
+                  $msgLines.Add("- **Trigger:** Merge conflict detected against ``$baseRef``")
+                }
+                $precs = if ($tier2Data -and $tier2Data.PSObject.Properties['precedent_prs']) { @($tier2Data.precedent_prs | Where-Object { $_ -match '^#[0-9]+$' }) } else { @() }
+                $precSuffix = if ($precs.Count -gt 0) { " (precedents: $($precs -join ', '))" } else { '' }
+                $msgLines.Add("- **Change:** [commit ``$($fixerSha.Substring(0,8))``]($commitUrl)$precSuffix")
+                if ($analysisUrl) { $msgLines.Add("- **Analysis:** [diagnosis & reasoning]($analysisUrl)") }
+                $msgLines.Add("- **Verification:** [``msbuild-pr`` build #$buildId]($passingUrl) succeeded on ``$($headSha.Substring(0,8))``.")
+              }
+              if ($headSha -ne $fixerSha) {
+                $msgLines.Add("- **Note:** Maestro appended newer commit(s) after ``$($fixerSha.Substring(0,8))``; ``msbuild-pr`` passed on ``$($headSha.Substring(0,8))``.")
+              }
+
+              if ($env:AUTOMATION_MODE -eq 'live') {
+                $f = Join-Path $env:RUNNER_TEMP "report-$prNum.md"
+                ($msgLines -join "`n") | Set-Content -Path $f -Encoding utf8
+                gh pr comment $prNum --repo $env:REPO --body-file $f
+                gh pr edit $prNum --repo $env:REPO --add-label 'maestro-ai-fixed-needs-review'
+              } else {
+                Write-Output "[SHADOW] Would post Reporter comment on PR #$prNum:`n$($msgLines -join "`n")"
+              }
+              continue
+            }
+
+            # --- ROUTE B: Green + Pure Maestro -> Readiness & Hold Advisor (Workflow A) ---
+            if ($msbuildPr.conclusion -eq 'success' -and $prov.status -eq 'pure_maestro') {
+              if ($labels -contains 'maestro-ai-ready' -or $labels -contains 'maestro-ai-needs-review') { continue }
+              if ($priorAdvisorOnSha.Count -ge 1) { continue }
+              if ($activeCount -ge $maxGlobalActiveRuns) {
+                Write-Output "Global concurrency cap reached ($activeCount/$maxGlobalActiveRuns); deferring Advisor for PR #$prNum."
+                continue
+              }
+              Write-Output "Dispatching Workflow A (Advisor) for PR #$prNum ($baseRef @ $($headSha.Substring(0,8)) g=$generation)"
+              gh workflow run maestro-pr-advisor.agent.lock.yml --repo $env:REPO `
+                -f pr_number="$prNum" `
+                -f expected_head_sha="$headSha" `
+                -f head_ref="$headRef" `
+                -f base_ref="$baseRef" `
+                -f generation="$generation"
+              $activeCount++
+              continue
+            }
+
+            # --- ROUTE C: Failed msbuild-pr -> Tier 1 Bumper FIRST, else Tier 2 Fixer (Workflow B) ---
+            if ($msbuildPr.conclusion -in @('failure', 'timed_out') -and $labels -notcontains 'maestro-ai-escalated') {
+              # Remove stale maestro-ai-ready if CI regressed
+              if ($labels -contains 'maestro-ai-ready' -and $env:AUTOMATION_MODE -eq 'live') {
+                gh pr edit $prNum --repo $env:REPO --remove-label 'maestro-ai-ready'
+              }
+
+              $failJson = & ./.github/workflows/scripts/Get-MaestroPrFailures.ps1 -Repository $env:REPO -PrNumber $prNum -BuildId $buildId -Normalize | ConvertFrom-Json
+
+              # Tier 1 version bump takes strict precedence over Tier 2 LLM Fixer
+              $bProp = $branchesCfg.branches.PSObject.Properties[$baseRef]
+              if ($failJson.version_bump_only -or ($null -ne $bProp -and $bProp.Value.requiresVersionPrefixBump -eq $true -and $prov.last_actor -ne 'msbuild-maestro-fixer[bot]')) {
+                [void]$tier1BranchesToSweep.Add($baseRef)
+                continue
+              }
+
+              # Check 24h total dispatch cap + per-SHA & 14d cross-SHA agent caps
+              $cutoff24h = (Get-Date).ToUniversalTime().AddHours(-24)
+              $cutoff14d = (Get-Date).ToUniversalTime().AddDays(-14)
+              $dispatches24h = @($fixerRuns | Where-Object {
+                $_.display_title -match "^maestro-fix #$prNum " -and ([DateTime]$_.created_at).ToUniversalTime() -ge $cutoff24h
+              }).Count
+              if ($dispatches24h -ge $maxDispatches24h) {
+                Write-Output "PR #$prNum hit 24h total dispatch cap ($dispatches24h/$maxDispatches24h); skipping."
+                continue
+              }
+
+              $maestroBaseSha = $headSha
+              $errHash = [string]$failJson.error_hash
+              $shaAttempts = @($fixerRuns | Where-Object { $_.display_title -match "^maestro-fix #$prNum .* m=$maestroBaseSha " }).Count
+              $errAttempts14d = @($fixerRuns | Where-Object {
+                $_.display_title -match "^maestro-fix #\d+ $([regex]::Escape($baseRef)) $([regex]::Escape($upstream)) .* e=$([regex]::Escape($errHash)) " -and
+                ([DateTime]$_.created_at).ToUniversalTime() -ge $cutoff14d
+              }).Count
+
+              if ($shaAttempts -ge $maxAttemptsPerSha -or $errAttempts14d -ge $maxAttempts14d) {
+                Write-Output "PR #$prNum exhausted caps (sha=$shaAttempts/$maxAttemptsPerSha, 14d=$errAttempts14d/$maxAttempts14d); escalating."
+                if ($env:AUTOMATION_MODE -eq 'live') {
+                  $failUrl = if ($failJson.failed_jobs.Count -gt 0) { $failJson.failed_jobs[0].log_url } else { $failJson.build_url }
+                  $esc = "@dotnet/kitten Automated remediation exhausted retry caps for error hash ``$errHash``. **Human investigation required.**`n`n- **Failing CI:** [``msbuild-pr`` build #$buildId]($failUrl)"
+                  $ef = Join-Path $env:RUNNER_TEMP "esc-$prNum.md"
+                  $esc | Set-Content -Path $ef -Encoding utf8
+                  gh pr comment $prNum --repo $env:REPO --body-file $ef
+                  gh pr edit $prNum --repo $env:REPO --add-label 'maestro-ai-escalated'
+                }
+                continue
+              }
+
+              if ($activeCount -ge $maxGlobalActiveRuns) {
+                Write-Output "Global concurrency cap reached ($activeCount/$maxGlobalActiveRuns); deferring Fixer for PR #$prNum."
+                continue
+              }
+
+              $nextAttempt = $shaAttempts + 1
+              Write-Output "Dispatching Workflow B (Fixer) for PR #$prNum ($baseRef $upstream err=$errHash attempt=$nextAttempt)"
+              gh workflow run maestro-pr-fixer.agent.lock.yml --repo $env:REPO `
+                -f pr_number="$prNum" `
+                -f expected_head_sha="$headSha" `
+                -f maestro_base_sha="$maestroBaseSha" `
+                -f head_ref="$headRef" `
+                -f base_ref="$baseRef" `
+                -f upstream="$upstream" `
+                -f error_hash="$errHash" `
+                -f attempt_number="$nextAttempt"
+              $activeCount++
+            }
+          }
+
+          # Dispatch Tier 1 servicing version bump sweeps (one per branch)
+          foreach ($br in $tier1BranchesToSweep) {
+            Write-Output "Dispatching Tier 1 VersionPrefix sweep for branch $br"
+            gh workflow run maestro-tier1-version-bump.yml --repo $env:REPO -f base_ref="$br"
+          }
+
+          if ($stalledPrs.Count -gt 0) {
+            Write-Output "Detected $($stalledPrs.Count) open Maestro PR(s) >2h without msbuild-pr check runs:"
+            $stalledPrs | ForEach-Object { Write-Output "  - #$($_.number) ($($_.base)): $($_.title) $($_.url)" }
+          }
+          exit 0
