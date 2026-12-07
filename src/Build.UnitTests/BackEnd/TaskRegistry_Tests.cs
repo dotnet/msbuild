@@ -34,6 +34,16 @@ namespace Microsoft.Build.UnitTests.BackEnd
         }
     }
 
+    [MSBuildMultiThreadableTask]
+    public class FallbackAssemblyTestTask : Task
+    {
+        public override bool Execute()
+        {
+            Log.LogMessage(MessageImportance.High, "FallbackAssemblyTestTask executed");
+            return true;
+        }
+    }
+
     /// <summary>
     /// Test the task registry
     /// </summary>
@@ -1443,6 +1453,76 @@ namespace Microsoft.Build.UnitTests.BackEnd
             result.ShouldHaveSucceeded();
             logger.AssertNoErrors();
             TrackingCustomTaskFactoryBase.ConstructorCalls.ShouldBe(0);
+        }
+
+        [Theory]
+        [InlineData(true, null)]
+        [InlineData(false, "1")]
+        public void NonMatchingCustomTaskFactoryFallsBackToAssemblyTask(bool isMultiThreadedBuild, string forceOutOfProcValue)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", forceOutOfProcValue);
+            TrackingCustomTaskFactoryBase.ResetCounters();
+
+            // Register a custom task factory under the short name first, then an assembly task under the same short name.
+            // Invoking the fully-qualified name must skip the non-matching custom factory and fall back to the assembly task.
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            string assemblyLocation = typeof(FallbackAssemblyTestTask).Assembly.Location;
+            TransientTestFile projectFile = folder.CreateFile("fallback-custom-factory.proj", $"""
+                <Project>
+                    <UsingTask TaskName="{nameof(FallbackAssemblyTestTask)}"
+                               TaskFactory="{typeof(ThrowingConstructorTaskFactory).FullName}"
+                               AssemblyFile="{assemblyLocation}" />
+                    <UsingTask TaskName="{nameof(FallbackAssemblyTestTask)}"
+                               AssemblyFile="{assemblyLocation}" />
+                    <Target Name="Build">
+                        <{typeof(FallbackAssemblyTestTask).FullName} />
+                    </Target>
+                </Project>
+                """);
+
+            MockLogger logger = new(_output);
+            BuildParameters parameters = new()
+            {
+                MultiThreaded = isMultiThreadedBuild,
+                EnableNodeReuse = false,
+                Loggers = [logger],
+            };
+
+            using BuildManager manager = new();
+            BuildResult result = manager.Build(
+                parameters,
+                new BuildRequestData(projectFile.Path, new Dictionary<string, string>(), null, ["Build"], null));
+
+            result.ShouldHaveSucceeded();
+            logger.AssertNoErrors();
+            logger.FullLog.ShouldContain("FallbackAssemblyTestTask executed");
+            TrackingCustomTaskFactoryBase.ConstructorCalls.ShouldBe(0);
+            TrackingCustomTaskFactoryBase.InitializeCalls.ShouldBe(0);
+        }
+
+        [Fact]
+        public void ShortNameInvocationOfQualifiedCustomTaskFactoryStillRejectedInMultiThreadedMode()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", null);
+            TrackingCustomTaskFactoryBase.ResetCounters();
+
+            TaskRegistry registry = CreateCustomFactoryRegistry("Acme.CustomTask1", typeof(ThrowingConstructorTaskFactory));
+
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(() =>
+                registry.GetRegisteredTask(
+                    "CustomTask1",
+                    "none",
+                    TaskHostParameters.Empty,
+                    exactMatchRequired: false,
+                    new TargetLoggingContext(_loggingService, new BuildEventContext(1, 1, BuildEventContext.InvalidProjectContextId, 1)),
+                    ElementLocation.Create("none", 1, 2),
+                    isMultiThreadedBuild: true));
+
+            exception.ErrorCode.ShouldBe("MSB4291");
+            TrackingCustomTaskFactoryBase.ConstructorCalls.ShouldBe(0);
+            TrackingCustomTaskFactoryBase.InitializeCalls.ShouldBe(0);
         }
 
         private TaskRegistry CreateCustomFactoryRegistry(string taskName, Type factoryType)
