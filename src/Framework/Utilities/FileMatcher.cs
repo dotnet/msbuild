@@ -162,6 +162,9 @@ namespace Microsoft.Build.Shared
         private readonly Func<string, bool> _directoryExists;
         private readonly Func<string, bool, bool> _rememberDirectoryExists;
 
+        // The listings this matcher's evaluation keeps, when it uses the shared directory cache.
+        private readonly ConcurrentDictionary<string, IReadOnlyList<string>> _evaluationListings;
+
         /// <summary>
         /// The Default FileMatcher does not cache directory enumeration.
         /// </summary>
@@ -232,6 +235,7 @@ namespace Microsoft.Build.Shared
                 _globResultCache = new GlobResultCache(directoryListingCache);
                 _directoryExists = fileSystem.DirectoryExists;
                 _rememberDirectoryExists = fileSystem is CachingFileSystemWrapper wrapper ? wrapper.RememberDirectoryExists : null;
+                _evaluationListings = getFileSystemDirectoryEntriesCache;
                 _usesFileSystemEntryCache = true;
                 _getFileSystemEntries = CreateDirectoryListingEnumeration(
                     directoryListingCache,
@@ -270,7 +274,9 @@ namespace Microsoft.Build.Shared
             out GlobResultCache.SnapshotValidator validateSnapshot)
         {
             Func<FileSystemEntity, string, IReadOnlyList<string>> listShared = (type, path)
-                => cache.TryGet(path, type, out IReadOnlyList<string> entries) ? entries : ListAndStore(cache, enumerate, type, path);
+                => !cache.TryGet(path, type, out IReadOnlyList<string> entries) ? ListAndStore(cache, enumerate, type, path)
+                    : cache.ShouldRecheckHit() ? RecheckListing(cache, enumerate, type, path, entries)
+                    : entries;
 
             Func<FileSystemEntity, string, IReadOnlyList<string>> list = fileEntryExpansionCache is null
                 ? listShared
@@ -284,6 +290,28 @@ namespace Microsoft.Build.Shared
             listDirectory = list;
             validateSnapshot = (path, type, version) => ValidateSnapshot(cache, fileEntryExpansionCache, path, type, version);
             return (type, path, pattern, directory, strip) => FilterDirectoryEntries(list(type, path), pattern, directory, strip);
+        }
+
+        /// <summary>
+        /// Lists a directory whose cached listing was just reused, and uses that listing only if it still matches the disk; see
+        /// <see cref="DirectoryCacheRecheck"/>.
+        /// </summary>
+        private static IReadOnlyList<string> RecheckListing(DirectoryListingCache cache, GetFileSystemEntriesWithStatus enumerate,
+            FileSystemEntity type, string path, IReadOnlyList<string> cached)
+        {
+            IReadOnlyList<string> fresh;
+            try
+            {
+                fresh = enumerate(type, path, out bool listed);
+                fresh = listed ? fresh : null;
+            }
+            catch (Exception ex) when (IsIoRelatedExceptionOrAggregate(ex))
+            {
+                // The folder may be gone already. The check is inconclusive, as for a glob, rather than failing the glob.
+                fresh = null;
+            }
+
+            return cache.RecheckListing(path, type, cached, fresh);
         }
 
         /// <summary>
@@ -1924,9 +1952,15 @@ namespace Microsoft.Build.Shared
                                         _globResultCache.Statistics.Record(DirectoryCacheCounter.GlobNotShareable, enumerationKey);
                                     }
                                     if (share && _globResultCache is not null
-                                        && _globResultCache.TryGet(enumerationKey, _validateDirectorySnapshot, _directoryExists, out string[] sharedFiles, _rememberDirectoryExists))
+                                        && _globResultCache.TryGet(enumerationKey, _validateDirectorySnapshot, _directoryExists, _rememberDirectoryExists, out GlobResultCache.Entry? sharedEntry))
                                     {
-                                        return sharedFiles;
+                                        return _globResultCache.ShouldRecheckHit()
+                                            ? _globResultCache.Recheck(
+                                                enumerationKey,
+                                                sharedEntry,
+                                                GetFilesWithoutCache(projectDirectoryUnescaped, filespecUnescaped, excludeSpecsUnescaped, selection),
+                                                ForgetDependency)
+                                            : sharedEntry.Files;
                                     }
                                     var collector = share ? new GlobResultCache.Collector() : null;
                                     (fileList, action, excludeFileSpec, globFailure) = GetFilesForImplementation(
@@ -1971,6 +2005,54 @@ namespace Microsoft.Build.Shared
             {
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Expands a glob from the disk, without the shared directory cache or the evaluation's file system caches, to check a
+        /// glob result that was just reused; see <see cref="DirectoryCacheRecheck"/>.
+        /// </summary>
+        /// <returns>The files, or <see langword="null"/> if the glob failed.</returns>
+        private string[]? GetFilesWithoutCache(string? projectDirectoryUnescaped, string filespecUnescaped, List<string>? excludeSpecsUnescaped, DriverSelection selection)
+        {
+            IFileSystem fileSystem = FileSystems.WithoutCaching(_fileSystem);
+            var matcher = new FileMatcher(
+                fileSystem,
+                (entityType, path, pattern, projectDirectory, stripProjectDirectory) =>
+                    GetAccessibleFileSystemEntries(fileSystem, entityType, path, pattern, projectDirectory, stripProjectDirectory),
+
+                // A listing cache of its own, empty, so that it lists whole folders and matches names like a glob over the
+                // cached listings. Passing the pattern to the file system would match by its rules, which on Linux respect case.
+                getFileSystemDirectoryEntriesCache: new ConcurrentDictionary<string, IReadOnlyList<string>>(),
+                _implementation,
+                _allowDirectEnumeration,
+                _caseFolding);
+            try
+            {
+                (string[] files, _, _, string? globFailure) = matcher.GetFilesForImplementation(
+                    projectDirectoryUnescaped,
+                    filespecUnescaped,
+                    excludeSpecsUnescaped,
+                    selection);
+                return globFailure is null ? files : null;
+            }
+            catch (Exception ex) when (IsIoRelatedExceptionOrAggregate(ex))
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Forgets what this matcher's evaluation keeps about a folder that a stale glob result depended on, so that later globs
+        /// in the evaluation read it again.
+        /// </summary>
+        private void ForgetDependency(GlobResultCache.Dependency dependency)
+        {
+            if (dependency.IsListing)
+            {
+                _evaluationListings?.TryRemove(GetDirectoryEntryCacheKey(dependency.Entities, dependency.Path), out _);
+            }
+
+            (_fileSystem as CachingFileSystemWrapper)?.ForgetDirectoryExists(dependency.Path);
         }
 #nullable disable
 

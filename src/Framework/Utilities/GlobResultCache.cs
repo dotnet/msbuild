@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared.FileSystem;
@@ -96,14 +97,29 @@ internal sealed class GlobResultCache
     internal bool TryGet(string key, SnapshotValidator validateSnapshot, Func<string, bool> directoryExists, out string[] files,
         Func<string, bool, bool>? rememberDirectory = null)
     {
-        if (_listings.GlobResults.TryGetValue(key, out Entry? entry))
+        if (TryGet(key, validateSnapshot, directoryExists, rememberDirectory, out Entry? entry))
+        {
+            files = entry.Files;
+            return true;
+        }
+
+        files = [];
+        return false;
+    }
+
+    /// <summary>
+    /// Gets a stored glob result like the other overload, as the entry, which a check against the disk needs.
+    /// </summary>
+    internal bool TryGet(string key, SnapshotValidator validateSnapshot, Func<string, bool> directoryExists,
+        Func<string, bool, bool>? rememberDirectory, [NotNullWhen(true)] out Entry? entry)
+    {
+        if (_listings.GlobResults.TryGetValue(key, out entry))
         {
             DirectorySnapshotStatus status = Check(entry.Dependencies, validateSnapshot, directoryExists, rememberDirectory);
             if (status == DirectorySnapshotStatus.Valid)
             {
                 _listings.MarkUsed(entry);
                 _listings.Statistics.Record(DirectoryCacheCounter.GlobHits, key);
-                files = entry.Files;
                 return true;
             }
 
@@ -122,9 +138,20 @@ internal sealed class GlobResultCache
             _listings.Statistics.Record(DirectoryCacheCounter.GlobMissesNotCached, key);
         }
 
-        files = [];
+        entry = null;
         return false;
     }
+
+    /// <summary>
+    /// Whether the glob hit just found should be checked against the disk; see <see cref="DirectoryCacheRecheck"/>.
+    /// </summary>
+    internal bool ShouldRecheckHit() => _listings.ShouldRecheckHit();
+
+    /// <summary>
+    /// Compares a glob hit with the glob expanded from the disk; see <see cref="DirectoryListingCache.RecheckGlob"/>.
+    /// </summary>
+    internal string[] Recheck(string key, Entry entry, string[]? fresh, Action<Dependency>? forget)
+        => _listings.RecheckGlob(key, entry, fresh, forget);
 
     /// <summary>
     /// Stores a glob result with the dependencies <paramref name="collector"/> recorded, if a later evaluation can check them.

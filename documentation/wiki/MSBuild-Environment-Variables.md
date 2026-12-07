@@ -50,3 +50,5 @@ Some of the env variables listed here are unsupported, meaning there is no guara
   - Total time in milliseconds that `MSBuild.exe` on .NET Framework waits on exit to save or upload telemetry. The default is `10000`, and `0` means don't wait. In CI the upload gets up to 80% of it, and the rest is kept for saving the events locally if the upload doesn't complete. See [Delivery](../VS-Telemetry-Data.md#delivery).
 - `MSBUILD_TELEMETRY_DIAGNOSTICS=1`
   - Writes telemetry status messages, without event data, to standard error.
+- `MSBUILDDIRECTORYCACHEVERIFY=1`
+  - Checks every hit of the shared directory cache against the disk and uses the disk's answer when they differ. Each stale hit is counted in telemetry and written as a `DirectoryCacheStaleHit` event of the `DirectoryCache` EventSource keyword. By default a small sample of hits is checked; `0` checks none. See [the directory cache spec](../specs/directory-cache.md#checking-hits-against-the-disk).

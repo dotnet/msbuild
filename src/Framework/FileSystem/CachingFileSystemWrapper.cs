@@ -103,6 +103,16 @@ namespace Microsoft.Build.Shared.FileSystem
         internal bool RememberDirectoryExists(string path, bool exists) => _directoryExistenceCache.GetOrAdd(path, exists) == exists;
 
         /// <summary>
+        /// Forgets whether a directory exists, after a reused glob result that depended on it turned out stale, so that the next
+        /// question reads the disk.
+        /// </summary>
+        internal void ForgetDirectoryExists(string path)
+        {
+            _directoryExistenceCache.TryRemove(path, out _);
+            _fileOrDirectoryExistenceCache.TryRemove(path, out _);
+        }
+
+        /// <summary>
         /// Answers an existence probe. A path proven missing by an unchanged stamp of its nearest existing ancestor needs no
         /// probe, and a path found missing is recorded for later evaluations, if a stamp can prove it.
         /// </summary>
@@ -111,7 +121,15 @@ namespace Microsoft.Build.Shared.FileSystem
             DirectorySnapshotStatus? recorded = _directoryListingCache?.ProbeMissingPath(path);
             if (recorded == DirectorySnapshotStatus.Valid)
             {
-                return false;
+                // A sample of hits, or all of them in verify mode, is checked against the disk; see DirectoryCacheRecheck.
+                if (!_directoryListingCache!.ShouldRecheckHit())
+                {
+                    return false;
+                }
+
+                bool existsNow = probe(path);
+                _directoryListingCache.RecheckMissingPath(path, existsNow);
+                return existsNow;
             }
 
             bool exists = probe(path);

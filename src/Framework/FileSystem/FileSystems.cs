@@ -20,10 +20,7 @@ namespace Microsoft.Build.Shared.FileSystem
         /// </summary>
         internal static bool SupportsDirectoryCache(IFileSystem fileSystem)
         {
-            while (fileSystem is CachingFileSystemWrapper wrapper)
-            {
-                fileSystem = wrapper.UnderlyingFileSystem;
-            }
+            fileSystem = WithoutCaching(fileSystem);
 
 #if FEATURE_WINDOWSINTEROP
             if (NativeMethods.IsWindows && fileSystem is MSBuildOnWindowsFileSystem)
@@ -33,6 +30,19 @@ namespace Microsoft.Build.Shared.FileSystem
 #endif
             // Exactly the managed file system: a subclass may change what it answers.
             return fileSystem.GetType() == typeof(ManagedFileSystem);
+        }
+
+        /// <summary>
+        /// The file system that <paramref name="fileSystem"/> reads through its caching wrappers, if any.
+        /// </summary>
+        internal static IFileSystem WithoutCaching(IFileSystem fileSystem)
+        {
+            while (fileSystem is CachingFileSystemWrapper wrapper)
+            {
+                fileSystem = wrapper.UnderlyingFileSystem;
+            }
+
+            return fileSystem;
         }
 
         private static IFileSystem GetFileSystem()

@@ -930,6 +930,19 @@ namespace Microsoft.Build.Eventing
         {
             WriteEvent(118, counters);
         }
+
+        /// <summary>
+        /// Records a shared directory cache hit that a check against the disk found stale. The build used the answer from the disk.
+        /// </summary>
+        /// <param name="kind">The kind of hit: <c>StaleListingHits</c>, <c>StaleGlobHits</c> or <c>StaleMissingPathHits</c>.</param>
+        /// <param name="path">The directory, glob or probed path.</param>
+        /// <param name="cause">Why it was stale, for example <c>StaleChangedAfterCheck</c> or <c>StaleStampUnchanged</c>.</param>
+        /// <param name="difference">How the cached answer differs from the disk.</param>
+        [Event(119, Level = EventLevel.Warning, Opcode = EventOpcode.Info, Keywords = Keywords.DirectoryCache)]
+        public void DirectoryCacheStaleHit(string kind, string path, string cause, string difference)
+        {
+            WriteEvent(119, kind, path, cause, difference);
+        }
         #endregion
     }
 }

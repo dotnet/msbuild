@@ -60,6 +60,12 @@ namespace Microsoft.Build.Framework
         public readonly bool UseLegacyCultureSensitiveFileGlobs = Environment.GetEnvironmentVariable("MSBUILDUSELEGACYCULTURESENSITIVEFILEGLOBS") == "1";
 
         /// <summary>
+        /// How the shared directory cache of a build manager or worker node checks its hits against the disk: <c>1</c> checks
+        /// every hit, <c>0</c> none; any other value a small sample.
+        /// </summary>
+        public readonly string? DirectoryCacheVerify = Environment.GetEnvironmentVariable("MSBUILDDIRECTORYCACHEVERIFY");
+
+        /// <summary>
         /// Cache file existence for the entire process
         /// </summary>
         public readonly bool CacheFileExistence = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MsBuildCacheFileExistence"));

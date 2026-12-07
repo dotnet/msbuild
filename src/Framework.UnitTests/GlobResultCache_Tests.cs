@@ -716,6 +716,171 @@ public class GlobResultCache_Tests(ITestOutputHelper output)
         matcher.GetFiles(root, Path.Combine("folder", "*.txt")).FileList.Select(Path.GetFileName).ShouldBe(expectedLater);
     }
 
+    [Fact]
+    public void SampledRechecksTakeOneHitInAThousandAndAtMostFivePerBuild()
+    {
+        var recheck = new DirectoryCacheRecheck(DirectoryCacheRecheckMode.Sampled);
+        int Rechecks(int hits)
+        {
+            int rechecks = 0;
+            for (int i = 0; i < hits; i++)
+            {
+                rechecks += recheck.ShouldRecheck() ? 1 : 0;
+            }
+
+            return rechecks;
+        }
+
+        Rechecks(10 * DirectoryCacheRecheck.SampleInterval).ShouldBe(DirectoryCacheRecheck.MaximumSampledPerBuild);
+        recheck.BeginBuild();
+        Rechecks(2 * DirectoryCacheRecheck.SampleInterval).ShouldBe(2);
+    }
+
+    [Fact]
+    public void VerifyModeReplacesAGlobResultTheStampsMissed()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        File.WriteAllText(Path.Combine(root, "Old.cs"), "");
+        string[] Query(DirectoryListingCache cache)
+            => new CountingDirectoryEnumerator().CreateMatcher(cache).GetFiles(root, "*.cs").FileList.Select(Path.GetFileName).OrderBy(name => name).ToArray()!;
+
+        // The fake stamps never change, so they miss the new file like a blind spot of the invalidation would.
+        var plain = new DirectoryListingCache(new StampSource().Read);
+        var verified = new DirectoryListingCache(new StampSource().Read, recheck: DirectoryCacheRecheckMode.Always);
+        Query(plain).ShouldBe(["Old.cs"]);
+        Query(verified).ShouldBe(["Old.cs"]);
+        Query(verified).ShouldBe(["Old.cs"]);
+        verified.Statistics.Peek(DirectoryCacheCounter.RecheckedHits).ShouldBe(1);
+        File.WriteAllText(Path.Combine(root, "New.cs"), "");
+
+        Query(plain).ShouldBe(["Old.cs"], "Without a check, the hit returns the stale result.");
+        Query(verified).ShouldBe(["New.cs", "Old.cs"]);
+        verified.Statistics.Peek(DirectoryCacheCounter.RecheckedHits).ShouldBe(2);
+        verified.Statistics.Peek(DirectoryCacheCounter.StaleGlobHits).ShouldBe(1);
+        verified.Statistics.Peek(DirectoryCacheCounter.StaleStampUnchanged).ShouldBe(1);
+        verified.GlobResults.ShouldBeEmpty("The stale result is dropped.");
+    }
+
+    [Fact]
+    public void VerifyModeDropsTheListingsAStaleGlobWasComputedFrom()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        File.WriteAllText(Path.Combine(root, "Old.cs"), "");
+        var cache = new DirectoryListingCache(new StampSource().Read, recheck: DirectoryCacheRecheckMode.Always);
+        var enumerator = new CountingDirectoryEnumerator();
+        enumerator.CreateMatcher(cache).GetFiles(root, "*.cs").FileList.ShouldHaveSingleItem();
+        File.WriteAllText(Path.Combine(root, "New.cs"), "");
+        File.WriteAllText(Path.Combine(root, "New.txt"), "");
+
+        // In one evaluation, the check corrects the first glob. The second must not use the listing the first was computed
+        // from, which the evaluation kept when it reused the first glob.
+        FileMatcher evaluation = enumerator.CreateMatcher(cache);
+        evaluation.GetFiles(root, "*.cs").FileList.Select(Path.GetFileName).OrderBy(name => name).ShouldBe(["New.cs", "Old.cs"]);
+        evaluation.GetFiles(root, "*.txt").FileList.Select(Path.GetFileName).ShouldBe(["New.txt"]);
+    }
+
+    [Fact]
+    public void VerifyModeMatchesNamesLikeTheCachedGlob()
+    {
+        // A glob over cached listings matches names without regard to case. On Linux, a pattern passed to the file system
+        // matches case-sensitively, so a check that passed it would find A.CS missing from *.cs.
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        File.WriteAllText(Path.Combine(root, "A.CS"), "");
+        var cache = new DirectoryListingCache(new StampSource().Read, recheck: DirectoryCacheRecheckMode.Always);
+        var enumerator = new CountingDirectoryEnumerator();
+        enumerator.CreateMatcher(cache).GetFiles(root, "*.cs").FileList.Select(Path.GetFileName).ShouldBe(["A.CS"]);
+
+        enumerator.CreateMatcher(cache).GetFiles(root, "*.cs").FileList.Select(Path.GetFileName).ShouldBe(["A.CS"]);
+        cache.Statistics.Peek(DirectoryCacheCounter.RecheckedHits).ShouldBe(1);
+        cache.Statistics.Peek(DirectoryCacheCounter.StaleGlobHits).ShouldBe(0);
+    }
+
+    [Fact]
+    public void ACheckThatCannotListTheFolderKeepsTheCachedListing()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        File.WriteAllText(Path.Combine(root, "Old.cs"), "");
+        var cache = new DirectoryListingCache(new StampSource().Read, recheck: DirectoryCacheRecheckMode.Always);
+        bool folderGone = false;
+        IReadOnlyList<string> Enumerate(FileMatcher.FileSystemEntity kind, string path, out bool succeeded)
+        {
+            succeeded = true;
+            return folderGone ? throw new DirectoryNotFoundException(path) : Directory.GetFiles(path);
+        }
+
+        FileMatcher CreateMatcher() => new(FileSystems.Default, (kind, path, _, _, _) => Enumerate(kind, path, out _),
+            new ConcurrentDictionary<string, IReadOnlyList<string>>(), directoryListingCache: cache, getFileSystemEntriesWithStatus: Enumerate);
+        CreateMatcher().GetFiles(root, "*.cs").FileList.ShouldHaveSingleItem();
+        folderGone = true;
+
+        // Another glob reuses the stored listing; the check can't list the folder, so the hit stands rather than the glob failing.
+        var result = CreateMatcher().GetFiles(root, "*.txt");
+        result.GlobFailure.ShouldBeNull();
+        result.FileList.ShouldBeEmpty();
+        cache.Statistics.Peek(DirectoryCacheCounter.RecheckInconclusive).ShouldBe(1);
+    }
+
+    [Fact]
+    public void VerifyModeReplacesAListingTheStampsMissed()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        File.WriteAllText(Path.Combine(root, "Old.cs"), "");
+        var cache = new DirectoryListingCache(new StampSource().Read, recheck: DirectoryCacheRecheckMode.Always);
+        var enumerator = new CountingDirectoryEnumerator();
+        enumerator.CreateMatcher(cache).GetFiles(root, "*.cs").FileList.ShouldHaveSingleItem();
+        File.WriteAllText(Path.Combine(root, "New.txt"), "");
+
+        // Another glob reuses the folder's stored listing, which the fake stamps keep valid; the check finds the new file.
+        enumerator.CreateMatcher(cache).GetFiles(root, "*.txt").FileList.Select(Path.GetFileName).ShouldBe(["New.txt"]);
+        cache.Statistics.Peek(DirectoryCacheCounter.StaleListingHits).ShouldBe(1);
+        cache.Statistics.Peek(DirectoryCacheCounter.StaleStampUnchanged).ShouldBe(1);
+        cache.TryGet(root, FileMatcher.FileSystemEntity.Files, out _).ShouldBeFalse("The stale listing is dropped.");
+    }
+
+    [Fact]
+    public void VerifyModeReplacesAMissingPathTheStampsMissed()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string probe = Path.Combine(env.CreateFolder().Path, "later.props");
+        var cache = new DirectoryListingCache(new StampSource().Read, recheck: DirectoryCacheRecheckMode.Always);
+        new CachingFileSystemWrapper(FileSystems.Default, cache).FileExists(probe).ShouldBeFalse();
+        new CachingFileSystemWrapper(FileSystems.Default, cache).FileExists(probe).ShouldBeFalse();
+        cache.Statistics.Peek(DirectoryCacheCounter.RecheckedHits).ShouldBe(1);
+        File.WriteAllText(probe, "");
+
+        new CachingFileSystemWrapper(FileSystems.Default, cache).FileExists(probe).ShouldBeTrue();
+        cache.Statistics.Peek(DirectoryCacheCounter.StaleMissingPathHits).ShouldBe(1);
+        cache.Statistics.Peek(DirectoryCacheCounter.StaleStampUnchanged).ShouldBe(1);
+        cache.ValidateMissingPath(probe).ShouldBe(DirectorySnapshotStatus.Mismatch, "The stale record is dropped.");
+    }
+
+    [Fact]
+    public void StaleHitsAreAttributedToTheirCause()
+    {
+        DateTime now = new(2026, 12, 7, 12, 0, 0, DateTimeKind.Utc);
+        long seconds = (now.Ticks - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks) / TimeSpan.TicksPerSecond;
+        var journal = new DirectoryChangeStamp(1, 2, 3, 4);
+
+        // Linux and macOS stamps have a mode; 0x41ED is a folder with permissions 755.
+        var metadata = new DirectoryChangeStamp(1, 2, 3, seconds - 60, Nanoseconds: 5, ModifiedSeconds: seconds - 60, ModifiedNanoseconds: 5, Mode: 0x41ED);
+        DirectoryCacheCounter Cause(DirectoryChangeStamp stored, DirectoryChangeStamp current, DirectoryStampStatus status = DirectoryStampStatus.Available)
+            => DirectoryCacheRecheck.Classify(status, current, stored, now);
+
+        Cause(journal, journal with { Value = 5 }).ShouldBe(DirectoryCacheCounter.StaleChangedAfterCheck);
+        Cause(journal, default, DirectoryStampStatus.Unavailable).ShouldBe(DirectoryCacheCounter.StaleChangedAfterCheck);
+        Cause(journal, journal).ShouldBe(DirectoryCacheCounter.StaleStampUnchanged);
+        Cause(metadata, metadata).ShouldBe(DirectoryCacheCounter.StaleStampUnchanged);
+        DirectoryChangeStamp coarse = metadata with { Nanoseconds = 0, ModifiedNanoseconds = 0 };
+        Cause(coarse, coarse).ShouldBe(DirectoryCacheCounter.StaleCoarseTimestamps);
+        DirectoryChangeStamp ahead = metadata with { Value = seconds + 60 };
+        Cause(ahead, ahead).ShouldBe(DirectoryCacheCounter.StaleClockSteppedBack);
+    }
+
     /// <summary>
     /// Gives each folder its own version, so changing one folder can't invalidate what was recorded against another.
     /// </summary>

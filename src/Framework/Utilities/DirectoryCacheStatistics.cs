@@ -83,6 +83,17 @@ internal enum DirectoryCacheCounter
     JournalBytesRead,
     IdleEntriesDropped,
 
+    // Rechecks of hits against the disk; see DirectoryCacheRecheck.
+    RecheckedHits,
+    RecheckInconclusive,
+    StaleListingHits,
+    StaleGlobHits,
+    StaleMissingPathHits,
+    StaleChangedAfterCheck,
+    StaleStampUnchanged,
+    StaleCoarseTimestamps,
+    StaleClockSteppedBack,
+
     Count,
 }
 
