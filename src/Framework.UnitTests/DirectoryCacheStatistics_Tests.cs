@@ -58,6 +58,29 @@ public sealed class DirectoryCacheStatistics_Tests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void SnapshotsDropTheCountersOfFinishedThreads()
+    {
+        // Threads that come and go, as with MSBUILDFORCESTA=1, must not add up.
+        var statistics = new DirectoryCacheStatistics();
+        statistics.Increment(DirectoryCacheCounter.ListingHits);
+        for (int i = 0; i < 20; i++)
+        {
+            var thread = new Thread(() => statistics.Increment(DirectoryCacheCounter.ListingHits));
+            thread.Start();
+            thread.Join();
+        }
+
+        statistics.ThreadBlocks.ShouldBeGreaterThan(1);
+        statistics.TakeSnapshot().ShouldNotBeNull()[(int)DirectoryCacheCounter.ListingHits].ShouldBe(21);
+        statistics.ThreadBlocks.ShouldBe(1, "Only the counters of this thread, which is still running, remain.");
+        statistics.Peek(DirectoryCacheCounter.ListingHits).ShouldBe(21);
+
+        statistics.Increment(DirectoryCacheCounter.ListingHits);
+        statistics.TakeSnapshot().ShouldNotBeNull()[(int)DirectoryCacheCounter.ListingHits].ShouldBe(1);
+        statistics.Peek(DirectoryCacheCounter.ListingHits).ShouldBe(22);
+    }
+
+    [Fact]
     public void ListingAndMissingPathOutcomesRecordTheirReasons()
     {
         using TestEnvironment env = TestEnvironment.Create(_output);

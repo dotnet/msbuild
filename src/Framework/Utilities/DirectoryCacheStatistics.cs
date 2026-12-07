@@ -107,8 +107,12 @@ internal sealed class DirectoryCacheStatistics
     [ThreadStatic]
     private static int[]? t_counts;
 
-    // Keyed by managed thread ID. A thread that reuses the ID of a finished thread continues its counters.
+    // Keyed by managed thread ID. A thread that gets the ID of a finished thread continues its counters. TakeSnapshot drops the
+    // blocks of finished threads, so threads that come and go, as with MSBUILDFORCESTA=1, don't add up.
     private readonly Dictionary<int, Block> _blocks = [];
+
+    // What the dropped blocks counted, for Peek.
+    private readonly long[] _dropped = new long[CounterCount];
 
     /// <summary>
     /// Counts an outcome that has no path to report.
@@ -146,8 +150,17 @@ internal sealed class DirectoryCacheStatistics
         bool any = false;
         lock (_blocks)
         {
-            foreach (Block block in _blocks.Values)
+            List<int>? finished = null;
+            foreach (KeyValuePair<int, Block> pair in _blocks)
             {
+                Block block = pair.Value;
+
+                // Checked before reading the counts: a finished thread counts nothing more.
+                if (block.HasFinished)
+                {
+                    (finished ??= []).Add(pair.Key);
+                }
+
                 for (int counter = 0; counter < CounterCount; counter++)
                 {
                     int current = Volatile.Read(ref block.Counts[counter]);
@@ -158,9 +171,37 @@ internal sealed class DirectoryCacheStatistics
                     block.Reported[counter] = current;
                 }
             }
+
+            if (finished is not null)
+            {
+                foreach (int thread in finished)
+                {
+                    int[] counts = _blocks[thread].Counts;
+                    for (int counter = 0; counter < CounterCount; counter++)
+                    {
+                        _dropped[counter] += counts[counter];
+                    }
+
+                    _blocks.Remove(thread);
+                }
+            }
         }
 
         return any ? totals : null;
+    }
+
+    /// <summary>
+    /// For tests: how many threads have counters.
+    /// </summary>
+    internal int ThreadBlocks
+    {
+        get
+        {
+            lock (_blocks)
+            {
+                return _blocks.Count;
+            }
+        }
     }
 
     /// <summary>
@@ -168,16 +209,16 @@ internal sealed class DirectoryCacheStatistics
     /// </summary>
     internal long Peek(DirectoryCacheCounter counter)
     {
-        long total = 0;
         lock (_blocks)
         {
+            long total = _dropped[(int)counter];
             foreach (Block block in _blocks.Values)
             {
                 total += Volatile.Read(ref block.Counts[(int)counter]);
             }
-        }
 
-        return total;
+            return total;
+        }
     }
 
     /// <summary>
@@ -222,7 +263,12 @@ internal sealed class DirectoryCacheStatistics
         lock (_blocks)
         {
             int thread = Environment.CurrentManagedThreadId;
-            if (!_blocks.TryGetValue(thread, out block))
+            if (_blocks.TryGetValue(thread, out block))
+            {
+                // This thread's block, or that of a finished thread whose ID this thread got.
+                block.Owner.SetTarget(Thread.CurrentThread);
+            }
+            else
             {
                 block = new Block();
                 _blocks.Add(thread, block);
@@ -251,5 +297,10 @@ internal sealed class DirectoryCacheStatistics
         // 32-bit process.
         internal readonly int[] Counts = new int[CounterCount];
         internal readonly int[] Reported = new int[CounterCount];
+
+        // Weak, so the thread's ID can be given to a new thread once it finishes.
+        internal readonly WeakReference<Thread> Owner = new(Thread.CurrentThread);
+
+        internal bool HasFinished => !Owner.TryGetTarget(out Thread? owner) || owner?.IsAlive != true;
     }
 }
