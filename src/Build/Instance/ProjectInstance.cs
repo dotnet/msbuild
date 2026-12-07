@@ -3340,7 +3340,9 @@ namespace Microsoft.Build.Execution
 
             Assumed.Equal(EvaluationId, BuildEventContext.InvalidEvaluationId, "Evaluation ID is invalid prior to evaluation");
 
-            evaluationContext = evaluationContext?.ContextForNewProject() ?? EvaluationContext.Create(EvaluationContext.SharingPolicy.Isolated);
+            // A caller's evaluation context keeps its own caches.
+            evaluationContext = evaluationContext?.ContextForNewProject()
+                ?? EvaluationContext.CreateForBuild(buildParameters.DirectoryListingCache);
 
             Evaluator<ProjectPropertyInstance, ProjectItemInstance, ProjectMetadataInstance, ProjectItemDefinitionInstance>.Evaluate(
                 data: this,

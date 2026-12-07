@@ -1238,6 +1238,82 @@ namespace Microsoft.Build.UnitTests.BackEnd
             bm.Dispose();
         }
 
+        [Fact]
+        public void SharedDirectoryCacheIsKeptAcrossBuildsUntilResetCachesOrDispose()
+        {
+            string root = _env.CreateFolder().Path;
+            File.WriteAllText(Path.Combine(root, "a.cs"), "");
+            string projectPath = Path.Combine(root, "test.proj");
+            File.WriteAllText(projectPath, """
+                <Project>
+                  <ItemGroup>
+                    <Compile Include="*.cs" />
+                  </ItemGroup>
+                  <Target Name="Build" Returns="@(Compile)" />
+                </Project>
+                """);
+            string[] Build()
+            {
+                BuildResult result = _buildManager.Build(_parameters,
+                    new BuildRequestData(projectPath, new Dictionary<string, string>(), null, ["Build"], null));
+                result.ShouldHaveSucceeded();
+                return [.. result.ResultsByTarget["Build"].Items.Select(item => Path.GetFileName(item.ItemSpec)).OrderBy(name => name, StringComparer.Ordinal)];
+            }
+
+            // On Linux and macOS a folder is cached only once its timestamps are old enough to compare.
+            if (!NativeMethodsShared.IsWindows)
+            {
+                Thread.Sleep(1100);
+            }
+
+            Build().ShouldBe(["a.cs"]);
+            DirectoryListingCache shared = SharedDirectoryCache(_buildManager);
+            shared.ShouldNotBeNull();
+            if (shared.TryReadStamp(root, out _))
+            {
+                shared.CachedBytes.ShouldBeGreaterThan(0, "The first build stored the folder's listing, so the second must notice the new file.");
+            }
+
+            // No build looks this entry up; for the next few builds only clearing the cache removes it.
+            shared.TryAddGlobResult("kept", new GlobResultCache.Entry([], [])).ShouldBeTrue();
+
+            File.WriteAllText(Path.Combine(root, "b.cs"), "");
+            Build().ShouldBe(["a.cs", "b.cs"]);
+            SharedDirectoryCache(_buildManager).ShouldBeSameAs(shared);
+            shared.GlobResults.ContainsKey("kept").ShouldBeTrue("BuildParameters.ResetCaches doesn't clear the directory cache between builds.");
+
+            _buildManager.ResetCaches();
+            shared.GlobResults.ShouldBeEmpty();
+
+            shared.TryAddGlobResult("kept", new GlobResultCache.Entry([], [])).ShouldBeTrue();
+            _buildManager.Dispose();
+            shared.GlobResults.ShouldBeEmpty();
+            SharedDirectoryCache(_buildManager).ShouldBeNull();
+        }
+
+        [Fact]
+        public void BuildsShareNoDirectoryCacheWhenItsChangeWaveIsDisabled()
+        {
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            _buildManager.Build(_parameters, GetBuildRequestData("<Project><Target Name='Build' /></Project>")).ShouldHaveSucceeded();
+            SharedDirectoryCache(_buildManager).ShouldBeNull();
+        }
+
+#if FEATURE_REPORTFILEACCESSES
+        [Fact]
+        public void FileAccessReportingTurnsOffTheSharedDirectoryCache()
+        {
+            new BuildParameters().CanShareDirectoryCache.ShouldBeTrue();
+            new BuildParameters { ReportFileAccesses = true }.CanShareDirectoryCache.ShouldBeFalse(
+                "A shared cache answers some file system queries without touching the disk, so reported file accesses would be missed.");
+        }
+#endif
+
+        private static DirectoryListingCache SharedDirectoryCache(BuildManager buildManager)
+            => (DirectoryListingCache)typeof(BuildManager).GetField("_directoryListingCache", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(buildManager);
+
         /// <summary>
         /// Calling BeginBuild after BeginBuild has already been called yields an InvalidOperationException.
         /// </summary>
