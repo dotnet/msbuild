@@ -6,6 +6,7 @@ param(
     [string]$Output,
     [int]$MaxCheckAgeHours = 24,
     [int]$MaxBehindCommits = 25,
+    [int]$AzdoAppId = 9426,
     [switch]$CheckCandidateOnly,
     [switch]$IgnoreBlockingLabelsForReplay
 )
@@ -74,6 +75,15 @@ function Test-PrCandidate([object]$Pr, [bool]$IgnoreLabels) {
         if (@($labels | Where-Object { $_ -in @('do-not-merge', 'blocked', 'merge-when-branch-open', 'maestro-ai-ready', 'maestro-ai-needs-review') }).Count -gt 0) {
             return $false
         }
+        # Dedupe in comment-only mode: skip if github-actions[bot] already posted an advisor verdict for this exact head.sha.
+        $existingComments = @(Invoke-GhJson "repos/$Repository/issues/$($Pr.number)/comments?per_page=100")
+        $alreadyTriaged = @($existingComments | Where-Object {
+            $_.user.login -eq 'github-actions[bot]' -and
+            $_.body -match '"verdict"\s*:\s*"(CLEAR|HOLD)"' -and
+            $_.body -match [regex]::Escape($Pr.head.sha)
+        })
+        if ($alreadyTriaged.Count -gt 0) { return $false }
+
         $reviews = @(Invoke-GhJson "repos/$Repository/pulls/$($Pr.number)/reviews?per_page=100")
         $latest = @{}
         foreach ($r in $reviews) {
@@ -84,7 +94,7 @@ function Test-PrCandidate([object]$Pr, [bool]$IgnoreLabels) {
         if (@($latest.Values | Where-Object { $_ -eq 'APPROVED' }).Count -ge $needed) { return $false }
 
         $checks = @((Invoke-GhJson "repos/$Repository/commits/$($Pr.head.sha)/check-runs?per_page=100").check_runs)
-        $msPr = $checks | Where-Object { $_.name -eq 'msbuild-pr' -and $_.app.id -eq 9426 } | Sort-Object completed_at -Descending | Select-Object -First 1
+        $msPr = $checks | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq $AzdoAppId) } | Sort-Object completed_at -Descending | Select-Object -First 1
         if ($null -eq $msPr -or $msPr.status -ne 'completed' -or $msPr.conclusion -ne 'success') { return $false }
 
         if ((Test-PureMaestroProvenance $Repository $Pr.head.ref $Pr.head.sha) -ne 'pure_maestro') { return $false }
@@ -214,7 +224,7 @@ if ($unexpected.Count -gt 0) {
 
 # 7. Authoritative CI checks, dual-SHA AzDO staleness & base freshness
 $checkRuns = @((Invoke-GhJson "repos/$Repository/commits/$headSha/check-runs?per_page=100").check_runs)
-$msPr = $checkRuns | Where-Object { $_.name -eq 'msbuild-pr' -and $_.app.id -eq 9426 } | Sort-Object completed_at -Descending | Select-Object -First 1
+$msPr = $checkRuns | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq $AzdoAppId) } | Sort-Object completed_at -Descending | Select-Object -First 1
 $cla  = $checkRuns | Where-Object { $_.name -eq 'license/cla' } | Sort-Object completed_at -Descending | Select-Object -First 1
 if ($null -eq $msPr -or $msPr.status -ne 'completed' -or $msPr.conclusion -ne 'success') {
     Add-Hold 'stale_base' "Required check 'msbuild-pr' is not completed/success" @(if ($msPr) { $msPr.details_url } else { $pr.html_url })

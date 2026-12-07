@@ -1,5 +1,5 @@
-# gh-aw-metadata: {"schema_version":"v4","frontmatter_hash":"b7c53b61ebaecdc750f871c9b0a0b58d7704f11ac5ad621f92362fc41c8d446b","body_hash":"8ebc73903d290cf921bd8782b66898bec4e89b419e8c39452795b4bb5d2315b7","compiler_version":"v1.4.0","strict":true,"agent_id":"copilot","agent_model":"${{ vars.GH_AW_MODEL_AGENT_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'gpt-6.1-sol' }}","detection_agent_id":"copilot","detection_agent_model":"${{ vars.GH_AW_MODEL_DETECTION_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'gpt-6.1-sol' }}","engine_versions":{"copilot":"1.0.103"}}
-# gh-aw-manifest: {"version":1,"secrets":["COPILOT_PAT_0","COPILOT_PAT_1","COPILOT_PAT_2","COPILOT_PAT_3","COPILOT_PAT_4","COPILOT_PAT_5","COPILOT_PAT_6","COPILOT_PAT_7","COPILOT_PAT_8","COPILOT_PAT_9","GH_AW_DEFAULT_OTLP_ENDPOINT","GH_AW_DEFAULT_OTLP_HEADERS","GH_AW_GITHUB_MCP_SERVER_TOKEN","GH_AW_GITHUB_TOKEN","GITHUB_TOKEN"],"actions":[{"repo":"actions/checkout","sha":"3d3c42e5aac5ba805825da76410c181273ba90b1","version":"v7.0.1"},{"repo":"actions/download-artifact","sha":"9000827ccba6bdab643e8b6fd33ac0654aef8333","version":"v8.0.2"},{"repo":"actions/github-script","sha":"3a2844b7e9c422d3c10d287c895573f7108da1b3","version":"v9.0.0"},{"repo":"actions/setup-node","sha":"949feb2413d6458794dcd2491c4babbbce0c15c1","version":"v7.1.0"},{"repo":"actions/upload-artifact","sha":"cf430e030ddbb5b0abf93d22962f4752f3646cd9","version":"v7.0.2"},{"repo":"github/gh-aw-actions/setup","sha":"b907753c079ddd7d6829a0d8c24e02e818b4b45f","version":"v1.4.0"}],"containers":[{"image":"ghcr.io/github/gh-aw-firewall/agent:0.29.20","digest":"sha256:b9cd8d7d1a9c2693e5d91db035a678fb1ea8d87ce691e08ec091b327e5e8ba75","pinned_image":"ghcr.io/github/gh-aw-firewall/agent:0.29.20@sha256:b9cd8d7d1a9c2693e5d91db035a678fb1ea8d87ce691e08ec091b327e5e8ba75"},{"image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.20","digest":"sha256:fc6c1eff686514d26ff90ae1398e0f6e3dcad8d2e43d11b16df312c1e72c0ace","pinned_image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.20@sha256:fc6c1eff686514d26ff90ae1398e0f6e3dcad8d2e43d11b16df312c1e72c0ace"},{"image":"ghcr.io/github/gh-aw-firewall/cli-proxy:0.29.20","digest":"sha256:743396030b149763880978f35ad679fe02b1c0be6697b01fbf6d43f4ac2ae081","pinned_image":"ghcr.io/github/gh-aw-firewall/cli-proxy:0.29.20@sha256:743396030b149763880978f35ad679fe02b1c0be6697b01fbf6d43f4ac2ae081"},{"image":"ghcr.io/github/gh-aw-firewall/squid:0.29.20","digest":"sha256:1c4a4a12fcea206a81d656cb1f73847420a2c041d02ab51235364079a1e31d71","pinned_image":"ghcr.io/github/gh-aw-firewall/squid:0.29.20@sha256:1c4a4a12fcea206a81d656cb1f73847420a2c041d02ab51235364079a1e31d71"},{"image":"ghcr.io/github/gh-aw-mcpg:v0.5.14","digest":"sha256:716b41d53a20660e945c351c08140380430d65d98d3263596e45114c29fa7a43","pinned_image":"ghcr.io/github/gh-aw-mcpg:v0.5.14@sha256:716b41d53a20660e945c351c08140380430d65d98d3263596e45114c29fa7a43"},{"image":"ghcr.io/github/gh-aw-node","digest":"sha256:8735428c2d4e602f90781ba0c571c400e8ff93c7ee1508a75d71f87e34e415cc","pinned_image":"ghcr.io/github/gh-aw-node@sha256:8735428c2d4e602f90781ba0c571c400e8ff93c7ee1508a75d71f87e34e415cc"},{"image":"ghcr.io/github/github-mcp-server:v2.2.0","digest":"sha256:040c4e99810076035eb1d9beb4b4a96fcf589c43cefed6ff51a46a553eb4e174","pinned_image":"ghcr.io/github/github-mcp-server:v2.2.0@sha256:040c4e99810076035eb1d9beb4b4a96fcf589c43cefed6ff51a46a553eb4e174"}],"mcp_servers":[{"name":"safeoutputs","tools":["add_comment","add_labels","add_reviewer","noop","report_incomplete","report_missing_data","report_missing_tool"]}],"threat_detection":{"mode":"enabled"},"admission":false,"agent_metadata":{"7b5c5d018f186844b11a":{"name":"expert-reviewer"}}}
+# gh-aw-metadata: {"schema_version":"v4","frontmatter_hash":"bccd019f74985105ba6c680af591fb9bdca216f6091910895c444f60c5a403f5","body_hash":"a9c872ba415d254d524aa5337b8a92194d437ef28022526513672533d639e320","compiler_version":"v1.4.0","strict":true,"agent_id":"copilot","agent_model":"${{ vars.GH_AW_MODEL_AGENT_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'gpt-6.1-sol' }}","detection_agent_id":"copilot","detection_agent_model":"${{ vars.GH_AW_MODEL_DETECTION_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'gpt-6.1-sol' }}","engine_versions":{"copilot":"1.0.103"}}
+# gh-aw-manifest: {"version":1,"secrets":["COPILOT_PAT_0","COPILOT_PAT_1","COPILOT_PAT_2","COPILOT_PAT_3","COPILOT_PAT_4","COPILOT_PAT_5","COPILOT_PAT_6","COPILOT_PAT_7","COPILOT_PAT_8","COPILOT_PAT_9","GH_AW_DEFAULT_OTLP_ENDPOINT","GH_AW_DEFAULT_OTLP_HEADERS","GH_AW_GITHUB_MCP_SERVER_TOKEN","GH_AW_GITHUB_TOKEN","GITHUB_TOKEN"],"actions":[{"repo":"actions/checkout","sha":"3d3c42e5aac5ba805825da76410c181273ba90b1","version":"v7.0.1"},{"repo":"actions/download-artifact","sha":"9000827ccba6bdab643e8b6fd33ac0654aef8333","version":"v8.0.2"},{"repo":"actions/github-script","sha":"3a2844b7e9c422d3c10d287c895573f7108da1b3","version":"v9.0.0"},{"repo":"actions/setup-node","sha":"949feb2413d6458794dcd2491c4babbbce0c15c1","version":"v7.1.0"},{"repo":"actions/upload-artifact","sha":"cf430e030ddbb5b0abf93d22962f4752f3646cd9","version":"v7.0.2"},{"repo":"github/gh-aw-actions/setup","sha":"b907753c079ddd7d6829a0d8c24e02e818b4b45f","version":"v1.4.0"}],"containers":[{"image":"ghcr.io/github/gh-aw-firewall/agent:0.29.20","digest":"sha256:b9cd8d7d1a9c2693e5d91db035a678fb1ea8d87ce691e08ec091b327e5e8ba75","pinned_image":"ghcr.io/github/gh-aw-firewall/agent:0.29.20@sha256:b9cd8d7d1a9c2693e5d91db035a678fb1ea8d87ce691e08ec091b327e5e8ba75"},{"image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.20","digest":"sha256:fc6c1eff686514d26ff90ae1398e0f6e3dcad8d2e43d11b16df312c1e72c0ace","pinned_image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.20@sha256:fc6c1eff686514d26ff90ae1398e0f6e3dcad8d2e43d11b16df312c1e72c0ace"},{"image":"ghcr.io/github/gh-aw-firewall/cli-proxy:0.29.20","digest":"sha256:743396030b149763880978f35ad679fe02b1c0be6697b01fbf6d43f4ac2ae081","pinned_image":"ghcr.io/github/gh-aw-firewall/cli-proxy:0.29.20@sha256:743396030b149763880978f35ad679fe02b1c0be6697b01fbf6d43f4ac2ae081"},{"image":"ghcr.io/github/gh-aw-firewall/squid:0.29.20","digest":"sha256:1c4a4a12fcea206a81d656cb1f73847420a2c041d02ab51235364079a1e31d71","pinned_image":"ghcr.io/github/gh-aw-firewall/squid:0.29.20@sha256:1c4a4a12fcea206a81d656cb1f73847420a2c041d02ab51235364079a1e31d71"},{"image":"ghcr.io/github/gh-aw-mcpg:v0.5.14","digest":"sha256:716b41d53a20660e945c351c08140380430d65d98d3263596e45114c29fa7a43","pinned_image":"ghcr.io/github/gh-aw-mcpg:v0.5.14@sha256:716b41d53a20660e945c351c08140380430d65d98d3263596e45114c29fa7a43"},{"image":"ghcr.io/github/gh-aw-node","digest":"sha256:8735428c2d4e602f90781ba0c571c400e8ff93c7ee1508a75d71f87e34e415cc","pinned_image":"ghcr.io/github/gh-aw-node@sha256:8735428c2d4e602f90781ba0c571c400e8ff93c7ee1508a75d71f87e34e415cc"},{"image":"ghcr.io/github/github-mcp-server:v2.2.0","digest":"sha256:040c4e99810076035eb1d9beb4b4a96fcf589c43cefed6ff51a46a553eb4e174","pinned_image":"ghcr.io/github/github-mcp-server:v2.2.0@sha256:040c4e99810076035eb1d9beb4b4a96fcf589c43cefed6ff51a46a553eb4e174"}],"mcp_servers":[{"name":"safeoutputs","tools":["add_comment","noop","report_incomplete","report_missing_data","report_missing_tool"]}],"threat_detection":{"mode":"enabled"},"admission":false,"agent_metadata":{"7b5c5d018f186844b11a":{"name":"expert-reviewer"}}}
 # This file was automatically generated by gh-aw (v1.4.0). DO NOT EDIT. To debug this workflow, load the skill at https://github.com/github/gh-aw/blob/main/debug.md
 #
 #    ___                   _   _
@@ -23,7 +23,7 @@
 #
 # For more information: https://github.github.com/gh-aw/introduction/overview/
 #
-# Hourly (and manually dispatchable) read-only advisor that runs deterministic and semantic hold checks on green pure-Maestro PRs across main and vs*, labeling ready PRs or alerting @dotnet/kitten on holds. Never approves PRs.
+# Hourly (and manually dispatchable) comment-only advisor that runs deterministic and semantic hold checks on green pure-Maestro PRs across main and vs*, posting a concise proof-linked comment (tagging @dotnet/kitten on holds). Never approves PRs, never pushes code, and applies no labels until Stage 2.
 #
 # Resolved workflow manifest:
 #   Imports:
@@ -85,11 +85,11 @@ on:
   # sparse-checkout-cone-mode: false
   # - continue-on-error: true
   # env:
-  # AUTOMATION_MODE: ${{ vars.MAESTRO_AUTOMATION_MODE || 'shadow' }}
+  # AUTOMATION_MODE: ${{ vars.MAESTRO_AUTOMATION_MODE || 'live' }}
   # GH_TOKEN: ${{ github.token }}
-  # MAESTRO_TARGET_REPO: ${{ vars.MAESTRO_AUTOMATION_MODE != 'live' && inputs.target_repo || github.repository }}
+  # MAESTRO_TARGET_REPO: ${{ (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') && inputs.target_repo || github.repository }}
   # PR_NUMBER: ${{ inputs.pr_number || '' }}
-  # REPLAY_IGNORE: ${{ inputs.replay_ignore_labels == true && vars.MAESTRO_AUTOMATION_MODE != 'live' }}
+  # REPLAY_IGNORE: ${{ inputs.replay_ignore_labels == true && (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') }}
   # id: select
   # name: Check if an eligible green pure-Maestro PR needs triage
   # run: |
@@ -112,11 +112,11 @@ on:
         type: string
       replay_ignore_labels:
         default: false
-        description: "Shadow-only: ignore do-not-merge/CI gates to replay hold detection on held PRs (e.g. 15720, 15525)"
+        description: "Fork/shadow-only: ignore do-not-merge/CI gates to replay hold detection on held PRs (e.g. 15720, 15525)"
         required: false
         type: boolean
       target_repo:
-        description: "Shadow-only: optional target repo to inspect read-only (e.g. dotnet/msbuild when testing from a fork)"
+        description: "Fork/shadow-only: optional target repo to inspect read-only (e.g. dotnet/msbuild)"
         required: false
         type: string
 
@@ -371,7 +371,7 @@ jobs:
             <system>
           GH_AW_PROMPT_CONTENT_0001: |
             <safe-output-tools>
-            Tools: add_comment, add_labels, add_reviewer, report_missing_tool, report_missing_data, report_incomplete, noop(max:2)
+            Tools: add_comment, report_missing_tool, report_missing_data, report_incomplete, noop(max:2)
           GH_AW_PROMPT_CONTENT_0002: |
             </safe-output-tools>
           GH_AW_PROMPT_CONTENT_0003: "<github-context>\n{{#if __GH_AW_GITHUB_ACTOR__ }}\n- **actor**: __GH_AW_GITHUB_ACTOR__\n{{/if}}\n{{#if __GH_AW_GITHUB_REPOSITORY__ }}\n- **repository**: __GH_AW_GITHUB_REPOSITORY__\n{{/if}}\n{{#if __GH_AW_GITHUB_WORKSPACE__ }}\n- **workspace**: __GH_AW_GITHUB_WORKSPACE__\n{{/if}}\n{{#if __GH_AW_EXPR_7C248226__ }}\n- **issue-number**: #__GH_AW_EXPR_7C248226__\n{{/if}}\n{{#if __GH_AW_EXPR_C19C384F__ }}\n- **discussion-number**: #__GH_AW_EXPR_C19C384F__\n{{/if}}\n{{#if __GH_AW_EXPR_76DF9333__ }}\n- **pull-request-number**: #__GH_AW_EXPR_76DF9333__\n{{/if}}\n{{#if __GH_AW_EXPR_77C1A4D2__ }}\n- **comment-id**: __GH_AW_EXPR_77C1A4D2__\n{{/if}}\n{{#if __GH_AW_GITHUB_RUN_ID__ }}\n- **workflow-run-id**: __GH_AW_GITHUB_RUN_ID__\n{{/if}}\n</github-context>\n\n"
@@ -735,9 +735,9 @@ jobs:
         run: bash "${RUNNER_TEMP}/gh-aw/actions/restore_inline_skills.sh"
       - env:
           GH_TOKEN: ${{ github.token }}
-          MAESTRO_TARGET_REPO: ${{ vars.MAESTRO_AUTOMATION_MODE != 'live' && inputs.target_repo || github.repository }}
+          MAESTRO_TARGET_REPO: ${{ (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') && inputs.target_repo || github.repository }}
           PR_NUMBER: ${{ inputs.pr_number || '' }}
-          REPLAY_IGNORE: ${{ inputs.replay_ignore_labels == true && vars.MAESTRO_AUTOMATION_MODE != 'live' }}
+          REPLAY_IGNORE: ${{ inputs.replay_ignore_labels == true && (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') }}
         name: Run non-overridable deterministic hold & file-allowlist checks
         run: |
           $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
@@ -759,7 +759,7 @@ jobs:
         env:
           GH_AW_FILE_ROOT: "${{ runner.temp }}/gh-aw"
           GH_AW_FILE_CONFIG: "{\"files\":[{\"path\":\"safeoutputs/config.json\",\"content_env\":\"GH_AW_SAFE_OUTPUTS_CONFIG\"}]}"
-          GH_AW_SAFE_OUTPUTS_CONFIG: "{\"add_comment\":{\"collapse_data\":true,\"data_enabled\":true,\"data_schema\":{\"additionalProperties\":false,\"properties\":{\"blocking_refs\":{\"items\":{\"pattern\":\"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$\",\"type\":\"string\"},\"type\":\"array\"},\"head_sha\":{\"pattern\":\"^[0-9a-f]{40}$\",\"type\":\"string\"},\"hold_type\":{\"enum\":[\"incoming_pr\",\"recent_revert\",\"retired_branch\",\"disallowed_dep\",\"band_jump\",\"vmr_anomaly\",\"lockdown\",\"unexpected_files\",\"stale_base\",\"human_comment\"],\"type\":\"string\"},\"verdict\":{\"enum\":[\"HOLD\"],\"type\":\"string\"}},\"required\":[\"blocking_refs\",\"head_sha\",\"hold_type\",\"verdict\"],\"type\":\"object\"},\"hide_older_comments\":true,\"max\":1,\"staged\":\"${{ vars.MAESTRO_AUTOMATION_MODE != 'live' }}\",\"target\":\"*\"},\"add_labels\":{\"allowed\":[\"maestro-ai-ready\",\"maestro-ai-needs-review\"],\"max\":1,\"staged\":\"${{ vars.MAESTRO_AUTOMATION_MODE != 'live' }}\",\"target\":\"*\"},\"add_reviewer\":{\"allowed_team_reviewers\":[\"kitten\"],\"max\":1,\"staged\":\"${{ vars.MAESTRO_AUTOMATION_MODE != 'live' }}\",\"target\":\"*\"},\"create_report_incomplete_issue\":{},\"mentions\":{\"allowContext\":false,\"allowed\":[\"dotnet/kitten\"],\"allowedCollaborators\":false},\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"report_incomplete\":{},\"report_missing_data\":{},\"report_missing_tool\":{}}"
+          GH_AW_SAFE_OUTPUTS_CONFIG: "{\"add_comment\":{\"collapse_data\":true,\"data_enabled\":true,\"data_schema\":{\"additionalProperties\":false,\"properties\":{\"blocking_refs\":{\"items\":{\"pattern\":\"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$\",\"type\":\"string\"},\"type\":\"array\"},\"head_sha\":{\"pattern\":\"^[0-9a-f]{40}$\",\"type\":\"string\"},\"hold_type\":{\"enum\":[\"incoming_pr\",\"recent_revert\",\"retired_branch\",\"disallowed_dep\",\"band_jump\",\"vmr_anomaly\",\"lockdown\",\"unexpected_files\",\"stale_base\",\"human_comment\"],\"type\":\"string\"},\"verdict\":{\"enum\":[\"CLEAR\",\"HOLD\"],\"type\":\"string\"}},\"required\":[\"blocking_refs\",\"head_sha\",\"hold_type\",\"verdict\"],\"type\":\"object\"},\"hide_older_comments\":true,\"max\":1,\"staged\":\"${{ github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow' }}\",\"target\":\"*\"},\"create_report_incomplete_issue\":{},\"mentions\":{\"allowContext\":false,\"allowed\":[\"dotnet/kitten\"],\"allowedCollaborators\":false},\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"report_incomplete\":{},\"report_missing_data\":{},\"report_missing_tool\":{}}"
         with:
           script: |
             const path = require('path');
@@ -773,9 +773,7 @@ jobs:
           GH_AW_TOOLS_META_JSON: |
             {
               "description_suffixes": {
-                "add_comment": " CONSTRAINTS: Maximum 1 comment(s) can be added. Target: *. Supports reply_to_id for discussion threading.",
-                "add_labels": " CONSTRAINTS: Maximum 1 add_labels call(s) allowed. Maximum 10 label(s) per call. Only these labels are allowed: [\"maestro-ai-ready\" \"maestro-ai-needs-review\"]. Target: *.",
-                "add_reviewer": " CONSTRAINTS: Maximum 1 reviewer(s) can be added."
+                "add_comment": " CONSTRAINTS: Maximum 1 comment(s) can be added. Target: *. Supports reply_to_id for discussion threading."
               },
               "repo_params": {},
               "dynamic_tools": [],
@@ -812,6 +810,7 @@ jobs:
                       },
                       "verdict": {
                         "enum": [
+                          "CLEAR",
                           "HOLD"
                         ],
                         "type": "string"
@@ -858,6 +857,7 @@ jobs:
                       },
                       "verdict": {
                         "enum": [
+                          "CLEAR",
                           "HOLD"
                         ],
                         "type": "string"
@@ -904,6 +904,7 @@ jobs:
                       },
                       "verdict": {
                         "enum": [
+                          "CLEAR",
                           "HOLD"
                         ],
                         "type": "string"
@@ -950,6 +951,7 @@ jobs:
                       },
                       "verdict": {
                         "enum": [
+                          "CLEAR",
                           "HOLD"
                         ],
                         "type": "string"
@@ -996,6 +998,7 @@ jobs:
                       },
                       "verdict": {
                         "enum": [
+                          "CLEAR",
                           "HOLD"
                         ],
                         "type": "string"
@@ -1042,6 +1045,7 @@ jobs:
                       },
                       "verdict": {
                         "enum": [
+                          "CLEAR",
                           "HOLD"
                         ],
                         "type": "string"
@@ -1132,6 +1136,7 @@ jobs:
                     },
                     "verdict": {
                       "enum": [
+                        "CLEAR",
                         "HOLD"
                       ],
                       "type": "string"
@@ -1145,47 +1150,6 @@ jobs:
                   ],
                   "type": "object"
                 }
-              },
-              "add_labels": {
-                "defaultMax": 5,
-                "fields": {
-                  "item_number": {
-                    "issueNumberOrTemporaryId": true
-                  },
-                  "labels": {
-                    "required": true,
-                    "type": "array"
-                  },
-                  "repo": {
-                    "type": "string",
-                    "maxLength": 256
-                  }
-                }
-              },
-              "add_reviewer": {
-                "defaultMax": 3,
-                "fields": {
-                  "pull_request_number": {
-                    "issueOrPRNumber": true
-                  },
-                  "repo": {
-                    "type": "string",
-                    "maxLength": 256
-                  },
-                  "reviewers": {
-                    "type": "array",
-                    "itemType": "string",
-                    "itemSanitize": true,
-                    "itemMaxLength": 39
-                  },
-                  "team_reviewers": {
-                    "type": "array",
-                    "itemType": "string",
-                    "itemSanitize": true,
-                    "itemMaxLength": 100
-                  }
-                },
-                "customValidation": "requiresOneOf:reviewers,team_reviewers"
               },
               "mentions": {
                 "allowContext": false,
@@ -2339,7 +2303,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           WORKFLOW_NAME: "Maestro PR Readiness & Hold Advisor"
-          WORKFLOW_DESCRIPTION: "Hourly (and manually dispatchable) read-only advisor that runs deterministic and semantic hold checks on green pure-Maestro PRs across main and vs*, labeling ready PRs or alerting @dotnet/kitten on holds. Never approves PRs."
+          WORKFLOW_DESCRIPTION: "Hourly (and manually dispatchable) comment-only advisor that runs deterministic and semantic hold checks on green pure-Maestro PRs across main and vs*, posting a concise proof-linked comment (tagging @dotnet/kitten on holds). Never approves PRs, never pushes code, and applies no labels until Stage 2."
           HAS_PATCH: ${{ needs.agent.outputs.has_patch }}
           GH_AW_DETECTION_CONTINUE_ON_ERROR: "true"
           GH_AW_DETECTION_SKIP_PROMPT_SUMMARY: "true"
@@ -2413,7 +2377,7 @@ jobs:
           RUNNER_TEMP: ${{ runner.temp }}
           TRACEPARENT: ${{ env.GITHUB_AW_OTEL_TRACE_ID != '' && env.GITHUB_AW_OTEL_PARENT_SPAN_ID != '' && format('00-{0}-{1}-01', env.GITHUB_AW_OTEL_TRACE_ID, env.GITHUB_AW_OTEL_PARENT_SPAN_ID) || '' }}
           WORKFLOW_NAME: "Maestro PR Readiness & Hold Advisor"
-          WORKFLOW_DESCRIPTION: "Hourly (and manually dispatchable) read-only advisor that runs deterministic and semantic hold checks on green pure-Maestro PRs across main and vs*, labeling ready PRs or alerting @dotnet/kitten on holds. Never approves PRs."
+          WORKFLOW_DESCRIPTION: "Hourly (and manually dispatchable) comment-only advisor that runs deterministic and semantic hold checks on green pure-Maestro PRs across main and vs*, posting a concise proof-linked comment (tagging @dotnet/kitten on holds). Never approves PRs, never pushes code, and applies no labels until Stage 2."
           HAS_PATCH: ${{ needs.agent.outputs.has_patch }}
           GH_AW_DETECTION_CONTINUE_ON_ERROR: "true"
           GH_AW_DETECTION_INPUT_DIR: "/tmp/gh-aw/threat-detection-inputs"
@@ -2769,11 +2733,11 @@ jobs:
           if ($env:REPLAY_IGNORE -eq 'true') { $argsList += '-IgnoreBlockingLabelsForReplay' }
           & ./.maestro-trusted/.github/workflows/scripts/Test-MaestroCleanChecks.ps1 @argsList
         env:
-          AUTOMATION_MODE: ${{ vars.MAESTRO_AUTOMATION_MODE || 'shadow' }}
+          AUTOMATION_MODE: ${{ vars.MAESTRO_AUTOMATION_MODE || 'live' }}
           GH_TOKEN: ${{ github.token }}
-          MAESTRO_TARGET_REPO: ${{ vars.MAESTRO_AUTOMATION_MODE != 'live' && inputs.target_repo || github.repository }}
+          MAESTRO_TARGET_REPO: ${{ (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') && inputs.target_repo || github.repository }}
           PR_NUMBER: ${{ inputs.pr_number || '' }}
-          REPLAY_IGNORE: ${{ inputs.replay_ignore_labels == true && vars.MAESTRO_AUTOMATION_MODE != 'live' }}
+          REPLAY_IGNORE: ${{ inputs.replay_ignore_labels == true && (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') }}
         continue-on-error: true
         shell: pwsh
 
@@ -2813,7 +2777,6 @@ jobs:
       GH_AW_WORKFLOW_NAME: "Maestro PR Readiness & Hold Advisor"
       GH_AW_WORKFLOW_SOURCE_URL: "${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/.github/workflows/maestro-pr-advisor.agent.md"
     outputs:
-      add_reviewer_reviewers_added: ${{ steps.process_safe_outputs.outputs.reviewers_added }}
       code_push_failure_count: ${{ steps.process_safe_outputs.outputs.code_push_failure_count }}
       code_push_failure_errors: ${{ steps.process_safe_outputs.outputs.code_push_failure_errors }}
       comment_id: ${{ steps.process_safe_outputs.outputs.comment_id }}
@@ -2884,7 +2847,7 @@ jobs:
           GH_AW_ALLOWED_DOMAINS: "*.githubusercontent.com,127.0.0.1,::1,app.renovatebot.com,appveyor.com,archive.ubuntu.com,azure.archive.ubuntu.com,badgen.net,circleci.com,codacy.com,codeclimate.com,codecov.io,codeload.github.com,coveralls.io,crl.geotrust.com,crl.globalsign.com,crl.identrust.com,crl.sectigo.com,crl.thawte.com,crl.usertrust.com,crl.verisign.com,crl3.digicert.com,crl4.digicert.com,crls.ssl.com,deepsource.io,dev.azure.com,docs.github.com,drone.io,github-cloud.githubusercontent.com,github-cloud.s3.amazonaws.com,github.blog,github.com,github.githubassets.com,img.shields.io,json-schema.org,json.schemastore.org,keyserver.ubuntu.com,learn.microsoft.com,lfs.github.com,localhost,objects.githubusercontent.com,ocsp.digicert.com,ocsp.geotrust.com,ocsp.globalsign.com,ocsp.identrust.com,ocsp.sectigo.com,ocsp.ssl.com,ocsp.thawte.com,ocsp.usertrust.com,ocsp.verisign.com,patch-diff.githubusercontent.com,patchdiff.githubusercontent.com,raw.githubusercontent.com,readthedocs.io,readthedocs.org,renovatebot.com,s.symcb.com,s.symcd.com,security.ubuntu.com,semaphoreci.com,shields.io,snyk.io,sonarcloud.io,sonarqube.com,travis-ci.com,ts-crl.ws.symantec.com,ts-ocsp.ws.symantec.com"
           GITHUB_SERVER_URL: ${{ github.server_url }}
           GITHUB_API_URL: ${{ github.api_url }}
-          GH_AW_SAFE_OUTPUTS_HANDLER_CONFIG: "{\"add_comment\":{\"collapse_data\":true,\"hide_older_comments\":true,\"max\":1,\"staged\":\"${{ vars.MAESTRO_AUTOMATION_MODE != 'live' }}\",\"target\":\"*\"},\"add_labels\":{\"allowed\":[\"maestro-ai-ready\",\"maestro-ai-needs-review\"],\"max\":1,\"staged\":\"${{ vars.MAESTRO_AUTOMATION_MODE != 'live' }}\",\"target\":\"*\"},\"add_reviewer\":{\"allowed_team_reviewers\":[\"kitten\"],\"max\":1,\"staged\":\"${{ vars.MAESTRO_AUTOMATION_MODE != 'live' }}\",\"target\":\"*\"},\"create_report_incomplete_issue\":{},\"mentions\":{\"allowContext\":false,\"allowed\":[\"dotnet/kitten\"],\"allowedCollaborators\":false},\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"report_incomplete\":{},\"report_missing_data\":{},\"report_missing_tool\":{}}"
+          GH_AW_SAFE_OUTPUTS_HANDLER_CONFIG: "{\"add_comment\":{\"collapse_data\":true,\"hide_older_comments\":true,\"max\":1,\"staged\":\"${{ github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow' }}\",\"target\":\"*\"},\"create_report_incomplete_issue\":{},\"mentions\":{\"allowContext\":false,\"allowed\":[\"dotnet/kitten\"],\"allowedCollaborators\":false},\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"report_incomplete\":{},\"report_missing_data\":{},\"report_missing_tool\":{}}"
           GH_AW_GITHUB_TOKEN_SOURCE: "github_actions"
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
