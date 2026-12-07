@@ -1044,5 +1044,99 @@ namespace Microsoft.Build.Evaluation
                 return Value;
             }
         }
+
+        /// <summary>
+        /// Splits the string into item expressions and the literal text between them.
+        /// </summary>
+        internal static ItemExpressionCaptureEnumerator SplitItemExpressionCaptures(string expression) => new(expression);
+
+        /// <summary>
+        /// Iterates over item expression captures and the literal text between them.
+        /// </summary>
+        internal ref struct ItemExpressionCaptureEnumerator
+        {
+            internal readonly struct State
+            {
+                private State(int index, int length, ItemExpressionCapture itemVector, int expressionLength)
+                {
+                    Index = index;
+                    Length = length;
+                    ItemVector = itemVector;
+                    IsEntireExpression = index == 0 && length == expressionLength;
+                }
+
+                internal bool IsItemVector => ItemVector.Length > 0;
+                internal bool IsEntireExpression { get; }
+                internal int Index { get; }
+                internal int Length { get; }
+                internal ItemExpressionCapture ItemVector { get; }
+
+                internal static State CreateLiteral(int index, int length, int expressionLength) => new(index, length, default, expressionLength);
+                internal static State CreateItemVector(ItemExpressionCapture itemVector, int expressionLength) =>
+                    new(itemVector.Index, itemVector.Length, itemVector, expressionLength);
+            }
+
+            private readonly string _expression;
+            private ItemExpressionCapture _nextItemVector;
+            private bool _itemVectorPending;
+            private int _lastStringIndex;
+
+            internal ItemExpressionCaptureEnumerator(string expression)
+            {
+                _expression = expression;
+                _nextItemVector = default;
+                _itemVectorPending = false;
+                _lastStringIndex = 0;
+                Current = default;
+            }
+
+            public State Current { get; private set; }
+
+            public ItemExpressionCaptureEnumerator GetEnumerator() => this;
+
+            public bool MoveNext()
+            {
+                if (_itemVectorPending)
+                {
+                    Current = EmitItemVector(_expression, _nextItemVector, out _lastStringIndex);
+                    _itemVectorPending = false;
+                    return true;
+                }
+
+                if (_lastStringIndex >= _expression.Length)
+                {
+                    return false;
+                }
+
+                if (TryGetNextItemVectorExpression(_expression, _lastStringIndex, out _nextItemVector))
+                {
+                    if (_nextItemVector.Index > _lastStringIndex)
+                    {
+                        Current = State.CreateLiteral(_lastStringIndex, _nextItemVector.Index - _lastStringIndex, _expression.Length);
+                        _itemVectorPending = true;
+                    }
+                    else
+                    {
+                        Current = EmitItemVector(_expression, _nextItemVector, out _lastStringIndex);
+                        _itemVectorPending = false;
+                    }
+
+                    return true;
+                }
+
+                Current = State.CreateLiteral(_lastStringIndex, _expression.Length - _lastStringIndex, _expression.Length);
+                _lastStringIndex = _expression.Length;
+                return true;
+
+                static State EmitItemVector(
+                    string expression,
+                    ItemExpressionCapture itemVector,
+                    out int lastStringIndex)
+                {
+                    lastStringIndex = itemVector.Index + itemVector.Length;
+                    return State.CreateItemVector(itemVector, expression.Length);
+                }
+            }
+        }
     }
 }

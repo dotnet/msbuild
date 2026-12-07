@@ -680,41 +680,38 @@ internal partial class Expander<P, I>
 
             Assumed.NotNull(items, "Cannot expand items without providing items");
 
-            if (!ExpressionShredder.TryGetNextItemVectorExpression(expression, out ExpressionShredder.ItemExpressionCapture currentItem))
+            var parts = new ExpressionShredder.ItemExpressionCaptureEnumerator(expression);
+            Assumed.True(parts.MoveNext(), "A non-empty expression must produce a part.");
+
+            if (parts.Current.IsEntireExpression && !parts.Current.IsItemVector)
             {
                 return expression;
             }
 
             using SpanBasedStringBuilder builder = Strings.GetSpanBasedStringBuilder();
 
-            // As we walk through the matches, we need to copy out the original parts of the string which
-            // are not covered by the match.  This preserves original behavior which did not trim whitespace
-            // from between separators.
-            int lastStringIndex = 0;
             do
             {
-                if (currentItem.Index > lastStringIndex)
+                var part = parts.Current;
+                if (!part.IsItemVector)
                 {
                     if ((options & ExpanderOptions.BreakOnNotEmpty) != 0)
                     {
                         return null;
                     }
 
-                    builder.Append(expression, lastStringIndex, currentItem.Index - lastStringIndex);
+                    builder.Append(expression, part.Index, part.Length);
+                    continue;
                 }
 
-                bool brokeEarlyNonEmpty = ExpandExpressionCaptureIntoStringBuilder(expander, currentItem, items, elementLocation, builder, options);
+                bool brokeEarlyNonEmpty = ExpandExpressionCaptureIntoStringBuilder(expander, part.ItemVector, items, elementLocation, builder, options);
 
                 if (brokeEarlyNonEmpty)
                 {
                     return null;
                 }
-
-                lastStringIndex = currentItem.Index + currentItem.Length;
             }
-            while (ExpressionShredder.TryGetNextItemVectorExpression(expression, lastStringIndex, out currentItem));
-
-            builder.Append(expression, lastStringIndex, expression.Length - lastStringIndex);
+            while (parts.MoveNext());
 
             return builder.ToString();
         }
