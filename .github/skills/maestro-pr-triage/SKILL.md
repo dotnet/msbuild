@@ -23,6 +23,16 @@ Before recommending readiness or proposing any fix, verify none of the **7 hold 
 6. **VMR codeflow anomaly (`dotnet/dotnet`):** Flag any VMR backflow touching files outside `eng/Version.Details.(xml|props)` (`src/`, `azure-pipelines/`, `Directory.Packages.props`, `NuGet.config`, `documentation/`) or originating from a stale/wrong VMR branch (`#15599`, `#15355`, `#13838`, `#13765`).
 7. **Branch lockdown / sibling hold:** If ruleset `233430` (`Branch lockdown`) is active on `main`, or any open sibling Maestro PR targeting the same `base_ref` carries `do-not-merge` or `CHANGES_REQUESTED`, hold and notify `@dotnet/kitten`.
 
+```bash
+# Run deterministic hold & file-allowlist checks on a Maestro PR
+pwsh -NoProfile -File .github/workflows/scripts/Test-MaestroCleanChecks.ps1 \
+  -Repository dotnet/msbuild -PrNumber <PR_NUMBER>
+
+# Check open non-Maestro PRs that may conflict with or unify the target branch
+gh pr list --repo dotnet/msbuild --state open --limit 50 \
+  --json number,title,baseRefName,author,labels
+```
+
 ### Step 2: Gather Failure Evidence (Binlogs First, Then Timeline/`.trx`)
 
 When diagnosing a failing `msbuild-pr` build:
