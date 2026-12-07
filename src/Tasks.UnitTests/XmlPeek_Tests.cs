@@ -274,11 +274,17 @@ namespace Microsoft.Build.UnitTests
         [InlineData(null)]
         [InlineData("18.11")]
         [InlineData("999.999")]
-        public void PeekIgnoresDtdByDefaultInServicing(string disabledWave)
+        public void PeekDtdBehaviorDependsOnRuntimeAndChangeWave(string disabledWave)
         {
             using TestEnvironment env = TestEnvironment.Create(_output);
             env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabledWave);
             ChangeWaves.ResetStateForTests();
+
+#if NETFRAMEWORK
+            bool shouldProhibitDtd = disabledWave is null or "999.999";
+#else
+            bool shouldProhibitDtd = false;
+#endif
 
             MockEngine engine = new(_output);
             XmlPeek task = new()
@@ -289,9 +295,12 @@ namespace Microsoft.Build.UnitTests
                 Query = "//variable/@Name",
             };
 
-            task.ProhibitDtd.ShouldBeFalse();
-            task.Execute().ShouldBeTrue();
-            task.Result.ShouldHaveSingleItem().ItemSpec.ShouldBe("a");
+            task.ProhibitDtd.ShouldBe(shouldProhibitDtd);
+            task.Execute().ShouldBe(!shouldProhibitDtd);
+            if (!shouldProhibitDtd)
+            {
+                task.Result.ShouldHaveSingleItem().ItemSpec.ShouldBe("a");
+            }
         }
 
         [Fact]

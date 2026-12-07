@@ -100,9 +100,13 @@ namespace Microsoft.Build.Tasks
 
         /// <summary>
         /// Prohibits loading XML with embedded DTD. When true, an error is raised if a DTD is present.
-        /// By default, DTDs are ignored to preserve existing build behavior. Set to true for untrusted input.
+        /// Defaults to true in Change Wave 18.11 on .NET Framework and true on .NET.
         /// </summary>
-        public bool ProhibitDtd { get; set; }
+#if NETFRAMEWORK
+        public bool ProhibitDtd { get; set; } = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_11);
+#else
+        public bool ProhibitDtd { get; set; } = true;
+#endif
 
         #endregion
 

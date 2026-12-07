@@ -231,11 +231,17 @@ namespace Microsoft.Build.UnitTests
         [InlineData(null)]
         [InlineData("18.11")]
         [InlineData("999.999")]
-        public void PokeIgnoresDtdByDefaultInServicing(string disabledWave)
+        public void PokeDtdBehaviorDependsOnRuntimeAndChangeWave(string disabledWave)
         {
             using TestEnvironment env = TestEnvironment.Create(_output);
             env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabledWave);
             ChangeWaves.ResetStateForTests();
+
+#if NETFRAMEWORK
+            bool shouldProhibitDtd = disabledWave is null or "999.999";
+#else
+            bool shouldProhibitDtd = false;
+#endif
 
             var xmlInput = env.CreateFile("doc.xml", _xmlFileNoNsWithDtd);
             MockEngine engine = new(_output);
@@ -248,9 +254,16 @@ namespace Microsoft.Build.UnitTests
                 Value = new TaskItem("updated"),
             };
 
-            task.ProhibitDtd.ShouldBeFalse();
-            task.Execute().ShouldBeTrue();
-            File.ReadAllText(xmlInput.Path).ShouldContain("Name=\"updated\"");
+            task.ProhibitDtd.ShouldBe(shouldProhibitDtd);
+            task.Execute().ShouldBe(!shouldProhibitDtd);
+            if (shouldProhibitDtd)
+            {
+                File.ReadAllText(xmlInput.Path).ShouldBe(_xmlFileNoNsWithDtd);
+            }
+            else
+            {
+                File.ReadAllText(xmlInput.Path).ShouldContain("Name=\"updated\"");
+            }
         }
 
         [Fact]

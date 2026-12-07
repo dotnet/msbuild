@@ -1132,11 +1132,17 @@ namespace Microsoft.Build.UnitTests
         [InlineData(null)]
         [InlineData("18.11")]
         [InlineData("999.999")]
-        public void XslTransformationIgnoresDtdByDefaultInServicing(string disabledWave)
+        public void XslTransformationDtdBehaviorDependsOnRuntimeAndChangeWave(string disabledWave)
         {
             using TestEnvironment env = TestEnvironment.Create(_output);
             env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabledWave);
             ChangeWaves.ResetStateForTests();
+
+#if NETFRAMEWORK
+            bool shouldProhibitDtd = disabledWave is null or "999.999";
+#else
+            bool shouldProhibitDtd = true;
+#endif
 
             var outputPath = env.GetTempFile(".xml");
             MockEngine engine = new(_output);
@@ -1149,7 +1155,35 @@ namespace Microsoft.Build.UnitTests
                 XslContent = _xslDocumentWithDtd,
             };
 
-            task.ProhibitDtd.ShouldBeFalse();
+            task.ProhibitDtd.ShouldBe(shouldProhibitDtd);
+            task.Execute().ShouldBe(!shouldProhibitDtd);
+            if (!shouldProhibitDtd)
+            {
+                using XmlReader reader = XmlReader.Create(
+                    outputPath.Path,
+                    new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+                XmlDocument result = new() { XmlResolver = null };
+                result.Load(reader);
+                result.DocumentElement.Name.ShouldBe("root");
+            }
+        }
+
+        [Fact]
+        public void XslTransformationIgnoresDtdWhenExplicitlyAllowed()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            var outputPath = env.GetTempFile(".xml");
+            MockEngine engine = new(_output);
+            XslTransformation task = new()
+            {
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                BuildEngine = engine,
+                OutputPaths = [new TaskItem(outputPath.Path)],
+                XmlContent = _xmlDocumentWithDtd,
+                XslContent = _xslDocumentWithDtd,
+                ProhibitDtd = false,
+            };
+
             task.Execute().ShouldBeTrue();
             using XmlReader reader = XmlReader.Create(
                 outputPath.Path,
