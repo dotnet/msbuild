@@ -900,11 +900,12 @@ namespace Microsoft.Build.UnitTests.Logging
 
             loggingService.RegisterLogger(logger);
             loggingService.LogBuildEvent(trigger);
+            loggingService.WaitForLoggingToProcessEvents();
             loggingService.ShutdownComponent();
 
+            logger.Errors.ShouldHaveSingleItem().ShouldBeSameAs(error);
             countedBeforeDispatch.ShouldBeTrue("submission completion must see errors emitted by BuildCheck even while they are still queued");
             deliveredInline.ShouldBeFalse("error accounting must not make logger callbacks reentrant");
-            logger.Errors.ShouldHaveSingleItem().ShouldBeSameAs(error);
             loggingService.HasBuildSubmissionLoggedErrors(2).ShouldBeFalse();
         }
 
