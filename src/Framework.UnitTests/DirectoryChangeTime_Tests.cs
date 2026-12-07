@@ -72,6 +72,35 @@ public sealed class DirectoryChangeTime_Tests(ITestOutputHelper output)
         stamp.IsOldEnoughToCache(DateTime.UtcNow).ShouldBeFalse();
     }
 
+    // A stamp may be stored once both its times are 1.05 s (10,500,000 ticks) old. The 1969 time puts the cutoff before 1970,
+    // where the seconds round down.
+    [Theory]
+    [InlineData(2026, false)]
+    [InlineData(2026, true)]
+    [InlineData(1969, false)]
+    [InlineData(1969, true)]
+    public void EachTimeMustBeOnePointZeroFiveSecondsOld(int year, bool recentModifiedTime)
+    {
+        DateTime changed = (year == 1969 ? new DateTime(1969, 12, 31, 23, 59, 58, DateTimeKind.Utc) : new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+            .AddTicks(1_234_567);
+        (long recentSeconds, uint recentNanoseconds) = ToUnixTime(changed);
+        (long oldSeconds, uint oldNanoseconds) = ToUnixTime(changed.AddSeconds(-10));
+        var stamp = recentModifiedTime
+            ? new DirectoryChangeStamp(1, 2, 3, oldSeconds, oldNanoseconds, recentSeconds, recentNanoseconds)
+            : new DirectoryChangeStamp(1, 2, 3, recentSeconds, recentNanoseconds, oldSeconds, oldNanoseconds);
+
+        stamp.IsOldEnoughToCache(changed.AddTicks(10_500_000)).ShouldBeTrue();
+        stamp.IsOldEnoughToCache(changed.AddTicks(10_499_999)).ShouldBeFalse();
+
+        static (long Seconds, uint Nanoseconds) ToUnixTime(DateTime time)
+        {
+            long ticks = time.Ticks - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks;
+            long seconds = ticks / TimeSpan.TicksPerSecond;
+            long remainder = ticks % TimeSpan.TicksPerSecond;
+            return remainder < 0 ? (seconds - 1, (uint)((remainder + TimeSpan.TicksPerSecond) * 100)) : (seconds, (uint)(remainder * 100));
+        }
+    }
+
     [UnixOnlyFact]
     public void ASymbolicLinkIsNotStampedAsTheFolderItPointsTo()
     {
