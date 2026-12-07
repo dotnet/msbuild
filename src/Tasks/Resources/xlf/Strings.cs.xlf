@@ -2623,102 +2623,102 @@
       </trans-unit>
       <trans-unit id="TarDirectory.InvalidOwnershipId">
         <source>MSB4328: The {0} value "{1}" is not valid. Specify a non-negative integer.</source>
-        <target state="new">MSB4328: The {0} value "{1}" is not valid. Specify a non-negative integer.</target>
+        <target state="translated">MSB4328: Hodnota {0} "{1}" není platná. Zadejte nezáporné celé číslo.</target>
         <note>{StrBegin="MSB4328: "}{0} is the name of the parameter ("OwnerId" or "GroupId"), which should not be translated. {1} is the specified value.</note>
       </trans-unit>
       <trans-unit id="TarDirectory.OwnershipNameNotSupportedByFormat">
         <source>MSB4329: The {0} parameter is not supported when Format is "V7" because V7 tar archives don't store user or group names. Remove the {0} parameter or specify a different Format.</source>
-        <target state="new">MSB4329: The {0} parameter is not supported when Format is "V7" because V7 tar archives don't store user or group names. Remove the {0} parameter or specify a different Format.</target>
+        <target state="translated">MSB4329: Parametr {0} se nepodporuje, pokud je formát V7, protože archivy tar V7 neukládají jména uživatelů ani jmen skupin. Odeberte parametr {0} nebo zadejte jiný formát.</target>
         <note>{StrBegin="MSB4329: "}{0} is the name of the parameter ("OwnerName" or "GroupName"), which should not be translated. "Format" and "V7" should not be translated.</note>
       </trans-unit>
       <trans-unit id="TarDirectory.OwnershipValueTooLargeForFormat">
         <source>MSB4330: The {0} value "{1}" is too large for the "{2}" tar format. Specify a smaller value, or set Format to "Pax", which supports any value.</source>
-        <target state="new">MSB4330: The {0} value "{1}" is too large for the "{2}" tar format. Specify a smaller value, or set Format to "Pax", which supports any value.</target>
+        <target state="translated">MSB4330: Hodnota {0} "{1}" je pro formát "{2}" tar příliš velká. Zadejte menší hodnotu nebo nastavte Formát na Pax, který podporuje libovolnou hodnotu.</target>
         <note>{StrBegin="MSB4330: "}{0} is the name of the parameter ("OwnerId", "GroupId", "OwnerName" or "GroupName"), which should not be translated. {1} is the specified value. {2} is the tar format. "Format" and "Pax" should not be translated.</note>
       </trans-unit>
       <trans-unit id="TarDirectory.ReasonSymbolicLinkLoop">
         <source>It's a symbolic link to "{0}", which contains the link itself, so following it would never end.</source>
-        <target state="new">It's a symbolic link to "{0}", which contains the link itself, so following it would never end.</target>
+        <target state="translated">Jde o symbolický odkaz na cíl {0}, který obsahuje samotný odkaz. Při procházení odkazu by proto vznikla nekonečná smyčka.</target>
         <note>{0} is the target of the link.</note>
       </trans-unit>
       <trans-unit id="TarFiles.Comment">
         <source>Creating tar archive "{0}" with {1} entries.</source>
-        <target state="new">Creating tar archive "{0}" with {1} entries.</target>
+        <target state="translated">Vytváří se archiv tar {0} s tímto počtem položek: {1}.</target>
         <note>{0} is the path of the archive. {1} is the number of entries.</note>
       </trans-unit>
       <trans-unit id="TarFiles.DidNotAddDestinationFile">
         <source>Did not add "{0}" to the tar archive because it is the archive itself.</source>
-        <target state="new">Did not add "{0}" to the tar archive because it is the archive itself.</target>
+        <target state="translated">Soubor {0} se do archivu tar nepřidal, protože jde o samotný archiv.</target>
         <note>{0} is the path of the archive.</note>
       </trans-unit>
       <trans-unit id="TarFiles.ErrorDuplicateArchivePath">
         <source>MSB4343: Failed to create the tar archive because more than one item would be stored as "{0}": "{1}" and "{2}". Set different ArchivePath metadata on one of the items, or remove the duplicate.</source>
-        <target state="new">MSB4343: Failed to create the tar archive because more than one item would be stored as "{0}": "{1}" and "{2}". Set different ArchivePath metadata on one of the items, or remove the duplicate.</target>
+        <target state="translated">MSB4343: Archiv tar se nepovedlo vytvořit, protože pod cestou {0} by se uložilo víc položek: {1} a {2}. U jedné z položek nastavte jinou hodnotu metadat ArchivePath nebo duplicitní položku odeberte.</target>
         <note>{StrBegin="MSB4343: "}{0} is the path in the archive. {1} and {2} are the paths of the items. "ArchivePath" is a metadata name and should not be translated.</note>
       </trans-unit>
       <trans-unit id="TarFiles.ErrorDuplicateItemWithDifferentMetadata">
         <source>MSB4346: Failed to create the tar archive because "{0}" is included more than once in SourceFiles, at "{1}" in the archive, with different UnixFileMode, OwnerId, GroupId, OwnerName or GroupName metadata. Remove the duplicate item, or set the metadata on the existing item with the Update attribute instead.</source>
-        <target state="new">MSB4346: Failed to create the tar archive because "{0}" is included more than once in SourceFiles, at "{1}" in the archive, with different UnixFileMode, OwnerId, GroupId, OwnerName or GroupName metadata. Remove the duplicate item, or set the metadata on the existing item with the Update attribute instead.</target>
+        <target state="translated">MSB4346: Archiv tar se nepovedlo vytvořit, protože položka {0} je v parametru SourceFiles pro cestu {1} v archivu uvedená víckrát s různými hodnotami metadat UnixFileMode, OwnerId, GroupId, OwnerName nebo GroupName. Odeberte duplicitní položku nebo u stávající položky nastavte metadata pomocí atributu Update.</target>
         <note>{StrBegin="MSB4346: "}{0} is the path of the item. {1} is the path in the archive. "SourceFiles" is a parameter name, "Update" an attribute name, and "UnixFileMode", "OwnerId", "GroupId", "OwnerName" and "GroupName" are metadata names; none should be translated.</note>
       </trans-unit>
       <trans-unit id="TarFiles.ErrorEntryInsideFile">
         <source>MSB4347: Failed to create the tar archive because "{1}" would be stored as "{0}", which isn't a directory, and "{3}" would be stored inside it as "{2}". Only directories can contain other entries, so change the ArchivePath metadata of one of the items.</source>
-        <target state="new">MSB4347: Failed to create the tar archive because "{1}" would be stored as "{0}", which isn't a directory, and "{3}" would be stored inside it as "{2}". Only directories can contain other entries, so change the ArchivePath metadata of one of the items.</target>
+        <target state="translated">MSB4347: Nepovedlo se vytvořit archiv tar, protože "{1}" by se uložil jako "{0}", což není adresář, a "{3}" by se v něm uložil jako "{2}". Jiné položky mohou obsahovat pouze adresáře, proto změňte metadata ArchivePath jedné z položek.</target>
         <note>{StrBegin="MSB4347: "}{0} and {2} are paths in the archive. {1} and {3} are the paths of the items. "ArchivePath" is a metadata name and should not be translated.</note>
       </trans-unit>
       <trans-unit id="TarFiles.ErrorFailIfNotIncremental">
         <source>MSB4345: Failed to create tar file "{0}" because the archive is out of date and incremental build was requested.</source>
-        <target state="new">MSB4345: Failed to create tar file "{0}" because the archive is out of date and incremental build was requested.</target>
+        <target state="translated">MSB4345: Soubor tar {0} se nepovedlo vytvořit, protože archiv není aktuální a bylo vyžádáno přírůstkové sestavení.</target>
         <note>{StrBegin="MSB4345: "}{0} is the path of the archive.</note>
       </trans-unit>
       <trans-unit id="TarFiles.ErrorFailed">
         <source>MSB4344: Failed to create tar file "{0}".  {1} {2}</source>
-        <target state="new">MSB4344: Failed to create tar file "{0}".  {1} {2}</target>
+        <target state="translated">MSB4344: Vytvoření souboru tar "{0}" se nezdařilo.  {1} {2}</target>
         <note>{StrBegin="MSB4344: "}{0} is the path of the archive. {1} is the error message. {2} is information about processes that lock the file, if any.</note>
       </trans-unit>
       <trans-unit id="TarFiles.ErrorNothingToArchive">
         <source>MSB4342: Failed to create tar file "{0}" because SourceFiles doesn't contain any items. Make sure that SourceFiles contains at least one item.</source>
-        <target state="new">MSB4342: Failed to create tar file "{0}" because SourceFiles doesn't contain any items. Make sure that SourceFiles contains at least one item.</target>
+        <target state="translated">MSB4342: Soubor tar {0} se nepovedlo vytvořit, protože parametr SourceFiles neobsahuje žádné položky. Ověřte, že parametr SourceFiles obsahuje aspoň jednu položku.</target>
         <note>{StrBegin="MSB4342: "}{0} is the path of the archive. "SourceFiles" is a parameter name and should not be translated.</note>
       </trans-unit>
       <trans-unit id="TarFiles.ReasonDoesNotExist">
         <source>It does not exist or is inaccessible.</source>
-        <target state="new">It does not exist or is inaccessible.</target>
+        <target state="translated">Položka neexistuje nebo k ní není přístup.</target>
         <note />
       </trans-unit>
       <trans-unit id="TarFiles.ReasonInvalidArchivePath">
         <source>"{0}" is not a valid path inside the archive. Set ArchivePath to a relative path without a drive prefix or ".." segments, for example "lib/file.dll".</source>
-        <target state="new">"{0}" is not a valid path inside the archive. Set ArchivePath to a relative path without a drive prefix or ".." segments, for example "lib/file.dll".</target>
+        <target state="translated">"{0}" není platná cesta v archivu. Nastavte ArchivePath na relativní cestu bez předpony jednotky nebo segmentů "..", například "lib/file.dll".</target>
         <note>{0} is the specified value. "ArchivePath" is a metadata name and should not be translated.</note>
       </trans-unit>
       <trans-unit id="TarFiles.ReasonInvalidUnixFileMode">
         <source>Its UnixFileMode metadata "{0}" is not valid. Specify an octal file mode, for example "755".</source>
-        <target state="new">Its UnixFileMode metadata "{0}" is not valid. Specify an octal file mode, for example "755".</target>
+        <target state="translated">Jeho "{0}" metadat UnixFileMode není platný. Zadejte režim osmičkového souboru, například "755".</target>
         <note>{0} is the specified value. "UnixFileMode" is a metadata name and should not be translated.</note>
       </trans-unit>
       <trans-unit id="TarFiles.ReasonNoArchivePath">
         <source>Its path in the archive can't be determined because it has no ArchivePath metadata and isn't under the SourceFilesRoot directory. Set its ArchivePath metadata, or set SourceFilesRoot to a directory that contains it.</source>
-        <target state="new">Its path in the archive can't be determined because it has no ArchivePath metadata and isn't under the SourceFilesRoot directory. Set its ArchivePath metadata, or set SourceFilesRoot to a directory that contains it.</target>
+        <target state="translated">Cestu položky v archivu nejde určit, protože položka nemá metadata ArchivePath a nenachází se v adresáři určeném parametrem SourceFilesRoot. U položky nastavte metadata ArchivePath nebo v parametru SourceFilesRoot zadejte adresář, který ji obsahuje.</target>
         <note>"ArchivePath" is a metadata name and "SourceFilesRoot" a parameter name; neither should be translated.</note>
       </trans-unit>
       <trans-unit id="TarTask.ErrorCannotAddEntry">
         <source>MSB4341: Failed to add "{0}" to the tar archive. {1}</source>
-        <target state="new">MSB4341: Failed to add "{0}" to the tar archive. {1}</target>
+        <target state="translated">MSB4341: Položku {0} se nepovedlo přidat do archivu tar. {1}</target>
         <note>{StrBegin="MSB4341: "}{0} is the path of the file, directory or link. {1} is the reason, which is already localized.</note>
       </trans-unit>
       <trans-unit id="TarTask.ReasonOwnershipNameNotSupportedByFormat">
         <source>Its {0} metadata is not supported when Format is "V7" because V7 tar archives don't store user or group names.</source>
-        <target state="new">Its {0} metadata is not supported when Format is "V7" because V7 tar archives don't store user or group names.</target>
+        <target state="translated">Pokud má parametr Format hodnotu V7, metadata {0} této položky se nepodporují, protože v archivech tar formátu V7 se neukládají jména uživatelů ani názvy skupin.</target>
         <note>{0} is the name of the metadata ("OwnerName" or "GroupName"), which should not be translated. "Format" and "V7" should not be translated.</note>
       </trans-unit>
       <trans-unit id="TarTask.ReasonSymbolicLinkCannotBeResolved">
         <source>It's a symbolic link to "{0}" that can't be followed. {1}</source>
-        <target state="new">It's a symbolic link to "{0}" that can't be followed. {1}</target>
+        <target state="translated">Je to symbolický odkaz na "{0}", který nelze sledovat. {1}</target>
         <note>{0} is the target of the link. {1} is the error message.</note>
       </trans-unit>
       <trans-unit id="TarTask.ReasonSymbolicLinkTargetDoesNotExist">
         <source>It's a symbolic link to "{0}", which does not exist, and FollowSymbolicLinks is set.</source>
-        <target state="new">It's a symbolic link to "{0}", which does not exist, and FollowSymbolicLinks is set.</target>
+        <target state="translated">Je to symbolický odkaz na "{0}", který neexistuje, a je nastaven FollowSymbolicLinks.</target>
         <note>{0} is the target of the link. "FollowSymbolicLinks" is a parameter name and should not be translated.</note>
       </trans-unit>
       <trans-unit id="TaskRequiresFrameworkFailure">
@@ -2843,7 +2843,7 @@
       </trans-unit>
       <trans-unit id="Untar.DidNotUntarLinkBecauseOfLinkMatch">
         <source>Did not untar link "{0}" to "{1}" because the "{2}" parameter was set to "{3}" in the project and the existing link has the same target.</source>
-        <target state="new">Did not untar link "{0}" to "{1}" because the "{2}" parameter was set to "{3}" in the project and the existing link has the same target.</target>
+        <target state="translated">Odkaz {0} na {1} se z archivu tar neextrahoval, protože parametr {2} má v projektu hodnotu {3} a stávající odkaz má stejný cíl.</target>
         <note />
       </trans-unit>
       <trans-unit id="Untar.ErrorCouldNotCreateDestinationDirectory">
@@ -2878,7 +2878,7 @@
       </trans-unit>
       <trans-unit id="Untar.ErrorLinkTargetOutsideDestination">
         <source>MSB4340: Failed to untar link "{0}" because its target "{1}" is outside the destination directory "{2}". Links can only point to files and directories inside the destination directory.</source>
-        <target state="new">MSB4340: Failed to untar link "{0}" because its target "{1}" is outside the destination directory "{2}". Links can only point to files and directories inside the destination directory.</target>
+        <target state="translated">MSB4340: Nepodařilo se rozbalit propojení "{0}", protože jeho cílový "{1}" je mimo "{2}" cílového adresáře. Odkazy můžou odkazovat jenom na soubory a adresáře v cílovém adresáři.</target>
         <note>{StrBegin="MSB4340: "}{0} is the name of the link entry in the archive. {1} is the path the link points to. {2} is the destination directory.</note>
       </trans-unit>
       <trans-unit id="Untar.ErrorParsingPatternInvalidPath">
@@ -2903,12 +2903,12 @@
       </trans-unit>
       <trans-unit id="Untar.HardLinkTargetNotFound">
         <source>The hard link target "{0}" does not exist or isn't a regular file. Hard links can only refer to files that are extracted before them, so make sure the target isn't excluded by the Include or Exclude parameters.</source>
-        <target state="new">The hard link target "{0}" does not exist or isn't a regular file. Hard links can only refer to files that are extracted before them, so make sure the target isn't excluded by the Include or Exclude parameters.</target>
+        <target state="translated">Cílová cesta {0}, na kterou vede pevný odkaz, neexistuje nebo neoznačuje běžný soubor. Pevné odkazy můžou odkazovat jen na soubory, které se z archivu extrahují před nimi. Ověřte proto, že cílový soubor nevylučuje parametr Include ani parametr Exclude.</target>
         <note>{0} is the path of the file that the hard link refers to. "Include" and "Exclude" are parameter names and should not be translated.</note>
       </trans-unit>
       <trans-unit id="Untar.SymbolicLinkCannotBeResolved">
         <source>The symbolic link can't be resolved because it's part of a cycle of links or of a chain of more than {0} links.</source>
-        <target state="new">The symbolic link can't be resolved because it's part of a cycle of links or of a chain of more than {0} links.</target>
+        <target state="translated">Symbolický odkaz nelze přeložit, protože je součástí cyklu odkazů nebo řetězce více než {0} odkazů.</target>
         <note>{0} is the maximum number of links that are followed.</note>
       </trans-unit>
       <trans-unit id="Unzip.DidNotUnzipBecauseOfFileMatch">
