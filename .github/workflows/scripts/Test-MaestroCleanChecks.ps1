@@ -137,8 +137,12 @@ if ($null -eq $bProp -or $bProp.Value.status -ne 'active') {
     Add-Hold 'disallowed_dep' "Upstream '$upstream' is not routinely taken on '$baseRef' (#11141)" @("https://github.com/$Repository/pull/11141", "https://github.com/$Repository/blob/main/.github/maestro-branches.json")
 }
 if ($baseRef -eq 'main') {
-    $lock = @(Invoke-GhJson "repos/$Repository/rulesets") | Where-Object { $_.id -eq 233430 -and $_.enforcement -eq 'active' } | Select-Object -First 1
-    if ($null -ne $lock) { Add-Hold 'lockdown' "Ruleset 'Branch lockdown' (233430) is active on main" @("https://github.com/$Repository/rules/233430") }
+    try {
+        $lock = @(Invoke-GhJson "repos/$Repository/rulesets") | Where-Object { $_.id -eq 233430 -and $_.enforcement -eq 'active' } | Select-Object -First 1
+        if ($null -ne $lock) { Add-Hold 'lockdown' "Ruleset 'Branch lockdown' (233430) is active on main" @("https://github.com/$Repository/rules/233430") }
+    } catch {
+        Write-Warning "Could not query rulesets for '$Repository' (expected in cross-repo fork shadow runs): $($_.Exception.Message)"
+    }
 }
 
 # 2. Sibling Maestro PRs on same base branch with do-not-merge / blocked
@@ -244,6 +248,7 @@ if ($null -ne $cmp -and [int]$cmp.behind_by -gt $MaxBehindCommits) {
 
 $verdict = if ($holds.Count -eq 0) { 'CLEAR' } else { 'HOLD' }
 $result = [ordered]@{
+    repository            = $Repository
     pr_number             = $prNum
     head_sha              = $headSha
     head_ref              = [string]$pr.head.ref
