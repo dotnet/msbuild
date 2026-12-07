@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Xml;
 using Microsoft.Build.BackEnd;
@@ -202,7 +203,7 @@ namespace Microsoft.Build.Graph
                     && !enableDynamicPlatformResolution
                     && (referenceGlobalProperties.Contains("RuntimeIdentifier") || referenceGlobalProperties.Contains("SelfContained"))
                     && (usesCommonReferenceProtocol ??= UsesCommonReferenceProtocol(requesterInstance))
-                    && !projectReferenceItem.GetMetadataValue("SkipGetTargetFrameworkProperties").Equals("true", StringComparison.OrdinalIgnoreCase)
+                    && !ConversionUtilities.ValidBooleanTrue(projectReferenceItem.GetMetadataValue("SkipGetTargetFrameworkProperties"))
                     && (!string.IsNullOrEmpty(projectReferenceItem.GetMetadataValue("SkipGetTargetFrameworkProperties"))
                         || (!projectReferenceItem.GetMetadataValue("Extension").Equals(".vcxproj", StringComparison.OrdinalIgnoreCase)
                             && !projectReferenceItem.GetMetadataValue("Extension").Equals(".nativeproj", StringComparison.OrdinalIgnoreCase)))
@@ -213,11 +214,9 @@ namespace Microsoft.Build.Graph
                     var ridlessProperties = new PropertyDictionary<ProjectPropertyInstance>(referenceGlobalProperties);
                     ridlessProperties.Remove("RuntimeIdentifier");
                     ridlessProperties.Remove("SelfContained");
+                    ridlessProperties.Remove(PropertyNames.TargetFramework);
 
-                    ProjectInstance discovery = projectInstanceFactory(projectReferenceFullPath, ridlessProperties.ToDictionary(), projectCollection);
-                    if (discovery is not null
-                        && discovery.Targets.ContainsKey("GetTargetFrameworks")
-                        && IsRidAgnostic(discovery, projectCollection, projectInstanceFactory))
+                    if (IsRidAgnosticReference(projectReferenceFullPath, ridlessProperties, projectCollection, projectInstanceFactory))
                     {
                         referenceGlobalProperties = ridlessProperties;
                         runtimePropertiesRemoved = true;
@@ -280,15 +279,12 @@ namespace Microsoft.Build.Graph
 
         private static bool UsesCommonReferenceProtocol(ProjectInstance project)
         {
-            if (!project.Targets.TryGetValue("Build", out ProjectTargetInstance build)
-                || !project.Targets.TryGetValue("_GetProjectReferenceTargetFrameworkProperties", out ProjectTargetInstance discovery)
-                || !build.Location.File.Equals(discovery.Location.File, StringComparison.OrdinalIgnoreCase)
+            if (!IsCommonTarget(project, "Build")
+                || !IsCommonTarget(project, "ResolveProjectReferences")
+                || !IsCommonTarget(project, "_GetProjectReferenceTargetFrameworkProperties")
                 || project.DefaultTargets.Count != 1
                 || !project.DefaultTargets[0].Equals("Build", StringComparison.OrdinalIgnoreCase)
-                || !project.Targets.TryGetValue("ResolveProjectReferences", out ProjectTargetInstance resolve)
-                || !build.Location.File.Equals(resolve.Location.File, StringComparison.OrdinalIgnoreCase)
-                || !BuildDependsOnResolveProjectReferences(project)
-                || BuildHooksMayBuildProjects(project))
+                || !BuildUsesOnlyCommonReferenceProtocol(project))
             {
                 return false;
             }
@@ -310,11 +306,26 @@ namespace Microsoft.Build.Graph
             return false;
         }
 
-        // Custom build chains may build references without the RID-agnostic negotiation, so only
-        // predict when Build reaches both ResolveProjectReferences and the RID-agnostic negotiation
-        // (_GetProjectReferenceTargetFrameworkProperties) through DependsOnTargets.
-        private static bool BuildDependsOnResolveProjectReferences(ProjectInstance project)
+        private static bool IsCommonTarget(ProjectInstance project, string targetName)
+            => project.Targets.TryGetValue(targetName, out ProjectTargetInstance target) && IsCommonTarget(target);
+
+        private static bool IsCommonTarget(ProjectTargetInstance target)
+            => Path.GetFileName(target.Location.File).Equals("Microsoft.Common.CurrentVersion.targets", StringComparison.OrdinalIgnoreCase);
+
+        // Custom build chains may build references without the RID-agnostic negotiation. Walk the
+        // targets Build runs (DependsOnTargets and Before/AfterTargets hooks, with evaluation-time
+        // conditions). Only predict when the walk reaches ResolveProjectReferences and
+        // _GetProjectReferenceTargetFrameworkProperties, and no target outside the Common targets
+        // can build other projects. Decline when a condition can't be evaluated.
+        private static bool BuildUsesOnlyCommonReferenceProtocol(ProjectInstance project)
         {
+            var hooks = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (ProjectTargetInstance target in project.Targets.Values)
+            {
+                AddHooks(target.Name, target.BeforeTargets);
+                AddHooks(target.Name, target.AfterTargets);
+            }
+
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var pending = new Stack<string>();
             pending.Push("Build");
@@ -324,70 +335,59 @@ namespace Microsoft.Build.Graph
             while (pending.Count > 0)
             {
                 string targetName = pending.Pop();
-                reachesResolve |= targetName.Equals("ResolveProjectReferences", StringComparison.OrdinalIgnoreCase);
-                reachesNegotiation |= targetName.Equals("_GetProjectReferenceTargetFrameworkProperties", StringComparison.OrdinalIgnoreCase);
-                if (reachesResolve && reachesNegotiation)
-                {
-                    return true;
-                }
-
-                if (visited.Add(targetName) && project.Targets.TryGetValue(targetName, out ProjectTargetInstance target))
-                {
-                    foreach (string dependency in ExpressionShredder.SplitSemiColonSeparatedList(project.ExpandString(target.DependsOnTargets)))
-                    {
-                        pending.Push(dependency);
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        // Before/AfterTargets hooks on Build run outside the reference protocol. Decline prediction
-        // when an active hook, or anything it pulls in, can build other projects.
-        private static bool BuildHooksMayBuildProjects(ProjectInstance project)
-        {
-            var hooks = new Dictionary<string, List<ProjectTargetInstance>>(StringComparer.OrdinalIgnoreCase);
-            foreach (ProjectTargetInstance target in project.Targets.Values)
-            {
-                AddHooks(target, target.BeforeTargets);
-                AddHooks(target, target.AfterTargets);
-            }
-
-            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Build" };
-            var pending = new Stack<ProjectTargetInstance>();
-            PushHooks("Build");
-
-            while (pending.Count > 0)
-            {
-                ProjectTargetInstance target = pending.Pop();
-                if (!visited.Add(target.Name) || !IsConditionTrue(target.Condition))
+                if (!visited.Add(targetName))
                 {
                     continue;
                 }
 
-                foreach (ProjectTaskInstance task in target.Tasks)
+                // Hooks run even when the hooked target is skipped or doesn't exist.
+                if (hooks.TryGetValue(targetName, out List<string> hookingTargets))
                 {
-                    if (CanBuildProjects(task.Name))
+                    foreach (string hook in hookingTargets)
                     {
-                        return true;
+                        pending.Push(hook);
+                    }
+                }
+
+                if (!project.Targets.TryGetValue(targetName, out ProjectTargetInstance target))
+                {
+                    continue;
+                }
+
+                bool? runs = EvaluateCondition(target.Condition);
+                if (runs is null)
+                {
+                    return false;
+                }
+
+                if (runs == false)
+                {
+                    continue;
+                }
+
+                reachesResolve |= targetName.Equals("ResolveProjectReferences", StringComparison.OrdinalIgnoreCase);
+                reachesNegotiation |= targetName.Equals("_GetProjectReferenceTargetFrameworkProperties", StringComparison.OrdinalIgnoreCase);
+
+                if (!IsCommonTarget(target))
+                {
+                    foreach (ProjectTaskInstance task in target.Tasks)
+                    {
+                        if (CanBuildProjects(task.Name) && EvaluateCondition(task.Condition) != false)
+                        {
+                            return false;
+                        }
                     }
                 }
 
                 foreach (string dependency in ExpressionShredder.SplitSemiColonSeparatedList(project.ExpandString(target.DependsOnTargets)))
                 {
-                    if (project.Targets.TryGetValue(dependency, out ProjectTargetInstance dependencyTarget))
-                    {
-                        pending.Push(dependencyTarget);
-                    }
+                    pending.Push(dependency);
                 }
-
-                PushHooks(target.Name);
             }
 
-            return false;
+            return reachesResolve && reachesNegotiation;
 
-            void AddHooks(ProjectTargetInstance target, string hookedTargets)
+            void AddHooks(string hookingTarget, string hookedTargets)
             {
                 if (string.IsNullOrEmpty(hookedTargets))
                 {
@@ -396,28 +396,17 @@ namespace Microsoft.Build.Graph
 
                 foreach (string hooked in ExpressionShredder.SplitSemiColonSeparatedList(project.ExpandString(hookedTargets)))
                 {
-                    if (!hooks.TryGetValue(hooked, out List<ProjectTargetInstance> hookingTargets))
+                    if (!hooks.TryGetValue(hooked, out List<string> hookingTargets))
                     {
                         hooks[hooked] = hookingTargets = [];
                     }
 
-                    hookingTargets.Add(target);
+                    hookingTargets.Add(hookingTarget);
                 }
             }
 
-            void PushHooks(string targetName)
-            {
-                if (hooks.TryGetValue(targetName, out List<ProjectTargetInstance> hookingTargets))
-                {
-                    foreach (ProjectTargetInstance hook in hookingTargets)
-                    {
-                        pending.Push(hook);
-                    }
-                }
-            }
-
-            // Conditions are checked against evaluation-time state; treat unevaluable ones as active.
-            bool IsConditionTrue(string condition)
+            // Conditions are checked against evaluation-time state; null means unevaluable.
+            bool? EvaluateCondition(string condition)
             {
                 if (string.IsNullOrEmpty(condition))
                 {
@@ -430,7 +419,7 @@ namespace Microsoft.Build.Graph
                 }
                 catch (InvalidProjectFileException)
                 {
-                    return true;
+                    return null;
                 }
             }
 
@@ -451,7 +440,7 @@ namespace Microsoft.Build.Graph
                 foreach (ProjectItemInstance innerBuild in ConstructInnerBuildReferences(project))
                 {
                     var properties = GetGlobalPropertiesForItem(innerBuild, project.GlobalPropertiesDictionary, false, null);
-                    ProjectInstance inner = factory(project.FullPath, properties.ToDictionary(), collection);
+                    ProjectInstance inner = TryCreateProjectInstance(factory, project.FullPath, properties.ToDictionary(), collection);
 
                     // An inner build that still evaluates as an outer build would recurse forever.
                     if (inner is null || GetProjectType(inner) == ProjectType.OuterBuild || !IsRidAgnosticInnerBuild(inner))
@@ -471,7 +460,29 @@ namespace Microsoft.Build.Graph
             string isRidAgnostic = project.GetPropertyValue("IsRidAgnostic");
             return string.IsNullOrEmpty(isRidAgnostic)
                 ? string.IsNullOrEmpty(project.GetPropertyValue("RuntimeIdentifier")) && string.IsNullOrEmpty(project.GetPropertyValue("RuntimeIdentifiers"))
-                : !isRidAgnostic.Equals("false", StringComparison.OrdinalIgnoreCase);
+                : !ConversionUtilities.ValidBooleanFalse(isRidAgnostic);
+        }
+
+        private static bool IsRidAgnosticReference(string path, PropertyDictionary<ProjectPropertyInstance> ridlessProperties, ProjectCollection collection, ProjectGraph.ProjectInstanceFactoryFunc factory)
+        {
+            ProjectInstance discovery = TryCreateProjectInstance(factory, path, ridlessProperties.ToDictionary(), collection);
+            return discovery is not null
+                && discovery.Targets.ContainsKey("GetTargetFrameworks")
+                && IsRidAgnostic(discovery, collection, factory);
+        }
+
+        // Prediction evaluates speculative configurations. If one fails, decline prediction so the
+        // real configuration is evaluated, and any error is reported, normally.
+        private static ProjectInstance TryCreateProjectInstance(ProjectGraph.ProjectInstanceFactoryFunc factory, string path, Dictionary<string, string> globalProperties, ProjectCollection collection)
+        {
+            try
+            {
+                return factory(path, globalProperties, collection);
+            }
+            catch (InvalidProjectFileException)
+            {
+                return null;
+            }
         }
 
         internal static string GetInnerBuildPropertyValue(ProjectInstance project)
