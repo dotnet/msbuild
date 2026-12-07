@@ -36,6 +36,11 @@ namespace Microsoft.Build.Graph
 
         public IReadOnlyCollection<ProjectGraphNode> RootNodes { get; private set; }
 
+        /// <summary>
+        /// Nodes with at least one reference whose RuntimeIdentifier and SelfContained were predicted away.
+        /// </summary>
+        public IReadOnlyCollection<ProjectGraphNode> RidAgnosticPredictionRequesters { get; private set; }
+
         public IReadOnlyCollection<ProjectGraphNode> EntryPointNodes { get; private set; }
 
         public GraphEdges Edges { get; private set; }
@@ -53,6 +58,7 @@ namespace Microsoft.Build.Graph
         private readonly ProjectGraph.ProjectInstanceFactoryFunc _projectInstanceFactory;
         private readonly ProjectGraphMode _graphMode;
         private readonly bool _predictRidAgnosticReferences;
+        private readonly ConcurrentDictionary<ProjectGraphNode, byte> _ridAgnosticPredictionRequesters = new();
         private IReadOnlyDictionary<string, IReadOnlyCollection<string>> _solutionDependencies;
         private ConcurrentDictionary<ConfigurationMetadata, Lazy<ProjectInstance>> _platformNegotiationInstancesCache = new();
 
@@ -111,6 +117,7 @@ namespace Microsoft.Build.Graph
 
             RootNodes = GetGraphRoots(EntryPointNodes);
             ProjectNodes = allParsedProjects.Values.Select(p => p.GraphNode).ToList();
+            RidAgnosticPredictionRequesters = _ridAgnosticPredictionRequesters.Keys.ToList();
 
             // Clean and release some temporary used large memory objects.
             _platformNegotiationInstancesCache.Clear();
@@ -643,6 +650,11 @@ namespace Microsoft.Build.Graph
                     .Add(parsedProject.ProjectInstance.FullPath);
 
                 SubmitProjectForParsing(referenceInfo.ReferenceConfiguration);
+
+                if (referenceInfo.RuntimePropertiesRemoved)
+                {
+                    _ridAgnosticPredictionRequesters.TryAdd(parsedProject, 0);
+                }
 
                 referenceInfos.Add(referenceInfo);
             }

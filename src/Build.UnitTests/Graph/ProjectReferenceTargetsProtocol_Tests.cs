@@ -321,6 +321,128 @@ namespace Microsoft.Build.Graph.UnitTests
             session.Logger.BuildMessageEvents.Count(message => message.Message == "LIB_BUILD RID=win-x64").ShouldBe(1);
         }
 
+        [Fact]
+        public void IsolatedGraphBuildKeepsRuntimePropertiesWhenReferencesSkipTargetFrameworkNegotiation()
+        {
+            var folder = _env.CreateFolder(createFolder: true);
+            folder.CreateFile("lib.proj", $"""
+                <Project>
+                  {CommonImports}
+                  <PropertyGroup><BuildDependsOn>RecordBuild</BuildDependsOn></PropertyGroup>
+                  <Target Name="RecordBuild">
+                    <Message Text="LIB_BUILD RID=$(RuntimeIdentifier)" Importance="high" />
+                  </Target>
+                </Project>
+                """);
+            string app = folder.CreateFile("app.proj", $"""
+                <Project>
+                  {CommonImports}
+                  <PropertyGroup>
+                    <BuildDependsOn>ResolveProjectReferences</BuildDependsOn>
+                    <PrepareProjectReferencesDependsOn>AssignProjectConfiguration;_SplitProjectReferencesByFileExistence</PrepareProjectReferencesDependsOn>
+                  </PropertyGroup>
+                  <ItemGroup><ProjectReference Include="lib.proj" /></ItemGroup>
+                </Project>
+                """).Path;
+
+            using var session = new Helpers.BuildManagerSession(_env, new BuildParameters
+            {
+                DefaultToolsVersion = "Current",
+                ProjectIsolationMode = ProjectIsolationMode.True
+            });
+            GraphBuildResult result = session.BuildGraphSubmission(new GraphBuildRequestData(
+                new ProjectGraphEntryPoint(app, new Dictionary<string, string> { ["RuntimeIdentifier"] = "win-x64" }),
+                ["Build"]));
+
+            result.OverallResult.ShouldBe(BuildResultCode.Success);
+            session.Logger.AssertNoErrors();
+            session.Logger.BuildMessageEvents.Count(message => message.Message == "LIB_BUILD RID=win-x64").ShouldBe(1);
+        }
+
+        [Fact]
+        public void IsolatedGraphBuildKeepsRuntimePropertiesWhenRequesterRunsOtherTargets()
+        {
+            var folder = _env.CreateFolder(createFolder: true);
+            folder.CreateFile("leaf.proj", $"""
+                <Project>
+                  {CommonImports}
+                  <PropertyGroup><BuildDependsOn>RecordBuild</BuildDependsOn></PropertyGroup>
+                  <Target Name="RecordBuild">
+                    <Message Text="LEAF_BUILD RID=$(RuntimeIdentifier)" Importance="high" />
+                  </Target>
+                </Project>
+                """);
+            folder.CreateFile("middle.proj", $"""
+                <Project>
+                  {CommonImports}
+                  <ItemGroup>
+                    <ProjectReference Include="leaf.proj" />
+                    <ProjectReferenceTargets Include="Custom" Targets="Build" />
+                  </ItemGroup>
+                  <Target Name="Custom">
+                    <MSBuild Projects="@(ProjectReference)" Targets="Build" />
+                  </Target>
+                </Project>
+                """);
+            string root = folder.CreateFile("root.proj", """
+                <Project DefaultTargets="Walk">
+                  <ItemGroup>
+                    <ProjectReference Include="middle.proj" />
+                    <ProjectReferenceTargets Include="Walk" Targets="Custom" />
+                  </ItemGroup>
+                  <Target Name="Walk">
+                    <MSBuild Projects="@(ProjectReference)" Targets="Custom" />
+                  </Target>
+                </Project>
+                """).Path;
+
+            using var session = new Helpers.BuildManagerSession(_env, new BuildParameters
+            {
+                DefaultToolsVersion = "Current",
+                ProjectIsolationMode = ProjectIsolationMode.True
+            });
+            GraphBuildResult result = session.BuildGraphSubmission(new GraphBuildRequestData(
+                new ProjectGraphEntryPoint(root, new Dictionary<string, string> { ["RuntimeIdentifier"] = "win-x64" }),
+                []));
+
+            result.OverallResult.ShouldBe(BuildResultCode.Success);
+            session.Logger.AssertNoErrors();
+            session.Logger.BuildMessageEvents.Count(message => message.Message == "LEAF_BUILD RID=win-x64").ShouldBe(1);
+        }
+
+        [Theory]
+        [InlineData("AfterTargets=\"Build\"", "<MSBuild Projects=\"@(ProjectReference)\" Targets=\"Build\" />", false)]
+        [InlineData("BeforeTargets=\"Build\"", "<MSBuild Projects=\"@(ProjectReference)\" Targets=\"Build\" />", false)]
+        [InlineData("AfterTargets=\"Build\" DependsOnTargets=\"BuildReferences\"", "", false)]
+        [InlineData("AfterTargets=\"Build\"", "<CallTarget Targets=\"BuildReferences\" />", false)]
+        [InlineData("AfterTargets=\"Build\" Condition=\"'$(BuildReferencesAfterBuild)' == 'true'\"", "<MSBuild Projects=\"@(ProjectReference)\" Targets=\"Build\" />", true)]
+        [InlineData("AfterTargets=\"Build\"", "<Message Text=\"Built\" />", true)]
+        public void RidAgnosticReferencePredictionDeclinesBuildHooksThatBuildProjects(string hookAttributes, string hookTasks, bool removesRuntimeProperties)
+        {
+            var folder = _env.CreateFolder(createFolder: true);
+            string lib = folder.CreateFile("lib.proj", $"<Project>{CommonImports}</Project>").Path;
+            string app = folder.CreateFile("app.proj", $"""
+                <Project>
+                  {CommonImports}
+                  <ItemGroup><ProjectReference Include="lib.proj" /></ItemGroup>
+                  <Target Name="Hook" {hookAttributes}>{hookTasks}</Target>
+                  <Target Name="BuildReferences">
+                    <MSBuild Projects="@(ProjectReference)" Targets="Build" />
+                  </Target>
+                </Project>
+                """).Path;
+
+            ProjectGraph graph = new(new ProjectGraphOptions
+            {
+                EntryPoints = [new ProjectGraphEntryPoint(app, new Dictionary<string, string> { ["RuntimeIdentifier"] = "win-x64" })],
+                ProjectCollection = _env.CreateProjectCollection().Collection,
+                PredictRidAgnosticReferences = true
+            });
+
+            graph.ProjectNodes.Single(node => node.ProjectInstance.FullPath == lib)
+                .ProjectInstance.GlobalProperties.ContainsKey("RuntimeIdentifier").ShouldBe(!removesRuntimeProperties);
+        }
+
         /// <summary>
         /// A non-managed project type (importing Common targets only, not Managed.After.targets) should
         /// get the core Build/Clean/Rebuild ProjectReferenceTargets in a graph build.

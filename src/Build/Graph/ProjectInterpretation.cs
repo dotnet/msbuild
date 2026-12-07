@@ -1,4 +1,4 @@
-﻿// Licensed to the .NET Foundation under one or more agreements.
+// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
@@ -54,7 +54,7 @@ namespace Microsoft.Build.Graph
             NonMultitargeting,
         }
 
-        internal readonly record struct ReferenceInfo(ConfigurationMetadata ReferenceConfiguration, ProjectItemInstance ProjectReferenceItem);
+        internal readonly record struct ReferenceInfo(ConfigurationMetadata ReferenceConfiguration, ProjectItemInstance ProjectReferenceItem, bool RuntimePropertiesRemoved = false);
 
         private readonly struct TargetSpecification
         {
@@ -130,6 +130,7 @@ namespace Microsoft.Build.Graph
                     globalPropertiesModifiers);
 
                 bool configurationDefined = false;
+                bool runtimePropertiesRemoved = false;
 
                 // Match what AssignProjectConfiguration does to resolve project references.
                 if (solutionConfiguration != null)
@@ -219,6 +220,7 @@ namespace Microsoft.Build.Graph
                         && IsRidAgnostic(discovery, projectCollection, projectInstanceFactory))
                     {
                         referenceGlobalProperties = ridlessProperties;
+                        runtimePropertiesRemoved = true;
                     }
                 }
 
@@ -266,7 +268,7 @@ namespace Microsoft.Build.Graph
                     }
                 }
 
-                yield return new ReferenceInfo(referenceConfig, projectReferenceItem);
+                yield return new ReferenceInfo(referenceConfig, projectReferenceItem, runtimePropertiesRemoved);
 
                 static void SetProperty(PropertyDictionary<ProjectPropertyInstance> properties, string propertyName, string propertyValue)
                 {
@@ -285,7 +287,8 @@ namespace Microsoft.Build.Graph
                 || !project.DefaultTargets[0].Equals("Build", StringComparison.OrdinalIgnoreCase)
                 || !project.Targets.TryGetValue("ResolveProjectReferences", out ProjectTargetInstance resolve)
                 || !build.Location.File.Equals(resolve.Location.File, StringComparison.OrdinalIgnoreCase)
-                || !BuildDependsOnResolveProjectReferences(project))
+                || !BuildDependsOnResolveProjectReferences(project)
+                || BuildHooksMayBuildProjects(project))
             {
                 return false;
             }
@@ -308,17 +311,22 @@ namespace Microsoft.Build.Graph
         }
 
         // Custom build chains may build references without the RID-agnostic negotiation, so only
-        // predict when Build reaches ResolveProjectReferences through DependsOnTargets.
+        // predict when Build reaches both ResolveProjectReferences and the RID-agnostic negotiation
+        // (_GetProjectReferenceTargetFrameworkProperties) through DependsOnTargets.
         private static bool BuildDependsOnResolveProjectReferences(ProjectInstance project)
         {
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var pending = new Stack<string>();
             pending.Push("Build");
+            bool reachesResolve = false;
+            bool reachesNegotiation = false;
 
             while (pending.Count > 0)
             {
                 string targetName = pending.Pop();
-                if (targetName.Equals("ResolveProjectReferences", StringComparison.OrdinalIgnoreCase))
+                reachesResolve |= targetName.Equals("ResolveProjectReferences", StringComparison.OrdinalIgnoreCase);
+                reachesNegotiation |= targetName.Equals("_GetProjectReferenceTargetFrameworkProperties", StringComparison.OrdinalIgnoreCase);
+                if (reachesResolve && reachesNegotiation)
                 {
                     return true;
                 }
@@ -333,6 +341,105 @@ namespace Microsoft.Build.Graph
             }
 
             return false;
+        }
+
+        // Before/AfterTargets hooks on Build run outside the reference protocol. Decline prediction
+        // when an active hook, or anything it pulls in, can build other projects.
+        private static bool BuildHooksMayBuildProjects(ProjectInstance project)
+        {
+            var hooks = new Dictionary<string, List<ProjectTargetInstance>>(StringComparer.OrdinalIgnoreCase);
+            foreach (ProjectTargetInstance target in project.Targets.Values)
+            {
+                AddHooks(target, target.BeforeTargets);
+                AddHooks(target, target.AfterTargets);
+            }
+
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Build" };
+            var pending = new Stack<ProjectTargetInstance>();
+            PushHooks("Build");
+
+            while (pending.Count > 0)
+            {
+                ProjectTargetInstance target = pending.Pop();
+                if (!visited.Add(target.Name) || !IsConditionTrue(target.Condition))
+                {
+                    continue;
+                }
+
+                foreach (ProjectTaskInstance task in target.Tasks)
+                {
+                    if (CanBuildProjects(task.Name))
+                    {
+                        return true;
+                    }
+                }
+
+                foreach (string dependency in ExpressionShredder.SplitSemiColonSeparatedList(project.ExpandString(target.DependsOnTargets)))
+                {
+                    if (project.Targets.TryGetValue(dependency, out ProjectTargetInstance dependencyTarget))
+                    {
+                        pending.Push(dependencyTarget);
+                    }
+                }
+
+                PushHooks(target.Name);
+            }
+
+            return false;
+
+            void AddHooks(ProjectTargetInstance target, string hookedTargets)
+            {
+                if (string.IsNullOrEmpty(hookedTargets))
+                {
+                    return;
+                }
+
+                foreach (string hooked in ExpressionShredder.SplitSemiColonSeparatedList(project.ExpandString(hookedTargets)))
+                {
+                    if (!hooks.TryGetValue(hooked, out List<ProjectTargetInstance> hookingTargets))
+                    {
+                        hooks[hooked] = hookingTargets = [];
+                    }
+
+                    hookingTargets.Add(target);
+                }
+            }
+
+            void PushHooks(string targetName)
+            {
+                if (hooks.TryGetValue(targetName, out List<ProjectTargetInstance> hookingTargets))
+                {
+                    foreach (ProjectTargetInstance hook in hookingTargets)
+                    {
+                        pending.Push(hook);
+                    }
+                }
+            }
+
+            // Conditions are checked against evaluation-time state; treat unevaluable ones as active.
+            bool IsConditionTrue(string condition)
+            {
+                if (string.IsNullOrEmpty(condition))
+                {
+                    return true;
+                }
+
+                try
+                {
+                    return project.EvaluateCondition(condition);
+                }
+                catch (InvalidProjectFileException)
+                {
+                    return true;
+                }
+            }
+
+            static bool CanBuildProjects(string taskName)
+            {
+                ReadOnlySpan<char> name = taskName.AsSpan(taskName.LastIndexOf('.') + 1);
+                return name.Equals("MSBuild".AsSpan(), StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("CallTarget".AsSpan(), StringComparison.OrdinalIgnoreCase);
+            }
         }
 
         private static bool IsRidAgnostic(ProjectInstance project, ProjectCollection collection, ProjectGraph.ProjectInstanceFactoryFunc factory)
