@@ -53,6 +53,12 @@ internal sealed class DirectoryJournal
     /// </summary>
     private const int MaximumLinkedPaths = 65536;
 
+    /// <summary>
+    /// The most volumes whose journals stay open. Each keeps a handle, a read buffer and its tracked folders, so a process that
+    /// meets many volumes, like mounted disk images, stamps folders only on the first ones until <see cref="Clear"/>.
+    /// </summary>
+    internal int MaximumOpenVolumes { get; init; } = 16;
+
     // Serializes everything that reads a journal or changes tracking or the memos: the volumes' states, _checkedFolders, and
     // changes to _volumes or _rejectedDrives. The two dictionaries are concurrent so they can also be read without the lock,
     // on the paths that only need to know whether a volume is open or a drive is rejected.
@@ -486,6 +492,12 @@ internal sealed class DirectoryJournal
 
             // Another read may have rejected the drive while this one waited for the lock.
             if (_rejectedDrives.ContainsKey(driveLetter) || !RejectUnlessFixedDrive(driveLetter))
+            {
+                return null;
+            }
+
+            // The drive stays usable: its folders get stamps once a volume is closed.
+            if (_volumes.Count >= MaximumOpenVolumes)
             {
                 return null;
             }

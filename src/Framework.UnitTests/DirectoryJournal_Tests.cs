@@ -59,6 +59,24 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
         finally { journal.Clear(); }
     }
 
+    [WindowsOnlyFact]
+    public void FoldersOnVolumesPastTheLimitGetNoStamp()
+    {
+        if (!WindowsJournalAvailable)
+        {
+            Assert.Skip("The temporary folder's volume has no active journal.");
+        }
+
+        var journal = new DirectoryJournal { MaximumOpenVolumes = 0 };
+        try
+        {
+            journal.ReadStamp(Path.GetTempPath(), out _).ShouldBe(DirectoryStampStatus.Unavailable);
+            journal.OpenVolumes.ShouldBeEmpty();
+            journal.CanStamp(Path.GetTempPath()).ShouldBeTrue("The drive isn't rejected, only left without stamps.");
+        }
+        finally { journal.Clear(); }
+    }
+
     [WindowsOnlyTheory]
     [InlineData("NTFS")]
     [InlineData("ReFS")]
