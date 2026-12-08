@@ -361,17 +361,11 @@ namespace Microsoft.Build.Tasks
                 {
                     Log.LogErrorWithCodeFromResources("Unzip.ErrorParsingPatternInvalidPath", pattern);
                 }
-                else if (_wave18_15Enabled)
-                {
-                    // Normalize every pattern like the entry names they are matched against, including when only a
-                    // single pattern is specified.
-                    patterns = pattern.Split([';'], StringSplitOptions.RemoveEmptyEntries).Select(FileMatcher.Normalize).ToArray();
-                }
                 else
                 {
-                    patterns = pattern.Contains(';')
-                                   ? pattern.Split([';'], StringSplitOptions.RemoveEmptyEntries).Select(FileMatcher.Normalize).ToArray()
-                                   : [pattern];
+                    // Under the wave, a single pattern is normalized like a list of patterns, so that it matches the normalized
+                    // entry names.
+                    patterns = _wave18_15Enabled || pattern.Contains(';') ? ArchiveEntryPatterns.Split(pattern) : [pattern];
                 }
             }
         }
