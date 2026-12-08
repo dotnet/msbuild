@@ -4,7 +4,8 @@
 name: Add Servicing-consider Label to PRs
 
 on:
-  # zizmor: ignore[dangerous-triggers] -- no PR code is checked out; only adds a label via API
+  # Uses the trusted base-branch workflow; it does not check out or execute PR code,
+  # and its only write is adding a label through the GitHub API.
   pull_request_target:
     types: [opened, reopened, ready_for_review]
     branches:

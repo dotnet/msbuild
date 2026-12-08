@@ -4,7 +4,8 @@
 # The allowed-labels job must be a required status check on servicing branches to block merging.
 name: PR Analysis
 on:
-  # zizmor: ignore[dangerous-triggers] -- no PR code is checked out; only reads labels from the event payload
+  # Uses the trusted base-branch workflow and only reads labels from the event payload;
+  # it does not check out or execute PR code.
   pull_request_target:
     types: [opened, synchronize, labeled, unlabeled, ready_for_review]
 permissions:
