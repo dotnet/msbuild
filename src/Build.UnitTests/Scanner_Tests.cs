@@ -103,18 +103,19 @@ namespace Microsoft.Build.UnitTests
         }
 
         /// <summary>
-        /// Tests the space errors case
+        ///  Verifies that whitespace errors in property references report a 1-based position.
         /// </summary>
         [Theory]
-        [InlineData("$(x )")]
-        [InlineData("$( x)")]
-        [InlineData("$([MSBuild]::DoSomething($(space ))")]
-        [InlineData("$([MSBuild]::DoSomething($(_space ))")]
-        public void SpaceProperty(string pattern)
+        [InlineData("$(x )", 4)]
+        [InlineData("$( x)", 3)]
+        [InlineData("$([MSBuild]::DoSomething($(space ))", 33)]
+        [InlineData("$([MSBuild]::DoSomething($(_space ))", 34)]
+        public void SpaceProperty(string pattern, int errorPosition)
         {
             Scanner lexer = new Scanner(pattern, ParserOptions.AllowProperties);
             AdvanceToScannerError(lexer);
             lexer.ErrorResource.ShouldBe(ResourceNames.IllFormedPropertySpaceInCondition);
+            lexer.ErrorPosition.ShouldBe(errorPosition);
         }
 
         [Theory]
@@ -122,9 +123,9 @@ namespace Microsoft.Build.UnitTests
         [InlineData("%(", ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, "MSB4291", 1, null)]
         [InlineData(" %(Identity", ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, "MSB4291", 2, null)]
         [InlineData(" %x", ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, "MSB4292", 2, "x")]
-        [InlineData("%(x )", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 3, " ")]
-        [InlineData("%( x)", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 2, " ")]
-        [InlineData("%(x\t)", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 3, "\t")]
+        [InlineData("%(x )", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 4, " ")]
+        [InlineData("%( x)", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 3, " ")]
+        [InlineData("%(x\t)", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 4, "\t")]
         public void IllFormedItemMetadata(string expression, string resourceName, string errorCode, int errorPosition, string unexpectedlyFound)
         {
             Scanner scanner = new(expression, ParserOptions.AllowAll);
