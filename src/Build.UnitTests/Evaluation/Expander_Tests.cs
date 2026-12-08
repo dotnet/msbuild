@@ -6708,6 +6708,176 @@ $(
             expander.ExpandIntoTaskItemsLeaveEscaped(expression, ExpanderOptions.ExpandAll, MockElementLocation.Instance).ShouldHaveSingleItem().ItemSpec.ShouldBe(@"a\b");
         }
 
+        [Fact]
+        public void IntermediateExpansionPreservesItemizationBoundaries()
+        {
+            ExpanderTester tester = new ExpanderTester.Builder()
+                .AddItem("i", "a")
+                .AddItem("i", "b")
+                .Create();
+
+            IntermediateExpansion expansion = tester.ExpandIntoIntermediateExpansion("literal;@(i)");
+
+            tester.ExpandIntoStringAndUnescape(expansion).ShouldBe("literal;a;b");
+            tester.ExpandIntoTaskItemsLeaveEscaped(expansion).Select(item => item.ItemSpec).ShouldBe(["literal", "a", "b"]);
+            Should.Throw<InvalidProjectFileException>(() => tester.ExpandIntoTaskItemsLeaveEscaped(tester.ExpandIntoIntermediateExpansion("literal@(i)")));
+            Should.Throw<InvalidProjectFileException>(() => tester.ExpandIntoTaskItemsLeaveEscaped(tester.ExpandIntoIntermediateExpansion("@(i)@(i)")));
+        }
+
+        [Fact]
+        public void IntermediateExpansionMatchesDirectExpansion()
+        {
+            string[] expressions =
+            {
+                "literal",
+                ";a;;b;",
+                "@(i)",
+                "@(empty)",
+                "literal;@(i)",
+                "@(i, ',')",
+                "@(i->'%(Identity);x')",
+                "@(i->'%(Missing)')",
+                "a%3Bb",
+                "  @(i)  ",
+                "$(semi)",
+                "%(Culture)",
+            };
+
+            ExpanderTester tester = new ExpanderTester.Builder()
+                .AddProperty("semi", "a;b")
+                .AddMetadata("Culture", "en-US")
+                .AddItem("i", "a", ("Marker", "first"))
+                .AddItem("i", "b", ("Marker", "second"))
+                .AddItem("j", "c")
+                .Create();
+
+            foreach (string expression in expressions)
+            {
+                string directString = tester.ExpandIntoStringAndUnescape(expression);
+                IntermediateExpansion intermediate = tester.ExpandIntoIntermediateExpansion(expression);
+                IList<TaskItem> directItems = tester.ExpandIntoTaskItemsLeaveEscaped(expression);
+                IList<TaskItem> intermediateItems = tester.ExpandIntoTaskItemsLeaveEscaped(intermediate);
+
+                tester.ExpandIntoStringAndUnescape(intermediate).ShouldBe(directString, expression);
+                AssertEquivalentTaskItems(directItems, intermediateItems, expression);
+            }
+        }
+
+        [Fact]
+        public void IntermediateExpansionMatchesDirectItemizationErrors()
+        {
+            string[] expressions = ["prefix@(i)", "@(i)suffix", "@(i)@(j)", "prefix@(empty)"];
+            ExpanderTester tester = new ExpanderTester.Builder()
+                .AddItem("i", "a")
+                .AddItem("i", "b")
+                .AddItem("j", "c")
+                .Create();
+
+            foreach (string expression in expressions)
+            {
+                InvalidProjectFileException directException = Should.Throw<InvalidProjectFileException>(() =>
+                    tester.ExpandIntoTaskItemsLeaveEscaped(expression), expression);
+                IntermediateExpansion intermediate = tester.ExpandIntoIntermediateExpansion(expression);
+                InvalidProjectFileException intermediateException = Should.Throw<InvalidProjectFileException>(() =>
+                    tester.ExpandIntoTaskItemsLeaveEscaped(intermediate), expression);
+
+                intermediateException.ErrorCode.ShouldBe(directException.ErrorCode, expression);
+                intermediateException.Message.ShouldBe(directException.Message, expression);
+            }
+        }
+
+        private sealed class ExpanderTester
+        {
+            private ExpanderTester(Expander<ProjectPropertyInstance, ProjectItemInstance> expander)
+            {
+                Expander = expander;
+            }
+
+            public Expander<ProjectPropertyInstance, ProjectItemInstance> Expander { get; }
+
+            internal IntermediateExpansion ExpandIntoIntermediateExpansion(string expression) =>
+                Expander.ExpandIntoIntermediateExpansion(expression, MockElementLocation.Instance);
+
+            internal string ExpandIntoStringAndUnescape(string expression, ExpanderOptions options = ExpanderOptions.ExpandAll) =>
+                Expander.ExpandIntoStringAndUnescape(expression, options, MockElementLocation.Instance);
+
+            internal string ExpandIntoStringAndUnescape(IntermediateExpansion intermediate) =>
+                EscapingUtilities.UnescapeAll(Expander.ExpandIntoStringLeaveEscaped(intermediate));
+
+            internal IList<TaskItem> ExpandIntoTaskItemsLeaveEscaped(string expression, ExpanderOptions options = ExpanderOptions.ExpandAll) =>
+                Expander.ExpandIntoTaskItemsLeaveEscaped(expression, options, MockElementLocation.Instance);
+
+            internal IList<TaskItem> ExpandIntoTaskItemsLeaveEscaped(IntermediateExpansion intermediate) =>
+                Expander.ExpandIntoTaskItemsLeaveEscaped(intermediate);
+
+            internal sealed class Builder
+            {
+                private readonly ProjectInstance _project = ProjectHelpers.CreateEmptyProjectInstance();
+                private readonly PropertyDictionary<ProjectPropertyInstance> _properties = new();
+                private readonly Dictionary<string, string> _metadata = new(StringComparer.OrdinalIgnoreCase);
+                private readonly List<ProjectItemInstance> _items = new();
+
+                internal Builder AddProperty(string name, string value)
+                {
+                    _properties.Set(ProjectPropertyInstance.Create(name, value));
+                    return this;
+                }
+
+                internal Builder AddMetadata(string name, string value)
+                {
+                    _metadata.Add(name, value);
+                    return this;
+                }
+
+                internal Builder AddItem(string itemType, string include, params (string Name, string Value)[] metadata)
+                {
+                    var item = new ProjectItemInstance(_project, itemType, include, _project.FullPath);
+                    foreach ((string name, string value) in metadata)
+                    {
+                        item.SetMetadata(name, value);
+                    }
+
+                    _items.Add(item);
+                    return this;
+                }
+
+                internal ExpanderTester Create(IFileSystem fileSystem = null, Func<string, string> filePathAdjuster = null)
+                {
+                    var itemsByType = new ItemDictionary<ProjectItemInstance>();
+                    itemsByType.ImportItems(_items);
+
+                    return new ExpanderTester(new Expander<ProjectPropertyInstance, ProjectItemInstance>(
+                        _properties,
+                        itemsByType,
+                        new StringMetadataTable(_metadata),
+                        fileSystem ?? FileSystems.Default,
+                        new TestLoggingContext(null!, new BuildEventContext(1, 2, 3, 4)),
+                        filePathAdjuster));
+                }
+            }
+        }
+
+        private static void AssertEquivalentTaskItems(IList<TaskItem> expected, IList<TaskItem> actual, string expression)
+        {
+            actual.Count.ShouldBe(expected.Count, expression);
+            for (int i = 0; i < expected.Count; i++)
+            {
+                ((ITaskItem2)actual[i]).EvaluatedIncludeEscaped.ShouldBe(((ITaskItem2)expected[i]).EvaluatedIncludeEscaped, expression);
+                GetEscapedMetadata(actual[i]).ShouldBe(GetEscapedMetadata(expected[i]), expression);
+            }
+        }
+
+        private static Dictionary<string, string> GetEscapedMetadata(ITaskItem item)
+        {
+            var metadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (DictionaryEntry entry in ((ITaskItem2)item).CloneCustomMetadataEscaped())
+            {
+                metadata.Add((string)entry.Key, (string)entry.Value);
+            }
+
+            return metadata;
+        }
+
         #endregion
     }
 }
