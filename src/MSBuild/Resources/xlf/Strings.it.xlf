@@ -1091,13 +1091,13 @@ Nota: livello di dettaglio dei logger di file
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean
-                             -p:Configuration=Debug;TargetFrameworkVersion=v3.5
+                             -p:Configuration=Debug;EnableFeatureX=true
     </source>
-        <target state="translated">Esempi:
+        <target state="new">Examples:
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean
-                             -p:Configuration=Debug;TargetFrameworkVersion=v3.5
+                             -p:Configuration=Debug;EnableFeatureX=true
     </target>
         <note>
       LOCALIZATION: The following should not be localized:
