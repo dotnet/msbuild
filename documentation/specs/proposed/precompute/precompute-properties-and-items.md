@@ -22,7 +22,7 @@ Compute expands the result again with the normal code once compute-phase values 
 ### Existing Behavior
 
 After evaluation, the bodies of targets are stored as raw text.
-When a target runs, each property and item element is expanded against the build's current properties and items and the result is written back.
+When a target runs, each property and item element is expanded against the build's current mutable state (properties and items) and the result is written back to that mutable state.
 Expansion and execution happen together, in one process, so no expression or partial result ever needs to be saved.
 
 ### Compute-Phase Properties and Items
@@ -31,7 +31,7 @@ A compute-phase property or item is one whose value is produced during compute.
 A property or item becomes compute-phase when compute work writes it:
 
 - a compute task writes it through `<Output />`;
-- an operation inside a target marked `MSBuildPhase="Compute"` writes it.
+- an operation marked `MSBuildPhase="Compute"` (and inside a target) writes it.
 
 ```xml
 <Target Name="Collect">
@@ -52,7 +52,7 @@ The phase is never inferred: an operation that references a compute-phase value 
 On item elements this is a change wave: disabling the wave makes `MSBuildPhase` ordinary metadata again, as it is today.
 Property elements reject unknown attributes today, so reserving it there does not change any valid project.
 
-A property or item can start as precompute and later become compute-phase.
+A property or item may start as precompute and later become compute-phase.
 Its value at that point, its *original precompute value*, carries into the compute phase:
 
 ```xml
@@ -61,7 +61,7 @@ Its value at that point, its *original precompute value*, carries into the compu
 <Foo MSBuildPhase="Compute" Include="@(SomeComputeItem)" />
 ```
 
-Here the compute value of `Foo` is `X` followed by the items of `SomeComputeItem`.
+In this example, the compute value of `Foo` is `X` followed by the items of `SomeComputeItem` after they are generated during the compute phase.
 This supports SDK patterns that add compute results to established item types such as `ReferencePath`.
 
 ### Precompute References
@@ -85,7 +85,7 @@ Compute tasks and compute operations are captured into the target's compute node
 
 ### Two-Phase Expansion
 
-Each attribute of compute work is expanded in two phases:
+Each attribute of compute work is expanded as far as possible in two phases:
 
 - **Precompute-phase expansion** runs the normal expander and substitutes precompute values.
   References to compute-phase values are left as text, together with any transform, item function, separator, or property function applied to them.
@@ -220,11 +220,11 @@ The node then exports the values it produces.
    `OutputDirectory` becomes `bin\gen\`, and `Sources` becomes `@(__PSchema)`, a snapshot of `Schema`.
    Its `<Output />` makes `GenManifest` compute-phase.
 3. `Gen` is a compute operation, so it is captured.
-   Its wildcard is left for compute, because the generated files do not exist yet.
+   Because it is a compute operation, its wildcard is not expanded at precompute time. It will happen at compute time, allowing it to discover generated files that do not exist during precompute.
    `Gen` becomes compute-phase.
 4. `GenRefs` transforms `Gen`, which is now compute-phase, so `@(Gen->'%(Filename).ref')` is left as text.
    `GenRefs` becomes compute-phase.
-5. `FileWrites` is a precompute operation, so it runs immediately.
+5. `FileWrites` is a precompute operation because it does not specify an `MSBuildPhase`, so it runs during immediately during precompute.
    If it referenced `@(Gen)`, it would be an error.
 
 `Build` then captures `Csc`:
@@ -242,7 +242,7 @@ The condition reads `GenManifest`, so it is evaluated during compute.
 
 - `Generate` node
   - Temporaries: `__PSchema`.
-  - Steps: `GenTask`, `Gen`, `GenRefs`.
+  - Steps: `GenTask`, `IntrinsicProperty:Gen`, `IntrinsicProperty:GenRefs`.
   - Produces: `GenManifest`, `Gen`, `GenRefs`.
 - `Build` node
   - Temporaries: `__PCompile`.
@@ -309,7 +309,7 @@ Outside precompute the check is a single null test.
 
 ### Precompute-Phase Expansion
 
-Precompute-phase expansion is the existing expander with a precompute-phase mode that `Lookup`'s compute-phase state turns on:
+Precompute-phase expansion is the existing expander with a new precompute-phase mode that `Lookup`'s compute-phase state turns on:
 
 - The property pass leaves a reference to a compute-phase property as its original text.
   A property function whose receiver or arguments read a compute-phase value is left as its original text, with precompute properties inside it replaced by temporaries.
