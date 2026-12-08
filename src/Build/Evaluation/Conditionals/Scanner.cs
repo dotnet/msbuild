@@ -97,11 +97,15 @@ namespace Microsoft.Build.Evaluation
         ///  Records a scanner error, optionally updating its detail text.
         /// </summary>
         /// <param name="resource">The name of the error message resource.</param>
-        /// <param name="position">The error position to report.</param>
+        /// <param name="position">The zero-based index in the expression of the character to report.</param>
         /// <param name="detail">Optional detail text for the error, or <see langword="null"/> to leave the existing value unchanged.</param>
+        /// <remarks>
+        ///  The recorded <see cref="ErrorPosition"/> is one-based, so this method adds 1 to <paramref name="position"/>.
+        /// </remarks>
         private void SetError(string resource, int position, string detail = null)
         {
-            _errorPosition = position;
+            // Error positions are reported to users as one-based.
+            _errorPosition = position + 1;
             _errorResource = resource;
 
             if (detail is not null)
@@ -168,7 +172,7 @@ namespace Microsoft.Build.Evaluation
                         {
                             if ((_position + 1) < _text.Length && _text[_position + 1] == '(')
                             {
-                                SetError(ResourceNames.ItemListNotAllowedInThisConditional, start + 1);
+                                SetError(ResourceNames.ItemListNotAllowedInThisConditional, start);
                                 return false;
                             }
                         }
@@ -223,13 +227,13 @@ namespace Microsoft.Build.Evaluation
 
                         if (_position == _text.Length)
                         {
-                            SetError(ResourceNames.IllFormedEqualsInCondition, _position + 1, EndOfInputText);
+                            SetError(ResourceNames.IllFormedEqualsInCondition, _position, EndOfInputText);
                             return false;
                         }
 
                         if (_text[_position] != '=')
                         {
-                            SetError(ResourceNames.IllFormedEqualsInCondition, _position + 1, _text[_position].ToString());
+                            SetError(ResourceNames.IllFormedEqualsInCondition, _position, _text[_position].ToString());
                             return false;
                         }
 
@@ -395,15 +399,15 @@ namespace Microsoft.Build.Evaluation
                     break;
 
                 case ParenthesisScanResult.MissingOpenParenthesis:
-                    SetError(ResourceNames.IllFormedPropertyOpenParenthesisInCondition, start + 1, _text[_position].ToString());
+                    SetError(ResourceNames.IllFormedPropertyOpenParenthesisInCondition, start, _text[_position].ToString());
                     return false;
 
                 case ParenthesisScanResult.InvalidWhitespace:
-                    SetError(ResourceNames.IllFormedPropertySpaceInCondition, _position + 1, _text[_position].ToString());
+                    SetError(ResourceNames.IllFormedPropertySpaceInCondition, _position, _text[_position].ToString());
                     return false;
 
                 case ParenthesisScanResult.MissingCloseParenthesis:
-                    SetError(ResourceNames.IllFormedPropertyCloseParenthesisInCondition, start + 1, EndOfInputText);
+                    SetError(ResourceNames.IllFormedPropertyCloseParenthesisInCondition, start, EndOfInputText);
                     return false;
 
                 default:
@@ -434,15 +438,15 @@ namespace Microsoft.Build.Evaluation
                     break;
 
                 case ParenthesisScanResult.MissingOpenParenthesis:
-                    SetError(ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, start + 1, _text[_position].ToString());
+                    SetError(ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, start, _text[_position].ToString());
                     return false;
 
                 case ParenthesisScanResult.InvalidWhitespace:
-                    SetError(ResourceNames.IllFormedItemMetadataSpaceInCondition, _position + 1, _text[_position].ToString());
+                    SetError(ResourceNames.IllFormedItemMetadataSpaceInCondition, _position, _text[_position].ToString());
                     return false;
 
                 case ParenthesisScanResult.MissingCloseParenthesis:
-                    SetError(ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, start + 1, EndOfInputText);
+                    SetError(ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, start, EndOfInputText);
                     return false;
 
                 default:
@@ -502,7 +506,7 @@ namespace Microsoft.Build.Evaluation
             {
                 if ((_options & ParserOptions.AllowBuiltInMetadata) == 0)
                 {
-                    SetError(ResourceNames.BuiltInMetadataNotAllowedInThisConditional, startIndex + 1, name);
+                    SetError(ResourceNames.BuiltInMetadataNotAllowedInThisConditional, startIndex, name);
                     return false;
                 }
             }
@@ -510,7 +514,7 @@ namespace Microsoft.Build.Evaluation
             {
                 if ((_options & ParserOptions.AllowCustomMetadata) == 0)
                 {
-                    SetError(ResourceNames.CustomMetadataNotAllowedInThisConditional, startIndex + 1, name);
+                    SetError(ResourceNames.CustomMetadataNotAllowedInThisConditional, startIndex, name);
                     return false;
                 }
             }
@@ -526,7 +530,7 @@ namespace Microsoft.Build.Evaluation
             if (_position < _text.Length && _text[_position] != '(')
             {
                 // @ was not followed by (
-                SetError(ResourceNames.IllFormedItemListOpenParenthesisInCondition, start + 1);
+                SetError(ResourceNames.IllFormedItemListOpenParenthesisInCondition, start);
                 return false;
             }
             _position++;
@@ -559,12 +563,12 @@ namespace Microsoft.Build.Evaluation
                 if (fInReplacement)
                 {
                     // @( ... ' was never followed by a closing quote before the closing parenthesis
-                    SetError(ResourceNames.IllFormedItemListQuoteInCondition, start + 1);
+                    SetError(ResourceNames.IllFormedItemListQuoteInCondition, start);
                 }
                 else
                 {
                     // @( was never followed by a )
-                    SetError(ResourceNames.IllFormedItemListCloseParenthesisInCondition, start + 1);
+                    SetError(ResourceNames.IllFormedItemListCloseParenthesisInCondition, start);
                 }
                 return false;
             }
@@ -627,7 +631,7 @@ namespace Microsoft.Build.Evaluation
                     // If the caller specified that he DOESN'T want to allow item lists ...
                     if ((_options & ParserOptions.AllowItemLists) == 0)
                     {
-                        SetError(ResourceNames.ItemListNotAllowedInThisConditional, _position + 1);
+                        SetError(ResourceNames.ItemListNotAllowedInThisConditional, _position);
                         return false;
                     }
 
@@ -654,7 +658,7 @@ namespace Microsoft.Build.Evaluation
             if (_position >= _text.Length)
             {
                 // Quoted string wasn't closed
-                SetError(ResourceNames.IllFormedQuotedStringInCondition, start + 1);
+                SetError(ResourceNames.IllFormedQuotedStringInCondition, start);
                 return false;
             }
 
@@ -683,7 +687,7 @@ namespace Microsoft.Build.Evaluation
             else
             {
                 // Something that wasn't a number or a letter, like a newline (%0a)
-                SetError(ResourceNames.UnexpectedCharacterInCondition, start + 1, _text[_position].ToString());
+                SetError(ResourceNames.UnexpectedCharacterInCondition, start, _text[_position].ToString());
                 return false;
             }
             return true;
