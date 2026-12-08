@@ -175,7 +175,8 @@ Alternatives under consideration:
 
 ### Compute Nodes and Values
 
-Each target batch with compute work becomes a compute node.
+Target batches are determined during precompute, from precompute items only; target batching over compute-phase items is an error (see [Limitations](#limitations)).
+Each target batch with compute work becomes a compute node; a target without batching is a single batch.
 Compute work is any compute task or compute property or item operation, so a target with compute operations but no compute task also becomes a node.
 The node's steps are its compute tasks and operations in source order.
 
