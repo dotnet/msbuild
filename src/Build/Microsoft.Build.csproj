@@ -164,6 +164,7 @@
     <Compile Include="Evaluation\IntrinsicFunctionOverload.cs" />
     <Compile Include="Evaluation\PropertiesUseTracker.cs" />
     <Compile Include="Evaluation\PropertyFunctionReceiver.cs" />
+    <Compile Include="Evaluation\ResourceNames.cs" />
     <Compile Include="Evaluation\ToolsetElement.cs" />
     <Compile Include="Expansion\PropertyValueConverter.cs" />
     <Compile Include="IElementLocation.cs" />

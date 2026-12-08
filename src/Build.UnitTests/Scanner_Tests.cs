@@ -83,7 +83,7 @@ namespace Microsoft.Build.UnitTests
         {
             Scanner lexer = new Scanner("a=b", ParserOptions.AllowProperties);
             AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedEqualsInCondition", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.IllFormedEqualsInCondition);
             Assert.Equal("b", lexer.UnexpectedlyFound);
         }
 
@@ -95,11 +95,11 @@ namespace Microsoft.Build.UnitTests
         {
             Scanner lexer = new Scanner("$(", ParserOptions.AllowProperties);
             AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedPropertyCloseParenthesisInCondition", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.IllFormedPropertyCloseParenthesisInCondition);
 
             lexer = new Scanner("$x", ParserOptions.AllowProperties);
             AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedPropertyOpenParenthesisInCondition", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.IllFormedPropertyOpenParenthesisInCondition);
         }
 
         /// <summary>
@@ -114,17 +114,17 @@ namespace Microsoft.Build.UnitTests
         {
             Scanner lexer = new Scanner(pattern, ParserOptions.AllowProperties);
             AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedPropertySpaceInCondition", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.IllFormedPropertySpaceInCondition);
         }
 
         [Theory]
-        [InlineData("%", "IllFormedItemMetadataCloseParenthesisInCondition", "MSB4291", 1, null)]
-        [InlineData("%(", "IllFormedItemMetadataCloseParenthesisInCondition", "MSB4291", 1, null)]
-        [InlineData(" %(Identity", "IllFormedItemMetadataCloseParenthesisInCondition", "MSB4291", 2, null)]
-        [InlineData(" %x", "IllFormedItemMetadataOpenParenthesisInCondition", "MSB4292", 2, "x")]
-        [InlineData("%(x )", "IllFormedItemMetadataSpaceInCondition", "MSB4293", 3, " ")]
-        [InlineData("%( x)", "IllFormedItemMetadataSpaceInCondition", "MSB4293", 2, " ")]
-        [InlineData("%(x\t)", "IllFormedItemMetadataSpaceInCondition", "MSB4293", 3, "\t")]
+        [InlineData("%", ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, "MSB4291", 1, null)]
+        [InlineData("%(", ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, "MSB4291", 1, null)]
+        [InlineData(" %(Identity", ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, "MSB4291", 2, null)]
+        [InlineData(" %x", ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, "MSB4292", 2, "x")]
+        [InlineData("%(x )", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 3, " ")]
+        [InlineData("%( x)", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 2, " ")]
+        [InlineData("%(x\t)", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 3, "\t")]
         public void IllFormedItemMetadata(string expression, string resourceName, string errorCode, int errorPosition, string unexpectedlyFound)
         {
             Scanner scanner = new(expression, ParserOptions.AllowAll);
@@ -133,7 +133,7 @@ namespace Microsoft.Build.UnitTests
             scanner._errorState.ShouldBeTrue();
             scanner.GetErrorResource().ShouldBe(resourceName);
             scanner.GetErrorPosition().ShouldBe(errorPosition);
-            scanner.UnexpectedlyFound.ShouldBe(unexpectedlyFound ?? ResourceUtilities.GetResourceString("EndOfInputTokenName"));
+            scanner.UnexpectedlyFound.ShouldBe(unexpectedlyFound ?? ResourceUtilities.GetResourceString(ResourceNames.EndOfInputTokenName));
 
             InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
                 () => new Parser().Parse(expression, ParserOptions.AllowAll, _elementLocation));
@@ -166,32 +166,32 @@ namespace Microsoft.Build.UnitTests
         {
             Scanner lexer = new Scanner("@(", ParserOptions.AllowAll);
             AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedItemListCloseParenthesisInCondition", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.IllFormedItemListCloseParenthesisInCondition);
             Assert.Null(lexer.UnexpectedlyFound);
 
             lexer = new Scanner("@x", ParserOptions.AllowAll);
             AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedItemListOpenParenthesisInCondition", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.IllFormedItemListOpenParenthesisInCondition);
             Assert.Null(lexer.UnexpectedlyFound);
 
             lexer = new Scanner("@(x", ParserOptions.AllowAll);
             AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedItemListCloseParenthesisInCondition", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.IllFormedItemListCloseParenthesisInCondition);
             Assert.Null(lexer.UnexpectedlyFound);
 
             lexer = new Scanner("@(x->'%(y)", ParserOptions.AllowAll);
             AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedItemListQuoteInCondition", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.IllFormedItemListQuoteInCondition);
             Assert.Null(lexer.UnexpectedlyFound);
 
             lexer = new Scanner("@(x->'%(y)', 'x", ParserOptions.AllowAll);
             AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedItemListQuoteInCondition", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.IllFormedItemListQuoteInCondition);
             Assert.Null(lexer.UnexpectedlyFound);
 
             lexer = new Scanner("@(x->'%(y)', 'x'", ParserOptions.AllowAll);
             AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedItemListCloseParenthesisInCondition", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.IllFormedItemListCloseParenthesisInCondition);
             Assert.Null(lexer.UnexpectedlyFound);
         }
 
@@ -204,12 +204,12 @@ namespace Microsoft.Build.UnitTests
         {
             Scanner lexer = new Scanner("false or 'abc", ParserOptions.AllowAll);
             AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedQuotedStringInCondition", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.IllFormedQuotedStringInCondition);
             Assert.Null(lexer.UnexpectedlyFound);
 
             lexer = new Scanner("\'", ParserOptions.AllowAll);
             AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedQuotedStringInCondition", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.IllFormedQuotedStringInCondition);
             Assert.Null(lexer.UnexpectedlyFound);
         }
 
@@ -567,16 +567,16 @@ namespace Microsoft.Build.UnitTests
         {
             Scanner lexer = new Scanner("@(foo)", ParserOptions.AllowProperties);
             Assert.False(lexer.Advance());
-            Assert.Equal("ItemListNotAllowedInThisConditional", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.ItemListNotAllowedInThisConditional);
 
             lexer = new Scanner("1234 '@(foo)'", ParserOptions.AllowProperties);
             Assert.True(lexer.Advance());
             Assert.False(lexer.Advance());
-            Assert.Equal("ItemListNotAllowedInThisConditional", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.ItemListNotAllowedInThisConditional);
 
             lexer = new Scanner("'1234 @(foo)'", ParserOptions.AllowProperties);
             Assert.False(lexer.Advance());
-            Assert.Equal("ItemListNotAllowedInThisConditional", lexer.GetErrorResource());
+            lexer.GetErrorResource().ShouldBe(ResourceNames.ItemListNotAllowedInThisConditional);
         }
 
         /// <summary>

@@ -46,7 +46,7 @@ namespace Microsoft.Build.Evaluation
             {
                 if (s_endOfInput == null)
                 {
-                    s_endOfInput = ResourceUtilities.GetResourceString("EndOfInputTokenName");
+                    s_endOfInput = ResourceUtilities.GetResourceString(ResourceNames.EndOfInputTokenName);
                 }
 
                 return s_endOfInput;
@@ -83,7 +83,7 @@ namespace Microsoft.Build.Evaluation
                 // I do not believe this is reachable, but provide a reasonable default.
                 Debug.Assert(false, "What code path did not set an appropriate error resource? Expression: " + _expression);
                 _unexpectedlyFound = EndOfInput;
-                return "UnexpectedCharacterInCondition";
+                return ResourceNames.UnexpectedCharacterInCondition;
             }
             else
             {
@@ -190,7 +190,7 @@ namespace Microsoft.Build.Evaluation
                             {
                                 _errorPosition = start + 1;
                                 _errorState = true;
-                                _errorResource = "ItemListNotAllowedInThisConditional";
+                                _errorResource = ResourceNames.ItemListNotAllowedInThisConditional;
                                 return false;
                             }
                         }
@@ -248,7 +248,7 @@ namespace Microsoft.Build.Evaluation
                         else
                         {
                             _errorPosition = _parsePoint + 2; // expression[parsePoint + 1], counting from 1
-                            _errorResource = "IllFormedEqualsInCondition";
+                            _errorResource = ResourceNames.IllFormedEqualsInCondition;
                             if ((_parsePoint + 1) < _expression.Length)
                             {
                                 // store the char we found instead
@@ -368,7 +368,7 @@ namespace Microsoft.Build.Evaluation
             {
                 _errorState = true;
                 _errorPosition = start + 1;
-                _errorResource = "IllFormedPropertyOpenParenthesisInCondition";
+                _errorResource = ResourceNames.IllFormedPropertyOpenParenthesisInCondition;
                 _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
                 return false;
             }
@@ -378,7 +378,7 @@ namespace Microsoft.Build.Evaluation
             {
                 _errorState = true;
                 _errorPosition = indexResult;
-                _errorResource = "IllFormedPropertySpaceInCondition";
+                _errorResource = ResourceNames.IllFormedPropertySpaceInCondition;
                 _unexpectedlyFound = Convert.ToString(_expression[indexResult], CultureInfo.InvariantCulture);
                 return false;
             }
@@ -390,7 +390,7 @@ namespace Microsoft.Build.Evaluation
             {
                 _errorState = true;
                 _errorPosition = start + 1;
-                _errorResource = "IllFormedPropertyCloseParenthesisInCondition";
+                _errorResource = ResourceNames.IllFormedPropertyCloseParenthesisInCondition;
                 _unexpectedlyFound = EndOfInput;
                 return false;
             }
@@ -414,7 +414,7 @@ namespace Microsoft.Build.Evaluation
             {
                 _errorState = true;
                 _errorPosition = start + 1;
-                _errorResource = "IllFormedItemMetadataOpenParenthesisInCondition";
+                _errorResource = ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition;
                 _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
                 return false;
             }
@@ -424,7 +424,7 @@ namespace Microsoft.Build.Evaluation
             {
                 _errorState = true;
                 _errorPosition = indexResult;
-                _errorResource = "IllFormedItemMetadataSpaceInCondition";
+                _errorResource = ResourceNames.IllFormedItemMetadataSpaceInCondition;
                 _unexpectedlyFound = Convert.ToString(_expression[indexResult], CultureInfo.InvariantCulture);
                 return false;
             }
@@ -436,7 +436,7 @@ namespace Microsoft.Build.Evaluation
             {
                 _errorState = true;
                 _errorPosition = start + 1;
-                _errorResource = "IllFormedItemMetadataCloseParenthesisInCondition";
+                _errorResource = ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition;
                 _unexpectedlyFound = EndOfInput;
                 return false;
             }
@@ -485,7 +485,7 @@ namespace Microsoft.Build.Evaluation
             {
                 _errorPosition = _parsePoint;
                 _errorState = true;
-                _errorResource = "BuiltInMetadataNotAllowedInThisConditional";
+                _errorResource = ResourceNames.BuiltInMetadataNotAllowedInThisConditional;
                 _unexpectedlyFound = expression;
                 return false;
             }
@@ -495,7 +495,7 @@ namespace Microsoft.Build.Evaluation
             {
                 _errorPosition = _parsePoint;
                 _errorState = true;
-                _errorResource = "CustomMetadataNotAllowedInThisConditional";
+                _errorResource = ResourceNames.CustomMetadataNotAllowedInThisConditional;
                 _unexpectedlyFound = expression;
                 return false;
             }
@@ -512,7 +512,7 @@ namespace Microsoft.Build.Evaluation
             {
                 // @ was not followed by (
                 _errorPosition = start + 1;
-                _errorResource = "IllFormedItemListOpenParenthesisInCondition";
+                _errorResource = ResourceNames.IllFormedItemListOpenParenthesisInCondition;
                 // Not useful to set unexpectedlyFound here. The message is going to be detailed enough.
                 _errorState = true;
                 return false;
@@ -548,12 +548,12 @@ namespace Microsoft.Build.Evaluation
                 if (fInReplacement)
                 {
                     // @( ... ' was never followed by a closing quote before the closing parenthesis
-                    _errorResource = "IllFormedItemListQuoteInCondition";
+                    _errorResource = ResourceNames.IllFormedItemListQuoteInCondition;
                 }
                 else
                 {
                     // @( was never followed by a )
-                    _errorResource = "IllFormedItemListCloseParenthesisInCondition";
+                    _errorResource = ResourceNames.IllFormedItemListCloseParenthesisInCondition;
                 }
                 // Not useful to set unexpectedlyFound here. The message is going to be detailed enough.
                 _errorState = true;
@@ -620,7 +620,7 @@ namespace Microsoft.Build.Evaluation
                     {
                         _errorPosition = start + 1;
                         _errorState = true;
-                        _errorResource = "ItemListNotAllowedInThisConditional";
+                        _errorResource = ResourceNames.ItemListNotAllowedInThisConditional;
                         return false;
                     }
 
@@ -649,7 +649,7 @@ namespace Microsoft.Build.Evaluation
                 // Quoted string wasn't closed
                 _errorState = true;
                 _errorPosition = start; // The message is going to say "expected after position n" so don't add 1 here.
-                _errorResource = "IllFormedQuotedStringInCondition";
+                _errorResource = ResourceNames.IllFormedQuotedStringInCondition;
                 // Not useful to set unexpectedlyFound here. By definition it got to the end of the string.
                 return false;
             }
@@ -682,7 +682,7 @@ namespace Microsoft.Build.Evaluation
                 // Something that wasn't a number or a letter, like a newline (%0a)
                 _errorState = true;
                 _errorPosition = start + 1;
-                _errorResource = "UnexpectedCharacterInCondition";
+                _errorResource = ResourceNames.UnexpectedCharacterInCondition;
                 _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
                 return false;
             }

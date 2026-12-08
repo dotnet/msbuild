@@ -109,7 +109,7 @@ public class ConditionEvaluator_Tests(ITestOutputHelper output)
         int warnings = 0;
         MockLoggingService loggingService = new(message =>
         {
-            if (message == "ConditionMaybeEvaluatedIncorrectly")
+            if (message == ResourceNames.ConditionMaybeEvaluatedIncorrectly)
             {
                 Interlocked.Increment(ref warnings);
             }
