@@ -315,8 +315,11 @@ namespace Microsoft.Build.Evaluation
         /// </summary>
         internal void InspectInternalTaskRegistry(Action<TaskRegistry> visitor)
         {
-            visitor(_defaultTaskRegistry);
-            visitor(_overrideTaskRegistry);
+            lock (_taskRegistryLock)
+            {
+                visitor(_defaultTaskRegistry);
+                visitor(_overrideTaskRegistry);
+            }
         }
 
         /// <summary>
