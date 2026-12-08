@@ -709,19 +709,11 @@ namespace Microsoft.Build.Tasks
             commandLine.AppendSwitch("/C"); // run then terminate
         }
 
-        // Enum.TryParse also accepts numbers and comma-separated names, so match only the names themselves.
-        private static ProcessPriorityClass? ParseProcessPriority(string value)
-        {
-            foreach (string name in Enum.GetNames(typeof(ProcessPriorityClass)))
-            {
-                if (string.Equals(name, value, StringComparison.OrdinalIgnoreCase))
-                {
-                    return (ProcessPriorityClass)Enum.Parse(typeof(ProcessPriorityClass), name);
-                }
-            }
-
-            return null;
-        }
+        // Enum.TryParse also accepts numbers and comma-separated names, so accept only a single name.
+        private static ProcessPriorityClass? ParseProcessPriority(string value) =>
+            char.IsLetter(value[0]) && value.IndexOf(',') < 0 && Enum.TryParse(value, ignoreCase: true, out ProcessPriorityClass priority)
+                ? priority
+                : null;
 
         private static string GetStartPriorityName(ProcessPriorityClass priority) => priority switch
         {

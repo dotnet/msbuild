@@ -1056,6 +1056,7 @@ echo line 3"" />
         [Theory]
         [InlineData("Fast")]
         [InlineData("64")]
+        [InlineData("+32")]
         [InlineData("Idle,Idle")]
         public void InvalidProcessPriorityIsAnError(string processPriority)
         {
