@@ -155,6 +155,25 @@ namespace Microsoft.Build.Tasks
         /// </remarks>
         public bool FollowSymbolicLinks { get; set; }
 
+        /// <summary>
+        /// Gets or sets a prefix for the name of every entry in the archive, for example <c>./</c> or <c>dotnet-sdk/</c>.
+        /// This parameter is optional; by default, entry names have no prefix.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The prefix is a relative directory path in the archive: both <c>/</c> and <c>\</c> separate its segments on every platform,
+        /// empty segments are removed, and a trailing <c>/</c> is added. Unlike in <c>ArchivePath</c> metadata, <c>.</c> segments are
+        /// kept, so that <c>./</c> creates the entry names of <c>tar -C directory .</c>. Tools such as tar extract specific entries by
+        /// these exact names, for example <c>tar -x ./sdk</c>. A rooted prefix, a drive prefix such as <c>C:</c>, and <c>..</c>
+        /// segments are rejected.
+        /// </para>
+        /// <para>
+        /// <see cref="TarDirectory"/> also adds its source directory, as a directory entry named by the prefix, like tar adds the
+        /// directory that it archives. <see cref="TarFiles"/> only adds the items of <see cref="TarFiles.SourceFiles"/>.
+        /// </para>
+        /// </remarks>
+        public string? EntryNamePrefix { get; set; }
+
         /// <inheritdoc />
         public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
 
@@ -162,6 +181,11 @@ namespace Microsoft.Build.Tasks
         /// Gets the <see cref="DestinationFile"/> item resolved against the task's working directory.
         /// </summary>
         private protected FileInfo DestinationFileInfo { get; private set; } = null!;
+
+        /// <summary>
+        /// Gets the normalized <see cref="EntryNamePrefix"/>, which ends with '/', or an empty string if no prefix was specified.
+        /// </summary>
+        private protected string ResolvedEntryNamePrefix { get; private set; } = string.Empty;
 
         /// <inheritdoc cref="ICancelableTask.Cancel"/>
         public void Cancel()
@@ -600,6 +624,15 @@ namespace Microsoft.Build.Tasks
                 return false;
             }
 
+            if (!TryGetEntryNamePrefix(out string entryNamePrefix))
+            {
+                Log.LogErrorWithCodeFromResources("TarTask.InvalidEntryNamePrefix", EntryNamePrefix);
+
+                return false;
+            }
+
+            ResolvedEntryNamePrefix = entryNamePrefix;
+
             return true;
         }
 
@@ -645,6 +678,7 @@ namespace Microsoft.Build.Tasks
                     using TarWriter writer = new TarWriter(compressionStream ?? destinationStream, format, leaveOpen: true);
 
                     CancellationToken cancellationToken = _cancellationTokenSource.Token;
+                    string entryNamePrefix = ResolvedEntryNamePrefix;
 
                     foreach (ArchiveEntry entry in entries)
                     {
@@ -655,6 +689,8 @@ namespace Microsoft.Build.Tasks
                             break;
                         }
 
+                        string entryName = entryNamePrefix + entry.EntryName;
+
                         if (deterministicTimestamp is not null || entry.Ownership is not null || entry.Mode is not null)
                         {
                             DateTimeOffset modificationTime = deterministicTimestamp ?? new DateTimeOffset(entry.Info.LastWriteTimeUtc);
@@ -662,13 +698,13 @@ namespace Microsoft.Build.Tasks
                             // Overriding only the ownership or mode shouldn't change anything else, so use the Windows mode that
                             // WriteEntry records. DeterministicTimestamp has always kept the default mode for each entry type.
                             bool useDefaultWindowsMode = deterministicTimestamp is null;
-                            await WriteConstructedEntryAsync(writer, format, entry.Info, entry.EntryName, modificationTime, entry.Ownership, entry.Mode, useDefaultWindowsMode, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                            await WriteConstructedEntryAsync(writer, format, entry.Info, entryName, modificationTime, entry.Ownership, entry.Mode, useDefaultWindowsMode, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                         }
                         else
                         {
                             // Flow the cancellation token into the runtime's write so a large entry's stream copy
                             // can be interrupted mid-entry rather than only between entries.
-                            await writer.WriteEntryAsync(entry.Info.FullName, entry.EntryName, cancellationToken)
+                            await writer.WriteEntryAsync(entry.Info.FullName, entryName, cancellationToken)
                                 .ConfigureAwait(continueOnCapturedContext: false);
                         }
                     }
@@ -829,6 +865,58 @@ namespace Microsoft.Build.Tasks
         }
 
         /// <summary>
+        /// Resolves <see cref="EntryNamePrefix"/> to a relative directory path in the archive that ends with '/'. Like
+        /// <c>ArchivePath</c> metadata, '/' and '\' are separators on every platform and empty segments are removed, but '.'
+        /// segments are kept, so that "./" produces the entry names of <c>tar -C directory .</c>.
+        /// </summary>
+        /// <param name="prefix">On success, the prefix, or an empty string when no prefix was specified.</param>
+        /// <returns>
+        /// <see langword="true"/> when the value was empty or is a valid prefix; <see langword="false"/> when it's rooted, has '..'
+        /// segments, or starts with a Windows drive such as "C:", also after '.' segments, so that a project creates the same
+        /// archive everywhere.
+        /// </returns>
+        private bool TryGetEntryNamePrefix(out string prefix)
+        {
+            prefix = string.Empty;
+
+            if (string.IsNullOrEmpty(EntryNamePrefix))
+            {
+                return true;
+            }
+
+            ReadOnlySpan<char> value = EntryNamePrefix.AsSpan();
+            if (value[0] is '/' or '\\')
+            {
+                return false;
+            }
+
+            StringBuilder builder = new(value.Length + 1);
+            bool hasNamedSegment = false;
+
+            foreach (Range range in value.SplitAny('/', '\\'))
+            {
+                ReadOnlySpan<char> segment = value[range];
+
+                if (segment.IsEmpty)
+                {
+                    continue;
+                }
+
+                if (segment is ".." || (!hasNamedSegment && segment.Length >= 2 && segment[1] == ':' && char.IsAsciiLetter(segment[0])))
+                {
+                    return false;
+                }
+
+                hasNamedSegment |= segment is not ".";
+                builder.Append(segment).Append('/');
+            }
+
+            prefix = builder.ToString();
+
+            return true;
+        }
+
+        /// <summary>
         /// Writes a single filesystem entry to the archive with the specified modification time, ownership and mode. The entry is
         /// constructed manually (rather than via <see cref="TarWriter.WriteEntry(string, string)"/>) so that this metadata can be
         /// overridden. Without <paramref name="mode"/>, the source file's Unix mode is preserved; on Windows, the entry gets
@@ -966,7 +1054,10 @@ namespace Microsoft.Build.Tasks
         /// An entry to write to the archive.
         /// </summary>
         /// <param name="Info">The file, directory or link to write; for a link that is followed, its target.</param>
-        /// <param name="EntryName">The name of the entry in the archive; directory names end with '/'.</param>
+        /// <param name="EntryName">
+        /// The name of the entry in the archive, without <see cref="EntryNamePrefix"/>; directory names end with '/'. An empty name
+        /// is the entry named by the prefix.
+        /// </param>
         /// <param name="SourcePath">The full path that the entry was found at, for messages.</param>
         /// <param name="Ownership">The ownership to record, or <see langword="null"/> to record the owner of the source.</param>
         /// <param name="Mode">The mode to record, or <see langword="null"/> for the default.</param>
