@@ -28,10 +28,9 @@ namespace Microsoft.Build.Evaluation
         private string _expression;
         private int _parsePoint;
         private Token _lookahead;
-        internal bool _errorState;
         private int _errorPosition;
-        // What we found instead of what we were looking for
-        private string _unexpectedlyFound = null;
+        // Optional text to include with the scanner error.
+        private string _errorDetail = null;
         private ParserOptions _options;
         private string _errorResource = null;
         private static string s_endOfInput = null;
@@ -64,31 +63,8 @@ namespace Microsoft.Build.Evaluation
 
             _expression = expressionToParse;
             _parsePoint = 0;
-            _errorState = false;
             _errorPosition = -1; // invalid
             _options = options;
-        }
-
-        /// <summary>
-        /// If the lexer errors, it has the best knowledge of the error message to show. For example,
-        /// 'unexpected character' or 'illformed operator'. This method returns the name of the resource
-        /// string that the parser should display.
-        /// </summary>
-        /// <remarks>Intentionally not a property getter to avoid the debugger triggering the Assert dialog</remarks>
-        /// <returns></returns>
-        internal string GetErrorResource()
-        {
-            if (_errorResource == null)
-            {
-                // I do not believe this is reachable, but provide a reasonable default.
-                Debug.Assert(false, "What code path did not set an appropriate error resource? Expression: " + _expression);
-                _unexpectedlyFound = EndOfInput;
-                return ResourceNames.UnexpectedCharacterInCondition;
-            }
-            else
-            {
-                return _errorResource;
-            }
         }
 
         internal bool IsNext(Token.TokenType type)
@@ -106,19 +82,46 @@ namespace Microsoft.Build.Evaluation
             get { return _lookahead; }
         }
 
-        internal int GetErrorPosition()
-        {
-            Debug.Assert(-1 != _errorPosition); // We should have set it
-            return _errorPosition;
-        }
+        /// <summary>
+        ///  Gets the name of the resource string for the error that the scanner recorded, or <see langword="null"/>
+        ///  if no error has been recorded.
+        /// </summary>
+        /// <remarks>
+        ///  The scanner knows the most about what went wrong, such as an unexpected character or an ill-formed
+        ///  operator, so the parser uses this resource to report the error.
+        /// </remarks>
+        internal string ErrorResource => _errorResource;
 
-        // The string (usually a single character) we found unexpectedly.
-        // We might want to show it in the error message, to help the user spot the error.
-        internal string UnexpectedlyFound
+        /// <summary>
+        ///  Gets the one-based position in the expression to report with an error, or -1 if
+        ///  <see cref="Advance"/> has not been called.
+        /// </summary>
+        internal int ErrorPosition => _errorPosition;
+
+        /// <summary>
+        ///  Gets optional text to include with the scanner error, such as an unexpected character or metadata name.
+        /// </summary>
+        internal string ErrorDetail => _errorDetail;
+
+        /// <summary>
+        ///  Gets a value indicating whether the scanner has recorded an error.
+        /// </summary>
+        internal bool HasError => _errorResource is not null;
+
+        /// <summary>
+        ///  Records a scanner error, optionally updating its detail text.
+        /// </summary>
+        /// <param name="resource">The name of the error message resource.</param>
+        /// <param name="position">The error position to report.</param>
+        /// <param name="detail">Optional detail text for the error, or <see langword="null"/> to leave the existing value unchanged.</param>
+        private void SetError(string resource, int position, string detail = null)
         {
-            get
+            _errorPosition = position;
+            _errorResource = resource;
+
+            if (detail is not null)
             {
-                return _unexpectedlyFound;
+                _errorDetail = detail;
             }
         }
 
@@ -132,7 +135,7 @@ namespace Microsoft.Build.Evaluation
         /// </summary>
         internal bool Advance()
         {
-            if (_errorState)
+            if (HasError)
             {
                 return false;
             }
@@ -188,9 +191,7 @@ namespace Microsoft.Build.Evaluation
                         {
                             if ((_parsePoint + 1) < _expression.Length && _expression[_parsePoint + 1] == '(')
                             {
-                                _errorPosition = start + 1;
-                                _errorState = true;
-                                _errorResource = ResourceNames.ItemListNotAllowedInThisConditional;
+                                SetError(ResourceNames.ItemListNotAllowedInThisConditional, start + 1);
                                 return false;
                             }
                         }
@@ -247,19 +248,13 @@ namespace Microsoft.Build.Evaluation
                         }
                         else
                         {
-                            _errorPosition = _parsePoint + 2; // expression[parsePoint + 1], counting from 1
-                            _errorResource = ResourceNames.IllFormedEqualsInCondition;
-                            if ((_parsePoint + 1) < _expression.Length)
-                            {
-                                // store the char we found instead
-                                _unexpectedlyFound = Convert.ToString(_expression[_parsePoint + 1], CultureInfo.InvariantCulture);
-                            }
-                            else
-                            {
-                                _unexpectedlyFound = EndOfInput;
-                            }
+                            string errorDetail = (_parsePoint + 1) < _expression.Length
+                                ? Convert.ToString(_expression[_parsePoint + 1], CultureInfo.InvariantCulture)
+                                : EndOfInput;
+
+                            // expression[parsePoint + 1], counting from 1
+                            SetError(ResourceNames.IllFormedEqualsInCondition, _parsePoint + 2, errorDetail);
                             _parsePoint++;
-                            _errorState = true;
                             return false;
                         }
                         break;
@@ -397,19 +392,19 @@ namespace Microsoft.Build.Evaluation
 
             if (_parsePoint < _expression.Length && _expression[_parsePoint] != '(')
             {
-                _errorState = true;
-                _errorPosition = start + 1;
-                _errorResource = ResourceNames.IllFormedPropertyOpenParenthesisInCondition;
-                _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
+                SetError(
+                    ResourceNames.IllFormedPropertyOpenParenthesisInCondition,
+                    start + 1,
+                    Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture));
                 return false;
             }
 
             if (!TryScanToClosingParenthesis())
             {
-                _errorState = true;
-                _errorPosition = _parsePoint;
-                _errorResource = ResourceNames.IllFormedPropertySpaceInCondition;
-                _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
+                SetError(
+                    ResourceNames.IllFormedPropertySpaceInCondition,
+                    _parsePoint,
+                    Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture));
                 return false;
             }
 
@@ -417,10 +412,7 @@ namespace Microsoft.Build.Evaluation
             // For now, just wait and let the property evaluation handle the error case.
             if (_parsePoint >= _expression.Length)
             {
-                _errorState = true;
-                _errorPosition = start + 1;
-                _errorResource = ResourceNames.IllFormedPropertyCloseParenthesisInCondition;
-                _unexpectedlyFound = EndOfInput;
+                SetError(ResourceNames.IllFormedPropertyCloseParenthesisInCondition, start + 1, EndOfInput);
                 return false;
             }
 
@@ -441,19 +433,19 @@ namespace Microsoft.Build.Evaluation
 
             if (_parsePoint < _expression.Length && _expression[_parsePoint] != '(')
             {
-                _errorState = true;
-                _errorPosition = start + 1;
-                _errorResource = ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition;
-                _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
+                SetError(
+                    ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition,
+                    start + 1,
+                    Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture));
                 return false;
             }
 
             if (!TryScanToClosingParenthesis())
             {
-                _errorState = true;
-                _errorPosition = _parsePoint;
-                _errorResource = ResourceNames.IllFormedItemMetadataSpaceInCondition;
-                _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
+                SetError(
+                    ResourceNames.IllFormedItemMetadataSpaceInCondition,
+                    _parsePoint,
+                    Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture));
                 return false;
             }
 
@@ -461,10 +453,7 @@ namespace Microsoft.Build.Evaluation
             // For now, just wait and let the metadata evaluation handle the error case.
             if (_parsePoint >= _expression.Length)
             {
-                _errorState = true;
-                _errorPosition = start + 1;
-                _errorResource = ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition;
-                _unexpectedlyFound = EndOfInput;
+                SetError(ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, start + 1, EndOfInput);
                 return false;
             }
 
@@ -510,20 +499,14 @@ namespace Microsoft.Build.Evaluation
             if (((_options & ParserOptions.AllowBuiltInMetadata) == 0) &&
                 isItemSpecModifier)
             {
-                _errorPosition = _parsePoint;
-                _errorState = true;
-                _errorResource = ResourceNames.BuiltInMetadataNotAllowedInThisConditional;
-                _unexpectedlyFound = expression;
+                SetError(ResourceNames.BuiltInMetadataNotAllowedInThisConditional, _parsePoint, expression);
                 return false;
             }
 
             if (((_options & ParserOptions.AllowCustomMetadata) == 0) &&
                 !isItemSpecModifier)
             {
-                _errorPosition = _parsePoint;
-                _errorState = true;
-                _errorResource = ResourceNames.CustomMetadataNotAllowedInThisConditional;
-                _unexpectedlyFound = expression;
+                SetError(ResourceNames.CustomMetadataNotAllowedInThisConditional, _parsePoint, expression);
                 return false;
             }
 
@@ -538,10 +521,7 @@ namespace Microsoft.Build.Evaluation
             if (_parsePoint < _expression.Length && _expression[_parsePoint] != '(')
             {
                 // @ was not followed by (
-                _errorPosition = start + 1;
-                _errorResource = ResourceNames.IllFormedItemListOpenParenthesisInCondition;
-                // Not useful to set unexpectedlyFound here. The message is going to be detailed enough.
-                _errorState = true;
+                SetError(ResourceNames.IllFormedItemListOpenParenthesisInCondition, start + 1);
                 return false;
             }
             _parsePoint++;
@@ -571,19 +551,16 @@ namespace Microsoft.Build.Evaluation
             }
             if (_parsePoint >= _expression.Length)
             {
-                _errorPosition = start + 1;
                 if (fInReplacement)
                 {
                     // @( ... ' was never followed by a closing quote before the closing parenthesis
-                    _errorResource = ResourceNames.IllFormedItemListQuoteInCondition;
+                    SetError(ResourceNames.IllFormedItemListQuoteInCondition, start + 1);
                 }
                 else
                 {
                     // @( was never followed by a )
-                    _errorResource = ResourceNames.IllFormedItemListCloseParenthesisInCondition;
+                    SetError(ResourceNames.IllFormedItemListCloseParenthesisInCondition, start + 1);
                 }
-                // Not useful to set unexpectedlyFound here. The message is going to be detailed enough.
-                _errorState = true;
                 return false;
             }
             _parsePoint++;
@@ -645,9 +622,7 @@ namespace Microsoft.Build.Evaluation
                     // If the caller specified that he DOESN'T want to allow item lists ...
                     if ((_options & ParserOptions.AllowItemLists) == 0)
                     {
-                        _errorPosition = start + 1;
-                        _errorState = true;
-                        _errorResource = ResourceNames.ItemListNotAllowedInThisConditional;
+                        SetError(ResourceNames.ItemListNotAllowedInThisConditional, start + 1);
                         return false;
                     }
 
@@ -674,10 +649,8 @@ namespace Microsoft.Build.Evaluation
             if (_parsePoint >= _expression.Length)
             {
                 // Quoted string wasn't closed
-                _errorState = true;
-                _errorPosition = start; // The message is going to say "expected after position n" so don't add 1 here.
-                _errorResource = ResourceNames.IllFormedQuotedStringInCondition;
-                // Not useful to set unexpectedlyFound here. By definition it got to the end of the string.
+                // The message is going to say "expected after position n" so don't add 1 here.
+                SetError(ResourceNames.IllFormedQuotedStringInCondition, start);
                 return false;
             }
             string originalTokenString = _expression.Substring(start, _parsePoint - start);
@@ -707,10 +680,10 @@ namespace Microsoft.Build.Evaluation
             else
             {
                 // Something that wasn't a number or a letter, like a newline (%0a)
-                _errorState = true;
-                _errorPosition = start + 1;
-                _errorResource = ResourceNames.UnexpectedCharacterInCondition;
-                _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
+                SetError(
+                    ResourceNames.UnexpectedCharacterInCondition,
+                    start + 1,
+                    Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture));
                 return false;
             }
             return true;
@@ -756,9 +729,9 @@ namespace Microsoft.Build.Evaluation
                 SkipHexDigits();
                 _lookahead = new Token(Token.TokenType.Numeric, _expression.Substring(start, _parsePoint - start));
             }
-            else if (CharacterUtilities.IsNumberStart(_expression[_parsePoint]))
+            else
             {
-                // Decimal number
+                // Decimal number. The caller has already verified that this is a valid number start.
                 if (_expression[_parsePoint] == '+')
                 {
                     _parsePoint++;
@@ -767,6 +740,7 @@ namespace Microsoft.Build.Evaluation
                 {
                     _parsePoint++;
                 }
+
                 do
                 {
                     SkipDigits();
@@ -774,22 +748,19 @@ namespace Microsoft.Build.Evaluation
                     {
                         _parsePoint++;
                     }
+
                     if (_parsePoint < _expression.Length)
                     {
                         SkipDigits();
                     }
-                } while (_parsePoint < _expression.Length && _expression[_parsePoint] == '.');
+                }
+                while (_parsePoint < _expression.Length && _expression[_parsePoint] == '.');
+
                 // Do we need to error on malformed input like 0.00.00)? or will the conversion handle it?
                 // For now, let the conversion generate the error.
                 _lookahead = new Token(Token.TokenType.Numeric, _expression.Substring(start, _parsePoint - start));
             }
-            else
-            {
-                // Unreachable
-                _errorState = true;
-                _errorPosition = start + 1;
-                return false;
-            }
+
             return true;
         }
         private void SkipWhiteSpace()

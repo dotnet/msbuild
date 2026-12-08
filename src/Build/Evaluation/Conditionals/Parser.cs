@@ -80,13 +80,13 @@ namespace Microsoft.Build.Evaluation
                 _lexer = new Scanner(expression, _options);
                 if (!_lexer.Advance())
                 {
-                    errorPosition = _lexer.GetErrorPosition();
-                    ProjectErrorUtilities.ThrowInvalidProject(elementLocation, _lexer.GetErrorResource(), expression, errorPosition, _lexer.UnexpectedlyFound);
+                    errorPosition = _lexer.ErrorPosition;
+                    ProjectErrorUtilities.ThrowInvalidProject(elementLocation, _lexer.ErrorResource, expression, errorPosition, _lexer.ErrorDetail);
                 }
                 GenericExpressionNode node = Expr(expression);
                 if (!_lexer.IsNext(Token.TokenType.EndOfInput))
                 {
-                    errorPosition = _lexer.GetErrorPosition();
+                    errorPosition = _lexer.ErrorPosition;
                     ProjectErrorUtilities.ThrowInvalidProject(
                         elementLocation, ResourceNames.UnexpectedTokenInCondition, expression, _lexer.IsNextString(), errorPosition);
                 }
@@ -164,7 +164,7 @@ namespace Microsoft.Build.Evaluation
             GenericExpressionNode node = RelationalExpr(expression);
             if (node == null)
             {
-                errorPosition = _lexer.GetErrorPosition();
+                errorPosition = _lexer.ErrorPosition;
                 ProjectErrorUtilities.ThrowInvalidProject(
                     _elementLocation, ResourceNames.UnexpectedTokenInCondition, expression, _lexer.IsNextString(), errorPosition);
             }
@@ -188,7 +188,7 @@ namespace Microsoft.Build.Evaluation
                 GenericExpressionNode rhs = RelationalExpr(expression);
                 if (rhs == null)
                 {
-                    errorPosition = _lexer.GetErrorPosition();
+                    errorPosition = _lexer.ErrorPosition;
                     ProjectErrorUtilities.ThrowInvalidProject(
                         _elementLocation, ResourceNames.UnexpectedTokenInCondition, expression, _lexer.IsNextString(), errorPosition);
                 }
@@ -211,7 +211,7 @@ namespace Microsoft.Build.Evaluation
                 GenericExpressionNode lhs = Factor(expression);
                 if (lhs == null)
                 {
-                    errorPosition = _lexer.GetErrorPosition();
+                    errorPosition = _lexer.ErrorPosition;
                     ProjectErrorUtilities.ThrowInvalidProject(
                         _elementLocation, ResourceNames.UnexpectedTokenInCondition, expression, _lexer.IsNextString(), errorPosition);
                 }
@@ -275,7 +275,7 @@ namespace Microsoft.Build.Evaluation
             {
                 if (!Same(expression, Token.TokenType.LeftParenthesis))
                 {
-                    errorPosition = _lexer.GetErrorPosition();
+                    errorPosition = _lexer.ErrorPosition;
                     ProjectErrorUtilities.ThrowInvalidProject(
                         _elementLocation, ResourceNames.UnexpectedTokenInCondition, _lexer.IsNextString(), errorPosition);
                     return null;
@@ -284,7 +284,7 @@ namespace Microsoft.Build.Evaluation
                 Arglist(expression, arglist);
                 if (!Same(expression, Token.TokenType.RightParenthesis))
                 {
-                    errorPosition = _lexer.GetErrorPosition();
+                    errorPosition = _lexer.ErrorPosition;
                     ProjectErrorUtilities.ThrowInvalidProject(
                         _elementLocation, ResourceNames.UnexpectedTokenInCondition, expression, _lexer.IsNextString(), errorPosition);
                     return null;
@@ -300,7 +300,7 @@ namespace Microsoft.Build.Evaluation
                 }
                 else
                 {
-                    errorPosition = _lexer.GetErrorPosition();
+                    errorPosition = _lexer.ErrorPosition;
                     ProjectErrorUtilities.ThrowInvalidProject(
                         _elementLocation, ResourceNames.UnexpectedTokenInCondition, expression, _lexer.IsNextString(), errorPosition);
                 }
@@ -311,7 +311,7 @@ namespace Microsoft.Build.Evaluation
                 GenericExpressionNode expr = Factor(expression);
                 if (expr == null)
                 {
-                    errorPosition = _lexer.GetErrorPosition();
+                    errorPosition = _lexer.ErrorPosition;
                     ProjectErrorUtilities.ThrowInvalidProject(
                         _elementLocation, ResourceNames.UnexpectedTokenInCondition, expression, _lexer.IsNextString(), errorPosition);
                 }
@@ -320,7 +320,7 @@ namespace Microsoft.Build.Evaluation
             }
             else
             {
-                errorPosition = _lexer.GetErrorPosition();
+                errorPosition = _lexer.ErrorPosition;
                 ProjectErrorUtilities.ThrowInvalidProject(
                     _elementLocation, ResourceNames.UnexpectedTokenInCondition, expression, _lexer.IsNextString(), errorPosition);
             }
@@ -384,14 +384,14 @@ namespace Microsoft.Build.Evaluation
             {
                 if (!_lexer.Advance())
                 {
-                    errorPosition = _lexer.GetErrorPosition();
-                    if (_lexer.UnexpectedlyFound != null)
+                    errorPosition = _lexer.ErrorPosition;
+                    if (_lexer.ErrorDetail != null)
                     {
-                        ProjectErrorUtilities.ThrowInvalidProject(_elementLocation, _lexer.GetErrorResource(), expression, errorPosition, _lexer.UnexpectedlyFound);
+                        ProjectErrorUtilities.ThrowInvalidProject(_elementLocation, _lexer.ErrorResource, expression, errorPosition, _lexer.ErrorDetail);
                     }
                     else
                     {
-                        ProjectErrorUtilities.ThrowInvalidProject(_elementLocation, _lexer.GetErrorResource(), expression, errorPosition);
+                        ProjectErrorUtilities.ThrowInvalidProject(_elementLocation, _lexer.ErrorResource, expression, errorPosition);
                     }
                 }
                 return true;
