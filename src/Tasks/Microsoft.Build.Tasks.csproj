@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFrameworks>$(LibraryTargetFrameworks)</TargetFrameworks>
@@ -34,6 +34,9 @@
     <Compile Include="..\GlobalUsings.cs" Link="GlobalUsings.cs" />
 
     <!-- Source Files -->
+    <None Include="TaskDocumentation.xml" />
+    <!-- Csc reads <include> files directly, so CoreCompile must also track them as inputs. -->
+    <CustomAdditionalCompileInputs Include="TaskDocumentation.xml" />
     <Compile Include="BuiltInTasks.cs" />
     <Compile Include="AssemblyDependency\AssemblyAttributes.cs" />
     <Compile Include="AssemblyDependency\AssemblyMetadata.cs" />
@@ -225,9 +228,10 @@
     <Compile Include="ZipDirectory.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp'">
-    <!-- TarDirectory relies on System.Formats.Tar which is only available on .NET (not .NET Framework). -->
+    <!-- The tar tasks rely on System.Formats.Tar which is only available on .NET (not .NET Framework). -->
+    <Compile Include="TarTaskBase.cs" />
     <Compile Include="TarDirectory.cs" />
-    <!-- Untar relies on System.Formats.Tar which is only available on .NET (not .NET Framework). -->
+    <Compile Include="TarFiles.cs" />
     <Compile Include="Untar.cs" />
   </ItemGroup>
   <ItemGroup>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Licensed to the .NET Foundation under one or more agreements.
+  The .NET Foundation licenses this file to you under the MIT license.
+-->
+<doc>
+  <TarTaskRuntime>
+    <remarks>
+      This task uses the <see cref="System.Formats.Tar"/> APIs, which require .NET rather than .NET Framework.
+      In Visual Studio or MSBuild.exe, SDK-style projects can run this task through the .NET task host.
+    </remarks>
+  </TarTaskRuntime>
+</doc>

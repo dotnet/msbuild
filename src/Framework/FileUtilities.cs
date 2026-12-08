@@ -721,17 +721,14 @@ namespace Microsoft.Build.Framework
             // have no slashes.
             if (NativeMethods.IsWindows || string.IsNullOrEmpty(value)
                 || value.StartsWith("$(", comparisonType) || value.StartsWith("@(", comparisonType)
-                || value.StartsWith("\\\\", comparisonType))
+                || value.StartsWith("\\\\", comparisonType)
+                || value.IndexOf('\\') < 0)
             {
                 return value;
             }
 
             // For Unix-like systems, we may want to convert backslashes to slashes
-            Span<char> newValue = ConvertToUnixSlashes(value.ToCharArray());
-
-            // Find the part of the name we want to check, that is remove quotes, if present
-            bool shouldAdjust = newValue.IndexOf('/') != -1 && LooksLikeUnixFilePath(RemoveQuotes(newValue), baseDirectory);
-            return shouldAdjust ? newValue.ToString() : value;
+            return AdjustUnixFilePath(value.AsSpan(), baseDirectory) ?? value;
         }
 
         /// <summary>
@@ -745,25 +742,42 @@ namespace Microsoft.Build.Framework
                 return value;
             }
 
-            // Don't bother with arrays or properties or network paths.
-            if (value.Length >= 2)
-            {
-                var span = value.Span;
+            ReadOnlySpan<char> span = value.Span;
 
-                // The condition is equivalent to span.StartsWith("$(") || span.StartsWith("@(") || span.StartsWith("\\\\")
-                if ((span[1] == '(' && (span[0] == '$' || span[0] == '@')) ||
-                    (span[1] == '\\' && span[0] == '\\'))
-                {
-                    return value;
-                }
+            // Don't bother with arrays or properties or network paths.
+            if (span is ['$' or '@', '(', ..] or ['\\', '\\', ..])
+            {
+                return value;
+            }
+
+            // No backslash means there is nothing to convert.
+            if (span.IndexOf('\\') < 0)
+            {
+                return value;
             }
 
             // For Unix-like systems, we may want to convert backslashes to slashes
-            Span<char> newValue = ConvertToUnixSlashes(value.ToArray());
+            return AdjustUnixFilePath(span, baseDirectory)?.AsMemory() ?? value;
+        }
+
+        /// <summary>
+        /// Converts backslashes to slashes and collapses consecutive slashes. Returns the result
+        /// if it looks like a Unix file path; otherwise, null.
+        /// </summary>
+        private static string? AdjustUnixFilePath(ReadOnlySpan<char> value, string baseDirectory)
+        {
+            const int StackBufferLength = 256;
+            Span<char> buffer = value.Length <= StackBufferLength
+                ? stackalloc char[StackBufferLength]
+                : new char[value.Length];
+
+            value.CopyTo(buffer);
+            Span<char> newValue = ConvertToUnixSlashes(buffer.Slice(0, value.Length));
 
             // Find the part of the name we want to check, that is remove quotes, if present
-            bool shouldAdjust = newValue.IndexOf('/') != -1 && LooksLikeUnixFilePath(RemoveQuotes(newValue), baseDirectory);
-            return shouldAdjust ? newValue.ToString().AsMemory() : value;
+            return newValue.IndexOf('/') != -1 && LooksLikeUnixFilePath(RemoveQuotes(newValue), baseDirectory)
+                ? newValue.ToString()
+                : null;
         }
 
         private static Span<char> ConvertToUnixSlashes(Span<char> path)
