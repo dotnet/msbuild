@@ -2397,19 +2397,16 @@ namespace Microsoft.Build.CommandLine
                     && !CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("en", StringComparison.InvariantCultureIgnoreCase))
 #endif
                 {
-                    try
-                    {
-                        // Setting both encodings causes a change in the CHCP, making it so we don't need to P-Invoke CHCP ourselves.
-                        Console.OutputEncoding = Encoding.UTF8;
-                        // If the InputEncoding is not set, the encoding will work in CMD but not in PowerShell, as the raw CHCP page won't be changed.
-                        Console.InputEncoding = Encoding.UTF8;
-                    }
-                    catch (Exception ex) when (ex is IOException || ex is SecurityException)
-                    {
-                        // The encoding is unavailable. Do nothing.
-                    }
+                    EncodingUtilities.TrySetConsoleUtf8Encoding();
                 }
             }
+
+#if NETFRAMEWORK
+            if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+            {
+                EncodingUtilities.TryNormalizeUtf8ConsoleInputEncoding();
+            }
+#endif
 
             // Determine if the language can be displayed in the current console codepage, otherwise set to US English
             int codepage;
@@ -3887,9 +3884,11 @@ namespace Microsoft.Build.CommandLine
                 Debug.Assert((parameterSections.Length >= 1) && (parameterSections.Length <= 2),
                     "String.Split() will return at least one string, and no more than two.");
 
-                // check that the property name is not blank, and the property has a value
-                CommandLineSwitchException.VerifyThrow((parameterSections[0].Length > 0) && (parameterSections.Length == 2),
-                    "InvalidPropertyError", parameter);
+                CommandLineSwitchException.VerifyThrow(parameterSections[0].Length > 0, "InvalidPropertyError", parameter);
+                if (parameterSections.Length == 1)
+                {
+                    CommandLineSwitchException.Throw("MissingPropertyValueError", null, parameter);
+                }
 
                 // Validation of whether the property has a reserved name will occur when
                 // we start to build: and it will be logged then, too.

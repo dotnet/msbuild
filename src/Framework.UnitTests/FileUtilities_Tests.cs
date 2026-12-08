@@ -1002,6 +1002,36 @@ public class FileUtilities_Tests
         }
     }
 
+    [UnixOnlyFact]
+    public void MaybeAdjustFilePath_WithoutBackslashes_ReturnsInputUnchanged()
+    {
+        using TestEnvironment env = TestEnvironment.Create();
+        TransientTestFolder baseFolder = env.CreateFolder(createFolder: true);
+
+        // The first segment exists, so without the fast path the value would look like a Unix file path.
+        env.CreateFolder(Path.Combine(baseFolder.Path, "first"));
+
+        string value = "first/second/file.txt";
+        ReadOnlyMemory<char> memory = "'first/second/file.txt'".AsMemory(1, value.Length);
+
+        FileUtilities.MaybeAdjustFilePath(value, baseFolder.Path).ShouldBeSameAs(value);
+        FileUtilities.MaybeAdjustFilePath(memory, baseFolder.Path).Equals(memory).ShouldBeTrue();
+    }
+
+    [UnixOnlyFact]
+    public void MaybeAdjustFilePath_ConvertsValueLongerThanStackBuffer()
+    {
+        using TestEnvironment env = TestEnvironment.Create();
+        TransientTestFolder baseFolder = env.CreateFolder(createFolder: true);
+        env.CreateFolder(Path.Combine(baseFolder.Path, "first"));
+
+        string value = "first\\" + new string('a', 300) + "\\file.txt";
+        string expected = value.Replace('\\', '/');
+
+        FileUtilities.MaybeAdjustFilePath(value, baseFolder.Path).ShouldBe(expected);
+        FileUtilities.MaybeAdjustFilePath(value.AsMemory(), baseFolder.Path).ToString().ShouldBe(expected);
+    }
+
     private static string SystemSpecificAbsolutePath => typeof(BuildEnvironmentHelper).GetAssemblyPath();
 
     [Fact]
