@@ -23,7 +23,8 @@ namespace Microsoft.Build.Tasks
 
         /// <summary>
         /// Gets or sets a <see cref="ITaskItem"/> with the path to the source directory to create a tar archive from. Every
-        /// file, directory and link under it is added to the archive.
+        /// file, directory and link under it is added to the archive, and so is the directory itself when
+        /// <see cref="TarTaskBase.EntryNamePrefix"/> is specified.
         /// </summary>
         [Required]
         public ITaskItem SourceDirectory { get; set; } = null!;
@@ -59,13 +60,26 @@ namespace Microsoft.Build.Tasks
         /// given inside the archive, sorted by entry name using an ordinal comparison so that the archive is written
         /// in a deterministic, reproducible order regardless of how the underlying filesystem enumerates directory
         /// contents. This mirrors the entry naming of <see cref="TarFile.CreateFromDirectory(string, Stream, bool, TarEntryFormat)"/>
-        /// (relative, forward-slash separated, directories suffixed with '/', base directory excluded).
+        /// (relative, forward-slash separated, directories suffixed with '/', base directory excluded). With
+        /// <see cref="TarTaskBase.EntryNamePrefix"/>, the base directory is included as an entry with an empty name, like
+        /// <c>includeBaseDirectory</c>, and the prefix is added to every name when the archive is written.
         /// </summary>
         private protected override List<ArchiveEntry> CollectEntries(TarEntryFormat format, TarOwnership? ownership)
         {
             string basePath = FileUtilities.EnsureTrailingSlash(_sourceDirectory.FullName);
 
             List<ArchiveEntry> entries = [];
+
+            // With a prefix, also add the source directory itself as the directory entry named by the prefix, like tar adds the
+            // directory that it archives ("./" for tar -C directory .). If the source directory is a link, record its target.
+            if (ResolvedEntryNamePrefix.Length > 0)
+            {
+                DirectoryInfo sourceDirectory = _sourceDirectory.LinkTarget is null
+                    ? _sourceDirectory
+                    : _sourceDirectory.ResolveLinkTarget(returnFinalTarget: true) as DirectoryInfo ?? _sourceDirectory;
+
+                entries.Add(new ArchiveEntry(sourceDirectory, EntryName: string.Empty, _sourceDirectory.FullName, ownership, Mode: null));
+            }
 
             // When links are followed, track the locations of the directories being enumerated, with links resolved, so that a
             // link back to one of them (which would never end) is detected.

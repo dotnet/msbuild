@@ -693,6 +693,83 @@ namespace Microsoft.Build.Tasks.UnitTests
             ReadTarEntries(previousArchive.Path).Select(entry => entry.Name).ShouldBe(["file.txt"]);
         }
 
+        [Theory]
+        [InlineData("./", false, "./")]
+        [InlineData("./", true, "./")]
+        [InlineData("archive", false, "archive/")]
+        [InlineData(@"a\.\b//", true, "a/./b/")]
+        public void EntryNamePrefixAddsTheSourceDirectoryAndPrefixesEveryEntry(string entryNamePrefix, bool overrideMetadata, string expectedPrefix)
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+            TransientTestFolder subFolder = testEnvironment.CreateFolder(Path.Combine(sourceFolder.Path, "sub"));
+            testEnvironment.CreateFile(subFolder, "nested.txt", "nested");
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                EntryNamePrefix = entryNamePrefix,
+                Format = "Gnu",
+                // Overriding metadata constructs every entry instead of writing it from its source path.
+                OwnerId = overrideMetadata ? "2001" : null,
+                DeterministicTimestamp = overrideMetadata ? "1704067200" : null,
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            List<TarEntry> entries = ReadTarEntries(tarFilePath);
+            entries.Select(entry => (entry.Name, entry.EntryType)).ShouldBe(
+            [
+                (expectedPrefix, TarEntryType.Directory),
+                (expectedPrefix + "file.txt", TarEntryType.RegularFile),
+                (expectedPrefix + "sub/", TarEntryType.Directory),
+                (expectedPrefix + "sub/nested.txt", TarEntryType.RegularFile),
+            ]);
+
+            if (overrideMetadata)
+            {
+                entries.ShouldAllBe(entry => entry.Uid == 2001 && entry.ModificationTime == DateTimeOffset.FromUnixTimeSeconds(1704067200));
+            }
+        }
+
+        [Theory]
+        [InlineData("/rooted/")]
+        [InlineData(@"\rooted\")]
+        [InlineData("../escape/")]
+        [InlineData("a/../b/")]
+        [InlineData("C:/drive/")]
+        [InlineData("./C:/drive/")]
+        public void InvalidEntryNamePrefixLogsError(string entryNamePrefix)
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                EntryNamePrefix = entryNamePrefix,
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4348", customMessage: _mockEngine.Log);
+            File.Exists(tarFilePath).ShouldBeFalse();
+        }
+
         [RequiresSymbolicLinksFact]
         public void FollowSymbolicLinksStoresLinkTargets()
         {

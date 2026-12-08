@@ -3132,6 +3132,10 @@
     <value>MSB4347: Failed to create the tar archive because "{1}" would be stored as "{0}", which isn't a directory, and "{3}" would be stored inside it as "{2}". Only directories can contain other entries, so change the ArchivePath metadata of one of the items.</value>
     <comment>{StrBegin="MSB4347: "}{0} and {2} are paths in the archive. {1} and {3} are the paths of the items. "ArchivePath" is a metadata name and should not be translated.</comment>
   </data>
+  <data name="TarTask.InvalidEntryNamePrefix">
+    <value>MSB4348: The EntryNamePrefix value "{0}" is not valid. Specify a relative directory path in the archive, for example "./" or "archive/", without ".." segments or a drive.</value>
+    <comment>{StrBegin="MSB4348: "}{0} is the specified value. "EntryNamePrefix" is a parameter name and should not be translated.</comment>
+  </data>
   <data name="TarFiles.ReasonNoArchivePath">
     <value>Its path in the archive can't be determined because it has no ArchivePath metadata and isn't under the SourceFilesRoot directory. Set its ArchivePath metadata, or set SourceFilesRoot to a directory that contains it.</value>
     <comment>"ArchivePath" is a metadata name and "SourceFilesRoot" a parameter name; neither should be translated.</comment>
