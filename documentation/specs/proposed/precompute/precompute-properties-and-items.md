@@ -135,7 +135,24 @@ Compute-phase expansion rescans the precompute-phase result, which a normal buil
    In any other item expression, a precompute item type is replaced by a snapshot of its items.
 5. A temporary property whose value contains item syntax has its precompute item types replaced by snapshots, so compute-phase expansion expands them as the item pass of a normal build would at that point.
    This includes the original precompute value of a property that becomes compute-phase.
-   For example, a property set during evaluation to `@(Reference)` that later becomes compute-phase is stored as `@(__PReference)`, so a compute task reading it still receives the `Reference` items.
+   For example:
+
+   ```xml
+   <PropertyGroup>
+     <Refs>@(Reference)</Refs>
+   </PropertyGroup>
+
+   <Target Name="Build">
+     <PropertyGroup>
+       <Refs MSBuildPhase="Compute" Condition="'$(CFlag)' == 'true'">@(CRefs)</Refs>
+     </PropertyGroup>
+     <Csc MSBuildPhase="Compute" References="$(Refs)" />
+   </Target>
+   ```
+
+   Evaluation leaves `Refs` as the text `@(Reference)`, which a normal build item-expands where `Refs` is used.
+   When `Refs` becomes compute-phase, its original precompute value is stored as `@(__PReference)`.
+   If `CFlag` is false during compute, `Refs` keeps that value, and `Csc` still receives the `Reference` items with their metadata.
 
 A temporary is named `__P` followed by the property or item it holds, such as `__PSchema` for `Schema`, with a suffix if the same name is captured more than once in a node.
 A temporary captures the value at the point it is read, so a later change to the same name, including the name becoming compute-phase, does not affect it.
