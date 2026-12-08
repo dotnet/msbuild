@@ -2113,6 +2113,29 @@ namespace Microsoft.Build.UnitTests.BackEnd
             messages.ShouldNotContain(m => m.StartsWith(ItemGroupLoggingHelper.TaskParameterPrefix));
         }
 
+        [Fact]
+        public void IntermediateExpansionsUseTheExistingParameterBinder()
+        {
+            ElementLocation location = ElementLocation.Create("foo.proj");
+            var boolExpansion = new IntermediateExpansion(location);
+            boolExpansion.AddLiteral("true");
+            var enumArrayExpansion = new IntermediateExpansion(location);
+            enumArrayExpansion.AddLiteral("First");
+            enumArrayExpansion.AddSemicolon();
+            enumArrayExpansion.AddLiteral("Second");
+            var parameters = new Dictionary<string, (IntermediateExpansion, ElementLocation)>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["ExecuteReturnParam"] = (boolExpansion, location),
+                ["EnumArrayParam"] = (enumArrayExpansion, location),
+            };
+
+            _host.SetTaskParameters(parameters).ShouldBeTrue();
+
+            _parametersSetOnTask["ExecuteReturnParam"].ShouldBe(true);
+            _parametersSetOnTask["EnumArrayParam"].ShouldBe(
+                new[] { TaskBuilderTestTask.TestTaskEnum.First, TaskBuilderTestTask.TestTaskEnum.Second });
+        }
+
         #endregion
 
         #region ITestTaskHost Members
