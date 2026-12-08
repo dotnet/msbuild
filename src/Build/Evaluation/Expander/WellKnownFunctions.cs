@@ -88,9 +88,17 @@ namespace Microsoft.Build.Evaluation.Expander
             {
                 if (ParseArgs.TryGetArg(args, out string? arg0) && arg0 != null)
                 {
-                    returnVal = !string.IsNullOrEmpty(FileUtilities.CurrentThreadWorkingDirectory)
-                        ? Path.GetFullPath(Path.Combine(FileUtilities.CurrentThreadWorkingDirectory, arg0))
-                        : Path.GetFullPath(arg0);
+                    if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+                    {
+                        returnVal = Path.GetFullPath(FileUtilities.MakeFullPathFromThreadWorkingDirectory(arg0)?.Value ?? arg0);
+                    }
+                    else
+                    {
+                        returnVal = !string.IsNullOrEmpty(FileUtilities.CurrentThreadWorkingDirectory)
+                            ? Path.GetFullPath(Path.Combine(FileUtilities.CurrentThreadWorkingDirectory, arg0))
+                            : Path.GetFullPath(arg0);
+                    }
+
                     return true;
                 }
             }
