@@ -71,14 +71,16 @@ namespace Microsoft.Build.Tasks
             List<ArchiveEntry> entries = [];
 
             // With a prefix, also add the source directory itself as the directory entry named by the prefix, like tar adds the
-            // directory that it archives ("./" for tar -C directory .). If the source directory is a link, record its target.
+            // directory that it archives ("./" for tar -C directory .). If the source directory is a link, record its target,
+            // resolved like a followed link so that a relative target reached through another link refers to the same directory
+            // as the entries under it.
             if (ResolvedEntryNamePrefix.Length > 0)
             {
-                DirectoryInfo sourceDirectory = _sourceDirectory.LinkTarget is null
-                    ? _sourceDirectory
-                    : _sourceDirectory.ResolveLinkTarget(returnFinalTarget: true) as DirectoryInfo ?? _sourceDirectory;
-
-                entries.Add(new ArchiveEntry(sourceDirectory, EntryName: string.Empty, _sourceDirectory.FullName, ownership, Mode: null));
+                FileSystemInfo sourceDirectory = _sourceDirectory;
+                if (_sourceDirectory.LinkTarget is null || TryResolveFollowedLink(_sourceDirectory, out sourceDirectory))
+                {
+                    entries.Add(new ArchiveEntry(sourceDirectory, EntryName: string.Empty, _sourceDirectory.FullName, ownership, Mode: null));
+                }
             }
 
             // When links are followed, track the locations of the directories being enumerated, with links resolved, so that a
