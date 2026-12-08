@@ -148,6 +148,7 @@
     <Compile Include="Collections\RetrievableEntryHashSet\IRetrievableUnescapedValuedEntryHashSet.cs" />
     <Compile Include="Evaluation\Expander.Function.cs" />
     <Compile Include="Evaluation\Expander.FunctionBuilder.cs" />
+    <Compile Include="Evaluation\Expander.IntermediateExpansion.cs" />
     <Compile Include="Evaluation\Expander.ItemExpander.cs" />
     <Compile Include="Evaluation\Expander.PropertyExpander.PropertyReferenceFlags.cs" />
     <Compile Include="Evaluation\Expander.TransformEntry.cs" />
