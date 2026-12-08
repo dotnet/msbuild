@@ -36,6 +36,7 @@ namespace Microsoft.Build.Evaluation
         private readonly ParserOptions _options;
 
         private int _position;
+        private int _tokenPosition = -1;
         private Token _lookahead;
 
         private string _errorResource;
@@ -68,6 +69,15 @@ namespace Microsoft.Build.Evaluation
         }
 
         /// <summary>
+        ///  Gets the zero-based index in the expression where <see cref="CurrentToken"/> starts, or -1 if
+        ///  <see cref="Advance"/> has not been called.
+        /// </summary>
+        /// <remarks>
+        ///  The parser reports this position when it finds a token it doesn't expect.
+        /// </remarks>
+        internal int TokenPosition => _tokenPosition;
+
+        /// <summary>
         ///  Gets the name of the resource string for the error that the scanner recorded, or <see langword="null"/>
         ///  if no error has been recorded.
         /// </summary>
@@ -78,8 +88,8 @@ namespace Microsoft.Build.Evaluation
         internal string ErrorResource => _errorResource;
 
         /// <summary>
-        ///  Gets the one-based position in the expression to report with an error, or -1 if
-        ///  <see cref="Advance"/> has not been called.
+        ///  Gets the one-based position in the expression to report with the scanner error, or -1 if no error has
+        ///  been recorded.
         /// </summary>
         internal int ErrorPosition => _errorPosition;
 
@@ -136,8 +146,8 @@ namespace Microsoft.Build.Evaluation
 
             SkipWhiteSpace();
 
-            // Update error position after skipping whitespace
-            _errorPosition = _position + 1;
+            // Record where the next token starts, after skipping whitespace
+            _tokenPosition = _position;
 
             if (_position >= _text.Length)
             {

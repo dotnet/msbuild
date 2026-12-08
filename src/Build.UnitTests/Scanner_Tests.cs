@@ -58,7 +58,7 @@ namespace Microsoft.Build.UnitTests
                 catch (InvalidProjectFileException ex)
                 {
                     Console.WriteLine(ex.Message);
-                    Assert.Equal(Convert.ToInt32(tests[i, 1]), parser.errorPosition);
+                    Assert.Equal(Convert.ToInt32(tests[i, 1]), parser.ErrorPosition);
                 }
             }
         }
