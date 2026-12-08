@@ -489,6 +489,80 @@ namespace Microsoft.Build.Tasks.UnitTests
             File.Exists(outsideFilePath).ShouldBeFalse();
         }
 
+        [Theory]
+        [InlineData("shared/a/**", null)]
+        [InlineData(null, "shared/b/*")]
+        public void SinglePatternWithForwardSlashesMatches(string include, string exclude)
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            string zipFilePath = CreateZipWithEntries(testEnvironment, "shared/a/x.txt", "shared/b/y.txt");
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+
+            Unzip unzip = CreateUnzip(zipFilePath, destination);
+            unzip.Include = include;
+            unzip.Exclude = exclude;
+
+            unzip.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            File.Exists(Path.Combine(destination.Path, "shared", "a", "x.txt")).ShouldBeTrue(_mockEngine.Log);
+            File.Exists(Path.Combine(destination.Path, "shared", "b", "y.txt")).ShouldBeFalse(_mockEngine.Log);
+        }
+
+        [Fact]
+        public void RetainsPreviousPatternMatchingWhenChangeWaveIsDisabled()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+
+            // A single pattern that uses the separator that isn't native to the OS only matches once it's normalized.
+            char separator = Path.DirectorySeparatorChar == '\\' ? '/' : '\\';
+            string include = $"shared{separator}a{separator}*";
+            string zipFilePath = CreateZipWithEntries(testEnvironment, "shared/a/x.txt");
+
+            TransientTestFolder destination = testEnvironment.CreateFolder(createFolder: false);
+            Unzip unzip = CreateUnzip(zipFilePath, destination);
+            unzip.Include = include;
+            unzip.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            File.Exists(Path.Combine(destination.Path, "shared", "a", "x.txt")).ShouldBeTrue(_mockEngine.Log);
+
+            testEnvironment.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            TransientTestFolder optedOutDestination = testEnvironment.CreateFolder(createFolder: false);
+            Unzip optedOutUnzip = CreateUnzip(zipFilePath, optedOutDestination);
+            optedOutUnzip.Include = include;
+            optedOutUnzip.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            File.Exists(Path.Combine(optedOutDestination.Path, "shared", "a", "x.txt")).ShouldBeFalse(_mockEngine.Log);
+        }
+
+        private Unzip CreateUnzip(string zipFilePath, TransientTestFolder destination) => new Unzip
+        {
+            BuildEngine = _mockEngine,
+            DestinationFolder = new TaskItem(destination.Path),
+            SkipUnchangedFiles = false,
+            SourceFiles = [new TaskItem(zipFilePath)],
+            TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+        };
+
+        private static string CreateZipWithEntries(TestEnvironment testEnvironment, params string[] entryNames)
+        {
+            string zipFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "entries.zip");
+
+            using FileStream zipStream = new FileStream(zipFilePath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+            using ZipArchive archive = new ZipArchive(zipStream, ZipArchiveMode.Create);
+
+            foreach (string entryName in entryNames)
+            {
+                using Stream entryStream = archive.CreateEntry(entryName).Open();
+                using StreamWriter writer = new StreamWriter(entryStream);
+                writer.Write(entryName);
+            }
+
+            return zipFilePath;
+        }
+
 #if NET
         [UnixOnlyFact]
         [UnsupportedOSPlatform("windows")]
