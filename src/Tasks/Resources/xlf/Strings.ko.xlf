@@ -2706,6 +2706,11 @@
         <target state="translated">MSB4341: tar 보관 파일에 "{0}" 추가하지 못했습니다. {1}</target>
         <note>{StrBegin="MSB4341: "}{0} is the path of the file, directory or link. {1} is the reason, which is already localized.</note>
       </trans-unit>
+      <trans-unit id="TarTask.InvalidEntryNamePrefix">
+        <source>MSB4348: The EntryNamePrefix value "{0}" is not valid. Specify a relative directory path in the archive, for example "./" or "archive/", without ".." segments or a drive.</source>
+        <target state="new">MSB4348: The EntryNamePrefix value "{0}" is not valid. Specify a relative directory path in the archive, for example "./" or "archive/", without ".." segments or a drive.</target>
+        <note>{StrBegin="MSB4348: "}{0} is the specified value. "EntryNamePrefix" is a parameter name and should not be translated.</note>
+      </trans-unit>
       <trans-unit id="TarTask.ReasonOwnershipNameNotSupportedByFormat">
         <source>Its {0} metadata is not supported when Format is "V7" because V7 tar archives don't store user or group names.</source>
         <target state="translated">Format이 "V7"인 경우 {0} 메타데이터가 지원되지 않습니다. V7 tar 압축 파일에는 사용자 이름이나 그룹 이름이 저장되지 않기 때문입니다.</target>
