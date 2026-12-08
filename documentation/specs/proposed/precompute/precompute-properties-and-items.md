@@ -222,6 +222,14 @@ It initializes the node's temporaries, then runs each step's compute-phase expan
 Items created during compute receive the project's item definitions, captured during precompute.
 The node then exports the values it produces.
 
+### Logging
+
+This version adds no new logging.
+Precompute logs as a normal build does; compute work that is captured is not logged as executed during precompute.
+During compute, steps run through the normal intrinsic task and task code, which log through the loggers and settings the compute node is given.
+Property assignments, item changes, and task inputs and outputs are logged only when task input logging is enabled, as in a normal build, for example at diagnostic verbosity or with a binary logger.
+The basic graph uses a console logger for compute.
+
 ### Example
 
 ```xml
