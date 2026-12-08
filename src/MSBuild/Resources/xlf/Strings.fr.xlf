@@ -1085,9 +1085,9 @@ Remarque : verbosité des enregistreurs d’événements de fichiers
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean
-                             -p:Configuration=Debug;TargetFrameworkVersion=v3.5
+                             -p:Configuration=Debug;EnableFeatureX=true
     </source>
-        <target state="translated">Exemples :
+        <target state="needs-review-translation">Exemples :
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean

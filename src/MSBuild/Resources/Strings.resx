@@ -442,7 +442,7 @@
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean
-                             -p:Configuration=Debug;TargetFrameworkVersion=v3.5
+                             -p:Configuration=Debug;EnableFeatureX=true
     </value>
     <comment>
       LOCALIZATION: The following should not be localized:
