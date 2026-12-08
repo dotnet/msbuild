@@ -4,6 +4,7 @@
 using System;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Exceptions;
+using Microsoft.Build.Shared;
 using Shouldly;
 using Xunit;
 
@@ -114,6 +115,31 @@ namespace Microsoft.Build.UnitTests
             Scanner lexer = new Scanner(pattern, ParserOptions.AllowProperties);
             AdvanceToScannerError(lexer);
             Assert.Equal("IllFormedPropertySpaceInCondition", lexer.GetErrorResource());
+        }
+
+        [Theory]
+        [InlineData("%", "IllFormedItemMetadataCloseParenthesisInCondition", "MSB4291", 1, null)]
+        [InlineData("%(", "IllFormedItemMetadataCloseParenthesisInCondition", "MSB4291", 1, null)]
+        [InlineData(" %(Identity", "IllFormedItemMetadataCloseParenthesisInCondition", "MSB4291", 2, null)]
+        [InlineData(" %x", "IllFormedItemMetadataOpenParenthesisInCondition", "MSB4292", 2, "x")]
+        [InlineData("%(x )", "IllFormedItemMetadataSpaceInCondition", "MSB4293", 3, " ")]
+        [InlineData("%( x)", "IllFormedItemMetadataSpaceInCondition", "MSB4293", 2, " ")]
+        [InlineData("%(x\t)", "IllFormedItemMetadataSpaceInCondition", "MSB4293", 3, "\t")]
+        public void IllFormedItemMetadata(string expression, string resourceName, string errorCode, int errorPosition, string unexpectedlyFound)
+        {
+            Scanner scanner = new(expression, ParserOptions.AllowAll);
+            AdvanceToScannerError(scanner);
+
+            scanner._errorState.ShouldBeTrue();
+            scanner.GetErrorResource().ShouldBe(resourceName);
+            scanner.GetErrorPosition().ShouldBe(errorPosition);
+            scanner.UnexpectedlyFound.ShouldBe(unexpectedlyFound ?? ResourceUtilities.GetResourceString("EndOfInputTokenName"));
+
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
+                () => new Parser().Parse(expression, ParserOptions.AllowAll, _elementLocation));
+            exception.ErrorCode.ShouldBe(errorCode);
+            exception.Message.ShouldContain(ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                resourceName, expression, errorPosition, scanner.UnexpectedlyFound));
         }
 
         /// <summary>

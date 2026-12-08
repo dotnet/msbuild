@@ -529,6 +529,18 @@
     <value>MSB4108: Expected an item list at position {1} in condition "{0}". Did you forget to close a quote inside the item list expression?</value>
     <comment>{StrBegin="MSB4108: "}</comment>
   </data>
+  <data name="IllFormedItemMetadataCloseParenthesisInCondition" xml:space="preserve">
+    <value>MSB4291: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the closing parenthesis?</value>
+    <comment>{StrBegin="MSB4291: "}{0} is the condition expression; {1} is the error position.</comment>
+  </data>
+  <data name="IllFormedItemMetadataOpenParenthesisInCondition" xml:space="preserve">
+    <value>MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the opening parenthesis after the '%'? To use a literal '%', use '%25' instead.</value>
+    <comment>{StrBegin="MSB4292: "}{0} is the condition expression; {1} is the error position. Do not localize '%' or '%25'.</comment>
+  </data>
+  <data name="IllFormedItemMetadataSpaceInCondition" xml:space="preserve">
+    <value>MSB4293: Unexpected space in an item metadata reference at position "{1}" of condition "{0}". Did you forget to remove a space?</value>
+    <comment>{StrBegin="MSB4293: "}{0} is the condition expression; {1} is the error position.</comment>
+  </data>
   <data name="IllFormedPropertyCloseParenthesisInCondition" xml:space="preserve">
     <value>MSB4109: Expected a property at position {1} in condition "{0}". Did you forget the closing parenthesis?</value>
     <comment>{StrBegin="MSB4109: "}</comment>
@@ -2696,4 +2708,5 @@ Utilization:          {0} Average Utilization: {1:###.0}</value>
   <data name="UnrecognizedSolutionComment" xml:space="preserve">
     <value>Unrecognized solution version "{0}", attempting to continue.</value>
   </data>
+  <!-- Next engine message code should be MSB4294. -->
 </root>

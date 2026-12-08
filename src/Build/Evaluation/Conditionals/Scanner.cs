@@ -284,52 +284,6 @@ namespace Microsoft.Build.Evaluation
         }
 
         /// <summary>
-        /// Parses either the $(propertyname) syntax or the %(metadataname) syntax,
-        /// and returns the parsed string beginning with the '$' or '%', and ending with the
-        /// closing parenthesis.
-        /// </summary>
-        /// <returns></returns>
-        private string ParsePropertyOrItemMetadata()
-        {
-            int start = _parsePoint; // set start so that we include "$(" or "%("
-            _parsePoint++;
-
-            if (_parsePoint < _expression.Length && _expression[_parsePoint] != '(')
-            {
-                _errorState = true;
-                _errorPosition = start + 1;
-                _errorResource = "IllFormedPropertyOpenParenthesisInCondition";
-                _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
-                return null;
-            }
-
-            var result = ScanForPropertyExpressionEnd(_expression, _parsePoint++, out int indexResult);
-            if (!result)
-            {
-                _errorState = true;
-                _errorPosition = indexResult;
-                _errorResource = "IllFormedPropertySpaceInCondition";
-                _unexpectedlyFound = Convert.ToString(_expression[indexResult], CultureInfo.InvariantCulture);
-                return null;
-            }
-
-            _parsePoint = indexResult;
-            // Maybe we need to generate an error for invalid characters in property/metadata name?
-            // For now, just wait and let the property/metadata evaluation handle the error case.
-            if (_parsePoint >= _expression.Length)
-            {
-                _errorState = true;
-                _errorPosition = start + 1;
-                _errorResource = "IllFormedPropertyCloseParenthesisInCondition";
-                _unexpectedlyFound = EndOfInput;
-                return null;
-            }
-
-            _parsePoint++;
-            return _expression.Substring(start, _parsePoint - start);
-        }
-
-        /// <summary>
         /// Scan for the end of the property expression
         /// </summary>
         /// <param name="expression">property expression to parse</param>
@@ -407,17 +361,44 @@ namespace Microsoft.Build.Evaluation
         /// <returns></returns>
         private bool ParseProperty()
         {
-            string propertyExpression = this.ParsePropertyOrItemMetadata();
+            int start = _parsePoint; // set start so that we include "$("
+            _parsePoint++;
 
-            if (propertyExpression == null)
+            if (_parsePoint < _expression.Length && _expression[_parsePoint] != '(')
             {
+                _errorState = true;
+                _errorPosition = start + 1;
+                _errorResource = "IllFormedPropertyOpenParenthesisInCondition";
+                _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
                 return false;
             }
-            else
+
+            var result = ScanForPropertyExpressionEnd(_expression, _parsePoint++, out int indexResult);
+            if (!result)
             {
-                _lookahead = new Token(Token.TokenType.Property, propertyExpression);
-                return true;
+                _errorState = true;
+                _errorPosition = indexResult;
+                _errorResource = "IllFormedPropertySpaceInCondition";
+                _unexpectedlyFound = Convert.ToString(_expression[indexResult], CultureInfo.InvariantCulture);
+                return false;
             }
+
+            _parsePoint = indexResult;
+            // Maybe we need to generate an error for invalid characters in property name?
+            // For now, just wait and let the property evaluation handle the error case.
+            if (_parsePoint >= _expression.Length)
+            {
+                _errorState = true;
+                _errorPosition = start + 1;
+                _errorResource = "IllFormedPropertyCloseParenthesisInCondition";
+                _unexpectedlyFound = EndOfInput;
+                return false;
+            }
+
+            _parsePoint++;
+            string propertyExpression = _expression.Substring(start, _parsePoint - start);
+            _lookahead = new Token(Token.TokenType.Property, propertyExpression);
+            return true;
         }
 
         /// <summary>
@@ -426,19 +407,42 @@ namespace Microsoft.Build.Evaluation
         /// <returns></returns>
         private bool ParseItemMetadata()
         {
-            string itemMetadataExpression = this.ParsePropertyOrItemMetadata();
+            int start = _parsePoint; // set start so that we include "%("
+            _parsePoint++;
 
-            if (itemMetadataExpression == null)
+            if (_parsePoint < _expression.Length && _expression[_parsePoint] != '(')
             {
-                // The ParsePropertyOrItemMetadata method returns the correct error resources
-                // for parsing properties such as $(propertyname).  At this stage in the Whidbey
-                // cycle, we're not allowed to add new string resources, so I can't add a new
-                // resource specific to item metadata, so here, we just change the error to
-                // the generic "UnexpectedCharacter".
-                _errorResource = "UnexpectedCharacterInCondition";
+                _errorState = true;
+                _errorPosition = start + 1;
+                _errorResource = "IllFormedItemMetadataOpenParenthesisInCondition";
+                _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
                 return false;
             }
 
+            var result = ScanForPropertyExpressionEnd(_expression, _parsePoint++, out int indexResult);
+            if (!result)
+            {
+                _errorState = true;
+                _errorPosition = indexResult;
+                _errorResource = "IllFormedItemMetadataSpaceInCondition";
+                _unexpectedlyFound = Convert.ToString(_expression[indexResult], CultureInfo.InvariantCulture);
+                return false;
+            }
+
+            _parsePoint = indexResult;
+            // Maybe we need to generate an error for invalid characters in metadata name?
+            // For now, just wait and let the metadata evaluation handle the error case.
+            if (_parsePoint >= _expression.Length)
+            {
+                _errorState = true;
+                _errorPosition = start + 1;
+                _errorResource = "IllFormedItemMetadataCloseParenthesisInCondition";
+                _unexpectedlyFound = EndOfInput;
+                return false;
+            }
+
+            _parsePoint++;
+            string itemMetadataExpression = _expression.Substring(start, _parsePoint - start);
             _lookahead = new Token(Token.TokenType.ItemMetadata, itemMetadataExpression);
 
             if (!CheckForUnexpectedMetadata(itemMetadataExpression))

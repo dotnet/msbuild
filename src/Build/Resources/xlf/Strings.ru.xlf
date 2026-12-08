@@ -607,6 +607,21 @@
         <target state="translated">Задаче "{0}" не удалось получить объект узла. {1} Обратитесь к автору задачи, чтобы сообщить об этой проблеме.</target>
         <note>{0} is the task name, {1} is the detailed error message from the HostObjectException. This error occurs when a task that expects a host object (typically from an IDE like Visual Studio) cannot obtain it, often due to COM interop issues, incorrect moniker registration, or platform incompatibility. The user should contact the task author as this is typically a task implementation issue.</note>
       </trans-unit>
+      <trans-unit id="IllFormedItemMetadataCloseParenthesisInCondition">
+        <source>MSB4291: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the closing parenthesis?</source>
+        <target state="new">MSB4291: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the closing parenthesis?</target>
+        <note>{StrBegin="MSB4291: "}{0} is the condition expression; {1} is the error position.</note>
+      </trans-unit>
+      <trans-unit id="IllFormedItemMetadataOpenParenthesisInCondition">
+        <source>MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the opening parenthesis after the '%'? To use a literal '%', use '%25' instead.</source>
+        <target state="new">MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the opening parenthesis after the '%'? To use a literal '%', use '%25' instead.</target>
+        <note>{StrBegin="MSB4292: "}{0} is the condition expression; {1} is the error position. Do not localize '%' or '%25'.</note>
+      </trans-unit>
+      <trans-unit id="IllFormedItemMetadataSpaceInCondition">
+        <source>MSB4293: Unexpected space in an item metadata reference at position "{1}" of condition "{0}". Did you forget to remove a space?</source>
+        <target state="new">MSB4293: Unexpected space in an item metadata reference at position "{1}" of condition "{0}". Did you forget to remove a space?</target>
+        <note>{StrBegin="MSB4293: "}{0} is the condition expression; {1} is the error position.</note>
+      </trans-unit>
       <trans-unit id="IllFormedPropertySpaceInCondition">
         <source>MSB4259: Unexpected space at position "{1}" of condition "{0}". Did you forget to remove a space?</source>
         <target state="translated">MSB4259: неожиданный пробел в позиции "{1}" условия "{0}". Вы забыли удалить пробел?</target>
