@@ -144,6 +144,32 @@ namespace Microsoft.Build.UnitTests
         }
 
         /// <summary>
+        ///  Verifies that disallowed item metadata references report the 1-based position of the metadata name.
+        /// </summary>
+        [Theory]
+        [InlineData("%(Foo) == ''", ResourceNames.CustomMetadataNotAllowedInThisConditional, "MSB4191", 3, "Foo")]
+        [InlineData("'%(Foo)' == ''", ResourceNames.CustomMetadataNotAllowedInThisConditional, "MSB4191", 4, "Foo")]
+        [InlineData("%(a.b) == ''", ResourceNames.CustomMetadataNotAllowedInThisConditional, "MSB4191", 5, "b")]
+        [InlineData("%(Filename) == ''", ResourceNames.BuiltInMetadataNotAllowedInThisConditional, "MSB4190", 3, "Filename")]
+        [InlineData("'%(a.Filename)' == ''", ResourceNames.BuiltInMetadataNotAllowedInThisConditional, "MSB4190", 6, "Filename")]
+        public void ItemMetadataNotAllowed(string expression, string resourceName, string errorCode, int errorPosition, string metadataName)
+        {
+            Scanner scanner = new(expression, ParserOptions.AllowProperties);
+            AdvanceToScannerError(scanner);
+
+            scanner.HasError.ShouldBeTrue();
+            scanner.ErrorResource.ShouldBe(resourceName);
+            scanner.ErrorPosition.ShouldBe(errorPosition);
+            scanner.ErrorDetail.ShouldBe(metadataName);
+
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
+                () => new Parser().Parse(expression, ParserOptions.AllowProperties, _elementLocation));
+            exception.ErrorCode.ShouldBe(errorCode);
+            exception.Message.ShouldContain(ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                resourceName, expression, errorPosition, metadataName));
+        }
+
+        /// <summary>
         /// Tests the space not next to end so no errors case
         /// </summary>
         [Theory]

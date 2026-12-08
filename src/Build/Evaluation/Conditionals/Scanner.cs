@@ -448,22 +448,32 @@ namespace Microsoft.Build.Evaluation
                     return Assumed.Unreachable<bool>($"Unexpected parenthesis scan result.");
             }
 
-            // Maybe we need to generate an error for invalid characters in metadata name?
-            // For now, just wait and let the metadata evaluation handle the error case.
             _position++;
 
-            string itemMetadata = _text.Substring(start, _position - start);
-            _lookahead = new Token(Token.TokenType.ItemMetadata, itemMetadata);
+            if (!CheckForUnexpectedMetadata(start, _position - start))
+            {
+                return false;
+            }
 
-            return CheckForUnexpectedMetadata(itemMetadata);
+            _lookahead = new Token(Token.TokenType.ItemMetadata, _text.Substring(start, _position - start));
+            return true;
         }
 
         /// <summary>
-        /// Helper to verify that any AllowBuiltInMetadata or AllowCustomMetadata
-        /// specifications are not respected.
-        /// Returns true if it is ok, otherwise false.
+        ///  Checks whether an item metadata reference is allowed by the current <see cref="ParserOptions"/>.
         /// </summary>
-        private bool CheckForUnexpectedMetadata(string expression)
+        /// <param name="startIndex">The index in <see cref="_text"/> where the reference starts.</param>
+        /// <param name="length">The length of the reference.</param>
+        /// <returns>
+        ///  <see langword="true"/> if the reference is allowed; otherwise, <see langword="false"/>.
+        /// </returns>
+        /// <remarks>
+        ///  The reference may be a full <c>%(name)</c> reference or just the name. For <c>%(item.name)</c>, only
+        ///  <c>name</c> is checked. Built-in names require <see cref="ParserOptions.AllowBuiltInMetadata"/>, and
+        ///  custom names require <see cref="ParserOptions.AllowCustomMetadata"/>. When the reference isn't
+        ///  allowed, an error is set.
+        /// </remarks>
+        private bool CheckForUnexpectedMetadata(int startIndex, int length)
         {
             if ((_options & ParserOptions.AllowItemMetadata) == ParserOptions.AllowItemMetadata)
             {
@@ -471,32 +481,37 @@ namespace Microsoft.Build.Evaluation
             }
 
             // Take off %( and )
-            if (expression.Length > 3 && expression[0] == '%' && expression[1] == '(' && expression[expression.Length - 1] == ')')
+            if (length > 3 && _text[startIndex] == '%' && _text[startIndex + 1] == '(' && _text[startIndex + length - 1] == ')')
             {
-                expression = expression.Substring(2, expression.Length - 1 - 2);
+                startIndex += 2;
+                length -= 3;
             }
 
             // If it's like %(a.b) find 'b'
-            int period = expression.IndexOf('.');
-            if (period > 0 && period < expression.Length - 1)
+            int period = _text.IndexOf('.', startIndex, length);
+            if (period > startIndex && period < startIndex + length - 1)
             {
-                expression = expression.Substring(period + 1);
+                length -= period + 1 - startIndex;
+                startIndex = period + 1;
             }
 
-            bool isItemSpecModifier = ItemSpecModifiers.IsItemSpecModifier(expression);
+            string name = _text.Substring(startIndex, length);
 
-            if (((_options & ParserOptions.AllowBuiltInMetadata) == 0) &&
-                isItemSpecModifier)
+            if (ItemSpecModifiers.IsItemSpecModifier(name))
             {
-                SetError(ResourceNames.BuiltInMetadataNotAllowedInThisConditional, _position, expression);
-                return false;
+                if ((_options & ParserOptions.AllowBuiltInMetadata) == 0)
+                {
+                    SetError(ResourceNames.BuiltInMetadataNotAllowedInThisConditional, startIndex + 1, name);
+                    return false;
+                }
             }
-
-            if (((_options & ParserOptions.AllowCustomMetadata) == 0) &&
-                !isItemSpecModifier)
+            else
             {
-                SetError(ResourceNames.CustomMetadataNotAllowedInThisConditional, _position, expression);
-                return false;
+                if ((_options & ParserOptions.AllowCustomMetadata) == 0)
+                {
+                    SetError(ResourceNames.CustomMetadataNotAllowedInThisConditional, startIndex + 1, name);
+                    return false;
+                }
             }
 
             return true;
@@ -585,7 +600,7 @@ namespace Microsoft.Build.Evaluation
                 if ((_text[_position] == '%') && ((_position + 1) < _text.Length) && (_text[_position + 1] == '('))
                 {
                     expandable = true;
-                    string name = String.Empty;
+                    int nameLength = 0;
 
                     int endOfName = _text.IndexOf(')', _position) - 1;
                     if (endOfName < 0)
@@ -596,10 +611,10 @@ namespace Microsoft.Build.Evaluation
                     // If it's %(a.b) the name is just 'b'
                     if (_position + 3 < _text.Length)
                     {
-                        name = _text.Substring(_position + 2, endOfName - _position - 2 + 1);
+                        nameLength = endOfName - _position - 2 + 1;
                     }
 
-                    if (!CheckForUnexpectedMetadata(name))
+                    if (!CheckForUnexpectedMetadata(_position + 2, nameLength))
                     {
                         return false;
                     }
