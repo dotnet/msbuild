@@ -284,74 +284,105 @@ namespace Microsoft.Build.Evaluation
         }
 
         /// <summary>
-        /// Scan for the end of the property expression
+        /// Scans a property or item metadata expression for invalid whitespace.
         /// </summary>
-        /// <param name="expression">property expression to parse</param>
-        /// <param name="index">current index to start from</param>
-        /// <param name="indexResult">If successful, the index corresponds to the end of the property expression.
-        /// In case of scan failure, it is the error position index.</param>
-        /// <returns>result indicating whether or not the scan was successful.</returns>
-        private static bool ScanForPropertyExpressionEnd(string expression, int index, out int indexResult)
+        /// <returns>
+        ///  <see langword="true"/> if no invalid whitespace was found; otherwise, <see langword="false"/>.
+        /// </returns>
+        /// <remarks>
+        ///  Scanning starts at <see cref="_parsePoint"/>. On success, <see cref="_parsePoint"/> is set to the closing
+        ///  parenthesis or the end of the input if the parenthesis is missing. On failure, it is set to the invalid
+        ///  whitespace position.
+        /// </remarks>
+        private bool TryScanToClosingParenthesis()
         {
+            int length = _expression.Length;
+
+            // Callers must start scanning at "(" unless input ends after "$" or "%".
+            Debug.Assert(
+                _parsePoint == length || _expression[_parsePoint] == '(',
+                "Property and item metadata scans must start at '('.");
+
+            int index = _parsePoint;
+
+            // Parenthesis depth at this level. The first '(' brings it to 1; it returns to 0 at the matching ')'.
             int nestLevel = 0;
-            bool whitespaceFound = false;
-            bool nonIdentifierCharacterFound = false;
-            indexResult = -1;
+
+            // Index of the *last* whitespace seen at this level, or -1 if none. Whitespace inside a nested
+            // $(...) is skipped by the recursive call and never recorded here.
+            int whitespaceIndex = -1;
+
+            // Set once a character that can't appear in a property or metadata name is found, such as '.',
+            // ',', or '$'. Whitespace is only invalid in a simple name like "$(Foo Bar)"; it's allowed in
+            // expressions such as "$(Foo.Bar(1, 2))". Once set, it stays set, so later checks are skipped.
+            bool nonNameCharacterFound = false;
+
             unsafe
             {
-                fixed (char* pchar = expression)
+                fixed (char* chars = _expression)
                 {
-                    while (index < expression.Length)
+                    while (index < length)
                     {
-                        char character = pchar[index];
-                        if (character == '(')
+                        char ch = chars[index];
+                        if (ch == '(')
                         {
                             nestLevel++;
                         }
-                        else if (character == ')')
+                        else if (ch == ')')
                         {
                             nestLevel--;
-                        }
-                        else if (char.IsWhiteSpace(character))
-                        {
-                            whitespaceFound = true;
-                            indexResult = index;
-                        }
-                        else if (!XmlUtilities.IsValidSubsequentElementNameCharacter(character))
-                        {
-                            nonIdentifierCharacterFound = true;
-                        }
 
-                        if (character == '$' && index < expression.Length - 1 && pchar[index + 1] == '(')
-                        {
-                            if (!ScanForPropertyExpressionEnd(expression, index + 1, out index))
+                            // The matching ')' ends this reference. Whitespace can only be judged here, once the whole
+                            // reference has been seen. If it's a simple name containing whitespace, report the last
+                            // whitespace position; otherwise, stop at this ')'.
+                            if (nestLevel == 0)
                             {
-                                indexResult = index;
-                                return false;
+                                if (whitespaceIndex >= 0 && !nonNameCharacterFound)
+                                {
+                                    _parsePoint = whitespaceIndex;
+                                    return false;
+                                }
+
+                                _parsePoint = index;
+                                return true;
                             }
                         }
-
-                        // We have reached the end of the parenthesis nesting
-                        // this should be the end of the property expression
-                        // If it is not then the calling code will determine that
-                        if (nestLevel == 0)
+                        else if (ch == '$' && index < length - 1 && chars[index + 1] == '(')
                         {
-                            if (whitespaceFound && !nonIdentifierCharacterFound)
+                            // Nested property reference. '$' isn't a name character, so mark it here since this
+                            // branch bypasses the name check below.
+                            nonNameCharacterFound = true;
+
+                            // Scan the nested reference from its '('. On failure, _parsePoint already holds the
+                            // nested error position, so return without changing it. On success, _parsePoint is at
+                            // the nested ')', and the index++ below moves past it.
+                            _parsePoint = index + 1;
+                            if (!TryScanToClosingParenthesis())
                             {
                                 return false;
                             }
 
-                            indexResult = index;
-                            return true;
+                            index = _parsePoint;
                         }
-                        else
+                        else if (char.IsWhiteSpace(ch))
                         {
-                            index++;
+                            // Overwritten on each match, so this ends up holding the last whitespace position.
+                            whitespaceIndex = index;
                         }
+                        else if (!nonNameCharacterFound && !XmlUtilities.IsValidSubsequentElementNameCharacter(ch))
+                        {
+                            nonNameCharacterFound = true;
+                        }
+
+                        index++;
                     }
                 }
             }
-            indexResult = index;
+
+            // Input ended before the matching ')'. Return true and let the caller report the missing closing
+            // parenthesis. _parsePoint may be past the end: after an unclosed nested scan, the outer index++
+            // can leave it at length + 1.
+            _parsePoint = index;
             return true;
         }
 
@@ -373,17 +404,15 @@ namespace Microsoft.Build.Evaluation
                 return false;
             }
 
-            var result = ScanForPropertyExpressionEnd(_expression, _parsePoint++, out int indexResult);
-            if (!result)
+            if (!TryScanToClosingParenthesis())
             {
                 _errorState = true;
-                _errorPosition = indexResult;
+                _errorPosition = _parsePoint;
                 _errorResource = ResourceNames.IllFormedPropertySpaceInCondition;
-                _unexpectedlyFound = Convert.ToString(_expression[indexResult], CultureInfo.InvariantCulture);
+                _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
                 return false;
             }
 
-            _parsePoint = indexResult;
             // Maybe we need to generate an error for invalid characters in property name?
             // For now, just wait and let the property evaluation handle the error case.
             if (_parsePoint >= _expression.Length)
@@ -419,17 +448,15 @@ namespace Microsoft.Build.Evaluation
                 return false;
             }
 
-            var result = ScanForPropertyExpressionEnd(_expression, _parsePoint++, out int indexResult);
-            if (!result)
+            if (!TryScanToClosingParenthesis())
             {
                 _errorState = true;
-                _errorPosition = indexResult;
+                _errorPosition = _parsePoint;
                 _errorResource = ResourceNames.IllFormedItemMetadataSpaceInCondition;
-                _unexpectedlyFound = Convert.ToString(_expression[indexResult], CultureInfo.InvariantCulture);
+                _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
                 return false;
             }
 
-            _parsePoint = indexResult;
             // Maybe we need to generate an error for invalid characters in metadata name?
             // For now, just wait and let the metadata evaluation handle the error case.
             if (_parsePoint >= _expression.Length)
