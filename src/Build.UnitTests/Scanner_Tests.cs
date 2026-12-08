@@ -133,7 +133,7 @@ namespace Microsoft.Build.UnitTests
             scanner.HasError.ShouldBeTrue();
             scanner.ErrorResource.ShouldBe(resourceName);
             scanner.ErrorPosition.ShouldBe(errorPosition);
-            scanner.ErrorDetail.ShouldBe(unexpectedlyFound ?? ResourceUtilities.GetResourceString(ResourceNames.EndOfInputTokenName));
+            scanner.ErrorDetail.ShouldBe(unexpectedlyFound ?? Scanner.EndOfInputText);
 
             InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
                 () => new Parser().Parse(expression, ParserOptions.AllowAll, _elementLocation));

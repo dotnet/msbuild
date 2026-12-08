@@ -25,45 +25,31 @@ namespace Microsoft.Build.Evaluation
     /// </summary>
     internal sealed class Scanner
     {
-        private string _expression;
-        private int _parsePoint;
-        private Token _lookahead;
-        private int _errorPosition;
-        // Optional text to include with the scanner error.
-        private string _errorDetail = null;
-        private ParserOptions _options;
-        private string _errorResource = null;
-        private static string s_endOfInput = null;
-
         /// <summary>
-        /// Lazily format resource string to help avoid (in some perf critical cases) even loading
-        /// resources at all.
+        ///  Gets the localized "end of input" text used in scanner diagnostics when a condition ends unexpectedly.
         /// </summary>
-        private string EndOfInput
-        {
-            get
-            {
-                if (s_endOfInput == null)
-                {
-                    s_endOfInput = ResourceUtilities.GetResourceString(ResourceNames.EndOfInputTokenName);
-                }
+        /// <remarks>
+        ///  The text is loaded and cached on demand so successful scans don't need to look up the resource.
+        /// </remarks>
+        internal static string EndOfInputText => field ??= ResourceUtilities.GetResourceString(ResourceNames.EndOfInputTokenName);
 
-                return s_endOfInput;
-            }
-        }
+        private readonly string _text;
+        private readonly ParserOptions _options;
 
-        //
-        // Constructor takes the string to parse and the culture.
-        //
-        internal Scanner(string expressionToParse, ParserOptions options)
+        private int _position;
+        private Token _lookahead;
+
+        private string _errorResource;
+        private int _errorPosition = -1;
+        private string _errorDetail;
+
+        internal Scanner(string text, ParserOptions options)
         {
             // We currently have no support (and no scenarios) for disallowing property references
             // in Conditions.
             Assumed.True((options & ParserOptions.AllowProperties) != 0, "Properties should always be allowed.");
 
-            _expression = expressionToParse;
-            _parsePoint = 0;
-            _errorPosition = -1; // invalid
+            _text = text;
             _options = options;
         }
 
@@ -148,27 +134,27 @@ namespace Microsoft.Build.Evaluation
             SkipWhiteSpace();
 
             // Update error position after skipping whitespace
-            _errorPosition = _parsePoint + 1;
+            _errorPosition = _position + 1;
 
-            if (_parsePoint >= _expression.Length)
+            if (_position >= _text.Length)
             {
                 _lookahead = Token.EndOfInput;
             }
             else
             {
-                switch (_expression[_parsePoint])
+                switch (_text[_position])
                 {
                     case ',':
                         _lookahead = Token.Comma;
-                        _parsePoint++;
+                        _position++;
                         break;
                     case '(':
                         _lookahead = Token.LeftParenthesis;
-                        _parsePoint++;
+                        _position++;
                         break;
                     case ')':
                         _lookahead = Token.RightParenthesis;
-                        _parsePoint++;
+                        _position++;
                         break;
                     case '$':
                         if (!ParseProperty())
@@ -185,11 +171,11 @@ namespace Microsoft.Build.Evaluation
 
                         break;
                     case '@':
-                        int start = _parsePoint;
+                        int start = _position;
                         // If the caller specified that he DOESN'T want to allow item lists ...
                         if ((_options & ParserOptions.AllowItemLists) == 0)
                         {
-                            if ((_parsePoint + 1) < _expression.Length && _expression[_parsePoint + 1] == '(')
+                            if ((_position + 1) < _text.Length && _text[_position + 1] == '(')
                             {
                                 SetError(ResourceNames.ItemListNotAllowedInThisConditional, start + 1);
                                 return false;
@@ -203,58 +189,58 @@ namespace Microsoft.Build.Evaluation
                         break;
                     case '!':
                         // negation and not-equal
-                        if ((_parsePoint + 1) < _expression.Length && _expression[_parsePoint + 1] == '=')
+                        if ((_position + 1) < _text.Length && _text[_position + 1] == '=')
                         {
                             _lookahead = Token.NotEqualTo;
-                            _parsePoint += 2;
+                            _position += 2;
                         }
                         else
                         {
                             _lookahead = Token.Not;
-                            _parsePoint++;
+                            _position++;
                         }
                         break;
                     case '>':
                         // gt and gte
-                        if ((_parsePoint + 1) < _expression.Length && _expression[_parsePoint + 1] == '=')
+                        if ((_position + 1) < _text.Length && _text[_position + 1] == '=')
                         {
                             _lookahead = Token.GreaterThanOrEqualTo;
-                            _parsePoint += 2;
+                            _position += 2;
                         }
                         else
                         {
                             _lookahead = Token.GreaterThan;
-                            _parsePoint++;
+                            _position++;
                         }
                         break;
                     case '<':
                         // lt and lte
-                        if ((_parsePoint + 1) < _expression.Length && _expression[_parsePoint + 1] == '=')
+                        if ((_position + 1) < _text.Length && _text[_position + 1] == '=')
                         {
                             _lookahead = Token.LessThanOrEqualTo;
-                            _parsePoint += 2;
+                            _position += 2;
                         }
                         else
                         {
                             _lookahead = Token.LessThan;
-                            _parsePoint++;
+                            _position++;
                         }
                         break;
                     case '=':
-                        if ((_parsePoint + 1) < _expression.Length && _expression[_parsePoint + 1] == '=')
+                        if ((_position + 1) < _text.Length && _text[_position + 1] == '=')
                         {
                             _lookahead = Token.EqualTo;
-                            _parsePoint += 2;
+                            _position += 2;
                         }
                         else
                         {
-                            string errorDetail = (_parsePoint + 1) < _expression.Length
-                                ? Convert.ToString(_expression[_parsePoint + 1], CultureInfo.InvariantCulture)
-                                : EndOfInput;
+                            string errorDetail = (_position + 1) < _text.Length
+                                ? Convert.ToString(_text[_position + 1], CultureInfo.InvariantCulture)
+                                : EndOfInputText;
 
-                            // expression[parsePoint + 1], counting from 1
-                            SetError(ResourceNames.IllFormedEqualsInCondition, _parsePoint + 2, errorDetail);
-                            _parsePoint++;
+                            // _text[_position + 1], counting from 1
+                            SetError(ResourceNames.IllFormedEqualsInCondition, _position + 2, errorDetail);
+                            _position++;
                             return false;
                         }
                         break;
@@ -285,20 +271,20 @@ namespace Microsoft.Build.Evaluation
         ///  <see langword="true"/> if no invalid whitespace was found; otherwise, <see langword="false"/>.
         /// </returns>
         /// <remarks>
-        ///  Scanning starts at <see cref="_parsePoint"/>. On success, <see cref="_parsePoint"/> is set to the closing
+        ///  Scanning starts at <see cref="_position"/>. On success, <see cref="_position"/> is set to the closing
         ///  parenthesis or the end of the input if the parenthesis is missing. On failure, it is set to the invalid
         ///  whitespace position.
         /// </remarks>
         private bool TryScanToClosingParenthesis()
         {
-            int length = _expression.Length;
+            int length = _text.Length;
 
             // Callers must start scanning at "(" unless input ends after "$" or "%".
             Debug.Assert(
-                _parsePoint == length || _expression[_parsePoint] == '(',
+                _position == length || _text[_position] == '(',
                 "Property and item metadata scans must start at '('.");
 
-            int index = _parsePoint;
+            int index = _position;
 
             // Parenthesis depth at this level. The first '(' brings it to 1; it returns to 0 at the matching ')'.
             int nestLevel = 0;
@@ -314,7 +300,7 @@ namespace Microsoft.Build.Evaluation
 
             unsafe
             {
-                fixed (char* chars = _expression)
+                fixed (char* chars = _text)
                 {
                     while (index < length)
                     {
@@ -334,11 +320,11 @@ namespace Microsoft.Build.Evaluation
                             {
                                 if (whitespaceIndex >= 0 && !nonNameCharacterFound)
                                 {
-                                    _parsePoint = whitespaceIndex;
+                                    _position = whitespaceIndex;
                                     return false;
                                 }
 
-                                _parsePoint = index;
+                                _position = index;
                                 return true;
                             }
                         }
@@ -348,16 +334,16 @@ namespace Microsoft.Build.Evaluation
                             // branch bypasses the name check below.
                             nonNameCharacterFound = true;
 
-                            // Scan the nested reference from its '('. On failure, _parsePoint already holds the
-                            // nested error position, so return without changing it. On success, _parsePoint is at
+                            // Scan the nested reference from its '('. On failure, _position already holds the
+                            // nested error position, so return without changing it. On success, _position is at
                             // the nested ')', and the index++ below moves past it.
-                            _parsePoint = index + 1;
+                            _position = index + 1;
                             if (!TryScanToClosingParenthesis())
                             {
                                 return false;
                             }
 
-                            index = _parsePoint;
+                            index = _position;
                         }
                         else if (char.IsWhiteSpace(ch))
                         {
@@ -375,9 +361,9 @@ namespace Microsoft.Build.Evaluation
             }
 
             // Input ended before the matching ')'. Return true and let the caller report the missing closing
-            // parenthesis. _parsePoint may be past the end: after an unclosed nested scan, the outer index++
+            // parenthesis. _position may be past the end: after an unclosed nested scan, the outer index++
             // can leave it at length + 1.
-            _parsePoint = index;
+            _position = index;
             return true;
         }
 
@@ -387,15 +373,15 @@ namespace Microsoft.Build.Evaluation
         /// <returns></returns>
         private bool ParseProperty()
         {
-            int start = _parsePoint; // set start so that we include "$("
-            _parsePoint++;
+            int start = _position; // set start so that we include "$("
+            _position++;
 
-            if (_parsePoint < _expression.Length && _expression[_parsePoint] != '(')
+            if (_position < _text.Length && _text[_position] != '(')
             {
                 SetError(
                     ResourceNames.IllFormedPropertyOpenParenthesisInCondition,
                     start + 1,
-                    Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture));
+                    Convert.ToString(_text[_position], CultureInfo.InvariantCulture));
                 return false;
             }
 
@@ -403,21 +389,21 @@ namespace Microsoft.Build.Evaluation
             {
                 SetError(
                     ResourceNames.IllFormedPropertySpaceInCondition,
-                    _parsePoint,
-                    Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture));
+                    _position,
+                    Convert.ToString(_text[_position], CultureInfo.InvariantCulture));
                 return false;
             }
 
             // Maybe we need to generate an error for invalid characters in property name?
             // For now, just wait and let the property evaluation handle the error case.
-            if (_parsePoint >= _expression.Length)
+            if (_position >= _text.Length)
             {
-                SetError(ResourceNames.IllFormedPropertyCloseParenthesisInCondition, start + 1, EndOfInput);
+                SetError(ResourceNames.IllFormedPropertyCloseParenthesisInCondition, start + 1, EndOfInputText);
                 return false;
             }
 
-            _parsePoint++;
-            string propertyExpression = _expression.Substring(start, _parsePoint - start);
+            _position++;
+            string propertyExpression = _text.Substring(start, _position - start);
             _lookahead = new Token(Token.TokenType.Property, propertyExpression);
             return true;
         }
@@ -428,15 +414,15 @@ namespace Microsoft.Build.Evaluation
         /// <returns></returns>
         private bool ParseItemMetadata()
         {
-            int start = _parsePoint; // set start so that we include "%("
-            _parsePoint++;
+            int start = _position; // set start so that we include "%("
+            _position++;
 
-            if (_parsePoint < _expression.Length && _expression[_parsePoint] != '(')
+            if (_position < _text.Length && _text[_position] != '(')
             {
                 SetError(
                     ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition,
                     start + 1,
-                    Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture));
+                    Convert.ToString(_text[_position], CultureInfo.InvariantCulture));
                 return false;
             }
 
@@ -444,21 +430,21 @@ namespace Microsoft.Build.Evaluation
             {
                 SetError(
                     ResourceNames.IllFormedItemMetadataSpaceInCondition,
-                    _parsePoint,
-                    Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture));
+                    _position,
+                    Convert.ToString(_text[_position], CultureInfo.InvariantCulture));
                 return false;
             }
 
             // Maybe we need to generate an error for invalid characters in metadata name?
             // For now, just wait and let the metadata evaluation handle the error case.
-            if (_parsePoint >= _expression.Length)
+            if (_position >= _text.Length)
             {
-                SetError(ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, start + 1, EndOfInput);
+                SetError(ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, start + 1, EndOfInputText);
                 return false;
             }
 
-            _parsePoint++;
-            string itemMetadataExpression = _expression.Substring(start, _parsePoint - start);
+            _position++;
+            string itemMetadataExpression = _text.Substring(start, _position - start);
             _lookahead = new Token(Token.TokenType.ItemMetadata, itemMetadataExpression);
 
             if (!CheckForUnexpectedMetadata(itemMetadataExpression))
@@ -499,14 +485,14 @@ namespace Microsoft.Build.Evaluation
             if (((_options & ParserOptions.AllowBuiltInMetadata) == 0) &&
                 isItemSpecModifier)
             {
-                SetError(ResourceNames.BuiltInMetadataNotAllowedInThisConditional, _parsePoint, expression);
+                SetError(ResourceNames.BuiltInMetadataNotAllowedInThisConditional, _position, expression);
                 return false;
             }
 
             if (((_options & ParserOptions.AllowCustomMetadata) == 0) &&
                 !isItemSpecModifier)
             {
-                SetError(ResourceNames.CustomMetadataNotAllowedInThisConditional, _parsePoint, expression);
+                SetError(ResourceNames.CustomMetadataNotAllowedInThisConditional, _position, expression);
                 return false;
             }
 
@@ -515,31 +501,31 @@ namespace Microsoft.Build.Evaluation
 
         private bool ParseInternalItemList()
         {
-            int start = _parsePoint;
-            _parsePoint++;
+            int start = _position;
+            _position++;
 
-            if (_parsePoint < _expression.Length && _expression[_parsePoint] != '(')
+            if (_position < _text.Length && _text[_position] != '(')
             {
                 // @ was not followed by (
                 SetError(ResourceNames.IllFormedItemListOpenParenthesisInCondition, start + 1);
                 return false;
             }
-            _parsePoint++;
+            _position++;
             // Maybe we need to generate an error for invalid characters in itemgroup name?
             // For now, just let item evaluation handle the error.
             bool fInReplacement = false;
             int parenToClose = 0;
-            while (_parsePoint < _expression.Length)
+            while (_position < _text.Length)
             {
-                if (_expression[_parsePoint] == '\'')
+                if (_text[_position] == '\'')
                 {
                     fInReplacement = !fInReplacement;
                 }
-                else if (_expression[_parsePoint] == '(' && !fInReplacement)
+                else if (_text[_position] == '(' && !fInReplacement)
                 {
                     parenToClose++;
                 }
-                else if (_expression[_parsePoint] == ')' && !fInReplacement)
+                else if (_text[_position] == ')' && !fInReplacement)
                 {
                     if (parenToClose == 0)
                     {
@@ -547,9 +533,9 @@ namespace Microsoft.Build.Evaluation
                     }
                     else { parenToClose--; }
                 }
-                _parsePoint++;
+                _position++;
             }
-            if (_parsePoint >= _expression.Length)
+            if (_position >= _text.Length)
             {
                 if (fInReplacement)
                 {
@@ -563,18 +549,18 @@ namespace Microsoft.Build.Evaluation
                 }
                 return false;
             }
-            _parsePoint++;
+            _position++;
             return true;
         }
 
         private bool ParseItemList()
         {
-            int start = _parsePoint;
+            int start = _position;
             if (!ParseInternalItemList())
             {
                 return false;
             }
-            _lookahead = new Token(Token.TokenType.ItemList, _expression.Substring(start, _parsePoint - start));
+            _lookahead = new Token(Token.TokenType.ItemList, _text.Substring(start, _position - start));
             return true;
         }
 
@@ -584,30 +570,30 @@ namespace Microsoft.Build.Evaluation
         /// </summary>
         private bool ParseQuotedString()
         {
-            _parsePoint++;
-            int start = _parsePoint;
+            _position++;
+            int start = _position;
             bool expandable = false;
-            while (_parsePoint < _expression.Length && _expression[_parsePoint] != '\'')
+            while (_position < _text.Length && _text[_position] != '\'')
             {
                 // Standalone percent-sign must be allowed within a condition because it's
                 // needed to escape special characters.  However, percent-sign followed
                 // by open-parenthesis is an indication of an item metadata reference, and
                 // that is only allowed in certain contexts.
-                if ((_expression[_parsePoint] == '%') && ((_parsePoint + 1) < _expression.Length) && (_expression[_parsePoint + 1] == '('))
+                if ((_text[_position] == '%') && ((_position + 1) < _text.Length) && (_text[_position + 1] == '('))
                 {
                     expandable = true;
                     string name = String.Empty;
 
-                    int endOfName = _expression.IndexOf(')', _parsePoint) - 1;
+                    int endOfName = _text.IndexOf(')', _position) - 1;
                     if (endOfName < 0)
                     {
-                        endOfName = _expression.Length - 1;
+                        endOfName = _text.Length - 1;
                     }
 
                     // If it's %(a.b) the name is just 'b'
-                    if (_parsePoint + 3 < _expression.Length)
+                    if (_position + 3 < _text.Length)
                     {
-                        name = _expression.Substring(_parsePoint + 2, endOfName - _parsePoint - 2 + 1);
+                        name = _text.Substring(_position + 2, endOfName - _position - 2 + 1);
                     }
 
                     if (!CheckForUnexpectedMetadata(name))
@@ -615,7 +601,7 @@ namespace Microsoft.Build.Evaluation
                         return false;
                     }
                 }
-                else if (_expression[_parsePoint] == '@' && ((_parsePoint + 1) < _expression.Length) && (_expression[_parsePoint + 1] == '('))
+                else if (_text[_position] == '@' && ((_position + 1) < _text.Length) && (_text[_position + 1] == '('))
                 {
                     expandable = true;
 
@@ -634,43 +620,43 @@ namespace Microsoft.Build.Evaluation
                     ParseInternalItemList();
                     continue;
                 }
-                else if (_expression[_parsePoint] == '$' && ((_parsePoint + 1) < _expression.Length) && (_expression[_parsePoint + 1] == '('))
+                else if (_text[_position] == '$' && ((_position + 1) < _text.Length) && (_text[_position + 1] == '('))
                 {
                     expandable = true;
                 }
-                else if (_expression[_parsePoint] == '%')
+                else if (_text[_position] == '%')
                 {
                     // There may be some escaped characters in the expression
                     expandable = true;
                 }
-                _parsePoint++;
+                _position++;
             }
 
-            if (_parsePoint >= _expression.Length)
+            if (_position >= _text.Length)
             {
                 // Quoted string wasn't closed
                 // The message is going to say "expected after position n" so don't add 1 here.
                 SetError(ResourceNames.IllFormedQuotedStringInCondition, start);
                 return false;
             }
-            string originalTokenString = _expression.Substring(start, _parsePoint - start);
+            string originalTokenString = _text.Substring(start, _position - start);
 
             _lookahead = new Token(Token.TokenType.String, originalTokenString, expandable);
-            _parsePoint++;
+            _position++;
             return true;
         }
 
         private bool ParseRemaining()
         {
-            int start = _parsePoint;
-            if (CharacterUtilities.IsNumberStart(_expression[_parsePoint])) // numeric
+            int start = _position;
+            if (CharacterUtilities.IsNumberStart(_text[_position])) // numeric
             {
                 if (!ParseNumeric(start))
                 {
                     return false;
                 }
             }
-            else if (CharacterUtilities.IsSimpleStringStart(_expression[_parsePoint])) // simple string (handle 'and' and 'or')
+            else if (CharacterUtilities.IsSimpleStringStart(_text[_position])) // simple string (handle 'and' and 'or')
             {
                 if (!ParseSimpleStringOrFunction(start))
                 {
@@ -683,7 +669,7 @@ namespace Microsoft.Build.Evaluation
                 SetError(
                     ResourceNames.UnexpectedCharacterInCondition,
                     start + 1,
-                    Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture));
+                    Convert.ToString(_text[_position], CultureInfo.InvariantCulture));
                 return false;
             }
             return true;
@@ -696,25 +682,25 @@ namespace Microsoft.Build.Evaluation
         private bool ParseSimpleStringOrFunction(int start)
         {
             SkipSimpleStringChars();
-            if (_expression.AsSpan(start, _parsePoint - start).Equals("and".AsSpan(), StringComparison.OrdinalIgnoreCase))
+            if (_text.AsSpan(start, _position - start).Equals("and".AsSpan(), StringComparison.OrdinalIgnoreCase))
             {
                 _lookahead = Token.And;
             }
-            else if (_expression.AsSpan(start, _parsePoint - start).Equals("or".AsSpan(), StringComparison.OrdinalIgnoreCase))
+            else if (_text.AsSpan(start, _position - start).Equals("or".AsSpan(), StringComparison.OrdinalIgnoreCase))
             {
                 _lookahead = Token.Or;
             }
             else
             {
-                int end = _parsePoint;
+                int end = _position;
                 SkipWhiteSpace();
-                if (_parsePoint < _expression.Length && _expression[_parsePoint] == '(')
+                if (_position < _text.Length && _text[_position] == '(')
                 {
-                    _lookahead = new Token(Token.TokenType.Function, _expression.Substring(start, end - start));
+                    _lookahead = new Token(Token.TokenType.Function, _text.Substring(start, end - start));
                 }
                 else
                 {
-                    string tokenValue = _expression.Substring(start, end - start);
+                    string tokenValue = _text.Substring(start, end - start);
                     _lookahead = new Token(Token.TokenType.String, tokenValue);
                 }
             }
@@ -722,79 +708,79 @@ namespace Microsoft.Build.Evaluation
         }
         private bool ParseNumeric(int start)
         {
-            if ((_expression.Length - _parsePoint) > 2 && _expression[_parsePoint] == '0' && (_expression[_parsePoint + 1] == 'x' || _expression[_parsePoint + 1] == 'X'))
+            if ((_text.Length - _position) > 2 && _text[_position] == '0' && (_text[_position + 1] == 'x' || _text[_position + 1] == 'X'))
             {
                 // Hex number
-                _parsePoint += 2;
+                _position += 2;
                 SkipHexDigits();
-                _lookahead = new Token(Token.TokenType.Numeric, _expression.Substring(start, _parsePoint - start));
+                _lookahead = new Token(Token.TokenType.Numeric, _text.Substring(start, _position - start));
             }
             else
             {
                 // Decimal number. The caller has already verified that this is a valid number start.
-                if (_expression[_parsePoint] == '+')
+                if (_text[_position] == '+')
                 {
-                    _parsePoint++;
+                    _position++;
                 }
-                else if (_expression[_parsePoint] == '-')
+                else if (_text[_position] == '-')
                 {
-                    _parsePoint++;
+                    _position++;
                 }
 
                 do
                 {
                     SkipDigits();
-                    if (_parsePoint < _expression.Length && _expression[_parsePoint] == '.')
+                    if (_position < _text.Length && _text[_position] == '.')
                     {
-                        _parsePoint++;
+                        _position++;
                     }
 
-                    if (_parsePoint < _expression.Length)
+                    if (_position < _text.Length)
                     {
                         SkipDigits();
                     }
                 }
-                while (_parsePoint < _expression.Length && _expression[_parsePoint] == '.');
+                while (_position < _text.Length && _text[_position] == '.');
 
                 // Do we need to error on malformed input like 0.00.00)? or will the conversion handle it?
                 // For now, let the conversion generate the error.
-                _lookahead = new Token(Token.TokenType.Numeric, _expression.Substring(start, _parsePoint - start));
+                _lookahead = new Token(Token.TokenType.Numeric, _text.Substring(start, _position - start));
             }
 
             return true;
         }
         private void SkipWhiteSpace()
         {
-            while (_parsePoint < _expression.Length && char.IsWhiteSpace(_expression[_parsePoint]))
+            while (_position < _text.Length && char.IsWhiteSpace(_text[_position]))
             {
-                _parsePoint++;
+                _position++;
             }
 
             return;
         }
         private void SkipDigits()
         {
-            while (_parsePoint < _expression.Length && char.IsDigit(_expression[_parsePoint]))
+            while (_position < _text.Length && char.IsDigit(_text[_position]))
             {
-                _parsePoint++;
+                _position++;
             }
 
             return;
         }
         private void SkipHexDigits()
         {
-            while (_parsePoint < _expression.Length && CharacterUtilities.IsHexDigit(_expression[_parsePoint]))
+            while (_position < _text.Length && CharacterUtilities.IsHexDigit(_text[_position]))
             {
-                _parsePoint++;
+                _position++;
             }
 
             return;
         }
         private void SkipSimpleStringChars()
         {
-            while (_parsePoint < _expression.Length && CharacterUtilities.IsSimpleStringChar(_expression[_parsePoint]))
+            while (_position < _text.Length && CharacterUtilities.IsSimpleStringChar(_text[_position]))
             {
-                _parsePoint++;
+                _position++;
             }
 
             return;
