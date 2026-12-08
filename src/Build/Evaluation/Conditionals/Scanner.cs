@@ -3,7 +3,6 @@
 
 using System;
 using System.Diagnostics;
-using System.Globalization;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
 
@@ -218,24 +217,26 @@ namespace Microsoft.Build.Evaluation
                             _position++;
                         }
                         break;
-                    case '=':
-                        if ((_position + 1) < _text.Length && _text[_position + 1] == '=')
-                        {
-                            _lookahead = Token.EqualTo;
-                            _position += 2;
-                        }
-                        else
-                        {
-                            string errorDetail = (_position + 1) < _text.Length
-                                ? Convert.ToString(_text[_position + 1], CultureInfo.InvariantCulture)
-                                : EndOfInputText;
 
-                            // _text[_position + 1], counting from 1
-                            SetError(ResourceNames.IllFormedEqualsInCondition, _position + 2, errorDetail);
-                            _position++;
+                    case '=':
+                        _position++;
+
+                        if (_position == _text.Length)
+                        {
+                            SetError(ResourceNames.IllFormedEqualsInCondition, _position + 1, EndOfInputText);
                             return false;
                         }
-                        break;
+
+                        if (_text[_position] != '=')
+                        {
+                            SetError(ResourceNames.IllFormedEqualsInCondition, _position + 1, _text[_position].ToString());
+                            return false;
+                        }
+
+                        _lookahead = Token.EqualTo;
+                        _position++;
+                        return true;
+
                     case '\'':
                         if (!ParseQuotedString())
                         {
@@ -588,8 +589,8 @@ namespace Microsoft.Build.Evaluation
         /// </summary>
         private bool ParseQuotedString()
         {
-            _position++;
             int start = _position;
+            _position++;
             bool expandable = false;
             while (_position < _text.Length && _text[_position] != '\'')
             {
@@ -597,7 +598,7 @@ namespace Microsoft.Build.Evaluation
                 // needed to escape special characters.  However, percent-sign followed
                 // by open-parenthesis is an indication of an item metadata reference, and
                 // that is only allowed in certain contexts.
-                if ((_text[_position] == '%') && ((_position + 1) < _text.Length) && (_text[_position + 1] == '('))
+                if (_text[_position] == '%' && _position + 1 < _text.Length && _text[_position + 1] == '(')
                 {
                     expandable = true;
                     int nameLength = 0;
@@ -619,14 +620,14 @@ namespace Microsoft.Build.Evaluation
                         return false;
                     }
                 }
-                else if (_text[_position] == '@' && ((_position + 1) < _text.Length) && (_text[_position + 1] == '('))
+                else if (_text[_position] == '@' && _position + 1 < _text.Length && _text[_position + 1] == '(')
                 {
                     expandable = true;
 
                     // If the caller specified that he DOESN'T want to allow item lists ...
                     if ((_options & ParserOptions.AllowItemLists) == 0)
                     {
-                        SetError(ResourceNames.ItemListNotAllowedInThisConditional, start + 1);
+                        SetError(ResourceNames.ItemListNotAllowedInThisConditional, _position + 1);
                         return false;
                     }
 
@@ -634,11 +635,10 @@ namespace Microsoft.Build.Evaluation
                     // I have to know how to parse those so I can skip over the tic marks.  I don't
                     // have to do that with other things like propertygroups, hence itemlists are
                     // treated specially.
-
                     ParseInternalItemList();
                     continue;
                 }
-                else if (_text[_position] == '$' && ((_position + 1) < _text.Length) && (_text[_position + 1] == '('))
+                else if (_text[_position] == '$' && _position + 1 < _text.Length && _text[_position + 1] == '(')
                 {
                     expandable = true;
                 }
@@ -647,19 +647,18 @@ namespace Microsoft.Build.Evaluation
                     // There may be some escaped characters in the expression
                     expandable = true;
                 }
+
                 _position++;
             }
 
             if (_position >= _text.Length)
             {
                 // Quoted string wasn't closed
-                // The message is going to say "expected after position n" so don't add 1 here.
-                SetError(ResourceNames.IllFormedQuotedStringInCondition, start);
+                SetError(ResourceNames.IllFormedQuotedStringInCondition, start + 1);
                 return false;
             }
-            string originalTokenString = _text.Substring(start, _position - start);
 
-            _lookahead = new Token(Token.TokenType.String, originalTokenString, expandable);
+            _lookahead = new Token(Token.TokenType.String, _text.Substring(start + 1, _position - start - 1), expandable);
             _position++;
             return true;
         }
@@ -684,10 +683,7 @@ namespace Microsoft.Build.Evaluation
             else
             {
                 // Something that wasn't a number or a letter, like a newline (%0a)
-                SetError(
-                    ResourceNames.UnexpectedCharacterInCondition,
-                    start + 1,
-                    Convert.ToString(_text[_position], CultureInfo.InvariantCulture));
+                SetError(ResourceNames.UnexpectedCharacterInCondition, start + 1, _text[_position].ToString());
                 return false;
             }
             return true;

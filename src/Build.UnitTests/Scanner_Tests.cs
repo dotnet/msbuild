@@ -232,11 +232,13 @@ namespace Microsoft.Build.UnitTests
             Scanner lexer = new Scanner("false or 'abc", ParserOptions.AllowAll);
             AdvanceToScannerError(lexer);
             lexer.ErrorResource.ShouldBe(ResourceNames.IllFormedQuotedStringInCondition);
+            lexer.ErrorPosition.ShouldBe(10);
             Assert.Null(lexer.ErrorDetail);
 
             lexer = new Scanner("\'", ParserOptions.AllowAll);
             AdvanceToScannerError(lexer);
             lexer.ErrorResource.ShouldBe(ResourceNames.IllFormedQuotedStringInCondition);
+            lexer.ErrorPosition.ShouldBe(1);
             Assert.Null(lexer.ErrorDetail);
         }
 
@@ -595,15 +597,18 @@ namespace Microsoft.Build.UnitTests
             Scanner lexer = new Scanner("@(foo)", ParserOptions.AllowProperties);
             Assert.False(lexer.Advance());
             lexer.ErrorResource.ShouldBe(ResourceNames.ItemListNotAllowedInThisConditional);
+            lexer.ErrorPosition.ShouldBe(1);
 
             lexer = new Scanner("1234 '@(foo)'", ParserOptions.AllowProperties);
             Assert.True(lexer.Advance());
             Assert.False(lexer.Advance());
             lexer.ErrorResource.ShouldBe(ResourceNames.ItemListNotAllowedInThisConditional);
+            lexer.ErrorPosition.ShouldBe(7);
 
             lexer = new Scanner("'1234 @(foo)'", ParserOptions.AllowProperties);
             Assert.False(lexer.Advance());
             lexer.ErrorResource.ShouldBe(ResourceNames.ItemListNotAllowedInThisConditional);
+            lexer.ErrorPosition.ShouldBe(7);
         }
 
         /// <summary>
