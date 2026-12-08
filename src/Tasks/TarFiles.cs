@@ -40,8 +40,9 @@ namespace Microsoft.Build.Tasks
         /// <remarks>
         /// <para>
         /// Each item is added at the path in its <c>ArchivePath</c> metadata, for example <c>lib/net11.0/a.dll</c>, or, without
-        /// that metadata, at its path relative to <see cref="SourceFilesRoot"/>. An item that is a directory adds a directory
-        /// entry, not the directory's contents. Entries are written in the ordinal order of their paths in the archive.
+        /// that metadata, at its path relative to <see cref="SourceFilesRoot"/>, after <see cref="TarTaskBase.EntryNamePrefix"/> if
+        /// specified. An item that is a directory adds a directory entry, not the directory's contents. Entries are written in the
+        /// ordinal order of their paths in the archive.
         /// </para>
         /// <para>
         /// The <c>OwnerId</c>, <c>GroupId</c>, <c>OwnerName</c> and <c>GroupName</c> metadata override the parameters of the

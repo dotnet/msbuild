@@ -98,6 +98,37 @@ namespace Microsoft.Build.Tasks.UnitTests
             ]);
         }
 
+        [Fact]
+        public void EntryNamePrefixIsAddedToEveryItem()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            TransientTestFolder root = testEnvironment.CreateFolder(createFolder: true);
+            TransientTestFile package = testEnvironment.CreateFile(root, "a.nupkg", "package");
+            TransientTestFile renamed = testEnvironment.CreateFile(root, "b.txt", "renamed");
+
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+            TarFiles tarFiles = new TarFiles
+            {
+                BuildEngine = _mockEngine,
+                DestinationFile = new TaskItem(tarFilePath),
+                EntryNamePrefix = "./",
+                SourceFiles =
+                [
+                    new TaskItem(package.Path),
+                    new TaskItem(renamed.Path, new Dictionary<string, string> { ["ArchivePath"] = "lib/b.txt" }),
+                ],
+                SourceFilesRoot = new TaskItem(root.Path),
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarFiles.Execute().ShouldBeTrue(_mockEngine.Log);
+
+            // Like tar with explicit file operands, only the items are added: there's no entry for the prefix itself.
+            TarDirectory_Tests.ReadTarEntries(tarFilePath).Select(entry => entry.Name).ShouldBe(["./a.nupkg", "./lib/b.txt"]);
+        }
+
         [Theory]
         [InlineData("NoSourceFilesRoot")]
         [InlineData("OutsideSourceFilesRoot")]
