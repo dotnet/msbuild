@@ -19,6 +19,24 @@ Tasks and property and item operations in compute work are expanded the same way
 Precompute expands everything it can and leaves references to compute-phase values in place.
 Compute expands the result again with the normal code once compute-phase values are available.
 
+### Design Trade-offs
+
+The preferred long-term design is [expansion plans](#future-expansion-plans): precompute captures a structured, serializable result that compute finishes without reparsing text.
+That requires separating expansion from evaluation in the expander, condition evaluator, and intrinsic tasks, which today parse and apply in one step.
+There are two ways to get there, and both have costs:
+
+- **Refactor the existing code.**
+  This improves the code for everyone, but changes hot, core paths used by every build, with risk of behavior and performance regressions.
+- **Build plan support beside the existing code**, as an interim path until the refactoring is complete.
+  This avoids touching normal builds, but duplicates logic that can drift, adds technical debt that may take several releases to remove, and makes other evaluation improvements harder.
+
+Either way, this work would delay the rest of precompute that requires compute-phase properties and items.
+
+This version uses text substitution instead: precompute expands what it can and leaves compute-phase references as text, and compute reparses that text with the normal code.
+It needs only small, contained changes to the existing code, keeps normal builds unchanged, and reuses the normal expansion semantics in both phases.
+The costs are reparsing during compute and the escaping and temporary rules in [Temporaries](#temporaries).
+Expansion plans remain the intended direction and can replace text substitution later without changing the feature's behavior.
+
 ### Existing Behavior
 
 After evaluation, the bodies of targets are stored as parsed elements whose attributes are unexpanded text.
@@ -90,7 +108,7 @@ Each attribute of compute work is expanded as far as possible in two phases:
 
 - **Precompute-phase expansion** runs the normal expander and substitutes precompute values.
   References to compute-phase values are left as text, together with any transform, item function, separator, or property function applied to them.
-  Leaving them as text keeps the first version simple; [Future: Expansion Plans](#future-expansion-plans) describes a structured alternative.
+  [Design Trade-offs](#design-trade-offs) explains why references are left as text.
 - **Compute-phase expansion** runs the normal expander, condition evaluator, intrinsic task, or task parameter binding on the precompute-phase result, with the compute-phase values the node imports.
 
 In the examples below, `PFoo` and `PBar` are precompute properties or items and `CFoo` is compute-phase; the prefixes are only for readability.
