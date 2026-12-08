@@ -217,10 +217,10 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 startInfo.CreateNoWindow = true;
 
                 Process process = Process.Start(startInfo);
-                _processes.Enqueue(process);
 
                 if (works)
                 {
+                    _processes.Enqueue(process);
                     _endpoint = new ServerNodeEndpointOutOfProc(
                         NamedPipeUtil.GetPlatformSpecificPipeName(process.Id),
                         NodeProviderOutOfProc.GetHandshake(enableNodeReuse: false, enableLowPriority: false));
