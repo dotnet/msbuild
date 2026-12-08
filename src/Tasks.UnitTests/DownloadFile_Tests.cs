@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -315,6 +316,47 @@ namespace Microsoft.Build.Tasks.UnitTests
         }
 
         [Fact]
+        public void InactivityTimeoutResetsWhileDownloadMakesProgress()
+        {
+            const string content = "ABCDEF";
+            int attempts = 0;
+
+            using (TestEnvironment testEnvironment = TestEnvironment.Create())
+            {
+                TransientTestFolder folder = testEnvironment.CreateFolder(createFolder: false);
+
+                // Each chunk arrives well within InactivityTimeout, but the whole transfer takes longer than it.
+                DownloadFile downloadFile = new DownloadFile()
+                {
+                    BuildEngine = _mockEngine,
+                    TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                    DestinationFolder = new TaskItem(folder.Path),
+                    HttpMessageHandler = new MockHttpMessageHandler((message, token) =>
+                    {
+                        attempts++;
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new StreamContent(new TricklingStream(Encoding.UTF8.GetBytes(content), TimeSpan.FromMilliseconds(500))),
+                            RequestMessage = new HttpRequestMessage(HttpMethod.Get, "http://trickle/foo.txt")
+                        };
+                    }),
+                    InactivityTimeout = 2000,
+                    Retries = 0,
+                    SourceUrl = "http://trickle/foo.txt"
+                };
+
+                Stopwatch stopwatch = Stopwatch.StartNew();
+
+                downloadFile.Execute().ShouldBeTrue(_mockEngine.Log);
+
+                stopwatch.ElapsedMilliseconds.ShouldBeGreaterThan(downloadFile.InactivityTimeout);
+                attempts.ShouldBe(1);
+                _mockEngine.Log.ShouldNotContain("MSB3924", customMessage: _mockEngine.Log);
+                File.ReadAllText(Path.Combine(folder.Path, "foo.txt")).ShouldBe(content);
+            }
+        }
+
+        [Fact]
         public void AbortOnStalledDownloadAfterRetries()
         {
             using (TestEnvironment testEnvironment = TestEnvironment.Create())
@@ -550,6 +592,49 @@ namespace Microsoft.Build.Tasks.UnitTests
 
     // Stream that returns a single byte and then blocks every later read until it is disposed, ignoring cancellation tokens
     // like a response stream that does not observe them once a read is pending.
+    public sealed class TricklingStream : Stream
+    {
+        private readonly byte[] _content;
+        private readonly TimeSpan _delay;
+        private int _position;
+
+        public TricklingStream(byte[] content, TimeSpan delay)
+        {
+            _content = content;
+            _delay = delay;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count) => ReadAsync(buffer, offset, count, CancellationToken.None).GetAwaiter().GetResult();
+
+        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            if (_position == _content.Length || count == 0)
+            {
+                return 0;
+            }
+
+            await Task.Delay(_delay, cancellationToken).ConfigureAwait(false);
+            buffer[offset] = _content[_position++];
+            return 1;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override void Flush()
+        {
+        }
+    }
+
     public sealed class StallingStream : Stream
     {
         private readonly TaskCompletionSource<int> _disposed = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
