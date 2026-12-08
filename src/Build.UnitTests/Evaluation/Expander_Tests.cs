@@ -6662,6 +6662,52 @@ $(
             result.ShouldBe("backslash traversal works");
         }
 
+        // On non-Windows platforms, paths are adjusted only when they resolve beneath an existing file or directory.
+        private static string EmulateUnixPathAdjustment(string value, HashSet<string> existingDirectories)
+        {
+            int index = value.IndexOf('\\');
+
+            if (index == -1)
+            {
+                return value;
+            }
+
+            return existingDirectories.Contains(value.Substring(0, index)) ? value.Replace('\\', '/') : value;
+        }
+
+        // On Windows platforms, file paths are not adjusted.
+        private static string WindowsPathAdjustment(string value) => value;
+
+        private static Func<string, string> GetPathAdjuster(bool emulateUnix, HashSet<string> existingDirectories) =>
+            emulateUnix ? value => EmulateUnixPathAdjustment(value, existingDirectories) : WindowsPathAdjustment;
+
+        [Theory]
+        [InlineData(true, "a/b")]
+        [InlineData(false, @"a\b")]
+        public void FilePathAdjusterControlsExpansion(bool emulateUnix, string expected)
+        {
+            ProjectInstance project = ProjectHelpers.CreateEmptyProjectInstance();
+
+            var itemsByType = new ItemDictionary<ProjectItemInstance>();
+            itemsByType.ImportItems([
+                new ProjectItemInstance(project, "i", "a", project.FullPath),
+                new ProjectItemInstance(project, "i", "b", project.FullPath),
+            ]);
+
+            var expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(
+                new PropertyDictionary<ProjectPropertyInstance>(),
+                itemsByType,
+                new StringMetadataTable(new Dictionary<string, string>()),
+                FileSystems.Default,
+                new TestLoggingContext(null!, new BuildEventContext(1, 2, 3, 4)),
+                GetPathAdjuster(emulateUnix, new HashSet<string> { "a" }));
+
+            const string expression = @"@(i, '\')";
+
+            expander.ExpandIntoStringAndUnescape(expression, ExpanderOptions.ExpandAll, MockElementLocation.Instance).ShouldBe(expected);
+            expander.ExpandIntoTaskItemsLeaveEscaped(expression, ExpanderOptions.ExpandAll, MockElementLocation.Instance).ShouldHaveSingleItem().ItemSpec.ShouldBe(@"a\b");
+        }
+
         #endregion
     }
 }
