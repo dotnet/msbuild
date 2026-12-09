@@ -835,6 +835,58 @@ namespace Microsoft.Build.Tasks.UnitTests
 
         [UnixOnlyFact]
         [UnsupportedOSPlatform("windows")]
+        public void ConstructedEntriesRecordSymbolicLinkMode()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            TransientTestFolder realFolder = testEnvironment.CreateFolder(Path.Combine(sourceFolder.Path, "real"));
+            testEnvironment.CreateFile(realFolder, "file.txt", "content");
+            File.SetUnixFileMode(Path.Combine(realFolder.Path, "file.txt"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.CreateSymbolicLink(Path.Combine(sourceFolder.Path, "file-link.txt"), Path.Combine("real", "file.txt"));
+            Directory.CreateSymbolicLink(Path.Combine(sourceFolder.Path, "dir-link"), "real");
+
+            List<TarEntry> CreateArchive(string? ownerId = null, string? deterministicTimestamp = null)
+            {
+                string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+                TarDirectory tarDirectory = new TarDirectory
+                {
+                    BuildEngine = _mockEngine,
+                    DestinationFile = new TaskItem(tarFilePath),
+                    SourceDirectory = new TaskItem(sourceFolder.Path),
+                    OwnerId = ownerId,
+                    DeterministicTimestamp = deterministicTimestamp,
+                    TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                };
+
+                tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
+
+                return ReadTarEntries(tarFilePath);
+            }
+
+            const UnixFileMode SymbolicLinkMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
+                | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+
+            List<(string, TarEntryType, UnixFileMode)> written = CreateArchive().Select(entry => (entry.Name, entry.EntryType, entry.Mode)).ToList();
+            List<(string, TarEntryType, UnixFileMode)> expected = written
+                .Select(entry => entry.Item2 == TarEntryType.SymbolicLink ? (entry.Item1, entry.Item2, SymbolicLinkMode) : entry)
+                .ToList();
+            expected.Count(entry => entry.Item2 == TarEntryType.SymbolicLink).ShouldBe(2);
+
+            // Linux reports 0777 for every link, so constructed entries match the ones WriteEntry creates.
+            if (OperatingSystem.IsLinux())
+            {
+                written.ShouldBe(expected);
+            }
+
+            CreateArchive(ownerId: "2001").Select(entry => (entry.Name, entry.EntryType, entry.Mode)).ShouldBe(expected);
+            CreateArchive(deterministicTimestamp: "0").Select(entry => (entry.Name, entry.EntryType, entry.Mode)).ShouldBe(expected);
+        }
+
+        [UnixOnlyFact]
+        [UnsupportedOSPlatform("windows")]
         public void EntryNamePrefixResolvesALinkedSourceDirectoryFromTheRealLocation()
         {
             using TestEnvironment testEnvironment = TestEnvironment.Create(_output);

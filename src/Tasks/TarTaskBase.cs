@@ -957,10 +957,10 @@ namespace Microsoft.Build.Tasks
             // Windows, where the entry gets either the mode WriteEntry records or the default mode for its type.
             if (!OperatingSystem.IsWindows())
             {
-                if (!isSymbolicLink)
-                {
-                    entry.Mode = info.UnixFileMode;
-                }
+                // FileSystemInfo.UnixFileMode returns a symbolic link's target permissions, and .NET has no API for the link's own
+                // mode. Record 0777 like WriteEntry and GNU tar do on Linux, where every link has that mode, rather than the 0644
+                // default of a new entry.
+                entry.Mode = isSymbolicLink ? SymbolicLinkMode : info.UnixFileMode;
             }
             else if (useDefaultWindowsMode)
             {
@@ -1033,6 +1033,13 @@ namespace Microsoft.Build.Tasks
         /// </summary>
         private const UnixFileMode DefaultWindowsMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
             | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+
+        /// <summary>
+        /// The mode recorded for symbolic links on Unix, which is what Linux reports for every link.
+        /// </summary>
+        private const UnixFileMode SymbolicLinkMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+            | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
+            | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
 
         /// <summary>
         /// The RFC 3339 date-time formats accepted for <see cref="DeterministicTimestamp"/>, mirroring NuGet's
