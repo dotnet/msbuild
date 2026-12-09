@@ -184,7 +184,7 @@ namespace Microsoft.Build.Graph
 
                     string overridePlatformNegotiationMetadataValue = projectReferenceItem.GetMetadataValue(OverridePlatformNegotiationValue);
 
-                    var selectedPlatform = PlatformNegotiation.GetNearestPlatform(overridePlatformNegotiationMetadataValue, projectInstance.GetEngineRequiredPropertyValue(PlatformMetadataName), GetPlatforms(projectInstance), projectInstance.GetEngineRequiredPropertyValue(PlatformLookupTableMetadataName), GetPlatformLookupTable(requesterInstance, projectInstance), projectInstance.FullPath, requesterInstance.GetEngineRequiredPropertyValue(PlatformMetadataName));
+                    var selectedPlatform = PlatformNegotiation.GetNearestPlatform(overridePlatformNegotiationMetadataValue, projectInstance.GetEngineRequiredPropertyValue(PlatformMetadataName), GetPlatforms(projectInstance), GetProjectReferencePlatformLookupTable(projectReferenceItem, requesterInstance, projectInstance), requesterInstance.GetEngineRequiredPropertyValue(PlatformLookupTableMetadataName), projectInstance.FullPath, requesterInstance.GetEngineRequiredPropertyValue(PlatformMetadataName));
 
                     if (selectedPlatform.Equals(String.Empty))
                     {
@@ -281,13 +281,14 @@ namespace Microsoft.Build.Graph
         }
 
         /// <summary>
-        /// Gets the referencing project's platform lookup table, including the default tables that the
-        /// _GetProjectReferencePlatformProperties target applies to references between managed and C++ projects.
+        /// Gets the platform lookup table for a single ProjectReference, the same way the
+        /// _GetProjectReferencePlatformProperties target does: the PlatformLookupTable metadata on the item,
+        /// replaced by a default table for references between managed and C++ projects when the referencing
+        /// project doesn't define its own PlatformLookupTable property.
         /// </summary>
-        private static string GetPlatformLookupTable(ProjectInstance requesterInstance, ProjectInstance referenceInstance)
+        private static string GetProjectReferencePlatformLookupTable(ProjectItemInstance projectReferenceItem, ProjectInstance requesterInstance, ProjectInstance referenceInstance)
         {
-            string platformLookupTable = requesterInstance.GetEngineRequiredPropertyValue(PlatformLookupTableMetadataName);
-            if (platformLookupTable.Length == 0
+            if (requesterInstance.GetEngineRequiredPropertyValue(PlatformLookupTableMetadataName).Length == 0
                 && string.Equals(requesterInstance.GetEngineRequiredPropertyValue(UseDefaultPlatformLookupTablesPropertyName), "true", StringComparison.OrdinalIgnoreCase))
             {
                 bool requesterIsNative = IsVcxOrNativeProj(requesterInstance);
@@ -297,7 +298,7 @@ namespace Microsoft.Build.Graph
                 }
             }
 
-            return platformLookupTable;
+            return projectReferenceItem.GetMetadataValue(PlatformLookupTableMetadataName);
         }
 
         private static bool IsVcxOrNativeProj(ProjectInstance projectInstance)

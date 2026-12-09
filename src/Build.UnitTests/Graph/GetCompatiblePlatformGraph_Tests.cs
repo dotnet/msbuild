@@ -202,32 +202,35 @@ namespace Microsoft.Build.Graph.UnitTests
             }
         }
 
-        [Fact]
-        public void ResolvesViaProjectReferencesPlatformLookupTable()
+        // The referenced project's own PlatformLookupTable property describes its references, so negotiation ignores it.
+        [Theory]
+        [InlineData("win32=x86", "x86")]
+        [InlineData("", "x64")]
+        public void ResolvesViaProjectReferencesPlatformLookupTable(string projectReferencePlatformLookupTable, string expectedPlatform)
         {
-            using (var env = TestEnvironment.Create())
-            {
+            using TestEnvironment env = TestEnvironment.Create();
 
-                TransientTestFile entryProject = CreateProjectFile(env, 1, extraContent: @"<PropertyGroup>
-                                                                                                <EnableDynamicPlatformResolution>true</EnableDynamicPlatformResolution>
-                                                                                                <Platform>win32</Platform>
-                                                                                                <PlatformLookupTable>win32=x64</PlatformLookupTable>
-                                                                                            </PropertyGroup>
-                                                                                            <ItemGroup>
-                                                                                                <ProjectReference Include=""$(MSBuildThisFileDirectory)2.proj"" >
-                                                                                                </ProjectReference>
-                                                                                            </ItemGroup>");
-                var proj2 = env.CreateFile("2.proj", @"
-                                                    <Project>
-                                                    <PropertyGroup>
-                                                        <Platforms>x64;x86;AnyCPU</Platforms>
-                                                        <PlatformLookupTable>win32=x86</PlatformLookupTable>
-                                                    </PropertyGroup>
-                                                    </Project>");
+            TransientTestFile entryProject = CreateProjectFile(env, 1, extraContent: $"""
+                <PropertyGroup>
+                    <EnableDynamicPlatformResolution>true</EnableDynamicPlatformResolution>
+                    <Platform>win32</Platform>
+                    <PlatformLookupTable>win32=x64</PlatformLookupTable>
+                </PropertyGroup>
+                <ItemGroup>
+                    <ProjectReference Include="$(MSBuildThisFileDirectory)2.proj" PlatformLookupTable="{projectReferencePlatformLookupTable}" />
+                </ItemGroup>
+                """);
+            env.CreateFile("2.proj", """
+                <Project>
+                    <PropertyGroup>
+                        <Platforms>x64;x86;AnyCPU</Platforms>
+                        <PlatformLookupTable>win32=AnyCPU</PlatformLookupTable>
+                    </PropertyGroup>
+                </Project>
+                """);
 
-                ProjectGraph graph = new ProjectGraph(entryProject.Path);
-                GetFirstNodeWithProjectNumber(graph, 2).ProjectInstance.GlobalProperties["Platform"].ShouldBe("x86");
-            }
+            ProjectGraph graph = new ProjectGraph(entryProject.Path);
+            GetFirstNodeWithProjectNumber(graph, 2).ProjectInstance.GlobalProperties["Platform"].ShouldBe(expectedPlatform);
         }
 
         [Fact]
@@ -441,19 +444,23 @@ namespace Microsoft.Build.Graph.UnitTests
 
         // Mirrors _GetProjectReferencePlatformProperties and GetTargetFrameworks in Microsoft.Common.CurrentVersion.targets.
         [Theory]
-        [InlineData(".csproj", "x64", "true", null, ".vcxproj", null, "x64")]
-        [InlineData(".csproj", "x86", "true", null, ".vcxproj", null, "Win32")]
-        [InlineData(".csproj", "x86", "true", null, ".nativeproj", null, "Win32")]
-        [InlineData(".csproj", "x86", "false", null, ".vcxproj", null, null)]
-        [InlineData(".csproj", "x86", "true", "x86=x64", ".vcxproj", null, "x64")]
-        [InlineData(".csproj", "x64", "true", null, ".vcxproj", "false", null)]
-        [InlineData(".vcxproj", "Win32", "true", null, ".csproj", null, "x86")]
-        [InlineData(".vcxproj", "x64", "true", null, ".vcxproj", null, "x64")]
+        [InlineData(".csproj", "x64", "true", null, null, ".vcxproj", null, "x64")]
+        [InlineData(".csproj", "x86", "true", null, null, ".vcxproj", null, "Win32")]
+        [InlineData(".csproj", "x86", "true", null, null, ".nativeproj", null, "Win32")]
+        [InlineData(".csproj", "x86", "false", null, null, ".vcxproj", null, null)]
+        [InlineData(".csproj", "x86", "true", "x86=x64", null, ".vcxproj", null, "x64")]
+        [InlineData(".csproj", "x64", "true", null, null, ".vcxproj", "false", null)]
+        [InlineData(".vcxproj", "Win32", "true", null, null, ".csproj", null, "x86")]
+        [InlineData(".vcxproj", "x64", "true", null, null, ".vcxproj", null, "x64")]
+        [InlineData(".csproj", "x86", "true", null, "x86=x64", ".vcxproj", null, "Win32")]
+        [InlineData(".csproj", "x86", "false", null, "x86=x64", ".vcxproj", null, "x64")]
+        [InlineData(".csproj", "x86", "true", "x86=Win32", "x86=x64", ".vcxproj", null, "x64")]
         public void NegotiatesPlatformOfNativeProjectReferences(
             string referencingExtension,
             string referencingPlatform,
             string useDefaultPlatformLookupTables,
             string referencingPlatformLookupTable,
+            string projectReferencePlatformLookupTable,
             string referencedExtension,
             string usePlatformFromProjectConfiguration,
             string expectedPlatform)
@@ -495,7 +502,7 @@ namespace Microsoft.Build.Graph.UnitTests
                         <PlatformLookupTable>{referencingPlatformLookupTable}</PlatformLookupTable>
                     </PropertyGroup>
                     <ItemGroup>
-                        <ProjectReference Include="{referencedProject.Path}" />
+                        <ProjectReference Include="{referencedProject.Path}" PlatformLookupTable="{projectReferencePlatformLookupTable}" />
                     </ItemGroup>
                 </Project>
                 """);
