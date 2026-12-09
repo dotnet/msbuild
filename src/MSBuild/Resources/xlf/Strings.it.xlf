@@ -1723,7 +1723,7 @@ Nota: livello di dettaglio dei logger di file
       </trans-unit>
       <trans-unit id="MissingPropertyValueError">
         <source>MSBUILD : error MSB1086: No value was given for property "{0}" defined on the command line.</source>
-        <target state="new">MSBUILD : error MSB1086: No value was given for property "{0}" defined on the command line.</target>
+        <target state="translated">MSBUILD : error MSB1086: Nessun valore specificato per la proprietà "{0}" definito nella riga di comando.</target>
         <note>{StrBegin="MSBUILD : error MSB1086: "}LOCALIZATION: {0} is the property name, as in "msbuild.exe -property:Configuration".</note>
       </trans-unit>
       <trans-unit id="MissingResponseFileError">

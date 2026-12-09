@@ -1087,7 +1087,7 @@
         MSBuild MyApp.csproj -t:Clean
                              -p:Configuration=Debug;EnableFeatureX=true
     </source>
-        <target state="new">Examples:
+        <target state="translated">範例:
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean

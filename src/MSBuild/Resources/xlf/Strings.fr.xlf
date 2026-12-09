@@ -1087,7 +1087,7 @@ Remarque : verbosité des enregistreurs d’événements de fichiers
         MSBuild MyApp.csproj -t:Clean
                              -p:Configuration=Debug;EnableFeatureX=true
     </source>
-        <target state="new">Examples:
+        <target state="translated">Exemples :
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean
@@ -1713,7 +1713,7 @@ Remarque : verbosité des enregistreurs d’événements de fichiers
       </trans-unit>
       <trans-unit id="MissingPropertyValueError">
         <source>MSBUILD : error MSB1086: No value was given for property "{0}" defined on the command line.</source>
-        <target state="new">MSBUILD : error MSB1086: No value was given for property "{0}" defined on the command line.</target>
+        <target state="translated">MSBUILD : error MSB1086: aucune valeur n’a été spécifiée pour la propriété « {0} » définie sur la ligne de commande.</target>
         <note>{StrBegin="MSBUILD : error MSB1086: "}LOCALIZATION: {0} is the property name, as in "msbuild.exe -property:Configuration".</note>
       </trans-unit>
       <trans-unit id="MissingResponseFileError">
