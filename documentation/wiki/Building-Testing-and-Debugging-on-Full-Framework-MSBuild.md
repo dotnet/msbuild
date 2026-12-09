@@ -6,7 +6,7 @@ These instructions refer to working with the `main` branch.
 
 **Latest Microsoft Visual Studio 2026**: You can download the Visual Studio Community edition from [visualstudio.microsoft.com/vs/community/](https://visualstudio.microsoft.com/vs/community/). Select the components specified in [`.vsconfig`](../../.vsconfig).
 
-**.NET Framework 3.5** must also be installed on the Windows machine for the full build to succeed. `MSBuildTaskHost.exe` still targets .NET Framework 3.5; a newer .NET SDK or .NET Framework 4.x does not replace it.
+**.NET Framework 3.5** is optional. It isn't needed to build, but `MSBuildTaskHost.exe` still targets .NET Framework 3.5, so tests that run it are skipped unless .NET Framework 3.5 is installed. A newer .NET SDK or .NET Framework 4.x does not replace it.
 
 All command lines should be executed from a `Developer Command Prompt for VS 2026`.
 
