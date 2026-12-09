@@ -52,7 +52,8 @@ public class ProjectSchema_Tests
     {
         using Stream stream = typeof(ProjectSchema_Tests).Assembly
             .GetManifestResourceStream($"Microsoft.Build.CommandLine.UnitTests.{name}").ShouldNotBeNull();
-        return XmlSchema.Read(stream, null).ShouldNotBeNull();
+        using XmlReader reader = XmlReader.Create(stream);
+        return XmlSchema.Read(reader, null).ShouldNotBeNull();
     }
 
     private static void Validate(string project, XmlReaderSettings settings)
