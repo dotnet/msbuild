@@ -903,18 +903,9 @@ namespace Microsoft.Build.Tasks
                 return true;
             }
 
-            // Only accept the names: Enum.TryParse also accepts numbers, which would make undefined levels valid.
-            foreach (System.IO.Compression.CompressionLevel level in Enum.GetValues<System.IO.Compression.CompressionLevel>())
-            {
-                if (StringComparer.OrdinalIgnoreCase.Equals(CompressionLevel.Trim(), level.ToString()))
-                {
-                    compressionLevel = level;
-
-                    return true;
-                }
-            }
-
-            return false;
+            // Enum.TryParse also accepts numbers and comma-separated names, so accept only a single name.
+            return char.IsLetter(CompressionLevel[0]) && CompressionLevel.IndexOf(',') < 0
+                && Enum.TryParse(CompressionLevel, ignoreCase: true, out compressionLevel);
         }
 
         /// <summary>

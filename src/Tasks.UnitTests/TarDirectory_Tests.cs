@@ -372,6 +372,7 @@ namespace Microsoft.Build.Tasks.UnitTests
         [Theory]
         [InlineData("NotARealLevel")]
         [InlineData("1")]
+        [InlineData("Optimal,Fastest")]
         public void InvalidCompressionLevelLogsError(string compressionLevel)
         {
             using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
