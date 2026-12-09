@@ -10,6 +10,8 @@ Some of the env variables listed here are unsupported, meaning there is no guara
   - Set this to enable [printing all target outputs to the log](https://learn.microsoft.com/archive/blogs/msbuild/displaying-target-output-items-using-the-console-logger).
 - `MSBUILDLOGTASKINPUTS=1`
   - Log task inputs (not needed if there are any diagnostic loggers already).
+- `MSBUILDENABLEBINARYLOGPAYLOADSHARING=1`
+  - Opt in to [binary log payload sharing](./Binary-Log.md#opt-in-payload-sharing-compiler-response-strings-and-item-sequences-version-29), writing format 29 with minimum reader 29 instead of the default 28/18 for new logs and structured rewrites. Only `1` enables it; readers support v29 independently. Set it before launching MSBuild or its host: the production trait is cached for the process lifetime. Raw replay normally preserves the source format; opted-out v29 input is rewritten without sharing, while accepted future formats remain opaque.
 - `MSBUILDEMITSOLUTION=1`
   - Save the generated .proj file for the .sln that is used to build the solution. The generated files are emitted into a binary log by default and their presence on disk can break subsequent builds.
 - `MSBUILDENABLEALLPROPERTYFUNCTIONS=1`

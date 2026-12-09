@@ -125,29 +125,33 @@ namespace Microsoft.Build.Logging
         //    (RAR conflict dependency-list details and MSB3277 warning, structured behind ChangeWave 18.12)
         //    Forward-compatible readers older than version 28 skip these unknown record kinds.
         //    Strict readers reject the newer file format.
-        // version 29: reserved for incompatible standalone local experiments; not supported here.
-        // version 30 (combined local experiment):
+        // version 29 (opt-in payload sharing):
         //    - StringSlice shares a slice of a recent ordinary string, with literal prefix/suffix.
         //    - ItemSequence records define bounded, ordered lists of item/metadata references.
         //    - Negative item counts reference these records; zero-length records reset the dictionary.
-        //    - Requires reader 30: these dependencies cannot be skipped by older readers.
+        //    - Requires reader 29: these dependencies cannot be skipped by older readers.
+        //    - Enabled by MSBUILDENABLEBINARYLOGPAYLOADSHARING=1; default output remains version 28.
 
         // MAKE SURE YOU KEEP BuildEventArgsWriter AND StructuredLogViewer.BuildEventArgsWriter IN SYNC WITH THE CHANGES ABOVE.
         // Both components must stay in sync to avoid issues with logging or event handling in the products.
 
-        // This should be never changed.
-        // The minimum version of the binary log reader that can read log of above version.
+        // The first format with length-prefixed events and a minimum-reader header. Never change this.
         internal const int ForwardCompatibilityMinimalVersion = 18;
 
-        // The current version of the binary log representation.
-        // Changes with each update of the binary log format.
-        internal const int FileFormatVersion = 30;
+        // The default output version of the binary log representation.
+        internal const int FileFormatVersion = 28;
 
-        // The minimum version of the binary log reader that can read log of above version.
+        // The minimum version of the binary log reader that can read the default output format.
         // This should be changed only when the binary log format is changed in a way that would prevent it from being
         // read by older readers. (changing of the individual BuildEventArgs or adding new is fine - as reader can
         // skip them if they are not known to it. Example of change requiring the increment would be the introduction of strings deduplication)
-        internal const int MinimumReaderVersion = 30;
+        internal const int MinimumReaderVersion = 18;
+
+        // Payload sharing requires a reader that understands its string and item dependencies.
+        internal const int PayloadSharingFileFormatVersion = 29;
+
+        // Reader support is independent of the default output format.
+        internal const int MaxSupportedFileFormatVersion = PayloadSharingFileFormatVersion;
 
         private const string FilterNoticeHelpKeyword = "MSBuild.BinaryLogger.FilteredLog";
 
@@ -449,6 +453,7 @@ namespace Microsoft.Build.Logging
 
         private void InitializeCore(IEventSource eventSource, Stream outputStream, BinaryLoggerParameters parameters = null, string logFilePath = null)
         {
+            bool enablePayloadSharing = Traits.Instance.EnableBinaryLogPayloadSharing;
             _initialTargetOutputLogging = Traits.Instance.EnableTargetOutputLogging;
             _initialLogImports = Traits.Instance.EscapeHatches.LogProjectImports;
             _initialIsBinaryLoggerEnabled = Environment.GetEnvironmentVariable("MSBUILDBINARYLOGGERENABLED");
@@ -516,7 +521,7 @@ namespace Microsoft.Build.Logging
             // https://github.com/dotnet/runtime/issues/39233#issuecomment-745598847
             stream = new BufferedStream(stream, bufferSize: 32768);
             binaryWriter = new BinaryWriter(stream);
-            eventArgsWriter = new BuildEventArgsWriter(binaryWriter);
+            eventArgsWriter = new BuildEventArgsWriter(binaryWriter, enablePayloadSharing);
 
             if (projectImportsCollector != null)
             {
@@ -548,12 +553,17 @@ namespace Microsoft.Build.Logging
                         // Raw replay must preserve the version and deduplicated string indexes.
                         () =>
                         {
+                            eventArgsWriter.DisablePayloadSharing();
                             binaryWriter.Write(replayEventSource.FileFormatVersion);
                             binaryWriter.Write(replayEventSource.MinimumReaderVersion);
                             replayEventSource.RawLogRecordReceived += RawEvents_LogDataSliceReceived;
                             replayEventSource.StringReadDone += strArg => eventArgsWriter.WriteStringRecord(strArg.StringToBeUsed);
                         },
-                        SubscribeToStructuredEvents);
+                        SubscribeToStructuredEvents,
+                        // Opted-out writes cannot preserve a format that requires sharing-aware readers.
+                        canReplayRaw: () => enablePayloadSharing
+                            || (replayEventSource.FileFormatVersion != PayloadSharingFileFormatVersion
+                                && replayEventSource.MinimumReaderVersion < PayloadSharingFileFormatVersion));
                 }
             }
             else
@@ -567,8 +577,8 @@ namespace Microsoft.Build.Logging
             {
                 // Write the version info - the latest version is written only for structured events replaying
                 //  as raw events do not change structure - hence the version is the same as the one they were written with.
-                binaryWriter.Write(FileFormatVersion);
-                binaryWriter.Write(MinimumReaderVersion);
+                binaryWriter.Write(enablePayloadSharing ? PayloadSharingFileFormatVersion : FileFormatVersion);
+                binaryWriter.Write(enablePayloadSharing ? PayloadSharingFileFormatVersion : MinimumReaderVersion);
 
                 if (!omitInitialInfo)
                 {
@@ -670,21 +680,27 @@ namespace Microsoft.Build.Logging
                 }
             }
 
-            if (stream != null)
+            try
             {
-                // It's hard to determine whether we're at the end of decoding GZipStream
-                // so add an explicit 0 at the end to signify end of file
-                stream.WriteByte((byte)BinaryLogRecordKind.EndOfFile);
-                stream.Flush();
-                stream.Dispose();
-                stream = null;
-            }
-
-            if (eventArgsWriter != null)
-            {
-                lock (eventArgsWriter)
+                if (stream is not null)
                 {
-                    eventArgsWriter.ClearMetadataReferenceCache();
+                    // It's hard to determine whether we're at the end of decoding GZipStream
+                    // so add an explicit 0 at the end to signify end of file
+                    stream.WriteByte((byte)BinaryLogRecordKind.EndOfFile);
+                    stream.Flush();
+                    stream.Dispose();
+                    stream = null;
+                }
+            }
+            finally
+            {
+                if (eventArgsWriter is not null)
+                {
+                    lock (eventArgsWriter)
+                    {
+                        eventArgsWriter.ClearMetadataReferenceCache();
+                        eventArgsWriter.ClearPayloadSharingCaches();
+                    }
                 }
             }
 

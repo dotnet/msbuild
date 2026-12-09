@@ -79,19 +79,13 @@ namespace Microsoft.Build.Logging
         /// <param name="fileFormatVersion">The file format version of the log file being read.</param>
         public BuildEventArgsReader(BinaryReader binaryReader, int fileFormatVersion)
         {
-            if (fileFormatVersion == 29)
-            {
-                throw new NotSupportedException(
-                    ResourceUtilities.GetResourceString("Binlog_IncompatibleExperimentalFormat"));
-            }
-
             this._readStream = TransparentReadStream.EnsureTransparentReadStream(binaryReader.BaseStream);
             // make sure the reader we're going to use wraps the transparent stream wrapper
             this._binaryReader = binaryReader.BaseStream == _readStream
                 ? binaryReader
                 : new BinaryReader(_readStream);
             this._fileFormatVersion = fileFormatVersion;
-            MinimumReaderVersion = fileFormatVersion >= 30
+            MinimumReaderVersion = fileFormatVersion >= BinaryLogger.PayloadSharingFileFormatVersion
                 ? fileFormatVersion
                 : Math.Min(fileFormatVersion, BinaryLogger.ForwardCompatibilityMinimalVersion);
         }
@@ -657,7 +651,7 @@ namespace Microsoft.Build.Logging
         private void ReadItemSequenceRecord()
         {
             int length = ReadInt32();
-            if (_fileFormatVersion < 30 ||
+            if (_fileFormatVersion < BinaryLogger.PayloadSharingFileFormatVersion ||
                 length < 0 ||
                 length > ItemSequenceCache.MaximumSequenceBytes)
             {
@@ -724,7 +718,7 @@ namespace Microsoft.Build.Logging
         private void ReadStringRecord()
         {
             string text = _binaryReader.ReadString();
-            if (_fileFormatVersion >= 30)
+            if (_fileFormatVersion >= BinaryLogger.PayloadSharingFileFormatVersion)
             {
                 // Slice offsets refer to the original source, not a possibly length-changing scrubbed value.
                 stringSliceSources.Add(BuildEventArgsWriter.StringStartIndex + stringRecords.Count, text);
@@ -735,9 +729,9 @@ namespace Microsoft.Build.Logging
 
         private void ReadStringSliceRecord()
         {
-            if (_fileFormatVersion < 30)
+            if (_fileFormatVersion < BinaryLogger.PayloadSharingFileFormatVersion)
             {
-                throw new InvalidDataException($"StringSlice record number {_recordNumber} requires binary log version 30.");
+                throw new InvalidDataException($"StringSlice record number {_recordNumber} requires binary log version {BinaryLogger.PayloadSharingFileFormatVersion}.");
             }
 
             int sourceId = ReadInt32();
@@ -2063,7 +2057,7 @@ namespace Microsoft.Build.Logging
         private IList<ITaskItem>? ReadTaskItemList()
         {
             int count = ReadInt32();
-            if (_fileFormatVersion >= 30 && count < 0)
+            if (_fileFormatVersion >= BinaryLogger.PayloadSharingFileFormatVersion && count < 0)
             {
                 int id = ~count;
                 if (id >= itemSequenceRecords.Count)

@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Threading;
@@ -32,9 +33,11 @@ namespace Microsoft.Build.Logging
         /// </summary>
         /// <param name="onRawReadingPossible"></param>
         /// <param name="onStructuredReadingOnly"></param>
+        /// <param name="canReplayRaw">Whether this subscriber can preserve the source format without rewriting events.</param>
         void DeferredInitialize(
             Action onRawReadingPossible,
-            Action onStructuredReadingOnly);
+            Action onStructuredReadingOnly,
+            Func<bool> canReplayRaw);
 
         /// <summary>
         /// File format version of the binary log file.
@@ -198,10 +201,10 @@ namespace Microsoft.Build.Logging
 
             // the log file is written using a newer version of file format
             // that we don't know how to read
-            if (minimumReaderVersion > BinaryLogger.FileFormatVersion ||
-                (fileFormatVersion > BinaryLogger.FileFormatVersion && !allowForwardCompatibility))
+            if (minimumReaderVersion > BinaryLogger.MaxSupportedFileFormatVersion ||
+                (fileFormatVersion > BinaryLogger.MaxSupportedFileFormatVersion && !allowForwardCompatibility))
             {
-                var text = ResourceUtilities.FormatResourceStringStripCodeAndKeyword("UnsupportedLogFileFormat", fileFormatVersion, minimumReaderVersion, BinaryLogger.FileFormatVersion);
+                var text = ResourceUtilities.FormatResourceStringStripCodeAndKeyword("UnsupportedLogFileFormat", fileFormatVersion, minimumReaderVersion, BinaryLogger.MaxSupportedFileFormatVersion);
                 throw new NotSupportedException(text);
             }
 
@@ -286,13 +289,21 @@ namespace Microsoft.Build.Logging
         {
             _fileFormatVersion = reader.FileFormatVersion;
             _minimumReaderVersion = reader.MinimumReaderVersion;
-            _formatVersionMismatchWarning = reader.FileFormatVersion > BinaryLogger.FileFormatVersion
-                ? ResourceUtilities.FormatResourceStringStripCodeAndKeyword("BinlogFormatVersionMismatch", reader.FileFormatVersion, BinaryLogger.FileFormatVersion)
+            _formatVersionMismatchWarning = reader.FileFormatVersion > BinaryLogger.MaxSupportedFileFormatVersion
+                ? ResourceUtilities.FormatResourceStringStripCodeAndKeyword("BinlogFormatVersionMismatch", reader.FileFormatVersion, BinaryLogger.MaxSupportedFileFormatVersion)
                 : null;
             bool supportsForwardCompatibility = reader.FileFormatVersion >= BinaryLogger.ForwardCompatibilityMinimalVersion;
 
             // Raw passthrough bypasses filtering.
             bool structuredReadingOnly = HasStructuredEventsSubscribers || !supportsForwardCompatibility || EventFilter is not null;
+            foreach (Func<bool> canReplayRaw in _canReplayRaw)
+            {
+                if (!canReplayRaw())
+                {
+                    structuredReadingOnly = true;
+                    break;
+                }
+            }
 
             // Allow any possible deferred subscriptions to be registered
             if (structuredReadingOnly)
@@ -320,7 +331,7 @@ namespace Microsoft.Build.Logging
                 // Forward compatible reading makes sense only for structured events reading
                 // and only when the binlog is actually from a newer version.
                 bool skipUnknown = supportsForwardCompatibility && AllowForwardCompatibility
-                    && reader.FileFormatVersion > BinaryLogger.FileFormatVersion;
+                    && reader.FileFormatVersion > BinaryLogger.MaxSupportedFileFormatVersion;
                 reader.SkipUnknownEvents = skipUnknown;
                 reader.SkipUnknownEventParts = skipUnknown;
                 reader.RecoverableReadError += RecoverableReadError;
@@ -371,13 +382,16 @@ namespace Microsoft.Build.Logging
 
         private Action? _onRawReadingPossible;
         private Action? _onStructuredReadingOnly;
+        private readonly List<Func<bool>> _canReplayRaw = [];
         /// <inheritdoc cref="IBinaryLogReplaySource.DeferredInitialize"/>
         void IBinaryLogReplaySource.DeferredInitialize(
             Action onRawReadingPossible,
-            Action onStructuredReadingOnly)
+            Action onStructuredReadingOnly,
+            Func<bool> canReplayRaw)
         {
             this._onRawReadingPossible += onRawReadingPossible;
             this._onStructuredReadingOnly += onStructuredReadingOnly;
+            _canReplayRaw.Add(canReplayRaw);
         }
 
         private Action<EmbeddedContentEventArgs>? _embeddedContentRead;

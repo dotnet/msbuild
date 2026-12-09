@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.Framework;
@@ -25,6 +26,275 @@ public class BinaryLogPayloadSharingTests
     {
         _output = output;
         _ = ItemGroupLoggingHelper.ItemGroupIncludeLogMessagePrefix;
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("0", false)]
+    [InlineData("true", false)]
+    [InlineData("1", true)]
+    public void BinaryLoggerPayloadSharingRequiresExplicitOptIn(string? value, bool enabled)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        env.WithEnvironmentInvariant();
+        env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", value);
+        var source = new EventArgsDispatcher();
+        using MemoryStream output = new();
+        BinaryLogger logger = InitializeLogger(source, output);
+        BuildEventArgs[] events = SharingEvents();
+        try
+        {
+            env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", enabled ? "0" : "1");
+            foreach (BuildEventArgs e in events)
+            {
+                source.Dispatch(e);
+            }
+        }
+        finally
+        {
+            logger.Shutdown();
+        }
+
+        byte[] body = ReadBody(output.ToArray(), enabled ? 29 : 28, enabled ? 29 : 18);
+        List<WireRecord> records = Scan(body);
+        records.Count(r => r.Kind == BinaryLogRecordKind.StringSlice).ShouldBe(enabled ? 1 : 0);
+        records.Count(r => r.Kind == BinaryLogRecordKind.ItemSequence).ShouldBe(enabled ? 1 : 0);
+        Snapshot(Read(body)).ShouldBe(Snapshot(events));
+    }
+
+    [Fact]
+    public void DirectWriterDefaultsToNoSharingEvenWhenEnvironmentEnablesIt()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", "1");
+        using MemoryStream stream = new();
+        using BinaryWriter binary = new(stream);
+        var writer = new BuildEventArgsWriter(binary);
+        BuildEventArgs[] events = SharingEvents();
+        foreach (BuildEventArgs e in events)
+        {
+            writer.Write(e);
+        }
+        binary.Write((byte)BinaryLogRecordKind.EndOfFile);
+        byte[] bytes = stream.ToArray();
+        Scan(bytes).ShouldNotContain(r => r.Kind == BinaryLogRecordKind.StringSlice || r.Kind == BinaryLogRecordKind.ItemSequence);
+        Snapshot(Read(bytes)).ShouldBe(Snapshot(events));
+    }
+
+    [Fact]
+    public void RawStringsDoNotBecomeSliceSources()
+    {
+        string payload = new('x', 8192);
+        byte[] bytes = Encode((writer, _) =>
+        {
+            writer.WriteStringRecord(payload);
+            writer.WriteStringRecord(Response(payload), allowSlice: true);
+            writer.Write(Message("after raw strings"));
+        });
+        Scan(bytes).ShouldNotContain(r => r.Kind == BinaryLogRecordKind.StringSlice);
+        Read(bytes).ShouldHaveSingleItem().Message.ShouldBe("after raw strings");
+    }
+
+    [Fact]
+    public void SharingInputCanBeReadWithoutOptIn()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", null);
+        BuildEventArgs[] events = SharingEvents();
+        byte[] body = Serialize(events);
+        Scan(body).ShouldContain(r => r.Kind == BinaryLogRecordKind.StringSlice);
+        Scan(body).ShouldContain(r => r.Kind == BinaryLogRecordKind.ItemSequence);
+        using MemoryStream input = new(Compress(body, 29, 29));
+        List<BuildEventArgs> result = [];
+        BinaryLogReplayEventSource replay = new();
+        replay.AnyEventRaised += (_, e) => result.Add(e);
+        replay.Replay(input, default);
+        replay.FormatVersionMismatchWarning.ShouldBeNull();
+        Snapshot(result).ShouldBe(Snapshot(events));
+    }
+
+    [Theory]
+    [InlineData(18, 18, false, true)]
+    [InlineData(21, 18, false, true)]
+    [InlineData(28, 18, false, true)]
+    [InlineData(29, 29, false, false)]
+    [InlineData(29, 18, false, false)]
+    [InlineData(29, 29, true, true)]
+    [InlineData(30, 18, false, true)]
+    [InlineData(31, 18, false, true)]
+    [InlineData(30, 29, false, false)]
+    [InlineData(31, 29, false, false)]
+    [InlineData(30, 29, true, true)]
+    public void ReplayRewritesSharingInputWhenOptedOut(int version, int minimum, bool enabled, bool raw)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        env.WithEnvironmentInvariant();
+        env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", enabled ? "1" : null);
+        BuildEventArgs[] events = SharingEvents();
+        bool sharingInput = version == 29 || minimum >= 29;
+        byte[] body = Serialize(events, enablePayloadSharing: sharingInput);
+        bool future = version > BinaryLogger.MaxSupportedFileFormatVersion;
+        if (future)
+        {
+            body = [.. body.Take(body.Length - 1), 127, 3, 1, 2, 3, (byte)BinaryLogRecordKind.EndOfFile];
+        }
+        using MemoryStream input = new(Compress(body, version, minimum));
+        using MemoryStream output = new();
+        BinaryLogReplayEventSource replay = new() { AllowForwardCompatibility = true };
+        List<BinaryLogReaderErrorEventArgs> replayErrors = [];
+        if (future && !raw)
+        {
+            replay.RecoverableReadError += replayErrors.Add;
+        }
+        BinaryLogger logger = InitializeLogger(replay, output);
+        try
+        {
+            replay.Replay(input, default);
+        }
+        finally
+        {
+            logger.Shutdown();
+        }
+
+        int expectedVersion = raw ? version : enabled ? 29 : 28;
+        int expectedMinimum = raw ? minimum : enabled ? 29 : 18;
+        byte[] rewritten = ReadBody(output.ToArray(), expectedVersion, expectedMinimum);
+        List<WireRecord> records = Scan(rewritten);
+        records.ShouldNotContain(r => r.Kind == BinaryLogRecordKind.StringSlice);
+        records.Count(r => r.Kind == BinaryLogRecordKind.ItemSequence).ShouldBe(raw && sharingInput ? 1 : 0);
+        if (future && raw)
+        {
+            records.Single(r => (int)r.Kind == 127).Payload.ShouldBe([1, 2, 3]);
+        }
+        else
+        {
+            records.ShouldNotContain(r => (int)r.Kind == 127);
+        }
+        if (future)
+        {
+            replay.FormatVersionMismatchWarning.ShouldNotBeNull();
+        }
+        else
+        {
+            replay.FormatVersionMismatchWarning.ShouldBeNull();
+        }
+        replayErrors.Count.ShouldBe(future && !raw ? 1 : 0);
+        List<BinaryLogReaderErrorEventArgs> errors = [];
+        Snapshot(Read(rewritten, reader =>
+        {
+            reader.SkipUnknownEvents = true;
+            reader.RecoverableReadError += errors.Add;
+        })).ShouldBe(Snapshot(events));
+        errors.Count.ShouldBe(future && raw ? 1 : 0);
+    }
+
+    [Fact]
+    public void EarlierLoggerVetoIsNotOverriddenByLastLogger()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        env.WithEnvironmentInvariant();
+        env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", null);
+        BinaryLogReplayEventSource replay = new();
+        using MemoryStream defaultOutput = new();
+        BinaryLogger defaultLogger = InitializeLogger(replay, defaultOutput);
+        env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", "1");
+        using MemoryStream sharingOutput = new();
+        BinaryLogger sharingLogger = InitializeLogger(replay, sharingOutput);
+        BuildEventArgs[] events = SharingEvents();
+        try
+        {
+            using MemoryStream input = new(Compress(Serialize(events), 29, 29));
+            replay.Replay(input, default);
+        }
+        finally
+        {
+            sharingLogger.Shutdown();
+            defaultLogger.Shutdown();
+        }
+        byte[] defaultBody = ReadBody(defaultOutput.ToArray(), 28, 18);
+        Scan(defaultBody).ShouldNotContain(r => r.Kind == BinaryLogRecordKind.StringSlice || r.Kind == BinaryLogRecordKind.ItemSequence);
+        Snapshot(Read(defaultBody)).ShouldBe(Snapshot(events));
+        byte[] sharingBody = ReadBody(sharingOutput.ToArray(), 29, 29);
+        Scan(sharingBody).ShouldContain(r => r.Kind == BinaryLogRecordKind.StringSlice);
+        Scan(sharingBody).ShouldContain(r => r.Kind == BinaryLogRecordKind.ItemSequence);
+        Snapshot(Read(sharingBody)).ShouldBe(Snapshot(events));
+    }
+
+    [Fact]
+    public void RawReplayDisablesSharingForRetainedWriter()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        env.WithEnvironmentInvariant();
+        env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", "1");
+        BinaryLogReplayEventSource replay = new();
+        using MemoryStream output = new();
+        BinaryLogger logger = InitializeLogger(replay, output);
+        BuildEventArgs first = Message("raw original");
+        BuildEventArgs[] events = SharingEvents();
+        try
+        {
+            using MemoryStream input = new(Compress(Serialize([first], enablePayloadSharing: false), 28, 18));
+            replay.Replay(input, default);
+            BuildEventArgsWriter writer = PrivateField<BuildEventArgsWriter>(logger, "eventArgsWriter");
+            RequireSequenceReset(PrivateField<ItemSequenceCache>(writer, "itemSequences"));
+            foreach (BuildEventArgs e in events)
+            {
+                writer.Write(e);
+            }
+        }
+        finally
+        {
+            logger.Shutdown();
+        }
+        byte[] body = ReadBody(output.ToArray(), 28, 18);
+        Scan(body).ShouldNotContain(r => r.Kind == BinaryLogRecordKind.StringSlice || r.Kind == BinaryLogRecordKind.ItemSequence);
+        Snapshot(Read(body)).ShouldBe(Snapshot([first, .. events]));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShutdownReleasesPayloadReferencesAndResetState(bool failWrite)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        env.WithEnvironmentInvariant();
+        env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", "1");
+        var source = new EventArgsDispatcher();
+        using FailingWriteStream output = new();
+        BinaryLogger logger = InitializeLogger(source, output);
+        BuildEventArgsWriter writer = PrivateField<BuildEventArgsWriter>(logger, "eventArgsWriter");
+        StringSliceSourceCache strings = PrivateField<StringSliceSourceCache>(writer, "stringSliceSources");
+        ItemSequenceCache sequences = PrivateField<ItemSequenceCache>(writer, "itemSequences");
+        var sources = PrivateField<(int RecordId, string? Text)[]>(strings, "_sources");
+        try
+        {
+            foreach (BuildEventArgs e in SharingEvents())
+            {
+                source.Dispatch(e);
+            }
+            sources.Any(s => s.Text is not null).ShouldBeTrue();
+            PrivateField<int>(strings, "_next").ShouldBeGreaterThan(0);
+            sequences.Count.ShouldBeGreaterThan(0);
+            sequences.ByteCount.ShouldBeGreaterThan(0);
+            RequireSequenceReset(sequences);
+        }
+        finally
+        {
+            output.FailWrite = failWrite;
+            if (failWrite)
+            {
+                Should.Throw<IOException>(logger.Shutdown);
+            }
+            else
+            {
+                logger.Shutdown();
+            }
+        }
+        sources.All(s => s.RecordId == 0 && s.Text is null).ShouldBeTrue();
+        PrivateField<int>(strings, "_next").ShouldBe(0);
+        sequences.Count.ShouldBe(0);
+        sequences.ByteCount.ShouldBe(0);
+        sequences.ResetRequired.ShouldBeFalse();
     }
 
     [Theory]
@@ -58,7 +328,7 @@ public class BinaryLogPayloadSharingTests
         {
             if (scenario != "missing")
             {
-                writer.WriteStringRecord(source);
+                writer.WriteStringRecord(source, allowSlice: true);
             }
             writer.WriteStringRecord(response, allowSlice: true);
         });
@@ -73,6 +343,19 @@ public class BinaryLogPayloadSharingTests
         originals.Last().ShouldBe(response);
     }
 
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public void SlicesPreserveLiteralSurrogateHandling(int start, bool shared)
+    {
+        string source = "\U0001f600" + new string('x', StringSliceSourceCache.MinimumLength);
+        BuildEventArgs[] events = [Message(source), Message(Response(source.Substring(start)))];
+        byte[] bytes = Serialize(events);
+
+        Scan(bytes).Count(r => r.Kind == BinaryLogRecordKind.StringSlice).ShouldBe(shared ? 1 : 0);
+        Snapshot(Read(bytes)).ShouldBe(Snapshot(Read(Serialize(events, enablePayloadSharing: false))));
+    }
+
     [Fact]
     public void SourceWindowUsesOnlyEligibleOrdinaryOriginals()
     {
@@ -80,18 +363,18 @@ public class BinaryLogPayloadSharingTests
         string response = Response(payload);
         byte[] bytes = Encode((writer, _) =>
         {
-            writer.WriteStringRecord(payload);
+            writer.WriteStringRecord(payload, allowSlice: true);
             for (int i = 0; i < StringSliceSourceCache.Capacity; i++)
             {
-                writer.WriteStringRecord("short");
+                writer.WriteStringRecord("short", allowSlice: true);
                 writer.WriteStringRecord(response, allowSlice: true);
             }
             for (int i = 1; i < StringSliceSourceCache.Capacity; i++)
             {
-                writer.WriteStringRecord(new string((char)('a' + i), 4096));
+                writer.WriteStringRecord(new string((char)('a' + i), 4096), allowSlice: true);
             }
             writer.WriteStringRecord(response, allowSlice: true);
-            writer.WriteStringRecord(new string('z', 4096));
+            writer.WriteStringRecord(new string('z', 4096), allowSlice: true);
             writer.WriteStringRecord(response, allowSlice: true);
         });
         Scan(bytes).Count(r => r.Kind == BinaryLogRecordKind.StringSlice).ShouldBe(9);
@@ -123,7 +406,7 @@ public class BinaryLogPayloadSharingTests
         {
             for (int i = 0; i < (expired ? StringSliceSourceCache.Capacity + 1 : 1); i++)
             {
-                writer.WriteStringRecord(new string('x', 4096));
+                writer.WriteStringRecord(new string('x', 4096), allowSlice: true);
             }
             WriteInts(binary, (int)BinaryLogRecordKind.StringSlice, source, start, length);
             binary.Write("prefix");
@@ -161,7 +444,7 @@ public class BinaryLogPayloadSharingTests
         for (int length = completed; length < bytes.Length - 1; length++)
         {
             using BinaryReader binary = new(new MemoryStream(bytes, 0, length));
-            using BuildEventArgsReader reader = new(binary, 30);
+            using BuildEventArgsReader reader = new(binary, BinaryLogger.PayloadSharingFileFormatVersion);
             List<string> originals = [];
             reader.StringReadDone += args => originals.Add(args.OriginalString);
             if (raw)
@@ -385,14 +668,14 @@ public class BinaryLogPayloadSharingTests
     }
 
     [Theory]
-    [InlineData(false, false, false, 30)]
-    [InlineData(false, true, false, 30)]
-    [InlineData(true, false, false, 30)]
-    [InlineData(true, true, false, 30)]
-    [InlineData(false, false, true, 30)]
-    [InlineData(false, true, true, 30)]
-    [InlineData(true, false, true, 30)]
-    [InlineData(true, true, true, 30)]
+    [InlineData(false, false, false, 29)]
+    [InlineData(false, true, false, 29)]
+    [InlineData(true, false, false, 29)]
+    [InlineData(true, true, false, 29)]
+    [InlineData(false, false, true, 29)]
+    [InlineData(false, true, true, 29)]
+    [InlineData(true, false, true, 29)]
+    [InlineData(true, true, true, 29)]
     [InlineData(false, false, false, 18)]
     [InlineData(false, false, false, 21)]
     [InlineData(false, false, false, 28)]
@@ -400,11 +683,12 @@ public class BinaryLogPayloadSharingTests
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
         env.WithEnvironmentInvariant();
-        string payload = (version == 30 ? new string('x', 8192) : "legacy") + " \u00e9\u4e2d\U0001f600 %3b \"quoted\";";
+        env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", "1");
+        string payload = (version == 29 ? new string('x', 8192) : "legacy") + " \u00e9\u4e2d\U0001f600 %3b \"quoted\";";
         string command = "compiler/\U0001f600 " + payload;
         string response = Response(payload);
         string metadata = Response(payload.Substring(2));
-        ITaskItem[] items = Items(response, metadata).Take(version == 30 ? 16 : 1).ToArray();
+        ITaskItem[] items = Items(response, metadata).Take(version == 29 ? 16 : 1).ToArray();
         BuildEventArgs ListEvent(ITaskItem[] values) => version < 21
             ? new TargetFinishedEventArgs(null, null, "Target", "project.proj", "targets", true, values)
             : Parameter(values);
@@ -414,11 +698,11 @@ public class BinaryLogPayloadSharingTests
             new BuildWarningEventArgs("subcategory", "W123", "file.cs", 2, 3, 4, 5, "warning \u00e9", "help", "sender"),
             new BuildErrorEventArgs("subcategory", "E123", "file.cs", 6, 7, 8, 9, "error %3b", "help", "sender"),
             new ProjectImportedEventArgs(10, 11, "import") { ProjectFile = "project.proj", ImportedProjectFile = "shared.props" }];
-        byte[] bytes = Serialize(events);
+        byte[] bytes = Serialize(events, enablePayloadSharing: version == 29);
         List<WireRecord> records = Scan(bytes);
-        records.Count(r => r.Kind == BinaryLogRecordKind.StringSlice).ShouldBe(version == 30 ? 2 : 0);
-        records.Count(r => r.Kind == BinaryLogRecordKind.ItemSequence).ShouldBe(version == 30 ? 2 : 0);
-        if (version == 30)
+        records.Count(r => r.Kind == BinaryLogRecordKind.StringSlice).ShouldBe(version == 29 ? 2 : 0);
+        records.Count(r => r.Kind == BinaryLogRecordKind.ItemSequence).ShouldBe(version == 29 ? 2 : 0);
+        if (version == 29)
         {
             records.FindLastIndex(r => r.Kind == BinaryLogRecordKind.StringSlice)
                 .ShouldBeLessThan(records.FindIndex(r => r.Kind == BinaryLogRecordKind.ItemSequence));
@@ -428,7 +712,7 @@ public class BinaryLogPayloadSharingTests
         using (BinaryWriter writer = new(new GZipStream(File.Create(input), CompressionLevel.Optimal)))
         {
             writer.Write(version);
-            writer.Write(version == 30 ? 30 : 18);
+            writer.Write(version == 29 ? 29 : 18);
             writer.Write(bytes);
         }
         List<string> originals = [];
@@ -470,7 +754,7 @@ public class BinaryLogPayloadSharingTests
         originals.ShouldNotContain("'");
         using BuildEventArgsReader resultReader = BinaryLogReplayEventSource.OpenBuildEventsReader(output);
         resultReader.FileFormatVersion.ShouldBe(version);
-        resultReader.MinimumReaderVersion.ShouldBe(version == 30 ? 30 : 18);
+        resultReader.MinimumReaderVersion.ShouldBe(version == 29 ? 29 : 18);
         List<ArchiveFile> imports = [];
         resultReader.ArchiveFileEncountered += args => imports.Add(args.ArchiveData.ToArchiveFile());
         List<BuildEventArgs> result = Drain(resultReader);
@@ -486,11 +770,11 @@ public class BinaryLogPayloadSharingTests
         imports.Single().Content.ShouldBe("<Project><!-- \u00e9 %3b --></Project>");
         using BinaryReader wire = BinaryLogReplayEventSource.OpenReader(output);
         wire.ReadInt32().ShouldBe(version);
-        wire.ReadInt32().ShouldBe(version == 30 ? 30 : 18);
+        wire.ReadInt32().ShouldBe(version == 29 ? 29 : 18);
         using MemoryStream body = new();
         wire.BaseStream.CopyTo(body);
         List<WireRecord> rewritten = Scan(body.ToArray());
-        rewritten.Count(r => r.Kind == BinaryLogRecordKind.StringSlice).ShouldBe(version == 30 && structured && !scrub ? 2 : 0);
+        rewritten.Count(r => r.Kind == BinaryLogRecordKind.StringSlice).ShouldBe(version == 29 && structured && !scrub ? 2 : 0);
         if (!structured)
         {
             rewritten.Where(r => r.Kind == BinaryLogRecordKind.ItemSequence).Select(r => Convert.ToBase64String(r.Payload))
@@ -503,36 +787,28 @@ public class BinaryLogPayloadSharingTests
     [InlineData(16, 16)]
     [InlineData(18, 18)]
     [InlineData(28, 18)]
-    [InlineData(29, 0)]
+    [InlineData(29, 29)]
     [InlineData(30, 30)]
     [InlineData(31, 31)]
     public void DirectReaderMinimumIsTruthful(int version, int minimum)
     {
         using BinaryReader binary = new(new MemoryStream());
-        if (version == 29)
-        {
-            Should.Throw<NotSupportedException>(() => new BuildEventArgsReader(binary, version));
-            return;
-        }
         using BuildEventArgsReader reader = new(binary, version);
         reader.MinimumReaderVersion.ShouldBe(minimum);
     }
 
     [Theory]
-    [InlineData(30, 30, false, true)]
-    [InlineData(30, 18, false, true)]
+    [InlineData(29, 29, false, true)]
+    [InlineData(29, 18, false, true)]
     [InlineData(28, 18, false, true)]
-    [InlineData(31, 30, true, true)]
-    [InlineData(31, 30, false, false)]
-    [InlineData(30, 31, true, false)]
-    [InlineData(28, 31, true, false)]
-    [InlineData(29, 29, false, false)]
-    [InlineData(29, 29, true, false)]
+    [InlineData(31, 29, true, true)]
+    [InlineData(31, 29, false, false)]
+    [InlineData(29, 30, true, false)]
+    [InlineData(28, 30, true, false)]
+    [InlineData(30, 18, true, true)]
+    [InlineData(30, 18, false, false)]
     public void FileReaderHonorsExplicitMinimum(int format, int minimum, bool forward, bool supported)
     {
-        BinaryLogger.ForwardCompatibilityMinimalVersion.ShouldBe(18);
-        BinaryLogger.FileFormatVersion.ShouldBe(30);
-        BinaryLogger.MinimumReaderVersion.ShouldBe(30);
         byte[] bytes = Encode((_, binary) =>
         {
             binary.Write(format);
@@ -548,6 +824,58 @@ public class BinaryLogPayloadSharingTests
         reader.FileFormatVersion.ShouldBe(format);
         reader.MinimumReaderVersion.ShouldBe(minimum);
         reader.Read().ShouldBeNull();
+    }
+
+    private static BuildEventArgs[] SharingEvents()
+    {
+        string payload = new('x', 8192);
+        ITaskItem[] items = Items("first", "value");
+        return [new TaskCommandLineEventArgs(payload, "Csc", MessageImportance.Low), Message(Response(payload)),
+            new TargetFinishedEventArgs(null, null, "Target", "project.proj", "targets", true, items),
+            new TargetFinishedEventArgs(null, null, "Target", "project.proj", "targets", true, items)];
+    }
+
+    private static BinaryLogger InitializeLogger(IEventSource source, Stream output)
+    {
+        BinaryLogger logger = new() { Parameters = "LogFile=payload-sharing.binlog;OmitInitialInfo;ProjectImports=None" };
+        logger.Initialize(source, output);
+        return logger;
+    }
+
+    private static T PrivateField<T>(object instance, string name)
+        => (T)instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(instance)!;
+
+    private static void RequireSequenceReset(ItemSequenceCache cache)
+    {
+        for (int i = 0; i <= ItemSequenceCache.MaximumBytes / ItemSequenceCache.MaximumSequenceBytes; i++)
+        {
+            byte[] bytes = new byte[ItemSequenceCache.MaximumSequenceBytes];
+            BitConverter.GetBytes(i).CopyTo(bytes, 0);
+            cache.TryGetOrAdd(new(bytes), out _, out _);
+        }
+        cache.ResetRequired.ShouldBeTrue();
+    }
+
+    private static byte[] Compress(byte[] body, int version, int minimum)
+    {
+        using MemoryStream stream = new();
+        using (BinaryWriter binary = new(new GZipStream(stream, CompressionLevel.Optimal)))
+        {
+            binary.Write(version);
+            binary.Write(minimum);
+            binary.Write(body);
+        }
+        return stream.ToArray();
+    }
+
+    private static byte[] ReadBody(byte[] log, int version, int minimum)
+    {
+        using BinaryReader binary = BinaryLogReplayEventSource.OpenReader(new MemoryStream(log));
+        binary.ReadInt32().ShouldBe(version);
+        binary.ReadInt32().ShouldBe(minimum);
+        using MemoryStream body = new();
+        binary.BaseStream.CopyTo(body);
+        return body.ToArray();
     }
 
     private static ITaskItem[] Items(string first, string metadata)
@@ -571,7 +899,7 @@ public class BinaryLogPayloadSharingTests
             _ => string.Empty,
         })).ToArray();
 
-    private static byte[] Serialize(IEnumerable<BuildEventArgs> events, Action<string>? embed = null)
+    private static byte[] Serialize(IEnumerable<BuildEventArgs> events, Action<string>? embed = null, bool enablePayloadSharing = true)
         => Encode((writer, _) =>
         {
             writer.EmbedFile += embed;
@@ -587,13 +915,13 @@ public class BinaryLogPayloadSharingTests
             }
             archive.Position = 0;
             writer.WriteBlob(BinaryLogRecordKind.ProjectImportArchive, archive);
-        });
+        }, enablePayloadSharing);
 
-    private static byte[] Encode(Action<BuildEventArgsWriter, BinaryWriter> write)
+    private static byte[] Encode(Action<BuildEventArgsWriter, BinaryWriter> write, bool enablePayloadSharing = true)
     {
         using MemoryStream stream = new();
         using BinaryWriter binary = new(stream, Encoding.UTF8, leaveOpen: true);
-        write(new BuildEventArgsWriter(binary), binary);
+        write(new BuildEventArgsWriter(binary, enablePayloadSharing), binary);
         stream.WriteByte((byte)BinaryLogRecordKind.EndOfFile);
         return stream.ToArray();
     }
@@ -601,7 +929,7 @@ public class BinaryLogPayloadSharingTests
     private static List<BuildEventArgs> Read(byte[] bytes, Action<BuildEventArgsReader>? configure = null)
     {
         using BinaryReader binary = new(new ChunkedReadStream(bytes));
-        using BuildEventArgsReader reader = new(binary, 30);
+        using BuildEventArgsReader reader = new(binary, BinaryLogger.PayloadSharingFileFormatVersion);
         configure?.Invoke(reader);
         return Drain(reader);
     }
@@ -620,7 +948,7 @@ public class BinaryLogPayloadSharingTests
         => Encode((writer, _) =>
         {
             using BinaryReader binary = new(new ChunkedReadStream(bytes));
-            using BuildEventArgsReader reader = new(binary, 30);
+            using BuildEventArgsReader reader = new(binary, BinaryLogger.PayloadSharingFileFormatVersion);
             reader.StringReadDone += args => writer.WriteStringRecord(args.StringToBeUsed);
             reader.EmbeddedContentRead += args => writer.WriteBlob(args.ContentKind, args.ContentStream);
             BuildEventArgsReader.RawRecord record;
@@ -721,6 +1049,33 @@ public class BinaryLogPayloadSharingTests
         public void SetMetadata(string name, string value) => throw new NotSupportedException();
         public void RemoveMetadata(string name) => throw new NotSupportedException();
         public void CopyMetadataTo(ITaskItem destinationItem) => throw new NotSupportedException();
+    }
+
+    private sealed class FailingWriteStream : MemoryStream
+    {
+        public bool FailWrite { get; set; }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            if (FailWrite)
+            {
+                throw new IOException("Write failed.");
+            }
+
+            base.Write(buffer, offset, count);
+        }
+
+#if NET
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (FailWrite)
+            {
+                throw new IOException("Write failed.");
+            }
+
+            base.Write(buffer);
+        }
+#endif
     }
 
     private sealed class ChunkedReadStream(byte[] bytes) : Stream

@@ -122,6 +122,11 @@ namespace Microsoft.Build.Framework
         public readonly bool LogAllAssemblyLoads = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MSBUILDLOGALLASSEMBLYLOADS"));
 
         /// <summary>
+        /// Opt in to binary log payload sharing. Set before starting the host process.
+        /// </summary>
+        public readonly bool EnableBinaryLogPayloadSharing = Environment.GetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING") == "1";
+
+        /// <summary>
         /// Log all environment variables whether or not they are used in a build in the binary log.
         /// </summary>
         public static bool LogAllEnvironmentVariables = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MSBUILDLOGALLENVIRONMENTVARIABLES"));

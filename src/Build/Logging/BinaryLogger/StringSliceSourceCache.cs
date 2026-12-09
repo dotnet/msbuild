@@ -6,8 +6,8 @@ using System;
 namespace Microsoft.Build.Logging;
 
 /// <summary>
-/// The bounded window of original, ordinary string records addressable by version 30 string slices.
-/// These limits and insertion rules are part of the experimental format.
+/// The bounded window of original, ordinary string records addressable by opt-in version 29 string slices.
+/// These limits and insertion rules are part of the payload sharing format.
 /// </summary>
 internal sealed class StringSliceSourceCache
 {
@@ -17,6 +17,12 @@ internal sealed class StringSliceSourceCache
 
     private readonly (int RecordId, string? Text)[] _sources = new (int, string?)[Capacity];
     private int _next;
+
+    internal void Clear()
+    {
+        Array.Clear(_sources, 0, _sources.Length);
+        _next = 0;
+    }
 
     internal void Add(int recordId, string text)
     {

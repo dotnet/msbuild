@@ -83,6 +83,7 @@ namespace Microsoft.Build.Logging
         /// and name-value records.
         /// </summary>
         private BinaryWriter binaryWriter;
+        private bool _enablePayloadSharing;
 
         /// <summary>
         /// Hashtable used for deduplicating strings. When we need to write a string,
@@ -163,8 +164,10 @@ namespace Microsoft.Build.Logging
         /// Initializes a new instance of BuildEventArgsWriter with a BinaryWriter
         /// </summary>
         /// <param name="binaryWriter">A BinaryWriter to write the BuildEventArgs instances to</param>
-        public BuildEventArgsWriter(BinaryWriter binaryWriter)
+        /// <param name="enablePayloadSharing">Whether to emit version 29 string slices and item sequences.</param>
+        public BuildEventArgsWriter(BinaryWriter binaryWriter, bool enablePayloadSharing = false)
         {
+            _enablePayloadSharing = enablePayloadSharing;
             originalStream = binaryWriter.BaseStream;
 
             // this doesn't exceed 30K for smaller binlogs so seems like a reasonable
@@ -185,13 +188,21 @@ namespace Microsoft.Build.Logging
         /// </summary>
         internal void ClearMetadataReferenceCache() => Array.Clear(metadataReferenceCache, 0, metadataReferenceCache.Length);
 
+        internal void DisablePayloadSharing() => _enablePayloadSharing = false;
+
+        internal void ClearPayloadSharingCaches()
+        {
+            stringSliceSources.Clear();
+            itemSequences.Clear();
+        }
+
         /// <summary>
         /// Write a provided instance of BuildEventArgs to the BinaryWriter
         /// </summary>
         public void Write(BuildEventArgs e, BinaryLogRecordKind? originalRecordKind = null)
         {
             // A reset must precede the entire event, never a list nested inside it.
-            if (itemSequences.ResetRequired)
+            if (_enablePayloadSharing && itemSequences.ResetRequired)
             {
                 using var redirectionScope = RedirectWritesToOriginalWriter();
                 Write(BinaryLogRecordKind.ItemSequence);
@@ -1224,7 +1235,7 @@ namespace Microsoft.Build.Logging
 
             reusableItemsList.Clear();
 
-            if (count >= 2)
+            if (_enablePayloadSharing && count >= 2)
             {
                 int length = (int)currentRecordStream.Position - sequenceStart;
                 var bytes = new ArraySegment<byte>(currentRecordStream.GetBuffer(), sequenceStart, length);
@@ -1765,12 +1776,15 @@ namespace Microsoft.Build.Logging
         {
             using var redirectionScope = RedirectWritesToOriginalWriter();
 
+            bool share = allowSlice && _enablePayloadSharing;
             const string responsePrefix = "BuildResponseFile = '";
             int payloadLength = text.Length - responsePrefix.Length - 1;
-            if (allowSlice
+            if (share
                 && payloadLength is >= StringSliceSourceCache.MinimumLength and <= StringSliceSourceCache.MaximumLength
                 && text.StartsWith(responsePrefix, StringComparison.Ordinal)
                 && text[text.Length - 1] == '\''
+                // A literal string would replace a leading unpaired low surrogate during UTF-8 encoding.
+                && !char.IsLowSurrogate(text[responsePrefix.Length])
                 && stringSliceSources.TryFindSuffix(text.AsSpan(responsePrefix.Length, payloadLength), out int sourceId, out int start))
             {
                 Write(BinaryLogRecordKind.StringSlice);
@@ -1784,7 +1798,10 @@ namespace Microsoft.Build.Logging
             {
                 Write(BinaryLogRecordKind.String);
                 binaryWriter.Write(text);
-                stringSliceSources.Add(stringRecordId, text);
+                if (share)
+                {
+                    stringSliceSources.Add(stringRecordId, text);
+                }
             }
 
             // Raw replay also calls this method, once per original table entry, without deduplication.

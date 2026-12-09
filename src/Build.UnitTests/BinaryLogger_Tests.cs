@@ -1131,8 +1131,8 @@ namespace Microsoft.Build.UnitTests
             // fileFormatVersion > current AND minimumReaderVersion > current => fatal
             var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
-            writer.Write(BinaryLogger.FileFormatVersion + 10); // fileFormatVersion
-            writer.Write(BinaryLogger.FileFormatVersion + 5);  // minimumReaderVersion (too high)
+            writer.Write(BinaryLogger.MaxSupportedFileFormatVersion + 10); // fileFormatVersion
+            writer.Write(BinaryLogger.MaxSupportedFileFormatVersion + 5);  // minimumReaderVersion (too high)
             writer.Flush();
             stream.Position = 0;
 
@@ -1149,7 +1149,7 @@ namespace Microsoft.Build.UnitTests
             // fileFormatVersion > current but minimumReaderVersion <= current => should succeed
             var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
-            writer.Write(BinaryLogger.FileFormatVersion + 5);         // fileFormatVersion (newer)
+            writer.Write(BinaryLogger.MaxSupportedFileFormatVersion + 5);  // fileFormatVersion (newer)
             writer.Write(BinaryLogger.ForwardCompatibilityMinimalVersion); // minimumReaderVersion (compatible)
             writer.Flush();
             stream.Position = 0;
@@ -1157,7 +1157,7 @@ namespace Microsoft.Build.UnitTests
             using var reader = new BinaryReader(stream);
             using var eventsReader = BinaryLogReplayEventSource.OpenBuildEventsReader(reader, closeInput: false, allowForwardCompatibility: true);
             eventsReader.ShouldNotBeNull();
-            eventsReader.FileFormatVersion.ShouldBe(BinaryLogger.FileFormatVersion + 5);
+            eventsReader.FileFormatVersion.ShouldBe(BinaryLogger.MaxSupportedFileFormatVersion + 5);
 
             CreateExpectedLogFile();
         }
@@ -1168,7 +1168,7 @@ namespace Microsoft.Build.UnitTests
             // fileFormatVersion > current, allowForwardCompatibility = false => fatal even if minimumReaderVersion is ok
             var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
-            writer.Write(BinaryLogger.FileFormatVersion + 5);         // fileFormatVersion (newer)
+            writer.Write(BinaryLogger.MaxSupportedFileFormatVersion + 5);  // fileFormatVersion (newer)
             writer.Write(BinaryLogger.ForwardCompatibilityMinimalVersion); // minimumReaderVersion (compatible)
             writer.Flush();
             stream.Position = 0;
@@ -1210,7 +1210,7 @@ namespace Microsoft.Build.UnitTests
         [Fact]
         public void FormatVersionMismatchWarning_NonNullForNewerVersion()
         {
-            int newerVersion = BinaryLogger.FileFormatVersion + 5;
+            int newerVersion = BinaryLogger.MaxSupportedFileFormatVersion + 5;
 
             var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
@@ -1230,7 +1230,7 @@ namespace Microsoft.Build.UnitTests
 
             replayEventSource.FormatVersionMismatchWarning.ShouldNotBeNull();
             replayEventSource.FormatVersionMismatchWarning.ShouldContain(newerVersion.ToString());
-            replayEventSource.FormatVersionMismatchWarning.ShouldContain(BinaryLogger.FileFormatVersion.ToString());
+            replayEventSource.FormatVersionMismatchWarning.ShouldContain(BinaryLogger.MaxSupportedFileFormatVersion.ToString());
 
             CreateExpectedLogFile();
         }
@@ -1269,7 +1269,7 @@ namespace Microsoft.Build.UnitTests
                 errorMessages.Add(error.GetFormattedMessage());
             };
 
-            using var stream = CreateUnknownEventFilterTestStream(BinaryLogger.FileFormatVersion + 1, includeFollowingEvent);
+            using var stream = CreateUnknownEventFilterTestStream(BinaryLogger.MaxSupportedFileFormatVersion + 1, includeFollowingEvent);
             using var reader = new BinaryReader(stream);
             replayEventSource.Replay(reader, CancellationToken.None);
 
@@ -1356,7 +1356,7 @@ namespace Microsoft.Build.UnitTests
             replayEventSource.AnyEventRaised += (_, _) => { };
             replayEventSource.RecoverableReadError += _ => recoverableErrors++;
 
-            using var stream = CreateUnknownEventFilterTestStream(BinaryLogger.FileFormatVersion + 1, includeFollowingEvent: false);
+            using var stream = CreateUnknownEventFilterTestStream(BinaryLogger.MaxSupportedFileFormatVersion + 1, includeFollowingEvent: false);
             stream.Position = 2 * sizeof(int);
             stream.WriteByte((byte)BinaryLogRecordKind.BuildStarted);
             stream.Position = 0;
@@ -1548,7 +1548,7 @@ namespace Microsoft.Build.UnitTests
             replayEventSource.RecoverableReadError += _ => recoverableErrors++;
 
             using var stream = CreateEventFilterTestStream();
-            int fileFormatVersion = BinaryLogger.FileFormatVersion + 1;
+            int fileFormatVersion = BinaryLogger.MaxSupportedFileFormatVersion + 1;
             using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
             {
                 writer.Write(fileFormatVersion);
