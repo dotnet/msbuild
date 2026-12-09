@@ -98,7 +98,7 @@ namespace Microsoft.Build.Evaluation
 
                 GenericExpressionNode node = Expr();
 
-                return _lexer.IsNext(Token.TokenType.EndOfInput)
+                return _lexer.IsNext(TokenKind.EndOfInput)
                     ? new ParsedCondition(node, new NodeStateLayout(StringNodeStateCount))
                     : ThrowUnexpectedToken<ParsedCondition>();
             }
@@ -138,7 +138,7 @@ namespace Microsoft.Build.Evaluation
             bool hasAnd = false;
             bool hasOr = false;
             GenericExpressionNode node = BooleanTerm(ref hasAnd);
-            if (!_lexer.IsNext(Token.TokenType.EndOfInput))
+            if (!_lexer.IsNext(TokenKind.EndOfInput))
             {
                 node = ExprPrime(node, ref hasAnd, ref hasOr);
             }
@@ -150,12 +150,12 @@ namespace Microsoft.Build.Evaluation
 
         private GenericExpressionNode ExprPrime(GenericExpressionNode lhs, ref bool hasAnd, ref bool hasOr)
         {
-            if (Same(Token.TokenType.EndOfInput))
+            if (Same(TokenKind.EndOfInput))
             {
                 return lhs;
             }
 
-            if (Same(Token.TokenType.Or))
+            if (Same(TokenKind.Or))
             {
                 hasOr = true;
                 OperatorExpressionNode orNode = new OrExpressionNode();
@@ -180,7 +180,7 @@ namespace Microsoft.Build.Evaluation
                 return ThrowUnexpectedToken<GenericExpressionNode>();
             }
 
-            if (!_lexer.IsNext(Token.TokenType.EndOfInput))
+            if (!_lexer.IsNext(TokenKind.EndOfInput))
             {
                 node = BooleanTermPrime(node, ref hasAnd);
             }
@@ -190,12 +190,12 @@ namespace Microsoft.Build.Evaluation
 
         private GenericExpressionNode BooleanTermPrime(GenericExpressionNode lhs, ref bool hasAnd)
         {
-            if (_lexer.IsNext(Token.TokenType.EndOfInput))
+            if (_lexer.IsNext(TokenKind.EndOfInput))
             {
                 return lhs;
             }
 
-            if (Same(Token.TokenType.And))
+            if (Same(TokenKind.And))
             {
                 hasAnd = true;
                 GenericExpressionNode rhs = RelationalExpr();
@@ -236,32 +236,32 @@ namespace Microsoft.Build.Evaluation
 
         private OperatorExpressionNode RelationalOperation()
         {
-            if (Same(Token.TokenType.LessThan))
+            if (Same(TokenKind.LessThan))
             {
                 return new LessThanExpressionNode();
             }
 
-            if (Same(Token.TokenType.GreaterThan))
+            if (Same(TokenKind.GreaterThan))
             {
                 return new GreaterThanExpressionNode();
             }
 
-            if (Same(Token.TokenType.LessThanOrEqualTo))
+            if (Same(TokenKind.LessThanOrEqualTo))
             {
                 return new LessThanOrEqualExpressionNode();
             }
 
-            if (Same(Token.TokenType.GreaterThanOrEqualTo))
+            if (Same(TokenKind.GreaterThanOrEqualTo))
             {
                 return new GreaterThanOrEqualExpressionNode();
             }
 
-            if (Same(Token.TokenType.EqualTo))
+            if (Same(TokenKind.EqualTo))
             {
                 return new EqualExpressionNode();
             }
 
-            if (Same(Token.TokenType.NotEqualTo))
+            if (Same(TokenKind.NotEqualTo))
             {
                 return new NotEqualExpressionNode();
             }
@@ -282,10 +282,10 @@ namespace Microsoft.Build.Evaluation
 
             // If it's not one of those, check for other TokenTypes.
             Token current = _lexer.CurrentToken;
-            if (Same(Token.TokenType.Function))
+            if (Same(TokenKind.Function))
             {
                 // Same() moves past the '(' as well as checking it, so call it outside the assertion
-                bool hasLeftParenthesis = Same(Token.TokenType.LeftParenthesis);
+                bool hasLeftParenthesis = Same(TokenKind.LeftParenthesis);
 
                 // The scanner only creates a Function token when '(' comes next
                 Assumed.True(hasLeftParenthesis, "A function token must be followed by a left parenthesis.");
@@ -294,20 +294,20 @@ namespace Microsoft.Build.Evaluation
 
                 Arglist(arglist);
 
-                return Same(Token.TokenType.RightParenthesis)
-                    ? new FunctionCallExpressionNode(current.String, arglist)
+                return Same(TokenKind.RightParenthesis)
+                    ? new FunctionCallExpressionNode(current.Text, arglist)
                     : ThrowUnexpectedToken<GenericExpressionNode>();
             }
 
-            if (Same(Token.TokenType.LeftParenthesis))
+            if (Same(TokenKind.LeftParenthesis))
             {
                 GenericExpressionNode child = Expr();
-                return Same(Token.TokenType.RightParenthesis)
+                return Same(TokenKind.RightParenthesis)
                     ? child
                     : ThrowUnexpectedToken<GenericExpressionNode>();
             }
 
-            if (Same(Token.TokenType.Not))
+            if (Same(TokenKind.Not))
             {
                 OperatorExpressionNode notNode = new NotExpressionNode();
                 GenericExpressionNode expr = Factor();
@@ -325,7 +325,7 @@ namespace Microsoft.Build.Evaluation
 
         private void Arglist(List<GenericExpressionNode> arglist)
         {
-            if (!_lexer.IsNext(Token.TokenType.RightParenthesis))
+            if (!_lexer.IsNext(TokenKind.RightParenthesis))
             {
                 Args(arglist);
             }
@@ -335,7 +335,7 @@ namespace Microsoft.Build.Evaluation
         {
             GenericExpressionNode arg = Arg();
             arglist.Add(arg);
-            if (Same(Token.TokenType.Comma))
+            if (Same(TokenKind.Comma))
             {
                 Args(arglist);
             }
@@ -345,29 +345,34 @@ namespace Microsoft.Build.Evaluation
         {
             Token current = _lexer.CurrentToken;
 
-            if (Same(Token.TokenType.String))
+            if (Same(TokenKind.String))
             {
-                return CreateStringNode(current.String, current.Expandable);
+                return CreateStringNode(current.Text, expandable: false);
             }
 
-            if (Same(Token.TokenType.Numeric))
+            if (Same(TokenKind.ExpandableString))
             {
-                return new NumericExpressionNode(current.String);
+                return CreateStringNode(current.Text, expandable: true);
             }
 
-            if (Same(Token.TokenType.Property))
+            if (Same(TokenKind.Numeric))
             {
-                return CreateStringNode(current.String, expandable: true);
+                return new NumericExpressionNode(current.Text);
             }
 
-            if (Same(Token.TokenType.ItemMetadata))
+            if (Same(TokenKind.Property))
             {
-                return CreateStringNode(current.String, expandable: true);
+                return CreateStringNode(current.Text, expandable: true);
             }
 
-            if (Same(Token.TokenType.ItemList))
+            if (Same(TokenKind.ItemMetadata))
             {
-                return CreateStringNode(current.String, expandable: true);
+                return CreateStringNode(current.Text, expandable: true);
+            }
+
+            if (Same(TokenKind.ItemList))
+            {
+                return CreateStringNode(current.Text, expandable: true);
             }
 
             return null;
@@ -377,7 +382,7 @@ namespace Microsoft.Build.Evaluation
         private StringExpressionNode CreateStringNode(string value, bool expandable)
             => new(value, expandable, expandable ? StringNodeStateCount++ : -1);
 
-        private bool Same(Token.TokenType token)
+        private bool Same(TokenKind token)
             => _lexer.IsNext(token) && (_lexer.Advance() || ThrowScannerError<bool>());
 
         /// <summary>
@@ -423,7 +428,7 @@ namespace Microsoft.Build.Evaluation
             // Error positions are reported to users as one-based.
             _errorPosition = _lexer.TokenPosition + 1;
             ProjectErrorUtilities.ThrowInvalidProject(
-                _location, ResourceNames.UnexpectedTokenInCondition, _text, _lexer.CurrentToken.String, _errorPosition);
+                _location, ResourceNames.UnexpectedTokenInCondition, _text, _lexer.CurrentToken.Text, _errorPosition);
         }
 
         /// <summary>

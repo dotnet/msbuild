@@ -69,7 +69,7 @@ namespace Microsoft.Build.UnitTests
         /// <param name="lexer"></param>
         private void AdvanceToScannerError(Scanner lexer)
         {
-            while (lexer.Advance() && !lexer.IsNext(Token.TokenType.EndOfInput))
+            while (lexer.Advance() && !lexer.IsNext(TokenKind.EndOfInput))
             {
                 ;
             }
@@ -250,82 +250,82 @@ namespace Microsoft.Build.UnitTests
         {
             Scanner lexer = new Scanner("1234", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("1234", lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.Numeric));
+            Assert.Equal("1234", lexer.CurrentToken.Text);
 
             lexer = new Scanner("-1234", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("-1234", lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.Numeric));
+            Assert.Equal("-1234", lexer.CurrentToken.Text);
 
             lexer = new Scanner("+1234", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("+1234", lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.Numeric));
+            Assert.Equal("+1234", lexer.CurrentToken.Text);
 
             lexer = new Scanner("1234.1234", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("1234.1234", lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.Numeric));
+            Assert.Equal("1234.1234", lexer.CurrentToken.Text);
 
             lexer = new Scanner(".1234", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal(".1234", lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.Numeric));
+            Assert.Equal(".1234", lexer.CurrentToken.Text);
 
             lexer = new Scanner("1234.", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("1234.", lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.Numeric));
+            Assert.Equal("1234.", lexer.CurrentToken.Text);
             lexer = new Scanner("0x1234", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("0x1234", lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.Numeric));
+            Assert.Equal("0x1234", lexer.CurrentToken.Text);
             lexer = new Scanner("0X1234abcd", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("0X1234abcd", lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.Numeric));
+            Assert.Equal("0X1234abcd", lexer.CurrentToken.Text);
             lexer = new Scanner("0x1234ABCD", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("0x1234ABCD", lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.Numeric));
+            Assert.Equal("0x1234ABCD", lexer.CurrentToken.Text);
         }
 
         /// <summary>
         ///  Verifies where a numeric token ends, including malformed numbers that are only rejected later, when the value is converted.
         /// </summary>
         [Theory]
-        [InlineData("1.2.3", "1.2.3", (int)Token.TokenType.EndOfInput, null)]
-        [InlineData("1..2", "1..2", (int)Token.TokenType.EndOfInput, null)]
-        [InlineData("1..", "1..", (int)Token.TokenType.EndOfInput, null)]
-        [InlineData("..5", "..5", (int)Token.TokenType.EndOfInput, null)]
-        [InlineData(".", ".", (int)Token.TokenType.EndOfInput, null)]
-        [InlineData("...", "...", (int)Token.TokenType.EndOfInput, null)]
-        [InlineData("-1.2.3", "-1.2.3", (int)Token.TokenType.EndOfInput, null)]
-        [InlineData("+.5", "+.5", (int)Token.TokenType.EndOfInput, null)]
-        [InlineData("-", "-", (int)Token.TokenType.EndOfInput, null)]
-        [InlineData("+-1", "+", (int)Token.TokenType.Numeric, "-1")]
-        [InlineData("1.2-3", "1.2", (int)Token.TokenType.Numeric, "-3")]
-        [InlineData("1.2a", "1.2", (int)Token.TokenType.String, "a")]
-        [InlineData("1.2 == 3", "1.2", (int)Token.TokenType.EqualTo, null)]
-        [InlineData("\u0661\u0662.\u0663", "\u0661\u0662.\u0663", (int)Token.TokenType.EndOfInput, null)]
-        [InlineData("0x", "0", (int)Token.TokenType.String, "x")]
-        [InlineData("0xG", "0x", (int)Token.TokenType.String, "G")]
-        [InlineData("0x1.2", "0x1", (int)Token.TokenType.Numeric, ".2")]
+        [InlineData("1.2.3", "1.2.3", (int)TokenKind.EndOfInput, null)]
+        [InlineData("1..2", "1..2", (int)TokenKind.EndOfInput, null)]
+        [InlineData("1..", "1..", (int)TokenKind.EndOfInput, null)]
+        [InlineData("..5", "..5", (int)TokenKind.EndOfInput, null)]
+        [InlineData(".", ".", (int)TokenKind.EndOfInput, null)]
+        [InlineData("...", "...", (int)TokenKind.EndOfInput, null)]
+        [InlineData("-1.2.3", "-1.2.3", (int)TokenKind.EndOfInput, null)]
+        [InlineData("+.5", "+.5", (int)TokenKind.EndOfInput, null)]
+        [InlineData("-", "-", (int)TokenKind.EndOfInput, null)]
+        [InlineData("+-1", "+", (int)TokenKind.Numeric, "-1")]
+        [InlineData("1.2-3", "1.2", (int)TokenKind.Numeric, "-3")]
+        [InlineData("1.2a", "1.2", (int)TokenKind.String, "a")]
+        [InlineData("1.2 == 3", "1.2", (int)TokenKind.EqualTo, null)]
+        [InlineData("\u0661\u0662.\u0663", "\u0661\u0662.\u0663", (int)TokenKind.EndOfInput, null)]
+        [InlineData("0x", "0", (int)TokenKind.String, "x")]
+        [InlineData("0xG", "0x", (int)TokenKind.String, "G")]
+        [InlineData("0x1.2", "0x1", (int)TokenKind.Numeric, ".2")]
         public void NumericTokenBoundaries(string expression, string expectedNumber, int expectedNextType, string expectedNextString)
         {
             Scanner scanner = new(expression, ParserOptions.AllowAll);
 
             scanner.Advance().ShouldBeTrue();
-            scanner.IsNext(Token.TokenType.Numeric).ShouldBeTrue();
-            scanner.CurrentToken.String.ShouldBe(expectedNumber);
+            scanner.IsNext(TokenKind.Numeric).ShouldBeTrue();
+            scanner.CurrentToken.Text.ShouldBe(expectedNumber);
 
             scanner.Advance().ShouldBeTrue();
-            scanner.IsNext((Token.TokenType)expectedNextType).ShouldBeTrue();
+            scanner.IsNext((TokenKind)expectedNextType).ShouldBeTrue();
 
             if (expectedNextString is not null)
             {
-                scanner.CurrentToken.String.ShouldBe(expectedNextString);
+                scanner.CurrentToken.Text.ShouldBe(expectedNextString);
             }
         }
 
@@ -336,36 +336,36 @@ namespace Microsoft.Build.UnitTests
         {
             Scanner lexer = new Scanner("$(foo)", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Property));
+            Assert.True(lexer.IsNext(TokenKind.Property));
             lexer = new Scanner("@(foo)", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.ItemList));
+            Assert.True(lexer.IsNext(TokenKind.ItemList));
             lexer = new Scanner("abcde", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.String));
-            Assert.Equal("abcde", lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.String));
+            Assert.Equal("abcde", lexer.CurrentToken.Text);
 
             lexer = new Scanner("'abc-efg'", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.String));
-            Assert.Equal("abc-efg", lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.String));
+            Assert.Equal("abc-efg", lexer.CurrentToken.Text);
 
             lexer = new Scanner("and", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.And));
-            Assert.Equal("and", lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.And));
+            Assert.Equal("and", lexer.CurrentToken.Text);
             lexer = new Scanner("or", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Or));
-            Assert.Equal("or", lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.Or));
+            Assert.Equal("or", lexer.CurrentToken.Text);
             lexer = new Scanner("AnD", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.And));
-            Assert.Equal(Token.And.String, lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.And));
+            Assert.Equal(Token.And.Text, lexer.CurrentToken.Text);
             lexer = new Scanner("Or", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Or));
-            Assert.Equal(Token.Or.String, lexer.CurrentToken.String);
+            Assert.True(lexer.IsNext(TokenKind.Or));
+            Assert.Equal(Token.Or.Text, lexer.CurrentToken.Text);
         }
 
         /// <summary>
@@ -375,34 +375,34 @@ namespace Microsoft.Build.UnitTests
         {
             Scanner lexer = new Scanner("(", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.LeftParenthesis));
+            Assert.True(lexer.IsNext(TokenKind.LeftParenthesis));
             lexer = new Scanner(")", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.RightParenthesis));
+            Assert.True(lexer.IsNext(TokenKind.RightParenthesis));
             lexer = new Scanner(",", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Comma));
+            Assert.True(lexer.IsNext(TokenKind.Comma));
             lexer = new Scanner("==", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.EqualTo));
+            Assert.True(lexer.IsNext(TokenKind.EqualTo));
             lexer = new Scanner("!=", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.NotEqualTo));
+            Assert.True(lexer.IsNext(TokenKind.NotEqualTo));
             lexer = new Scanner("<", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.LessThan));
+            Assert.True(lexer.IsNext(TokenKind.LessThan));
             lexer = new Scanner(">", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.GreaterThan));
+            Assert.True(lexer.IsNext(TokenKind.GreaterThan));
             lexer = new Scanner("<=", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.LessThanOrEqualTo));
+            Assert.True(lexer.IsNext(TokenKind.LessThanOrEqualTo));
             lexer = new Scanner(">=", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.GreaterThanOrEqualTo));
+            Assert.True(lexer.IsNext(TokenKind.GreaterThanOrEqualTo));
             lexer = new Scanner("!", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Not));
+            Assert.True(lexer.IsNext(TokenKind.Not));
         }
 
 
@@ -412,22 +412,22 @@ namespace Microsoft.Build.UnitTests
         public void StringEdgeTests()
         {
             Scanner lexer = new Scanner("@(Foo, ' ')", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.ItemList));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EndOfInput));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.ItemList));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.EndOfInput));
 
             lexer = new Scanner("'@(Foo, ' ')'", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EndOfInput));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.ExpandableString));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.EndOfInput));
 
             lexer = new Scanner("'%40(( '", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EndOfInput));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.ExpandableString));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.EndOfInput));
 
             lexer = new Scanner("'@(Complex_ItemType-123, ';')' == ''", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EndOfInput));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.ExpandableString));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.EqualTo));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.EndOfInput));
         }
 
         /// <summary>
@@ -436,80 +436,80 @@ namespace Microsoft.Build.UnitTests
         public void FunctionTests()
         {
             Scanner lexer = new Scanner("Foo()", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.CurrentToken.String);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", lexer.CurrentToken.Text);
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.RightParenthesis));
 
             lexer = new Scanner("Foo( 1 )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.CurrentToken.String);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", lexer.CurrentToken.Text);
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Numeric));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.RightParenthesis));
 
             lexer = new Scanner("Foo( $(Property) )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.CurrentToken.String);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Property));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", lexer.CurrentToken.Text);
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Property));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.RightParenthesis));
 
             lexer = new Scanner("Foo( @(ItemList) )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.CurrentToken.String);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.ItemList));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", lexer.CurrentToken.Text);
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.ItemList));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.RightParenthesis));
 
             lexer = new Scanner("Foo( simplestring )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.CurrentToken.String);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", lexer.CurrentToken.Text);
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.RightParenthesis));
 
             lexer = new Scanner("Foo( 'Not a Simple String' )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.CurrentToken.String);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", lexer.CurrentToken.Text);
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.RightParenthesis));
 
             lexer = new Scanner("Foo( 'Not a Simple String', 1234 )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.CurrentToken.String);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Comma));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", lexer.CurrentToken.Text);
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Comma));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Numeric));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.RightParenthesis));
 
             lexer = new Scanner("Foo( $(Property), 'Not a Simple String', 1234 )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.CurrentToken.String);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Property));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Comma));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Comma));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", lexer.CurrentToken.Text);
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Property));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Comma));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Comma));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Numeric));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.RightParenthesis));
 
             lexer = new Scanner("Foo( @(ItemList), $(Property), simplestring, 'Not a Simple String', 1234 )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.CurrentToken.String);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.ItemList));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Comma));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Property));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Comma));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Comma));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Comma));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", lexer.CurrentToken.Text);
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.ItemList));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Comma));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Property));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Comma));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Comma));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Comma));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Numeric));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.RightParenthesis));
         }
 
         /// <summary>
@@ -518,24 +518,24 @@ namespace Microsoft.Build.UnitTests
         public void ComplexTests1()
         {
             Scanner lexer = new Scanner("'String with a $(Property) inside'", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.Equal("String with a $(Property) inside", lexer.CurrentToken.String);
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.ExpandableString));
+            Assert.Equal("String with a $(Property) inside", lexer.CurrentToken.Text);
 
             lexer = new Scanner("'String with an embedded \\' in it'", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            // Assert.AreEqual(String.Compare("String with an embedded ' in it", lexer.CurrentToken.String), 0);
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            // Assert.AreEqual(String.Compare("String with an embedded ' in it", lexer.CurrentToken.Text), 0);
 
             lexer = new Scanner("'String with a $(Property) inside'", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.Equal("String with a $(Property) inside", lexer.CurrentToken.String);
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.ExpandableString));
+            Assert.Equal("String with a $(Property) inside", lexer.CurrentToken.Text);
 
             lexer = new Scanner("@(list, ' ')", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.ItemList));
-            Assert.Equal("@(list, ' ')", lexer.CurrentToken.String);
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.ItemList));
+            Assert.Equal("@(list, ' ')", lexer.CurrentToken.Text);
 
             lexer = new Scanner("@(files->'%(Filename)')", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.ItemList));
-            Assert.Equal("@(files->'%(Filename)')", lexer.CurrentToken.String);
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.ItemList));
+            Assert.Equal("@(files->'%(Filename)')", lexer.CurrentToken.Text);
         }
 
         /// <summary>
@@ -548,33 +548,33 @@ namespace Microsoft.Build.UnitTests
 
             lexer = new Scanner("'abc-efg'==$(foo)", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.String));
+            Assert.True(lexer.IsNext(TokenKind.String));
             lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.EqualTo));
+            Assert.True(lexer.IsNext(TokenKind.EqualTo));
             lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.Property));
+            Assert.True(lexer.IsNext(TokenKind.Property));
             lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.EndOfInput));
+            Assert.True(lexer.IsNext(TokenKind.EndOfInput));
 
             lexer = new Scanner("$(debug)!=true", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Property));
+            Assert.True(lexer.IsNext(TokenKind.Property));
             lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.NotEqualTo));
+            Assert.True(lexer.IsNext(TokenKind.NotEqualTo));
             lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.String));
+            Assert.True(lexer.IsNext(TokenKind.String));
             lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.EndOfInput));
+            Assert.True(lexer.IsNext(TokenKind.EndOfInput));
 
             lexer = new Scanner("$(VERSION)<5", ParserOptions.AllowAll);
             Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Property));
+            Assert.True(lexer.IsNext(TokenKind.Property));
             lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.LessThan));
+            Assert.True(lexer.IsNext(TokenKind.LessThan));
             lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
+            Assert.True(lexer.IsNext(TokenKind.Numeric));
             lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.EndOfInput));
+            Assert.True(lexer.IsNext(TokenKind.EndOfInput));
         }
 
         /// <summary>
@@ -586,45 +586,45 @@ namespace Microsoft.Build.UnitTests
             Scanner lexer;
             Console.WriteLine("here");
             lexer = new Scanner("$(DEBUG) and $(FOO)", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Property));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.And));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Property));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Property));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.And));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Property));
 
             lexer = new Scanner("1234$(DEBUG)0xabcd@(foo)asdf<>'foo'<=false>=true==1234!=", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Property));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.ItemList));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LessThan));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.GreaterThan));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LessThanOrEqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.GreaterThanOrEqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.NotEqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EndOfInput));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Numeric));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Property));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Numeric));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.ItemList));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.LessThan));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.GreaterThan));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.LessThanOrEqualTo));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.GreaterThanOrEqualTo));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.EqualTo));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Numeric));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.NotEqualTo));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.EndOfInput));
 
             lexer = new Scanner("   1234    $(DEBUG)    0xabcd  \n@(foo)    \nasdf  \n<     \n>     \n'foo'  \n<=    \nfalse     \n>=    \ntrue  \n== \n 1234    \n!=     ", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Property));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.ItemList));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LessThan));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.GreaterThan));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LessThanOrEqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.GreaterThanOrEqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.NotEqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EndOfInput));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Numeric));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Property));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Numeric));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.ItemList));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.LessThan));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.GreaterThan));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.LessThanOrEqualTo));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.GreaterThanOrEqualTo));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.String));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.EqualTo));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.Numeric));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.NotEqualTo));
+            Assert.True(lexer.Advance() && lexer.IsNext(TokenKind.EndOfInput));
         }
 
         /// <summary>

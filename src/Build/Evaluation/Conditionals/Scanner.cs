@@ -12,7 +12,7 @@ namespace Microsoft.Build.Evaluation;
 /// </summary>
 /// <remarks>
 ///  <para>
-///   Call <see cref="Advance"/> to read each token, then use <see cref="CurrentToken"/> or <see cref="IsNext(Token.TokenType)"/>
+///   Call <see cref="Advance"/> to read each token, then use <see cref="CurrentToken"/> or <see cref="IsNext(TokenKind)"/>
 ///   to inspect it. Whitespace between tokens is skipped. The scanner reads these tokens:
 ///  </para>
 ///  <code>
@@ -76,17 +76,17 @@ internal sealed class Scanner
     }
 
     /// <summary>
-    ///  Determines whether <see cref="CurrentToken"/> has the specified type.
+    ///  Determines whether <see cref="CurrentToken"/> is of the specified kind.
     /// </summary>
-    /// <param name="type">The token type to check for.</param>
+    /// <param name="kind">The token kind to check for.</param>
     /// <returns>
-    ///  <see langword="true"/> if the current token has type <paramref name="type"/>; otherwise, <see langword="false"/>.
+    ///  <see langword="true"/> if the current token is of kind <paramref name="kind"/>; otherwise, <see langword="false"/>.
     /// </returns>
     /// <remarks>
     ///  Only call this after <see cref="Advance"/> has been called.
     /// </remarks>
-    internal bool IsNext(Token.TokenType type)
-        => _currentToken!.IsToken(type);
+    internal bool IsNext(TokenKind kind)
+        => _currentToken!.IsKind(kind);
 
     /// <summary>
     ///  Gets the token read by the most recent call to <see cref="Advance"/>.
@@ -163,7 +163,7 @@ internal sealed class Scanner
     /// <remarks>
     ///  The new token is available through <see cref="CurrentToken"/>, and its position through <see cref="TokenPosition"/>.
     ///  Errors are only reported when the malformed input is reached. Once an error is recorded, every later call returns
-    ///  <see langword="false"/>. Once <see cref="Token.TokenType.EndOfInput"/> is reached, every later call returns
+    ///  <see langword="false"/>. Once <see cref="TokenKind.EndOfInput"/> is reached, every later call returns
     ///  <see langword="true"/> and leaves it as the current token.
     /// </remarks>
     internal bool Advance()
@@ -173,7 +173,7 @@ internal sealed class Scanner
             return false;
         }
 
-        if (_currentToken?.IsToken(Token.TokenType.EndOfInput) == true)
+        if (_currentToken?.IsKind(TokenKind.EndOfInput) == true)
         {
             return true;
         }
@@ -468,7 +468,7 @@ internal sealed class Scanner
                 return Assumed.Unreachable<bool>($"Unexpected property or item metadata scan result.");
         }
 
-        _currentToken = new Token(Token.TokenType.Property, _text.Substring(start, _position - start));
+        _currentToken = Token.Property(_text.Substring(start, _position - start));
         return true;
     }
 
@@ -511,7 +511,7 @@ internal sealed class Scanner
             return false;
         }
 
-        _currentToken = new Token(Token.TokenType.ItemMetadata, _text.Substring(start, _position - start));
+        _currentToken = Token.ItemMetadata(_text.Substring(start, _position - start));
         return true;
     }
 
@@ -719,7 +719,7 @@ internal sealed class Scanner
                 return Assumed.Unreachable<bool>($"Unexpected item list scan result.");
         }
 
-        _currentToken = new Token(Token.TokenType.ItemList, _text.Substring(start, _position - start));
+        _currentToken = Token.ItemList(_text.Substring(start, _position - start));
         return true;
     }
 
@@ -827,7 +827,8 @@ internal sealed class Scanner
         }
 
         // Create a token for the content of the string, without the surrounding quotes, then move past the closing quote.
-        _currentToken = new Token(Token.TokenType.String, _text.Substring(start + 1, _position - start - 1), expandable);
+        string text = _text.Substring(start + 1, _position - start - 1);
+        _currentToken = expandable ? Token.ExpandableString(text) : Token.String(text);
         _position++;
         return true;
     }
@@ -836,8 +837,8 @@ internal sealed class Scanner
     ///  Reads a simple string, function name, or <c>and</c>/<c>or</c> keyword starting at the current position.
     /// </summary>
     /// <returns>
-    ///  <see cref="Token.And"/> or <see cref="Token.Or"/> for a keyword, a <see cref="Token.TokenType.Function"/> token
-    ///  when the name is followed by <c>(</c>, or a <see cref="Token.TokenType.String"/> token otherwise.
+    ///  <see cref="Token.And"/> or <see cref="Token.Or"/> for a keyword, a <see cref="TokenKind.Function"/> token
+    ///  when the name is followed by <c>(</c>, or a <see cref="TokenKind.String"/> token otherwise.
     /// </returns>
     /// <remarks>
     ///  Keywords are matched without regard to case. Spaces aren't required around them, so
@@ -881,19 +882,19 @@ internal sealed class Scanner
         SkipWhiteSpace();
 
         return _position < _text.Length && _text[_position] == '('
-            ? new Token(Token.TokenType.Function, _text.Substring(start, end - start))
-            : new Token(Token.TokenType.String, _text.Substring(start, end - start));
+            ? Token.Function(_text.Substring(start, end - start))
+            : Token.String(_text.Substring(start, end - start));
     }
 
     /// <summary>
     ///  Reads a hex or decimal number token starting at the current position.
     /// </summary>
     /// <returns>
-    ///  A <see cref="Token.TokenType.Numeric"/> token for the number.
+    ///  A <see cref="TokenKind.Numeric"/> token for the number.
     /// </returns>
     /// <remarks>
     ///  The number isn't validated here. Malformed numbers such as <c>1.2.3</c>, <c>-</c>, or <c>.</c> still become
-    ///  <see cref="Token.TokenType.Numeric"/> tokens, and fail later if the value is converted. Because <c>==</c> and
+    ///  <see cref="TokenKind.Numeric"/> tokens, and fail later if the value is converted. Because <c>==</c> and
     ///  <c>!=</c> fall back to comparing text, where a token ends can change the result even for malformed numbers.
     /// </remarks>
     private Token ReadNumericToken()
@@ -915,7 +916,7 @@ internal sealed class Scanner
                 _position++;
             }
 
-            return new Token(Token.TokenType.Numeric, _text.Substring(start, _position - start));
+            return Token.Numeric(_text.Substring(start, _position - start));
         }
 
         // Decimal number. Skip an optional sign.
@@ -930,7 +931,7 @@ internal sealed class Scanner
             _position++;
         }
 
-        return new Token(Token.TokenType.Numeric, _text.Substring(start, _position - start));
+        return Token.Numeric(_text.Substring(start, _position - start));
     }
 
     /// <summary>
