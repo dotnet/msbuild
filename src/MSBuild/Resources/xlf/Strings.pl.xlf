@@ -1092,9 +1092,9 @@ Ta flaga jest eksperymentalna i może nie działać zgodnie z oczekiwaniami.
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean
-                             -p:Configuration=Debug;TargetFrameworkVersion=v3.5
+                             -p:Configuration=Debug;EnableFeatureX=true
     </source>
-        <target state="translated">Przykłady:
+        <target state="needs-review-translation">Przykłady:
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean
@@ -1553,12 +1553,10 @@ Ta flaga jest eksperymentalna i może nie działać zgodnie z oczekiwaniami.
       </trans-unit>
       <trans-unit id="InvalidPropertyError">
         <source>MSBUILD : error MSB1006: Property is not valid.</source>
-        <target state="translated">MSBUILD : error MSB1006: właściwość jest nieprawidłowa.</target>
+        <target state="needs-review-translation">MSBUILD : error MSB1006: właściwość jest nieprawidłowa.</target>
         <note>
       {StrBegin="MSBUILD : error MSB1006: "}UE: This message does not need in-line parameters because the exception takes care of displaying the invalid arg.
-      This error is shown if the user does any of the following:
-      msbuild.exe -property:foo              (missing property value)
-      msbuild.exe -property:=4               (missing property name)
+      This error is shown if the user specifies a property switch with no property name, as in "msbuild.exe -property:=4".
       The user must pass in an actual property name and value following the switch, as in "msbuild.exe -property:Configuration=Debug".
       LOCALIZATION: The prefix "MSBUILD : error MSBxxxx:" should not be localized.
     </note>
@@ -1721,6 +1719,11 @@ Ta flaga jest eksperymentalna i może nie działać zgodnie z oczekiwaniami.
       name and value following the switch, as in "msbuild.exe -property:Configuration=Debug".
       LOCALIZATION: The prefix "MSBUILD : error MSBxxxx:" should not be localized.
     </note>
+      </trans-unit>
+      <trans-unit id="MissingPropertyValueError">
+        <source>MSBUILD : error MSB1086: No value was given for property "{0}" defined on the command line.</source>
+        <target state="new">MSBUILD : error MSB1086: No value was given for property "{0}" defined on the command line.</target>
+        <note>{StrBegin="MSBUILD : error MSB1086: "}LOCALIZATION: {0} is the property name, as in "msbuild.exe -property:Configuration".</note>
       </trans-unit>
       <trans-unit id="MissingResponseFileError">
         <source>MSBUILD : error MSB1012: Specify a response file.</source>

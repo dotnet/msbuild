@@ -2990,6 +2990,7 @@ elementFormDefault="qualified">
                     <xs:attribute name="IgnoreStandardErrorWarningFormat" type="msb:boolean" />
                     <xs:attribute name="LogStandardErrorAsError" type="msb:boolean" />
                     <xs:attribute name="Outputs" />
+                    <xs:attribute name="ProcessPriority" />
                     <xs:attribute name="StandardErrorImportance" />
                     <xs:attribute name="StandardOutputImportance" />
                     <xs:attribute name="StdErrEncoding" />
