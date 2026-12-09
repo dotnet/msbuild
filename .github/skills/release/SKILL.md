@@ -167,8 +167,8 @@ When asked to execute a specific phase:
 | [`azure-pipelines/vs-insertion-experimental.yml`](../../../azure-pipelines/vs-insertion-experimental.yml) | Experimental insertion — `TargetBranch` parameter values |
 | [`scripts/Get-PackageValidationBaseline.ps1`](../../../scripts/Get-PackageValidationBaseline.ps1) | Phase 3.3 — resolves `PackageValidationBaselineVersion` deterministically (merge-base → pipeline 9434 → dotnet-tools feed) |
 | [`scripts/Get-LatestOptProfDrop.ps1`](../../../scripts/Get-LatestOptProfDrop.ps1) | Phase 1.0a/3.4 discovery aid — reports the central VS OptProf drop consumed by a successful official build; never a fresh-production dependency |
-| [`.vsts-dotnet.yml`](../../../.vsts-dotnet.yml) | Build entry point — future cuts inherit `OptProfBaselineDrop`; each release branch keeps its exact pin fixed through servicing |
-| [`azure-pipelines/.vsts-dotnet-build-jobs.yml`](../../../azure-pipelines/.vsts-dotnet-build-jobs.yml) | Build jobs — `VisualStudio.ChannelName` is release-agnostic (`int.main`); no per-release edit |
+| [`.vsts-dotnet.yml`](../../../.vsts-dotnet.yml) | Build entry point — future cuts inherit `OptProfBaselineDrop` and `OptProfDropRetentionDays` (default 1095 days); each release branch keeps its exact pin fixed through servicing |
+| [`azure-pipelines/.vsts-dotnet-build-jobs.yml`](../../../azure-pipelines/.vsts-dotnet-build-jobs.yml) | Build jobs — checks and extends pinned central VS OptProf drop retention on official `vs*` builds; `VisualStudio.ChannelName` is release-agnostic (`int.main`), no per-release edit |
 
 ## Validation
 

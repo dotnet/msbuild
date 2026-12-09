@@ -31,6 +31,15 @@ variables:
   # A later main change may prepare a future branch cut, but does not update existing release pins.
   - name: OptProfBaselineDrop
     value: 'OptimizationInputs/DevDiv/VS/8ace2b00ba8fc05e0db1f6f7b029bc9295d1bf53/16175544/dff82428-784c-53b9-024d-fabde72eea29/1'
+  # Target retention in days for the pinned central VS OptProf drop on vs* release branches.
+  # Official vs* builds check the pinned drop before building and extend it only when remaining
+  # lifetime falls below the rolling renewal threshold (default: max(floor(retention * 2/3),
+  # retention - 365), i.e. 730 days for 1095). Longer expirations and NoExpiration drops are left
+  # unchanged. 1095 days (3 years) covers VS Stable, VS LTSC (2 years), and .NET SDK LTS (3 years),
+  # and rolls forward across subsequent servicing builds on longer-lived LTSC branches (which can
+  # also raise this value if a longer unbuilt window is needed).
+  - name: OptProfDropRetentionDays
+    value: 1095
   - name: requireDefaultChannels
     value: false
   - name: SourceBranch
@@ -163,6 +172,8 @@ extends:
           signTypeParameter: ${{ parameters.signTypeParameter }}
           enableOptProf: ${{ parameters.enableOptProf }}
           useCentralOptProf: ${{ and(eq(variables['Build.SourceBranch'], 'refs/heads/main'), eq(parameters.OptProfDropName, 'default'), eq(parameters.enableOptProf, true)) }}
+          retainPinnedOptProfDrop: ${{ and(startsWith(variables['Build.SourceBranch'], 'refs/heads/vs'), eq(parameters.OptProfDropName, 'default'), eq(parameters.enableOptProf, true)) }}
+          optProfDropRetentionDays: ${{ variables.OptProfDropRetentionDays }}
 
     - template: /eng/common/templates-official/post-build/post-build.yml@self
       parameters:
