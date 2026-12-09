@@ -423,7 +423,7 @@ namespace Microsoft.Build.Evaluation
             // Error positions are reported to users as one-based.
             _errorPosition = _lexer.TokenPosition + 1;
             ProjectErrorUtilities.ThrowInvalidProject(
-                _location, ResourceNames.UnexpectedTokenInCondition, _text, _lexer.IsNextString(), _errorPosition);
+                _location, ResourceNames.UnexpectedTokenInCondition, _text, _lexer.CurrentToken.String, _errorPosition);
         }
 
         /// <summary>
