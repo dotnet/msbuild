@@ -486,6 +486,27 @@ public class FileUtilities_Tests
     }
 
     [Theory]
+    [InlineData("reference.dll")]
+    [InlineData("obj/../reference.dll")]
+    [InlineData("./reference.dll")]
+    public void GetFullPathNoThrowWithBaseDirectoryResolvesRelativePaths(string path)
+    {
+        string baseDirectory = NativeMethodsShared.IsWindows ? @"C:\project" : "/project";
+        string expectedPath = NativeMethodsShared.IsWindows ? @"C:\project\reference.dll" : "/project/reference.dll";
+
+        FileUtilities.GetFullPathNoThrow(path, new AbsolutePath(baseDirectory)).ShouldBe(expectedPath);
+    }
+
+    [Fact]
+    public void GetFullPathNoThrowWithBaseDirectoryPreservesAbsolutePath()
+    {
+        string baseDirectory = NativeMethodsShared.IsWindows ? @"C:\project" : "/project";
+        string absolutePath = NativeMethodsShared.IsWindows ? @"C:\other\reference.dll" : "/other/reference.dll";
+
+        FileUtilities.GetFullPathNoThrow(absolutePath, new AbsolutePath(baseDirectory)).ShouldBe(absolutePath);
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("invalid\0path")]
     public void GetFullPathNoThrowWithBaseDirectoryPreservesInvalidPaths(string path)
