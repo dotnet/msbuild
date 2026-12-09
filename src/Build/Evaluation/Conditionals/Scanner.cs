@@ -1,7 +1,6 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System;
 using System.Diagnostics;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
@@ -125,13 +124,18 @@ namespace Microsoft.Build.Evaluation
         }
 
         /// <summary>
-        /// Advance
-        /// returns true on successful advance
-        ///     and false on an erroneous token
-        ///
-        /// Doesn't return error until the bogus input is encountered.
-        /// Advance() returns true even after EndOfInput is encountered.
+        ///  Reads the next token, skipping any whitespace before it.
         /// </summary>
+        /// <returns>
+        ///  <see langword="true"/> if a token was read; <see langword="false"/> if the input is malformed. On failure,
+        ///  <see cref="ErrorResource"/>, <see cref="ErrorPosition"/>, and <see cref="ErrorDetail"/> describe the error.
+        /// </returns>
+        /// <remarks>
+        ///  The new token is available through <see cref="CurrentToken"/>, and its position through <see cref="TokenPosition"/>.
+        ///  Errors are only reported when the malformed input is reached. Once an error is recorded, every later call returns
+        ///  <see langword="false"/>. Once <see cref="Token.TokenType.EndOfInput"/> is reached, every later call returns
+        ///  <see langword="true"/> and leaves it as the current token.
+        /// </remarks>
         internal bool Advance()
         {
             if (HasError)
@@ -152,112 +156,117 @@ namespace Microsoft.Build.Evaluation
             if (_position >= _text.Length)
             {
                 _lookahead = Token.EndOfInput;
+                return true;
             }
-            else
+
+            switch (_text[_position])
             {
-                switch (_text[_position])
-                {
-                    case ',':
-                        _lookahead = Token.Comma;
+                case ',':
+                    _position++;
+                    _lookahead = Token.Comma;
+                    return true;
+
+                case '(':
+                    _position++;
+                    _lookahead = Token.LeftParenthesis;
+                    return true;
+
+                case ')':
+                    _position++;
+                    _lookahead = Token.RightParenthesis;
+                    return true;
+
+                case '$':
+                    return TryReadProperty();
+
+                case '%':
+                    return TryReadItemMetadata();
+
+                case '@':
+                    return TryReadItemList();
+
+                case '!':
+                    // ! and !=
+                    if (IsNext('='))
+                    {
+                        _position += 2;
+                        _lookahead = Token.NotEqualTo;
+                    }
+                    else
+                    {
                         _position++;
-                        break;
+                        _lookahead = Token.Not;
+                    }
 
-                    case '(':
-                        _lookahead = Token.LeftParenthesis;
+                    return true;
+
+                case '>':
+                    // > and >=
+                    if (IsNext('='))
+                    {
+                        _position += 2;
+                        _lookahead = Token.GreaterThanOrEqualTo;
+                    }
+                    else
+                    {
                         _position++;
-                        break;
+                        _lookahead = Token.GreaterThan;
+                    }
 
-                    case ')':
-                        _lookahead = Token.RightParenthesis;
+                    return true;
+
+                case '<':
+                    // < and <=
+                    if (IsNext('='))
+                    {
+                        _position += 2;
+                        _lookahead = Token.LessThanOrEqualTo;
+                    }
+                    else
+                    {
                         _position++;
-                        break;
+                        _lookahead = Token.LessThan;
+                    }
 
-                    case '$':
-                        return TryParseProperty();
+                    return true;
 
-                    case '%':
-                        return TryParseItemMetadata();
+                case '=':
+                    _position++;
 
-                    case '@':
-                        return TryParseItemList();
+                    if (_position == _text.Length)
+                    {
+                        SetError(ResourceNames.IllFormedEqualsInCondition, _position, EndOfInputText);
+                        return false;
+                    }
 
-                    case '!':
-                        // negation and not-equal
-                        if ((_position + 1) < _text.Length && _text[_position + 1] == '=')
-                        {
-                            _lookahead = Token.NotEqualTo;
-                            _position += 2;
-                        }
-                        else
-                        {
-                            _lookahead = Token.Not;
-                            _position++;
-                        }
-                        break;
-                    case '>':
-                        // gt and gte
-                        if ((_position + 1) < _text.Length && _text[_position + 1] == '=')
-                        {
-                            _lookahead = Token.GreaterThanOrEqualTo;
-                            _position += 2;
-                        }
-                        else
-                        {
-                            _lookahead = Token.GreaterThan;
-                            _position++;
-                        }
-                        break;
-                    case '<':
-                        // lt and lte
-                        if ((_position + 1) < _text.Length && _text[_position + 1] == '=')
-                        {
-                            _lookahead = Token.LessThanOrEqualTo;
-                            _position += 2;
-                        }
-                        else
-                        {
-                            _lookahead = Token.LessThan;
-                            _position++;
-                        }
-                        break;
+                    if (_text[_position] != '=')
+                    {
+                        SetError(ResourceNames.IllFormedEqualsInCondition, _position, _text[_position].ToString());
+                        return false;
+                    }
 
-                    case '=':
-                        _position++;
+                    _position++;
+                    _lookahead = Token.EqualTo;
+                    return true;
 
-                        if (_position == _text.Length)
-                        {
-                            SetError(ResourceNames.IllFormedEqualsInCondition, _position, EndOfInputText);
-                            return false;
-                        }
+                case '\'':
+                    return TryReadQuotedString();
 
-                        if (_text[_position] != '=')
-                        {
-                            SetError(ResourceNames.IllFormedEqualsInCondition, _position, _text[_position].ToString());
-                            return false;
-                        }
+                case char ch when CharacterUtilities.IsNumberStart(ch):
+                    // Decimal or hex number
+                    _lookahead = ReadNumericToken();
+                    return true;
 
-                        _lookahead = Token.EqualTo;
-                        _position++;
-                        return true;
+                case char ch when CharacterUtilities.IsSimpleStringStart(ch):
+                    // Simple string, function name, or 'and'/'or' keyword
+                    _lookahead = ReadSimpleStringOrFunctionToken();
+                    return true;
 
-                    case '\'':
-                        if (!TryParseQuotedString())
-                        {
-                            return false;
-                        }
-
-                        break;
-                    default:
-                        // Simple strings, function calls, decimal numbers, hex numbers
-                        if (!ParseRemaining())
-                        {
-                            return false;
-                        }
-
-                        break;
-                }
+                case char ch:
+                    // Something that wasn't a number or a letter, like a newline (%0a)
+                    SetError(ResourceNames.UnexpectedCharacterInCondition, _position, ch.ToString());
+                    return false;
             }
-            return true;
         }
 
         private enum PropertyOrItemMetadataScanResult
@@ -387,7 +396,7 @@ namespace Microsoft.Build.Evaluation
         ///  <see langword="true"/> if the property reference was parsed successfully; otherwise,
         ///  <see langword="false"/>.
         /// </returns>
-        private bool TryParseProperty()
+        private bool TryReadProperty()
         {
             Debug.Assert(_text[_position] == '$', "Expected '$' at the start of a property reference.");
 
@@ -425,7 +434,7 @@ namespace Microsoft.Build.Evaluation
         ///  <see langword="true"/> if the item metadata reference was parsed successfully; otherwise,
         ///  <see langword="false"/>.
         /// </returns>
-        private bool TryParseItemMetadata()
+        private bool TryReadItemMetadata()
         {
             Debug.Assert(_text[_position] == '%', "Expected '%' at the start of an item metadata reference.");
 
@@ -613,7 +622,7 @@ namespace Microsoft.Build.Evaluation
         ///  <see langword="true"/> if the item list reference was parsed successfully; otherwise,
         ///  <see langword="false"/>.
         /// </returns>
-        private bool TryParseItemList()
+        private bool TryReadItemList()
         {
             Debug.Assert(_text[_position] == '@', "Expected '@' at the start of an item list reference.");
 
@@ -661,7 +670,7 @@ namespace Microsoft.Build.Evaluation
         ///  The string may contain property, item list, or item metadata references that need expansion during evaluation.
         ///  Item metadata and item lists are checked against the parser options. Quotes inside an item list don't end the string.
         /// </remarks>
-        private bool TryParseQuotedString()
+        private bool TryReadQuotedString()
         {
             int start = _position;
             _position++;
@@ -760,106 +769,102 @@ namespace Microsoft.Build.Evaluation
             return true;
         }
 
-        private bool ParseRemaining()
+        /// <summary>
+        ///  Reads a simple string, function name, or <c>and</c>/<c>or</c> keyword starting at the current position.
+        /// </summary>
+        /// <returns>
+        ///  <see cref="Token.And"/> or <see cref="Token.Or"/> for a keyword, a <see cref="Token.TokenType.Function"/> token
+        ///  when the name is followed by <c>(</c>, or a <see cref="Token.TokenType.String"/> token otherwise.
+        /// </returns>
+        /// <remarks>
+        ///  Keywords are matched without regard to case. Spaces aren't required around them, so
+        ///  <c>%(a.Identity)!=''and%(a.m)=='1'</c> is read as an <c>and</c> expression. That's arguably a bug, but people
+        ///  depend on it, so it must not change.
+        /// </remarks>
+        private Token ReadSimpleStringOrFunctionToken()
         {
+            Debug.Assert(CharacterUtilities.IsSimpleStringStart(_text[_position]), "Expected the start of a simple string or function name.");
+
             int start = _position;
-            if (CharacterUtilities.IsNumberStart(_text[_position])) // numeric
+
+            // Skip letters, digits, and underscores.
+            while (_position < _text.Length && CharacterUtilities.IsSimpleStringChar(_text[_position]))
             {
-                if (!ParseNumeric(start))
-                {
-                    return false;
-                }
+                _position++;
             }
-            else if (CharacterUtilities.IsSimpleStringStart(_text[_position])) // simple string (handle 'and' and 'or')
+
+            int length = _position - start;
+
+            // The whole simple string must be the keyword, so "andx" is a simple string, not "and" followed by "x".
+            if (length == 3
+                && _text[start] is 'a' or 'A'
+                && _text[start + 1] is 'n' or 'N'
+                && _text[start + 2] is 'd' or 'D')
             {
-                if (!ParseSimpleStringOrFunction(start))
-                {
-                    return false;
-                }
+                return Token.And;
             }
-            else
+
+            if (length == 2
+                && _text[start] is 'o' or 'O'
+                && _text[start + 1] is 'r' or 'R')
             {
-                // Something that wasn't a number or a letter, like a newline (%0a)
-                SetError(ResourceNames.UnexpectedCharacterInCondition, start, _text[_position].ToString());
-                return false;
+                return Token.Or;
             }
-            return true;
+
+            int end = _position;
+
+            // A name followed by '(' is a function call, even with whitespace in between, as in "Exists ('a')". The '(' is
+            // left for the next token.
+            SkipWhiteSpace();
+
+            return _position < _text.Length && _text[_position] == '('
+                ? new Token(Token.TokenType.Function, _text.Substring(start, end - start))
+                : new Token(Token.TokenType.String, _text.Substring(start, end - start));
         }
 
-        // There is a bug here that spaces are not required around 'and' and 'or'. For example,
-        // this works perfectly well:
-        // Condition="%(a.Identity)!=''and%(a.m)=='1'"
-        // Since people now depend on this behavior, we must not change it.
-        private bool ParseSimpleStringOrFunction(int start)
+        /// <summary>
+        ///  Reads a hex or decimal number token starting at the current position.
+        /// </summary>
+        /// <remarks>
+        ///  The number isn't validated here. Malformed numbers such as <c>1.2.3</c>, <c>-</c>, or <c>.</c> still become
+        ///  <see cref="Token.TokenType.Numeric"/> tokens, and fail later if the value is converted. Because <c>==</c> and
+        ///  <c>!=</c> fall back to comparing text, where a token ends can change the result even for malformed numbers.
+        /// </remarks>
+        private Token ReadNumericToken()
         {
-            SkipSimpleStringChars();
-            if (_text.AsSpan(start, _position - start).Equals("and".AsSpan(), StringComparison.OrdinalIgnoreCase))
-            {
-                _lookahead = Token.And;
-            }
-            else if (_text.AsSpan(start, _position - start).Equals("or".AsSpan(), StringComparison.OrdinalIgnoreCase))
-            {
-                _lookahead = Token.Or;
-            }
-            else
-            {
-                int end = _position;
-                SkipWhiteSpace();
-                if (_position < _text.Length && _text[_position] == '(')
-                {
-                    _lookahead = new Token(Token.TokenType.Function, _text.Substring(start, end - start));
-                }
-                else
-                {
-                    string tokenValue = _text.Substring(start, end - start);
-                    _lookahead = new Token(Token.TokenType.String, tokenValue);
-                }
-            }
-            return true;
-        }
+            Debug.Assert(CharacterUtilities.IsNumberStart(_text[_position]), "Expected the start of a number.");
 
-        private bool ParseNumeric(int start)
-        {
-            if ((_text.Length - _position) > 2 && _text[_position] == '0' && (_text[_position + 1] == 'x' || _text[_position + 1] == 'X'))
+            int start = _position;
+
+            // A hex number needs at least one character after "0x". Otherwise, the "0" is read as a decimal number below.
+            if ((_text.Length - _position) > 2 && _text[_position] == '0' && (_text[_position + 1] is 'x' or 'X'))
             {
-                // Hex number
+                // Hex number. Skip the "0x", then the hex digits.
                 _position += 2;
-                SkipHexDigits();
-                _lookahead = new Token(Token.TokenType.Numeric, _text.Substring(start, _position - start));
+
+                // IsHexDigit accepts non-ASCII digits, such as '١', because it uses char.IsDigit. Keep it that way:
+                // switching to char.IsAsciiHexDigit would split a token like "0x١" and change how it's compared.
+                while (_position < _text.Length && CharacterUtilities.IsHexDigit(_text[_position]))
+                {
+                    _position++;
+                }
+
+                return new Token(Token.TokenType.Numeric, _text.Substring(start, _position - start));
             }
-            else
+
+            // Decimal number. Skip an optional sign.
+            if (_text[_position] is '+' or '-')
             {
-                // Decimal number. The caller has already verified that this is a valid number start.
-                if (_text[_position] == '+')
-                {
-                    _position++;
-                }
-                else if (_text[_position] == '-')
-                {
-                    _position++;
-                }
-
-                do
-                {
-                    SkipDigits();
-                    if (_position < _text.Length && _text[_position] == '.')
-                    {
-                        _position++;
-                    }
-
-                    if (_position < _text.Length)
-                    {
-                        SkipDigits();
-                    }
-                }
-                while (_position < _text.Length && _text[_position] == '.');
-
-                // Do we need to error on malformed input like 0.00.00)? or will the conversion handle it?
-                // For now, let the conversion generate the error.
-                _lookahead = new Token(Token.TokenType.Numeric, _text.Substring(start, _position - start));
+                _position++;
             }
 
-            return true;
+            // Skip digits and periods, including non-ASCII digits. Malformed numbers like "1.2.3" fail when the value is converted.
+            while (_position < _text.Length && (char.IsDigit(_text[_position]) || _text[_position] == '.'))
+            {
+                _position++;
+            }
+
+            return new Token(Token.TokenType.Numeric, _text.Substring(start, _position - start));
         }
 
         private void SkipWhiteSpace()
@@ -880,29 +885,5 @@ namespace Microsoft.Build.Evaluation
         /// </returns>
         private bool IsNext(char ch)
             => _position + 1 < _text.Length && _text[_position + 1] == ch;
-
-        private void SkipDigits()
-        {
-            while (_position < _text.Length && char.IsDigit(_text[_position]))
-            {
-                _position++;
-            }
-        }
-
-        private void SkipHexDigits()
-        {
-            while (_position < _text.Length && CharacterUtilities.IsHexDigit(_text[_position]))
-            {
-                _position++;
-            }
-        }
-
-        private void SkipSimpleStringChars()
-        {
-            while (_position < _text.Length && CharacterUtilities.IsSimpleStringChar(_text[_position]))
-            {
-                _position++;
-            }
-        }
     }
 }

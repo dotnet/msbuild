@@ -292,6 +292,44 @@ namespace Microsoft.Build.UnitTests
         }
 
         /// <summary>
+        ///  Verifies where a numeric token ends, including malformed numbers that are only rejected later, when the value is converted.
+        /// </summary>
+        [Theory]
+        [InlineData("1.2.3", "1.2.3", (int)Token.TokenType.EndOfInput, null)]
+        [InlineData("1..2", "1..2", (int)Token.TokenType.EndOfInput, null)]
+        [InlineData("1..", "1..", (int)Token.TokenType.EndOfInput, null)]
+        [InlineData("..5", "..5", (int)Token.TokenType.EndOfInput, null)]
+        [InlineData(".", ".", (int)Token.TokenType.EndOfInput, null)]
+        [InlineData("...", "...", (int)Token.TokenType.EndOfInput, null)]
+        [InlineData("-1.2.3", "-1.2.3", (int)Token.TokenType.EndOfInput, null)]
+        [InlineData("+.5", "+.5", (int)Token.TokenType.EndOfInput, null)]
+        [InlineData("-", "-", (int)Token.TokenType.EndOfInput, null)]
+        [InlineData("+-1", "+", (int)Token.TokenType.Numeric, "-1")]
+        [InlineData("1.2-3", "1.2", (int)Token.TokenType.Numeric, "-3")]
+        [InlineData("1.2a", "1.2", (int)Token.TokenType.String, "a")]
+        [InlineData("1.2 == 3", "1.2", (int)Token.TokenType.EqualTo, null)]
+        [InlineData("\u0661\u0662.\u0663", "\u0661\u0662.\u0663", (int)Token.TokenType.EndOfInput, null)]
+        [InlineData("0x", "0", (int)Token.TokenType.String, "x")]
+        [InlineData("0xG", "0x", (int)Token.TokenType.String, "G")]
+        [InlineData("0x1.2", "0x1", (int)Token.TokenType.Numeric, ".2")]
+        public void NumericTokenBoundaries(string expression, string expectedNumber, int expectedNextType, string expectedNextString)
+        {
+            Scanner scanner = new(expression, ParserOptions.AllowAll);
+
+            scanner.Advance().ShouldBeTrue();
+            scanner.IsNext(Token.TokenType.Numeric).ShouldBeTrue();
+            scanner.IsNextString().ShouldBe(expectedNumber);
+
+            scanner.Advance().ShouldBeTrue();
+            scanner.IsNext((Token.TokenType)expectedNextType).ShouldBeTrue();
+
+            if (expectedNextString is not null)
+            {
+                scanner.IsNextString().ShouldBe(expectedNextString);
+            }
+        }
+
+        /// <summary>
         /// </summary>
         [Fact]
         public void PropsStringsAndBooleanSingleTokenTests()
