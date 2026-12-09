@@ -37,7 +37,7 @@ The CI does two builds. In the second build, it uses the binaries from the first
 
 ### Manual DevDiv fallback when public CI or Helix is unavailable
 
-[MSBuild internal PR (definition 17259)](https://dev.azure.com/devdiv/DevDiv/_build?definitionId=17259) runs the same six-leg matrix on DevDiv agents: Windows Full, Windows Core, Windows Full Release, Linux Core, macOS Core, and Source-Build (Managed), followed by coverage aggregation. It does not use `dnceng-public` execution or Helix. Package feeds, SDK downloads, Azure DevOps, and hosted agents remain dependencies; this is not a fallback for outages of those services.
+[MSBuild internal PR (definition 17259)](https://dev.azure.com/devdiv/DevDiv/_build?definitionId=17259) runs the same six-leg matrix on DevDiv agents: Windows Full, Windows Core, Windows Full Release, Linux Core, macOS Core, and Source-Build (Managed). Coverage is collected and published in the Linux leg. It does not use `dnceng-public` execution or Helix. Package feeds, SDK downloads, Azure DevOps, and hosted agents remain dependencies; this is not a fallback for outages of those services.
 
 Only **reviewed code** may be pushed to `DotNet-msbuild-Trusted` and run internally. Do not fetch arbitrary PRs from inside this privileged pipeline. The queued commit must contain the fallback YAML and SDK-test fixes; backport those reviewed fixes when validating older branches. Updating `main` does not update historical servicing branches.
 
@@ -91,7 +91,7 @@ Open definition **17259**, choose **Run pipeline**, and select the printed `ci-f
 
 DevDiv always runs the full matrix, even when the last commit changes only documentation. Internal-feed setup is automatic for `vs*` and `internal/*` branches; the queue parameter opts other DevDiv branches in. Servicing runs require authorization for the shared `dnceng-artifacts-feeds-read` connection. Existing package-source mappings and source-build configuration remain authoritative: the parameter does not add private-package mappings or enable private source-build infrastructure.
 
-Verify that the run's **Source version** equals the printed tested SHA, all six matrix legs and **CodeCoverage** succeeded, and test results plus current-attempt coverage artifacts were published. Record the run URL, target SHA, PR merge SHA, and tested SHA with the review evidence. A PR or target update requires a new snapshot and run. The result is unofficial and does not replace branch protection or other required checks; quarantine validation remains separate.
+Verify that the run's **Source version** equals the printed tested SHA, all six matrix legs succeeded, and test results plus the Linux coverage summary were published. Match the `Coverage_AttemptN` and `Cobertura_AttemptN` artifact suffixes to the successful Linux job's attempt number; do not use artifacts from an earlier failed attempt. There is no separate coverage job. Record the run URL, target SHA, PR merge SHA, and tested SHA with the review evidence. A PR or target update requires a new snapshot and run. The result is unofficial and does not replace branch protection or other required checks; quarantine validation remains separate.
 
 ### Unit testing inside virtualized environment 
 
