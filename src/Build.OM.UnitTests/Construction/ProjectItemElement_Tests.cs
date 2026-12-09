@@ -27,7 +27,7 @@ namespace Microsoft.Build.UnitTests.OM.Construction
         public void PhaseAttributeMutationAndCloning(bool disabled)
         {
             using TestEnvironment env = TestEnvironment.Create();
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
             ChangeWaves.ResetStateForTests();
 
             ProjectItemElement item = GetItemFromContent("""
@@ -59,7 +59,7 @@ namespace Microsoft.Build.UnitTests.OM.Construction
         public void PhaseAttributeOnItemDefinitionFollowsChangeWave(bool disabled, string attributeName)
         {
             using TestEnvironment env = TestEnvironment.Create();
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
             ChangeWaves.ResetStateForTests();
             string project = $$"""
                 <Project>
@@ -93,7 +93,7 @@ namespace Microsoft.Build.UnitTests.OM.Construction
         public void PhaseAttributeOnProjectItemFollowsChangeWave(bool disabled, string attributeName)
         {
             using TestEnvironment env = TestEnvironment.Create();
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
             ChangeWaves.ResetStateForTests();
 
             using ProjectRootElementFromString source = new($$"""
@@ -149,7 +149,7 @@ namespace Microsoft.Build.UnitTests.OM.Construction
         public void PhaseAttributeInChooseItemFollowsChangeWave(bool disabled)
         {
             using TestEnvironment env = TestEnvironment.Create();
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
             ChangeWaves.ResetStateForTests();
 
             using ProjectRootElementFromString source = new("""

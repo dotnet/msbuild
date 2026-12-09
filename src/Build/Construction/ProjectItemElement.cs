@@ -97,7 +97,7 @@ namespace Microsoft.Build.Construction
             get => GetAttributeValue(XMakeAttributes.msbuildPhase);
             set
             {
-                if (!ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14))
+                if (!ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
                 {
                     foreach (ProjectMetadataElement metadata in Metadata)
                     {

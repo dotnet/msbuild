@@ -125,7 +125,7 @@ namespace Microsoft.Build.Shared
             //
             // We want to match case-sensitively on all of them
             return KnownSpecialTaskAttributes.Contains(attribute)
-                || (attribute == msbuildPhase && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14));
+                || (attribute == msbuildPhase && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15));
         }
 
         /// <summary>
@@ -138,7 +138,7 @@ namespace Microsoft.Build.Shared
             return !IsSpecialTaskAttribute(attribute)
                 && (KnownSpecialTaskAttributesIgnoreCase.Contains(attribute)
                     || (string.Equals(attribute, msbuildPhase, StringComparison.OrdinalIgnoreCase)
-                        && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14)));
+                        && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)));
         }
 
         /// <summary>

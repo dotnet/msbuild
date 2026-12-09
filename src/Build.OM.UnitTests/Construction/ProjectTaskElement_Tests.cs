@@ -23,7 +23,7 @@ namespace Microsoft.Build.UnitTests.OM.Construction
         public void MSBuildPhaseReservationFollowsChangeWave(bool disabled)
         {
             using TestEnvironment env = TestEnvironment.Create();
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
             ChangeWaves.ResetStateForTests();
 
             ProjectTaskElement task = GetTaskFromContent("""
@@ -64,7 +64,7 @@ namespace Microsoft.Build.UnitTests.OM.Construction
         public void MSBuildPhaseCasingFollowsChangeWave(bool disabled)
         {
             using TestEnvironment env = TestEnvironment.Create();
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
             ChangeWaves.ResetStateForTests();
 
             const string project = """

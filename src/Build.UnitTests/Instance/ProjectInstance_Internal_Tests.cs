@@ -87,7 +87,7 @@ namespace Microsoft.Build.UnitTests.OM.Instance
         public void PhaseExpressionsAndLocationsSurviveProjectTranslation(bool disabled, string invocationPhase)
         {
             using TestEnvironment env = TestEnvironment.Create(_output);
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
             ChangeWaves.ResetStateForTests();
 
             using ProjectRootElementFromString source = new($$"""
@@ -136,7 +136,7 @@ namespace Microsoft.Build.UnitTests.OM.Instance
         public void PropertyAndItemPhaseExpressionsSurviveTranslation(bool disabled)
         {
             using TestEnvironment env = TestEnvironment.Create(_output);
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
             ChangeWaves.ResetStateForTests();
 
             using ProjectRootElementFromString source = new("""
@@ -181,7 +181,7 @@ namespace Microsoft.Build.UnitTests.OM.Instance
         public void PropertyAndItemPhasePreservesOrdinaryBuild(bool disabled, string attributeName)
         {
             using TestEnvironment env = TestEnvironment.Create(_output);
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
             ChangeWaves.ResetStateForTests();
             string project = $$"""
                 <Project>

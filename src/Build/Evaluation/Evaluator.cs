@@ -589,7 +589,7 @@ namespace Microsoft.Build.Evaluation
         private static ProjectItemGroupTaskInstance ReadItemGroupUnderTargetElement(ProjectItemGroupElement itemGroupElement)
         {
             List<ProjectItemGroupTaskItemInstance> items = new List<ProjectItemGroupTaskItemInstance>(itemGroupElement.Count);
-            bool phaseReserved = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14);
+            bool phaseReserved = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15);
 
             foreach (ProjectItemElement itemElement in itemGroupElement.Items)
             {

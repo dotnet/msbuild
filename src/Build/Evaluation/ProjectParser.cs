@@ -368,7 +368,7 @@ namespace Microsoft.Build.Construction
                 return;
             }
 
-            if (KnownAttributesOnItem.Contains(name) || (name == XMakeAttributes.msbuildPhase && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14)))
+            if (KnownAttributesOnItem.Contains(name) || (name == XMakeAttributes.msbuildPhase && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)))
             {
                 isReservedAttributeName = true;
                 isValidMetadataNameInAttribute = false;
@@ -378,7 +378,7 @@ namespace Microsoft.Build.Construction
 
             // Case insensitive comparison so that mis-capitalizing an attribute like Include or Exclude results in an easy to understand
             //  error instead of unexpected behavior
-            if (KnownAttributesOnItemIgnoreCase.Contains(name) || (string.Equals(name, XMakeAttributes.msbuildPhase, StringComparison.OrdinalIgnoreCase) && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14)))
+            if (KnownAttributesOnItemIgnoreCase.Contains(name) || (string.Equals(name, XMakeAttributes.msbuildPhase, StringComparison.OrdinalIgnoreCase) && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)))
             {
                 isReservedAttributeName = false;
                 isValidMetadataNameInAttribute = false;

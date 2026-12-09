@@ -90,7 +90,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
         public void PhaseAttributePreservesOrdinaryTaskExecution(bool disabled, string attributeName)
         {
             using TestEnvironment env = TestEnvironment.Create(_testOutput);
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
             ChangeWaves.ResetStateForTests();
 
             string taskName = typeof(PhaseParameterTask).FullName;

@@ -28,7 +28,7 @@ Ordinary builds ignore the phase expressions and execute tasks, properties, and 
 
 `MSBuildPhase` is a reserved invocation attribute, including in ordinary builds, and is excluded from task parameters.
 As with other reserved task attributes, its name must use the specified casing.
-Change wave 18.14 provides a compatibility opt-out: setting `MSBUILDDISABLEFEATURESFROMVERSION=18.14` makes `MSBuildPhase` an ordinary task parameter again, including its case-insensitive parameter-name variants.
+Change wave 18.15 provides a compatibility opt-out: setting `MSBUILDDISABLEFEATURESFROMVERSION=18.15` makes `MSBuildPhase` an ordinary task parameter again, including its case-insensitive parameter-name variants.
 `DefaultPhase` remains accepted on `UsingTask` regardless of this opt-out.
 
-Change wave 18.14 reserves the `MSBuildPhase` attribute on all items, but only items inside targets use it for phase selection. On project-level items the attribute is retained in the project XML but is not metadata; item definitions reject the attribute. Opting out restores ordinary attribute metadata on items and item definitions. Metadata written as child elements is unaffected. Property attributes inside targets are accepted independently of the wave.
+Change wave 18.15 reserves the `MSBuildPhase` attribute on all items, but only items inside targets use it for phase selection. On project-level items the attribute is retained in the project XML but is not metadata; item definitions reject the attribute. Opting out restores ordinary attribute metadata on items and item definitions. Metadata written as child elements is unaffected. Property attributes inside targets are accepted independently of the wave.

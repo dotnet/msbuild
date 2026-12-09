@@ -25,7 +25,7 @@ namespace Microsoft.Build.UnitTests.OM.Construction
         public void PhaseAttributeIsNotAllowedOnProjectProperties(bool disabled)
         {
             using TestEnvironment env = TestEnvironment.Create();
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
             ChangeWaves.ResetStateForTests();
 
             Should.Throw<InvalidProjectFileException>(() => new ProjectRootElementFromString("""

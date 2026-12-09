@@ -316,7 +316,7 @@ namespace Microsoft.Build.UnitTests.OM.ObjectModelRemoting
         public void LinkedPhaseSetterUpdatesLegacyParameterCache()
         {
             using TestEnvironment env = TestEnvironment.Create();
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_14.ToString());
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
             ChangeWaves.ResetStateForTests();
 
             var pair = GetNewInMemoryProject("phase.proj");
@@ -338,7 +338,7 @@ namespace Microsoft.Build.UnitTests.OM.ObjectModelRemoting
         public void LinkedItemPhaseCloningFollowsChangeWave(bool disabled)
         {
             using TestEnvironment env = TestEnvironment.Create();
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_14.ToString() : null);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
             ChangeWaves.ResetStateForTests();
 
             var pair = GetNewInMemoryProject("phase-item.proj");
