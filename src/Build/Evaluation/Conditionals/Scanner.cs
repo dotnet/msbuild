@@ -161,14 +161,17 @@ namespace Microsoft.Build.Evaluation
                         _lookahead = Token.Comma;
                         _position++;
                         break;
+
                     case '(':
                         _lookahead = Token.LeftParenthesis;
                         _position++;
                         break;
+
                     case ')':
                         _lookahead = Token.RightParenthesis;
                         _position++;
                         break;
+
                     case '$':
                         return TryParseProperty();
 
@@ -176,22 +179,8 @@ namespace Microsoft.Build.Evaluation
                         return TryParseItemMetadata();
 
                     case '@':
-                        int start = _position;
-                        // If the caller specified that he DOESN'T want to allow item lists ...
-                        if ((_options & ParserOptions.AllowItemLists) == 0)
-                        {
-                            if ((_position + 1) < _text.Length && _text[_position + 1] == '(')
-                            {
-                                SetError(ResourceNames.ItemListNotAllowedInThisConditional, start);
-                                return false;
-                            }
-                        }
-                        if (!ParseItemList())
-                        {
-                            return false;
-                        }
+                        return TryParseItemList();
 
-                        break;
                     case '!':
                         // negation and not-equal
                         if ((_position + 1) < _text.Length && _text[_position + 1] == '=')
@@ -271,26 +260,26 @@ namespace Microsoft.Build.Evaluation
             return true;
         }
 
-        private enum ParenthesisScanResult
+        private enum PropertyOrItemMetadataScanResult
         {
             Success,
             MissingOpenParenthesis,
             InvalidWhitespace,
-            MissingCloseParenthesis
+            MissingCloseParenthesis,
         }
 
         /// <summary>
-        /// Scans a property or item metadata expression to its closing parenthesis.
+        ///  Scans past a property or item metadata reference, such as <c>$(Foo)</c> or <c>%(Bar)</c>.
         /// </summary>
         /// <returns>
-        ///  The scan result. <see cref="_position"/> is set to the closing parenthesis on success, to the character
-        ///  where the open parenthesis was expected when it is missing, to the invalid whitespace position when
-        ///  invalid whitespace is found, or to the end of input when the closing parenthesis is missing.
+        ///  The scan result. <see cref="_position"/> is set just past the closing parenthesis on success, to the
+        ///  character where the open parenthesis was expected when it is missing, to the invalid whitespace position
+        ///  when invalid whitespace is found, or to the end of input when the closing parenthesis is missing.
         /// </returns>
         /// <remarks>
         ///  Scanning starts at the "$" or "%" at <see cref="_position"/>.
         /// </remarks>
-        private ParenthesisScanResult TryScanToClosingParenthesis()
+        private PropertyOrItemMetadataScanResult TryScanPropertyOrItemMetadata()
         {
             int length = _text.Length;
             int index = _position + 1;
@@ -298,13 +287,13 @@ namespace Microsoft.Build.Evaluation
             if (index >= length)
             {
                 _position = length;
-                return ParenthesisScanResult.MissingCloseParenthesis;
+                return PropertyOrItemMetadataScanResult.MissingCloseParenthesis;
             }
 
             if (_text[index] != '(')
             {
                 _position = index;
-                return ParenthesisScanResult.MissingOpenParenthesis;
+                return PropertyOrItemMetadataScanResult.MissingOpenParenthesis;
             }
 
             // Skip the open parenthesis, which has already been checked.
@@ -345,11 +334,11 @@ namespace Microsoft.Build.Evaluation
                                 if (whitespaceIndex >= 0 && !nonNameCharacterFound)
                                 {
                                     _position = whitespaceIndex;
-                                    return ParenthesisScanResult.InvalidWhitespace;
+                                    return PropertyOrItemMetadataScanResult.InvalidWhitespace;
                                 }
 
-                                _position = index;
-                                return ParenthesisScanResult.Success;
+                                _position = index + 1;
+                                return PropertyOrItemMetadataScanResult.Success;
                             }
                         }
                         else if (ch == '$' && index < length - 1 && chars[index + 1] == '(')
@@ -358,16 +347,17 @@ namespace Microsoft.Build.Evaluation
                             // branch bypasses the name check below.
                             nonNameCharacterFound = true;
 
-                            // Scan the nested reference from its '$'. On success, _position is at the nested ')',
-                            // and the index++ below moves past it.
+                            // Scan the nested reference from its '$'. On success, _position is just past the nested ')',
+                            // so skip the index++ below.
                             _position = index;
-                            ParenthesisScanResult nestedResult = TryScanToClosingParenthesis();
-                            if (nestedResult != ParenthesisScanResult.Success)
+                            PropertyOrItemMetadataScanResult nestedResult = TryScanPropertyOrItemMetadata();
+                            if (nestedResult != PropertyOrItemMetadataScanResult.Success)
                             {
                                 return nestedResult;
                             }
 
                             index = _position;
+                            continue;
                         }
                         else if (char.IsWhiteSpace(ch))
                         {
@@ -387,7 +377,7 @@ namespace Microsoft.Build.Evaluation
             // Input ended before the matching ')'. The caller reports the error at the opening parenthesis of the
             // outermost reference.
             _position = index;
-            return ParenthesisScanResult.MissingCloseParenthesis;
+            return PropertyOrItemMetadataScanResult.MissingCloseParenthesis;
         }
 
         /// <summary>
@@ -403,28 +393,27 @@ namespace Microsoft.Build.Evaluation
 
             int start = _position;
 
-            switch (TryScanToClosingParenthesis())
+            switch (TryScanPropertyOrItemMetadata())
             {
-                case ParenthesisScanResult.Success:
+                case PropertyOrItemMetadataScanResult.Success:
                     break;
 
-                case ParenthesisScanResult.MissingOpenParenthesis:
+                case PropertyOrItemMetadataScanResult.MissingOpenParenthesis:
                     SetError(ResourceNames.IllFormedPropertyOpenParenthesisInCondition, start, _text[_position].ToString());
                     return false;
 
-                case ParenthesisScanResult.InvalidWhitespace:
+                case PropertyOrItemMetadataScanResult.InvalidWhitespace:
                     SetError(ResourceNames.IllFormedPropertySpaceInCondition, _position, _text[_position].ToString());
                     return false;
 
-                case ParenthesisScanResult.MissingCloseParenthesis:
+                case PropertyOrItemMetadataScanResult.MissingCloseParenthesis:
                     SetError(ResourceNames.IllFormedPropertyCloseParenthesisInCondition, start, EndOfInputText);
                     return false;
 
                 default:
-                    return Assumed.Unreachable<bool>($"Unexpected parenthesis scan result.");
+                    return Assumed.Unreachable<bool>($"Unexpected property or item metadata scan result.");
             }
 
-            _position++;
             _lookahead = new Token(Token.TokenType.Property, _text.Substring(start, _position - start));
             return true;
         }
@@ -442,28 +431,26 @@ namespace Microsoft.Build.Evaluation
 
             int start = _position;
 
-            switch (TryScanToClosingParenthesis())
+            switch (TryScanPropertyOrItemMetadata())
             {
-                case ParenthesisScanResult.Success:
+                case PropertyOrItemMetadataScanResult.Success:
                     break;
 
-                case ParenthesisScanResult.MissingOpenParenthesis:
+                case PropertyOrItemMetadataScanResult.MissingOpenParenthesis:
                     SetError(ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, start, _text[_position].ToString());
                     return false;
 
-                case ParenthesisScanResult.InvalidWhitespace:
+                case PropertyOrItemMetadataScanResult.InvalidWhitespace:
                     SetError(ResourceNames.IllFormedItemMetadataSpaceInCondition, _position, _text[_position].ToString());
                     return false;
 
-                case ParenthesisScanResult.MissingCloseParenthesis:
+                case PropertyOrItemMetadataScanResult.MissingCloseParenthesis:
                     SetError(ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, start, EndOfInputText);
                     return false;
 
                 default:
-                    return Assumed.Unreachable<bool>($"Unexpected parenthesis scan result.");
+                    return Assumed.Unreachable<bool>($"Unexpected property or item metadata scan result.");
             }
-
-            _position++;
 
             if (!CheckForUnexpectedMetadata(start, _position - start))
             {
@@ -532,67 +519,134 @@ namespace Microsoft.Build.Evaluation
             return true;
         }
 
-        private bool ParseInternalItemList()
+        private enum ItemListScanResult
         {
-            int start = _position;
-            _position++;
-
-            if (_position < _text.Length && _text[_position] != '(')
-            {
-                // @ was not followed by (
-                SetError(ResourceNames.IllFormedItemListOpenParenthesisInCondition, start);
-                return false;
-            }
-            _position++;
-            // Maybe we need to generate an error for invalid characters in itemgroup name?
-            // For now, just let item evaluation handle the error.
-            bool fInReplacement = false;
-            int parenToClose = 0;
-            while (_position < _text.Length)
-            {
-                if (_text[_position] == '\'')
-                {
-                    fInReplacement = !fInReplacement;
-                }
-                else if (_text[_position] == '(' && !fInReplacement)
-                {
-                    parenToClose++;
-                }
-                else if (_text[_position] == ')' && !fInReplacement)
-                {
-                    if (parenToClose == 0)
-                    {
-                        break;
-                    }
-                    else { parenToClose--; }
-                }
-                _position++;
-            }
-            if (_position >= _text.Length)
-            {
-                if (fInReplacement)
-                {
-                    // @( ... ' was never followed by a closing quote before the closing parenthesis
-                    SetError(ResourceNames.IllFormedItemListQuoteInCondition, start);
-                }
-                else
-                {
-                    // @( was never followed by a )
-                    SetError(ResourceNames.IllFormedItemListCloseParenthesisInCondition, start);
-                }
-                return false;
-            }
-            _position++;
-            return true;
+            Success,
+            MissingOpenParenthesis,
+            MissingCloseParenthesis,
+            UnclosedQuote,
         }
 
-        private bool ParseItemList()
+        /// <summary>
+        ///  Scans past an item list expression, such as <c>@(Foo)</c> or <c>@(Foo->'%(Bar)', ';')</c>.
+        /// </summary>
+        /// <returns>
+        ///  The scan result. <see cref="_position"/> is set just past the closing parenthesis on success, to the
+        ///  character where the open parenthesis was expected when it is missing, or to the end of the text otherwise.
+        /// </returns>
+        /// <remarks>
+        ///  Scanning starts at the "@" at <see cref="_position"/>. This method doesn't record errors, so callers
+        ///  decide how to report a failure.
+        /// </remarks>
+        private ItemListScanResult TryScanItemList()
         {
-            int start = _position;
-            if (!ParseInternalItemList())
+            int length = _text.Length;
+            int index = _position + 1;
+
+            // "@" at the end of the text
+            if (index >= length)
             {
+                _position = length;
+                return ItemListScanResult.MissingCloseParenthesis;
+            }
+
+            if (_text[index] != '(')
+            {
+                _position = index;
+                return ItemListScanResult.MissingOpenParenthesis;
+            }
+
+            // Skip the open parenthesis, which has already been checked.
+            index++;
+
+            // Maybe we need to generate an error for invalid characters in itemgroup name?
+            // For now, just let item evaluation handle the error.
+
+            // Parenthesis depth. Starts at 1 for the open parenthesis; returns to 0 at the matching ')'.
+            int nestLevel = 1;
+
+            while (index < length)
+            {
+                switch (_text[index])
+                {
+                    case '(':
+                        nestLevel++;
+                        break;
+
+                    case ')':
+                        nestLevel--;
+
+                        // The matching ')' ends the item list.
+                        if (nestLevel == 0)
+                        {
+                            _position = index + 1;
+                            return ItemListScanResult.Success;
+                        }
+
+                        break;
+
+                    case '\'':
+                        // Skip to the closing quote. Parentheses inside quotes don't count.
+                        int closingQuote = _text.IndexOf('\'', index + 1);
+                        if (closingQuote < 0)
+                        {
+                            _position = length;
+                            return ItemListScanResult.UnclosedQuote;
+                        }
+
+                        index = closingQuote;
+                        break;
+                }
+
+                index++;
+            }
+
+            // The loop ended without finding the matching ')'.
+            _position = length;
+            return ItemListScanResult.MissingCloseParenthesis;
+        }
+
+        /// <summary>
+        ///  Parses an item list reference starting at the current position.
+        /// </summary>
+        /// <returns>
+        ///  <see langword="true"/> if the item list reference was parsed successfully; otherwise,
+        ///  <see langword="false"/>.
+        /// </returns>
+        private bool TryParseItemList()
+        {
+            Debug.Assert(_text[_position] == '@', "Expected '@' at the start of an item list reference.");
+
+            int start = _position;
+
+            // If the caller specified that he DOESN'T want to allow item lists ...
+            if ((_options & ParserOptions.AllowItemLists) == 0 && _position + 1 < _text.Length && _text[_position + 1] == '(')
+            {
+                SetError(ResourceNames.ItemListNotAllowedInThisConditional, start);
                 return false;
             }
+
+            switch (TryScanItemList())
+            {
+                case ItemListScanResult.Success:
+                    break;
+
+                case ItemListScanResult.MissingOpenParenthesis:
+                    SetError(ResourceNames.IllFormedItemListOpenParenthesisInCondition, start);
+                    return false;
+
+                case ItemListScanResult.MissingCloseParenthesis:
+                    SetError(ResourceNames.IllFormedItemListCloseParenthesisInCondition, start);
+                    return false;
+
+                case ItemListScanResult.UnclosedQuote:
+                    SetError(ResourceNames.IllFormedItemListQuoteInCondition, start);
+                    return false;
+
+                default:
+                    return Assumed.Unreachable<bool>($"Unexpected item list scan result.");
+            }
+
             _lookahead = new Token(Token.TokenType.ItemList, _text.Substring(start, _position - start));
             return true;
         }
@@ -649,7 +703,10 @@ namespace Microsoft.Build.Evaluation
                     // I have to know how to parse those so I can skip over the tic marks.  I don't
                     // have to do that with other things like propertygroups, hence itemlists are
                     // treated specially.
-                    ParseInternalItemList();
+                    //
+                    // The result is ignored. On failure, _position is at the end of the text, so the loop
+                    // ends and the unclosed quote error is reported.
+                    TryScanItemList();
                     continue;
                 }
                 else if (_text[_position] == '$' && _position + 1 < _text.Length && _text[_position + 1] == '(')
