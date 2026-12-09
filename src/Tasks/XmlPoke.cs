@@ -49,10 +49,14 @@ namespace Microsoft.Build.Tasks
         public string Namespaces { get; set; }
 
         /// <summary>
-        /// Prohibits loading XML with embedded DTD. When true (default), an error is raised if a DTD is present.
-        /// When false, DTDs are ignored.
+        /// Prohibits loading XML with embedded DTD. When true, an error is raised if a DTD is present.
+        /// Defaults to true in Change Wave 18.11 on .NET Framework and false on .NET.
         /// </summary>
+#if NETFRAMEWORK
         public bool ProhibitDtd { get; set; } = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_11);
+#else
+        public bool ProhibitDtd { get; set; }
+#endif
 
         #endregion
 
