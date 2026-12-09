@@ -3,6 +3,7 @@
 
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.UnitTests;
 using Shouldly;
@@ -436,6 +437,74 @@ namespace Microsoft.Build.Graph.UnitTests
                 GetFirstNodeWithProjectNumber(graphFromSolution, 2).ProjectInstance.GetPropertyValue("Platform").ShouldBe("AnyCPU", "Project2 should have followed the sln config to AnyCPU");
                 GetFirstNodeWithProjectNumber(graphFromSolution, 3).ProjectInstance.GetPropertyValue("Platform").ShouldBe("x64", "Project3 isn't in the solution so it should have negotiated to x64 to match Project1");
             }
+        }
+
+        // Mirrors _GetProjectReferencePlatformProperties and GetTargetFrameworks in Microsoft.Common.CurrentVersion.targets.
+        [Theory]
+        [InlineData(".csproj", "x64", "true", null, ".vcxproj", null, "x64")]
+        [InlineData(".csproj", "x86", "true", null, ".vcxproj", null, "Win32")]
+        [InlineData(".csproj", "x86", "true", null, ".nativeproj", null, "Win32")]
+        [InlineData(".csproj", "x86", "false", null, ".vcxproj", null, null)]
+        [InlineData(".csproj", "x86", "true", "x86=x64", ".vcxproj", null, "x64")]
+        [InlineData(".csproj", "x64", "true", null, ".vcxproj", "false", null)]
+        [InlineData(".vcxproj", "Win32", "true", null, ".csproj", null, "x86")]
+        [InlineData(".vcxproj", "x64", "true", null, ".vcxproj", null, "x64")]
+        public void NegotiatesPlatformOfNativeProjectReferences(
+            string referencingExtension,
+            string referencingPlatform,
+            string useDefaultPlatformLookupTables,
+            string referencingPlatformLookupTable,
+            string referencedExtension,
+            string usePlatformFromProjectConfiguration,
+            string expectedPlatform)
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+
+            string referencedProjectContents = referencedExtension == ".csproj"
+                ? """
+                    <Project>
+                        <PropertyGroup>
+                            <Platform Condition="'$(Platform)' == ''">ARM64</Platform>
+                            <Platforms>x86;x64;ARM64</Platforms>
+                        </PropertyGroup>
+                    </Project>
+                    """
+                : $"""
+                    <Project>
+                        <PropertyGroup>
+                            <Platform Condition="'$(Platform)' == ''">ARM64</Platform>
+                            <UsePlatformFromProjectConfiguration>{usePlatformFromProjectConfiguration}</UsePlatformFromProjectConfiguration>
+                        </PropertyGroup>
+                        <ItemGroup>
+                            <ProjectConfiguration Include="Debug|Win32" Platform="Win32" />
+                            <ProjectConfiguration Include="Release|Win32" Platform="Win32" />
+                            <ProjectConfiguration Include="Debug|x64" Platform="x64" />
+                            <ProjectConfiguration Include="Debug|ARM64" Platform="ARM64" />
+                        </ItemGroup>
+                    </Project>
+                    """;
+            TransientTestFile referencedProject = env.CreateFile(folder, $"Referenced{referencedExtension}", referencedProjectContents);
+
+            TransientTestFile referencingProject = env.CreateFile(folder, $"Referencing{referencingExtension}", $"""
+                <Project>
+                    <PropertyGroup>
+                        <EnableDynamicPlatformResolution>true</EnableDynamicPlatformResolution>
+                        <Platform>{referencingPlatform}</Platform>
+                        <UseDefaultPlatformLookupTables>{useDefaultPlatformLookupTables}</UseDefaultPlatformLookupTables>
+                        <PlatformLookupTable>{referencingPlatformLookupTable}</PlatformLookupTable>
+                    </PropertyGroup>
+                    <ItemGroup>
+                        <ProjectReference Include="{referencedProject.Path}" />
+                    </ItemGroup>
+                </Project>
+                """);
+
+            ProjectGraph graph = new(referencingProject.Path);
+
+            ProjectGraphNode referencedNode = graph.ProjectNodes.Where(node => node.ProjectInstance.FullPath == referencedProject.Path).ShouldHaveSingleItem();
+            referencedNode.ProjectInstance.GlobalProperties.TryGetValue("Platform", out string platform);
+            platform.ShouldBe(expectedPlatform);
         }
     }
 }
