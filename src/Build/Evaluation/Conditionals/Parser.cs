@@ -8,7 +8,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Exceptions;
 using Microsoft.Build.Internal;
-using ElementLocation = Microsoft.Build.Construction.ElementLocation;
+using Microsoft.Build.Shared;
 
 #nullable disable
 
@@ -40,8 +40,9 @@ namespace Microsoft.Build.Evaluation
     internal sealed class Parser
     {
         private Scanner _lexer;
+        private string _text;
         private ParserOptions _options;
-        private ElementLocation _elementLocation;
+        private IElementLocation _location;
         private bool _hasMixedAndOr;
         private int _errorPosition;
 
@@ -71,39 +72,40 @@ namespace Microsoft.Build.Evaluation
         /// After successful parsing, call <see cref="LogWarnings"/> to report them.
         /// </remarks>
         internal ParsedCondition Parse(
-            string expression,
-            ParserOptions optionSettings,
-            ElementLocation elementLocation,
+            string text,
+            ParserOptions options,
+            IElementLocation location,
             LoggingContext loggingContext = null)
         {
             // We currently have no support (and no scenarios) for disallowing property references
             // in Conditions.
-            Assumed.True((optionSettings & ParserOptions.AllowProperties) != 0, "Properties should always be allowed.");
+            Assumed.True((options & ParserOptions.AllowProperties) != 0, "Properties should always be allowed.");
 
-            _options = optionSettings;
-            _elementLocation = elementLocation;
+            _text = text;
+            _options = options;
+            _location = location;
             StringNodeStateCount = 0;
             _hasMixedAndOr = false;
 
             try
             {
-                _lexer = new Scanner(expression, _options);
+                _lexer = new Scanner(text, _options);
 
                 if (!_lexer.Advance())
                 {
-                    return ThrowScannerError<ParsedCondition>(expression);
+                    return ThrowScannerError<ParsedCondition>();
                 }
 
-                GenericExpressionNode node = Expr(expression);
+                GenericExpressionNode node = Expr();
 
                 return _lexer.IsNext(Token.TokenType.EndOfInput)
                     ? new ParsedCondition(node, new NodeStateLayout(StringNodeStateCount))
-                    : ThrowUnexpectedToken<ParsedCondition>(expression);
+                    : ThrowUnexpectedToken<ParsedCondition>();
             }
             catch (InvalidProjectFileException)
             {
                 // Failed parses cannot be published, so their diagnostics belong to this caller.
-                LogWarnings(expression, loggingContext);
+                LogWarnings(loggingContext);
                 throw;
             }
         }
@@ -111,16 +113,16 @@ namespace Microsoft.Build.Evaluation
         /// <summary>
         /// Reports compatibility warnings recorded by the most recent parse.
         /// </summary>
-        internal void LogWarnings(string expression, LoggingContext loggingContext)
+        internal void LogWarnings(LoggingContext loggingContext)
         {
             if (_hasMixedAndOr && loggingContext is not null)
             {
                 loggingContext.LoggingService.LogWarning(
                     loggingContext.BuildEventContext,
                     DiagnosticSubcategory.None,
-                    _elementLocation,
+                    _location,
                     ResourceNames.ConditionMaybeEvaluatedIncorrectly,
-                    expression);
+                    _text);
             }
         }
 
@@ -129,16 +131,16 @@ namespace Microsoft.Build.Evaluation
         //    See grammar for how the following methods relate to each
         //    other.
         //
-        private GenericExpressionNode Expr(string expression)
+        private GenericExpressionNode Expr()
         {
             // Track mixes like "A Or B And C" so we can warn users
             // to make the grouping explicit with parentheses.
             bool hasAnd = false;
             bool hasOr = false;
-            GenericExpressionNode node = BooleanTerm(expression, ref hasAnd);
+            GenericExpressionNode node = BooleanTerm(ref hasAnd);
             if (!_lexer.IsNext(Token.TokenType.EndOfInput))
             {
-                node = ExprPrime(expression, node, ref hasAnd, ref hasOr);
+                node = ExprPrime(node, ref hasAnd, ref hasOr);
             }
 
             _hasMixedAndOr |= hasAnd && hasOr;
@@ -146,21 +148,21 @@ namespace Microsoft.Build.Evaluation
             return node;
         }
 
-        private GenericExpressionNode ExprPrime(string expression, GenericExpressionNode lhs, ref bool hasAnd, ref bool hasOr)
+        private GenericExpressionNode ExprPrime(GenericExpressionNode lhs, ref bool hasAnd, ref bool hasOr)
         {
-            if (Same(expression, Token.TokenType.EndOfInput))
+            if (Same(Token.TokenType.EndOfInput))
             {
                 return lhs;
             }
 
-            if (Same(expression, Token.TokenType.Or))
+            if (Same(Token.TokenType.Or))
             {
                 hasOr = true;
                 OperatorExpressionNode orNode = new OrExpressionNode();
-                GenericExpressionNode rhs = BooleanTerm(expression, ref hasAnd);
+                GenericExpressionNode rhs = BooleanTerm(ref hasAnd);
                 orNode.LeftChild = lhs;
                 orNode.RightChild = rhs;
-                return ExprPrime(expression, orNode, ref hasAnd, ref hasOr);
+                return ExprPrime(orNode, ref hasAnd, ref hasOr);
             }
 
             // I think this is ok.  ExprPrime always shows up at
@@ -169,97 +171,97 @@ namespace Microsoft.Build.Evaluation
             return lhs;
         }
 
-        private GenericExpressionNode BooleanTerm(string expression, ref bool hasAnd)
+        private GenericExpressionNode BooleanTerm(ref bool hasAnd)
         {
-            GenericExpressionNode node = RelationalExpr(expression);
+            GenericExpressionNode node = RelationalExpr();
 
             if (node == null)
             {
-                return ThrowUnexpectedToken<GenericExpressionNode>(expression);
+                return ThrowUnexpectedToken<GenericExpressionNode>();
             }
 
             if (!_lexer.IsNext(Token.TokenType.EndOfInput))
             {
-                node = BooleanTermPrime(expression, node, ref hasAnd);
+                node = BooleanTermPrime(node, ref hasAnd);
             }
 
             return node;
         }
 
-        private GenericExpressionNode BooleanTermPrime(string expression, GenericExpressionNode lhs, ref bool hasAnd)
+        private GenericExpressionNode BooleanTermPrime(GenericExpressionNode lhs, ref bool hasAnd)
         {
             if (_lexer.IsNext(Token.TokenType.EndOfInput))
             {
                 return lhs;
             }
 
-            if (Same(expression, Token.TokenType.And))
+            if (Same(Token.TokenType.And))
             {
                 hasAnd = true;
-                GenericExpressionNode rhs = RelationalExpr(expression);
+                GenericExpressionNode rhs = RelationalExpr();
                 if (rhs == null)
                 {
-                    return ThrowUnexpectedToken<GenericExpressionNode>(expression);
+                    return ThrowUnexpectedToken<GenericExpressionNode>();
                 }
 
                 OperatorExpressionNode andNode = new AndExpressionNode();
                 andNode.LeftChild = lhs;
                 andNode.RightChild = rhs;
-                return BooleanTermPrime(expression, andNode, ref hasAnd);
+                return BooleanTermPrime(andNode, ref hasAnd);
             }
 
             // Should this be error case?
             return lhs;
         }
 
-        private GenericExpressionNode RelationalExpr(string expression)
+        private GenericExpressionNode RelationalExpr()
         {
-            GenericExpressionNode lhs = Factor(expression);
+            GenericExpressionNode lhs = Factor();
             if (lhs == null)
             {
-                return ThrowUnexpectedToken<GenericExpressionNode>(expression);
+                return ThrowUnexpectedToken<GenericExpressionNode>();
             }
 
-            OperatorExpressionNode node = RelationalOperation(expression);
+            OperatorExpressionNode node = RelationalOperation();
             if (node == null)
             {
                 return lhs;
             }
 
-            GenericExpressionNode rhs = Factor(expression);
+            GenericExpressionNode rhs = Factor();
             node.LeftChild = lhs;
             node.RightChild = rhs;
             return node;
         }
 
-        private OperatorExpressionNode RelationalOperation(string expression)
+        private OperatorExpressionNode RelationalOperation()
         {
-            if (Same(expression, Token.TokenType.LessThan))
+            if (Same(Token.TokenType.LessThan))
             {
                 return new LessThanExpressionNode();
             }
 
-            if (Same(expression, Token.TokenType.GreaterThan))
+            if (Same(Token.TokenType.GreaterThan))
             {
                 return new GreaterThanExpressionNode();
             }
 
-            if (Same(expression, Token.TokenType.LessThanOrEqualTo))
+            if (Same(Token.TokenType.LessThanOrEqualTo))
             {
                 return new LessThanOrEqualExpressionNode();
             }
 
-            if (Same(expression, Token.TokenType.GreaterThanOrEqualTo))
+            if (Same(Token.TokenType.GreaterThanOrEqualTo))
             {
                 return new GreaterThanOrEqualExpressionNode();
             }
 
-            if (Same(expression, Token.TokenType.EqualTo))
+            if (Same(Token.TokenType.EqualTo))
             {
                 return new EqualExpressionNode();
             }
 
-            if (Same(expression, Token.TokenType.NotEqualTo))
+            if (Same(Token.TokenType.NotEqualTo))
             {
                 return new NotEqualExpressionNode();
             }
@@ -267,10 +269,10 @@ namespace Microsoft.Build.Evaluation
             return null;
         }
 
-        private GenericExpressionNode Factor(string expression)
+        private GenericExpressionNode Factor()
         {
             // Checks for TokenTypes String, Numeric, Property, ItemMetadata, and ItemList.
-            GenericExpressionNode arg = Arg(expression);
+            GenericExpressionNode arg = Arg();
 
             // If it's one of those, return it.
             if (arg != null)
@@ -280,90 +282,90 @@ namespace Microsoft.Build.Evaluation
 
             // If it's not one of those, check for other TokenTypes.
             Token current = _lexer.CurrentToken;
-            if (Same(expression, Token.TokenType.Function))
+            if (Same(Token.TokenType.Function))
             {
                 // Same() moves past the '(' as well as checking it, so call it outside the assertion
-                bool hasLeftParenthesis = Same(expression, Token.TokenType.LeftParenthesis);
+                bool hasLeftParenthesis = Same(Token.TokenType.LeftParenthesis);
 
                 // The scanner only creates a Function token when '(' comes next
                 Assumed.True(hasLeftParenthesis, "A function token must be followed by a left parenthesis.");
 
                 var arglist = new List<GenericExpressionNode>();
 
-                Arglist(expression, arglist);
+                Arglist(arglist);
 
-                return Same(expression, Token.TokenType.RightParenthesis)
+                return Same(Token.TokenType.RightParenthesis)
                     ? new FunctionCallExpressionNode(current.String, arglist)
-                    : ThrowUnexpectedToken<GenericExpressionNode>(expression);
+                    : ThrowUnexpectedToken<GenericExpressionNode>();
             }
 
-            if (Same(expression, Token.TokenType.LeftParenthesis))
+            if (Same(Token.TokenType.LeftParenthesis))
             {
-                GenericExpressionNode child = Expr(expression);
-                return Same(expression, Token.TokenType.RightParenthesis)
+                GenericExpressionNode child = Expr();
+                return Same(Token.TokenType.RightParenthesis)
                     ? child
-                    : ThrowUnexpectedToken<GenericExpressionNode>(expression);
+                    : ThrowUnexpectedToken<GenericExpressionNode>();
             }
 
-            if (Same(expression, Token.TokenType.Not))
+            if (Same(Token.TokenType.Not))
             {
                 OperatorExpressionNode notNode = new NotExpressionNode();
-                GenericExpressionNode expr = Factor(expression);
+                GenericExpressionNode expr = Factor();
                 if (expr == null)
                 {
-                    return ThrowUnexpectedToken<GenericExpressionNode>(expression);
+                    return ThrowUnexpectedToken<GenericExpressionNode>();
                 }
 
                 notNode.LeftChild = expr;
                 return notNode;
             }
 
-            return ThrowUnexpectedToken<GenericExpressionNode>(expression);
+            return ThrowUnexpectedToken<GenericExpressionNode>();
         }
 
-        private void Arglist(string expression, List<GenericExpressionNode> arglist)
+        private void Arglist(List<GenericExpressionNode> arglist)
         {
             if (!_lexer.IsNext(Token.TokenType.RightParenthesis))
             {
-                Args(expression, arglist);
+                Args(arglist);
             }
         }
 
-        private void Args(string expression, List<GenericExpressionNode> arglist)
+        private void Args(List<GenericExpressionNode> arglist)
         {
-            GenericExpressionNode arg = Arg(expression);
+            GenericExpressionNode arg = Arg();
             arglist.Add(arg);
-            if (Same(expression, Token.TokenType.Comma))
+            if (Same(Token.TokenType.Comma))
             {
-                Args(expression, arglist);
+                Args(arglist);
             }
         }
 
-        private GenericExpressionNode Arg(string expression)
+        private GenericExpressionNode Arg()
         {
             Token current = _lexer.CurrentToken;
 
-            if (Same(expression, Token.TokenType.String))
+            if (Same(Token.TokenType.String))
             {
                 return CreateStringNode(current.String, current.Expandable);
             }
 
-            if (Same(expression, Token.TokenType.Numeric))
+            if (Same(Token.TokenType.Numeric))
             {
                 return new NumericExpressionNode(current.String);
             }
 
-            if (Same(expression, Token.TokenType.Property))
+            if (Same(Token.TokenType.Property))
             {
                 return CreateStringNode(current.String, expandable: true);
             }
 
-            if (Same(expression, Token.TokenType.ItemMetadata))
+            if (Same(Token.TokenType.ItemMetadata))
             {
                 return CreateStringNode(current.String, expandable: true);
             }
 
-            if (Same(expression, Token.TokenType.ItemList))
+            if (Same(Token.TokenType.ItemList))
             {
                 return CreateStringNode(current.String, expandable: true);
             }
@@ -375,70 +377,66 @@ namespace Microsoft.Build.Evaluation
         private StringExpressionNode CreateStringNode(string value, bool expandable)
             => new(value, expandable, expandable ? StringNodeStateCount++ : -1);
 
-        private bool Same(string expression, Token.TokenType token)
-            => _lexer.IsNext(token) && (_lexer.Advance() || ThrowScannerError<bool>(expression));
+        private bool Same(Token.TokenType token)
+            => _lexer.IsNext(token) && (_lexer.Advance() || ThrowScannerError<bool>());
 
         /// <summary>
         ///  Throws an <see cref="InvalidProjectFileException"/> for the error that the scanner recorded.
         /// </summary>
-        /// <param name="expression">The condition expression being parsed.</param>
         [DoesNotReturn]
-        private void ThrowScannerError(string expression)
+        private void ThrowScannerError()
         {
             _errorPosition = _lexer.ErrorPosition;
 
             // Only some scanner errors have detail text, such as the unexpected character.
             if (_lexer.ErrorDetail != null)
             {
-                ProjectErrorUtilities.ThrowInvalidProject(_elementLocation, _lexer.ErrorResource, expression, _errorPosition, _lexer.ErrorDetail);
+                ProjectErrorUtilities.ThrowInvalidProject(_location, _lexer.ErrorResource, _text, _errorPosition, _lexer.ErrorDetail);
             }
             else
             {
-                ProjectErrorUtilities.ThrowInvalidProject(_elementLocation, _lexer.ErrorResource, expression, _errorPosition);
+                ProjectErrorUtilities.ThrowInvalidProject(_location, _lexer.ErrorResource, _text, _errorPosition);
             }
         }
 
         /// <summary>
         ///  Throws an <see cref="InvalidProjectFileException"/> for the error that the scanner recorded.
         /// </summary>
-        /// <param name="expression">The condition expression being parsed.</param>
         /// <remarks>
         ///  This is never inlined. When the x86 .NET Framework JIT inlines it, every caller zero-fills a stack slot on
         ///  entry for the unused <see langword="default"/> return value, even though the error path doesn't run.
         /// </remarks>
         [DoesNotReturn]
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private T ThrowScannerError<T>(string expression)
+        private T ThrowScannerError<T>()
         {
-            ThrowScannerError(expression);
+            ThrowScannerError();
             return default;
         }
 
         /// <summary>
         ///  Throws an <see cref="InvalidProjectFileException"/> reporting the next token as unexpected.
         /// </summary>
-        /// <param name="expression">The condition expression being parsed.</param>
         [DoesNotReturn]
-        private void ThrowUnexpectedToken(string expression)
+        private void ThrowUnexpectedToken()
         {
             // Error positions are reported to users as one-based.
             _errorPosition = _lexer.TokenPosition + 1;
             ProjectErrorUtilities.ThrowInvalidProject(
-                _elementLocation, ResourceNames.UnexpectedTokenInCondition, expression, _lexer.IsNextString(), _errorPosition);
+                _location, ResourceNames.UnexpectedTokenInCondition, _text, _lexer.IsNextString(), _errorPosition);
         }
 
         /// <summary>
         ///  Throws an <see cref="InvalidProjectFileException"/> reporting the next token as unexpected.
         /// </summary>
-        /// <param name="expression">The condition expression being parsed.</param>
         /// <remarks>
         ///  This is never inlined, for the same reason as <see cref="ThrowScannerError{T}"/>.
         /// </remarks>
         [DoesNotReturn]
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private T ThrowUnexpectedToken<T>(string expression)
+        private T ThrowUnexpectedToken<T>()
         {
-            ThrowUnexpectedToken(expression);
+            ThrowUnexpectedToken();
             return default;
         }
     }
