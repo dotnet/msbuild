@@ -164,7 +164,7 @@ Lastly, a `PlatformLookupTable` may need to be defined for more complex scenario
 ### References between managed and unmanaged projects
 Some cases of `ProjectReference`s require a `$(PlatformLookupTable)` to correctly determine what a referenced project should build as. References between managed and unmanaged projects also get a default lookup table that can be opted out of by setting the property `UseDefaultPlatformLookupTables` to false. See the table below for details.
 
-Note: Defining a `PlatformLookupTable` overrides the default mapping.
+Note: Defining a `$(PlatformLookupTable)` property overrides the default mapping. `PlatformLookupTable` metadata on a `ProjectReference` is combined with the default mapping, and its entries take priority for any platform that both define.
 | Project Reference Type | `PlatformLookupTable` Required? | Notes |
 | :--  | :-: | :-: |
 | Unmanaged -> Unmanaged | No |  |

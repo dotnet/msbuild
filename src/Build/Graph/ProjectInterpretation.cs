@@ -283,22 +283,26 @@ namespace Microsoft.Build.Graph
         /// <summary>
         /// Gets the platform lookup table for a single ProjectReference, the same way the
         /// _GetProjectReferencePlatformProperties target does: the PlatformLookupTable metadata on the item,
-        /// replaced by a default table for references between managed and C++ projects when the referencing
-        /// project doesn't define its own PlatformLookupTable property.
+        /// preceded by a default table for references between managed and C++ projects when the referencing
+        /// project doesn't define its own PlatformLookupTable property. Later entries win, so the metadata
+        /// overrides the default table.
         /// </summary>
         private static string GetProjectReferencePlatformLookupTable(ProjectItemInstance projectReferenceItem, ProjectInstance requesterInstance, ProjectInstance referenceInstance)
         {
+            string projectReferenceLookupTable = projectReferenceItem.GetMetadataValue(PlatformLookupTableMetadataName);
+
             if (requesterInstance.GetEngineRequiredPropertyValue(PlatformLookupTableMetadataName).Length == 0
                 && string.Equals(requesterInstance.GetEngineRequiredPropertyValue(UseDefaultPlatformLookupTablesPropertyName), "true", StringComparison.OrdinalIgnoreCase))
             {
                 bool requesterIsNative = IsVcxOrNativeProj(requesterInstance);
                 if (requesterIsNative != IsVcxOrNativeProj(referenceInstance))
                 {
-                    return requesterIsNative ? "Win32=x86" : "x86=Win32";
+                    string defaultLookupTable = requesterIsNative ? "Win32=x86" : "x86=Win32";
+                    return projectReferenceLookupTable.Length == 0 ? defaultLookupTable : $"{defaultLookupTable};{projectReferenceLookupTable}";
                 }
             }
 
-            return projectReferenceItem.GetMetadataValue(PlatformLookupTableMetadataName);
+            return projectReferenceLookupTable;
         }
 
         private static bool IsVcxOrNativeProj(ProjectInstance projectInstance)

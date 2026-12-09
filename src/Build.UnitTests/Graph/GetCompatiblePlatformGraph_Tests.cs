@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Microsoft.Build.Evaluation;
+using Microsoft.Build.Execution;
 using Microsoft.Build.UnitTests;
 using Shouldly;
 using Xunit;
@@ -23,6 +24,12 @@ namespace Microsoft.Build.Graph.UnitTests
     /// </summary>
     public class ProjectGraphSetPlatformTests
     {
+        private readonly ITestOutputHelper _output;
+
+        public ProjectGraphSetPlatformTests(ITestOutputHelper output)
+        {
+            _output = output;
+        }
 
         [Fact]
         public void ValidateGlobalPropertyCopyByValueNotReference()
@@ -451,8 +458,10 @@ namespace Microsoft.Build.Graph.UnitTests
         [InlineData(".csproj", "x86", "true", "x86=x64", null, ".vcxproj", null, "x64")]
         [InlineData(".csproj", "x64", "true", null, null, ".vcxproj", "false", null)]
         [InlineData(".vcxproj", "Win32", "true", null, null, ".csproj", null, "x86")]
+        [InlineData(".vcxproj", "Win32", "true", null, "Win32=x64", ".csproj", null, "x64")]
         [InlineData(".vcxproj", "x64", "true", null, null, ".vcxproj", null, "x64")]
-        [InlineData(".csproj", "x86", "true", null, "x86=x64", ".vcxproj", null, "Win32")]
+        [InlineData(".csproj", "x86", "true", null, "x86=x64", ".vcxproj", null, "x64")]
+        [InlineData(".csproj", "x86", "true", null, "AnyCPU=x64", ".vcxproj", null, "Win32")]
         [InlineData(".csproj", "x86", "false", null, "x86=x64", ".vcxproj", null, "x64")]
         [InlineData(".csproj", "x86", "true", "x86=Win32", "x86=x64", ".vcxproj", null, "x64")]
         public void NegotiatesPlatformOfNativeProjectReferences(
@@ -512,6 +521,105 @@ namespace Microsoft.Build.Graph.UnitTests
             ProjectGraphNode referencedNode = graph.ProjectNodes.Where(node => node.ProjectInstance.FullPath == referencedProject.Path).ShouldHaveSingleItem();
             referencedNode.ProjectInstance.GlobalProperties.TryGetValue("Platform", out string platform);
             platform.ShouldBe(expectedPlatform);
+        }
+
+        // Runs the real targets in Microsoft.Common.targets and the static graph against the same projects to make sure both
+        // combine a ProjectReference's PlatformLookupTable metadata with the default managed -> C++ table, with the metadata winning.
+        [Theory]
+        [InlineData("x86", null, "Win32")]
+        [InlineData("x86", "x86=x64", "x64")]
+        [InlineData("x86", "AnyCPU=x64", "Win32")]
+        [InlineData("AnyCPU", "AnyCPU=Win32", "Win32")]
+        public void ProjectReferencePlatformLookupTableMetadataOverridesDefaultTable(
+            string referencingPlatform,
+            string projectReferencePlatformLookupTable,
+            string expectedPlatform)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+
+            TransientTestFile referencedProject = env.CreateFile(folder, "Referenced.vcxproj", """
+                <Project>
+                    <PropertyGroup>
+                        <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
+                        <Platform Condition="'$(Platform)' == ''">ARM64</Platform>
+                        <OutputPath>bin\</OutputPath>
+                    </PropertyGroup>
+                    <ItemGroup>
+                        <ProjectConfiguration Include="Debug|Win32" Platform="Win32" />
+                        <ProjectConfiguration Include="Debug|x64" Platform="x64" />
+                        <ProjectConfiguration Include="Debug|ARM64" Platform="ARM64" />
+                    </ItemGroup>
+                    <Import Project="$(MSBuildToolsPath)\Microsoft.Common.targets" />
+                </Project>
+                """);
+
+            TransientTestFile referencingProject = env.CreateFile(folder, "Referencing.csproj", $"""
+                <Project>
+                    <PropertyGroup>
+                        <EnableDynamicPlatformResolution>true</EnableDynamicPlatformResolution>
+                        <Configuration>Debug</Configuration>
+                        <Platform>{referencingPlatform}</Platform>
+                        <OutputPath>bin\</OutputPath>
+                    </PropertyGroup>
+                    <ItemGroup>
+                        <ProjectReference Include="{referencedProject.Path}" PlatformLookupTable="{projectReferencePlatformLookupTable}" />
+                    </ItemGroup>
+                    <Import Project="$(MSBuildToolsPath)\Microsoft.Common.targets" />
+                </Project>
+                """);
+
+            ProjectCollection projectCollection = env.CreateProjectCollection().Collection;
+            MockLogger logger = new(_output);
+
+            ProjectInstance referencingInstance = new(referencingProject.Path, null, null, projectCollection);
+            referencingInstance.Build(["PrepareProjectReferences"], [logger]).ShouldBeTrue();
+            logger.AssertNoErrors();
+            logger.AssertNoWarnings();
+            referencingInstance.GetItems("_MSBuildProjectReferenceExistent").ShouldHaveSingleItem()
+                .GetMetadataValue("SetPlatform").ShouldBe($"Platform={expectedPlatform}");
+
+            ProjectGraph graph = new(referencingProject.Path, projectCollection);
+            ProjectGraphNode referencedNode = graph.ProjectNodes.Where(node => node.ProjectInstance.FullPath == referencedProject.Path).ShouldHaveSingleItem();
+            referencedNode.ProjectInstance.GlobalProperties.TryGetValue("Platform", out string platform);
+            platform.ShouldBe(expectedPlatform);
+        }
+
+        // A C++ project referencing a managed project calls a NuGet task in _GetProjectReferenceTargetFrameworkProperties, which isn't
+        // available here, so this seeds the item that target would produce and runs _GetProjectReferencePlatformProperties directly.
+        [Theory]
+        [InlineData(null, "x86")]
+        [InlineData("Win32=x64", "x64")]
+        [InlineData("ARM64=x64", "x86")]
+        public void ProjectReferencePlatformLookupTableMetadataOverridesDefaultTableForCppToManagedReference(
+            string projectReferencePlatformLookupTable,
+            string expectedPlatform)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+
+            TransientTestFile referencingProject = env.CreateFile(folder, "Referencing.vcxproj", $"""
+                <Project>
+                    <PropertyGroup>
+                        <EnableDynamicPlatformResolution>true</EnableDynamicPlatformResolution>
+                        <Configuration>Debug</Configuration>
+                        <Platform>Win32</Platform>
+                        <OutputPath>bin\</OutputPath>
+                    </PropertyGroup>
+                    <ItemGroup>
+                        <_MSBuildProjectReferenceExistent Include="Referenced.csproj" Platforms="x86;x64" PlatformLookupTable="{projectReferencePlatformLookupTable}" />
+                    </ItemGroup>
+                    <Import Project="$(MSBuildToolsPath)\Microsoft.Common.targets" />
+                </Project>
+                """);
+
+            MockLogger logger = new(_output);
+            ProjectInstance referencingInstance = new(referencingProject.Path, null, null, env.CreateProjectCollection().Collection);
+            referencingInstance.Build(["_GetProjectReferencePlatformProperties"], [logger]).ShouldBeTrue();
+            logger.AssertNoErrors();
+            logger.AssertNoWarnings();
+            referencingInstance.GetItems("_MSBuildProjectReferenceExistent").ShouldHaveSingleItem()
+                .GetMetadataValue("SetPlatform").ShouldBe($"Platform={expectedPlatform}");
         }
     }
 }
