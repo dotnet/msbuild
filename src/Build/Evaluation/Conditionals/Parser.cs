@@ -236,42 +236,30 @@ namespace Microsoft.Build.Evaluation
 
         private OperatorExpressionNode RelationalOperation()
         {
-            if (Same(TokenKind.LessThan))
+            // Pick the node for the current token, or null if it isn't a relational operator.
+            OperatorExpressionNode node = _lexer.CurrentToken.Kind switch
             {
-                return new LessThanExpressionNode();
+                TokenKind.LessThan => new LessThanExpressionNode(),
+                TokenKind.GreaterThan => new GreaterThanExpressionNode(),
+                TokenKind.LessThanOrEqualTo => new LessThanOrEqualExpressionNode(),
+                TokenKind.GreaterThanOrEqualTo => new GreaterThanOrEqualExpressionNode(),
+                TokenKind.EqualTo => new EqualExpressionNode(),
+                TokenKind.NotEqualTo => new NotEqualExpressionNode(),
+                _ => null,
+            };
+
+            // Move past the operator only if it matched. Otherwise, leave it for the caller.
+            if (node is not null)
+            {
+                AdvanceOrThrow();
             }
 
-            if (Same(TokenKind.GreaterThan))
-            {
-                return new GreaterThanExpressionNode();
-            }
-
-            if (Same(TokenKind.LessThanOrEqualTo))
-            {
-                return new LessThanOrEqualExpressionNode();
-            }
-
-            if (Same(TokenKind.GreaterThanOrEqualTo))
-            {
-                return new GreaterThanOrEqualExpressionNode();
-            }
-
-            if (Same(TokenKind.EqualTo))
-            {
-                return new EqualExpressionNode();
-            }
-
-            if (Same(TokenKind.NotEqualTo))
-            {
-                return new NotEqualExpressionNode();
-            }
-
-            return null;
+            return node;
         }
 
         private GenericExpressionNode Factor()
         {
-            // Checks for TokenTypes String, Numeric, Property, ItemMetadata, and ItemList.
+            // Checks for the String, ExpandableString, Numeric, Property, ItemMetadata, and ItemList token kinds.
             GenericExpressionNode arg = Arg();
 
             // If it's one of those, return it.
@@ -280,7 +268,7 @@ namespace Microsoft.Build.Evaluation
                 return arg;
             }
 
-            // If it's not one of those, check for other TokenTypes.
+            // If it's not one of those, check for other token kinds.
             Token current = _lexer.CurrentToken;
             if (Same(TokenKind.Function))
             {
@@ -345,37 +333,25 @@ namespace Microsoft.Build.Evaluation
         {
             Token current = _lexer.CurrentToken;
 
-            if (Same(TokenKind.String))
+            // Pick the node for the current token, or null if it isn't an argument.
+            GenericExpressionNode node = current.Kind switch
             {
-                return CreateStringNode(current.Text, expandable: false);
+                TokenKind.String => CreateStringNode(current.Text, expandable: false),
+                TokenKind.ExpandableString => CreateStringNode(current.Text, expandable: true),
+                TokenKind.Property => CreateStringNode(current.Text, expandable: true),
+                TokenKind.ItemMetadata => CreateStringNode(current.Text, expandable: true),
+                TokenKind.ItemList => CreateStringNode(current.Text, expandable: true),
+                TokenKind.Numeric => new NumericExpressionNode(current.Text),
+                _ => null,
+            };
+
+            // Move past the token only if it matched. Otherwise, leave it for the caller.
+            if (node is not null)
+            {
+                AdvanceOrThrow();
             }
 
-            if (Same(TokenKind.ExpandableString))
-            {
-                return CreateStringNode(current.Text, expandable: true);
-            }
-
-            if (Same(TokenKind.Numeric))
-            {
-                return new NumericExpressionNode(current.Text);
-            }
-
-            if (Same(TokenKind.Property))
-            {
-                return CreateStringNode(current.Text, expandable: true);
-            }
-
-            if (Same(TokenKind.ItemMetadata))
-            {
-                return CreateStringNode(current.Text, expandable: true);
-            }
-
-            if (Same(TokenKind.ItemList))
-            {
-                return CreateStringNode(current.Text, expandable: true);
-            }
-
-            return null;
+            return node;
         }
 
         // Shared trees assign state slots only to expandable nodes; literals need no state (-1).
@@ -384,6 +360,17 @@ namespace Microsoft.Build.Evaluation
 
         private bool Same(TokenKind token)
             => _lexer.IsNext(token) && (_lexer.Advance() || ThrowScannerError<bool>());
+
+        /// <summary>
+        ///  Moves past the current token, or throws if the scanner reports an error for the next token.
+        /// </summary>
+        private void AdvanceOrThrow()
+        {
+            if (!_lexer.Advance())
+            {
+                ThrowScannerError();
+            }
+        }
 
         /// <summary>
         ///  Throws an <see cref="InvalidProjectFileException"/> for the error that the scanner recorded.
