@@ -73,6 +73,18 @@ namespace Microsoft.Build.Tasks
         public string? Compression { get; set; }
 
         /// <summary>
+        /// Gets or sets the compression level to use with <see cref="Compression"/>. Supported values are <c>Optimal</c> (the
+        /// default), <c>Fastest</c>, <c>SmallestSize</c> and <c>NoCompression</c>, matched case-insensitively, like the
+        /// <c>CompressionLevel</c> parameter of the <see cref="ZipDirectory"/> task.
+        /// This parameter is optional, and it's ignored when no compression is applied.
+        /// </summary>
+        /// <remarks>
+        /// <c>Optimal</c> balances speed and size. With <c>GZip</c>, .NET's zlib-ng implementation then creates archives that are a
+        /// few percent larger than <c>tar -z</c> does; <c>SmallestSize</c> creates smaller archives but takes longer.
+        /// </remarks>
+        public string? CompressionLevel { get; set; }
+
+        /// <summary>
         /// Gets or sets the tar entry format to use for the archive. Supported values are <c>Pax</c> (the default),
         /// <c>Ustar</c>, <c>V7</c> and <c>Gnu</c>, matched case-insensitively.
         /// This parameter is optional; when empty, <see cref="TarEntryFormat.Pax"/> is used. <c>Pax</c> archives aren't
@@ -186,6 +198,11 @@ namespace Microsoft.Build.Tasks
         /// Gets the normalized <see cref="EntryNamePrefix"/>, which ends with '/', or an empty string if no prefix was specified.
         /// </summary>
         private protected string ResolvedEntryNamePrefix { get; private set; } = string.Empty;
+
+        /// <summary>
+        /// Gets the <see cref="CompressionLevel"/> to compress the archive with.
+        /// </summary>
+        private System.IO.Compression.CompressionLevel ResolvedCompressionLevel { get; set; } = System.IO.Compression.CompressionLevel.Optimal;
 
         /// <inheritdoc cref="ICancelableTask.Cancel"/>
         public void Cancel()
@@ -619,6 +636,15 @@ namespace Microsoft.Build.Tasks
                 return false;
             }
 
+            if (!TryGetCompressionLevel(out System.IO.Compression.CompressionLevel compressionLevel))
+            {
+                Log.LogErrorWithCodeFromResources("TarTask.InvalidCompressionLevel", CompressionLevel);
+
+                return false;
+            }
+
+            ResolvedCompressionLevel = compressionLevel;
+
             if (!TryResolveOwnership(OwnerId, GroupId, OwnerName, GroupName, format, sourcePath: null, out ownership))
             {
                 return false;
@@ -666,8 +692,8 @@ namespace Microsoft.Build.Tasks
                     // TarEntryFormat so every entry is emitted in that format.
                     using Stream? compressionStream = compression switch
                     {
-                        TarDirectory.TarCompression.GZip => new GZipStream(destinationStream, CompressionLevel.Optimal),
-                        TarDirectory.TarCompression.ZStandard => new ZstandardStream(destinationStream, CompressionLevel.Optimal),
+                        TarDirectory.TarCompression.GZip => new GZipStream(destinationStream, ResolvedCompressionLevel),
+                        TarDirectory.TarCompression.ZStandard => new ZstandardStream(destinationStream, ResolvedCompressionLevel),
                         _ => null,
                     };
 
@@ -862,6 +888,33 @@ namespace Microsoft.Build.Tasks
             compression = parsed;
 
             return true;
+        }
+
+        /// <summary>
+        /// Resolves <see cref="CompressionLevel"/>. An empty value selects <see cref="System.IO.Compression.CompressionLevel.Optimal"/>.
+        /// </summary>
+        /// <returns><see langword="true"/> when the value was empty or named a supported compression level.</returns>
+        private bool TryGetCompressionLevel(out System.IO.Compression.CompressionLevel compressionLevel)
+        {
+            compressionLevel = System.IO.Compression.CompressionLevel.Optimal;
+
+            if (string.IsNullOrWhiteSpace(CompressionLevel))
+            {
+                return true;
+            }
+
+            // Only accept the names: Enum.TryParse also accepts numbers, which would make undefined levels valid.
+            foreach (System.IO.Compression.CompressionLevel level in Enum.GetValues<System.IO.Compression.CompressionLevel>())
+            {
+                if (StringComparer.OrdinalIgnoreCase.Equals(CompressionLevel.Trim(), level.ToString()))
+                {
+                    compressionLevel = level;
+
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>

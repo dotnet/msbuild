@@ -331,6 +331,71 @@ namespace Microsoft.Build.Tasks.UnitTests
             }
         }
 
+        [Theory]
+        [InlineData(TarDirectory.TarCompression.GZip)]
+        [InlineData(TarDirectory.TarCompression.ZStandard)]
+        public void CompressionLevelIsApplied(TarDirectory.TarCompression compression)
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            Random random = new(42);
+            string[] words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa"];
+            testEnvironment.CreateFile(sourceFolder, "words.txt", string.Join(" ", Enumerable.Range(0, 100_000).Select(_ => words[random.Next(words.Length)] + random.Next(100))));
+
+            long CreateArchive(string? compressionLevel)
+            {
+                string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar");
+
+                TarDirectory tarDirectory = new TarDirectory
+                {
+                    BuildEngine = _mockEngine,
+                    Compression = compression.ToString(),
+                    CompressionLevel = compressionLevel,
+                    DestinationFile = new TaskItem(tarFilePath),
+                    SourceDirectory = new TaskItem(sourceFolder.Path),
+                    TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                };
+
+                tarDirectory.Execute().ShouldBeTrue(_mockEngine.Log);
+                GetTarEntryNames(tarFilePath, compression).ShouldBe(["words.txt"]);
+
+                return new FileInfo(tarFilePath).Length;
+            }
+
+            long optimal = CreateArchive(compressionLevel: null);
+            CreateArchive("optimal").ShouldBe(optimal);
+            CreateArchive(nameof(System.IO.Compression.CompressionLevel.SmallestSize)).ShouldBeLessThan(optimal);
+            CreateArchive(nameof(System.IO.Compression.CompressionLevel.NoCompression)).ShouldBeGreaterThan(optimal);
+        }
+
+        [Theory]
+        [InlineData("NotARealLevel")]
+        [InlineData("1")]
+        public void InvalidCompressionLevelLogsError(string compressionLevel)
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+
+            TransientTestFolder sourceFolder = testEnvironment.CreateFolder(createFolder: true);
+            testEnvironment.CreateFile(sourceFolder, "file.txt", "content");
+            string tarFilePath = Path.Combine(testEnvironment.CreateFolder(createFolder: true).Path, "test.tar.gz");
+
+            TarDirectory tarDirectory = new TarDirectory
+            {
+                BuildEngine = _mockEngine,
+                Compression = nameof(TarDirectory.TarCompression.GZip),
+                CompressionLevel = compressionLevel,
+                DestinationFile = new TaskItem(tarFilePath),
+                SourceDirectory = new TaskItem(sourceFolder.Path),
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+            };
+
+            tarDirectory.Execute().ShouldBeFalse(_mockEngine.Log);
+
+            _mockEngine.Log.ShouldContain("MSB4349", customMessage: _mockEngine.Log);
+            File.Exists(tarFilePath).ShouldBeFalse();
+        }
+
         [Fact]
         public void UnknownFormatFallsBackToPax()
         {

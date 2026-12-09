@@ -3140,6 +3140,10 @@
     <value>MSB4348: The EntryNamePrefix value "{0}" is not valid. Specify a relative directory path in the archive, for example "./" or "archive/", without ".." segments or a drive.</value>
     <comment>{StrBegin="MSB4348: "}{0} is the specified value. "EntryNamePrefix" is a parameter name and should not be translated.</comment>
   </data>
+  <data name="TarTask.InvalidCompressionLevel">
+    <value>MSB4349: The CompressionLevel value "{0}" is not valid. Specify one of "Optimal", "Fastest", "SmallestSize" or "NoCompression".</value>
+    <comment>{StrBegin="MSB4349: "}{0} is the specified value. "CompressionLevel" is a parameter name, and "Optimal", "Fastest", "SmallestSize" and "NoCompression" are its values; none should be translated.</comment>
+  </data>
   <data name="TarFiles.ReasonNoArchivePath">
     <value>Its path in the archive can't be determined because it has no ArchivePath metadata and isn't under the SourceFilesRoot directory. Set its ArchivePath metadata, or set SourceFilesRoot to a directory that contains it.</value>
     <comment>"ArchivePath" is a metadata name and "SourceFilesRoot" a parameter name; neither should be translated.</comment>
