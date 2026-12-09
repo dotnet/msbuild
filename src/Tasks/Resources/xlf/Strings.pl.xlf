@@ -519,6 +519,11 @@
         <target state="translated">Polecenie „{0}” zostało zakończone przez kod {1}.</target>
         <note />
       </trans-unit>
+      <trans-unit id="Exec.InvalidProcessPriority">
+        <source>MSB3078: The process priority "{0}" is invalid. Specify one of Idle, BelowNormal, Normal, AboveNormal, High or RealTime.</source>
+        <target state="new">MSB3078: The process priority "{0}" is invalid. Specify one of Idle, BelowNormal, Normal, AboveNormal, High or RealTime.</target>
+        <note>{StrBegin="MSB3078: "}LOCALIZATION: "Idle", "BelowNormal", "Normal", "AboveNormal", "High" and "RealTime" should not be localized.</note>
+      </trans-unit>
       <trans-unit id="Exec.InvalidRegex">
         <source>MSB3076: The regular expression "{0}" that was supplied is invalid. {1}</source>
         <target state="translated">MSB3076: Podane wyrażenie regularne „{0}” jest nieprawidłowe. {1}</target>
