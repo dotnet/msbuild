@@ -152,6 +152,7 @@ namespace Microsoft.Build.UnitTests
         [InlineData("%(a.b) == ''", ResourceNames.CustomMetadataNotAllowedInThisConditional, "MSB4191", 5, "b")]
         [InlineData("%(Filename) == ''", ResourceNames.BuiltInMetadataNotAllowedInThisConditional, "MSB4190", 3, "Filename")]
         [InlineData("'%(a.Filename)' == ''", ResourceNames.BuiltInMetadataNotAllowedInThisConditional, "MSB4190", 6, "Filename")]
+        [InlineData("'%(x", ResourceNames.CustomMetadataNotAllowedInThisConditional, "MSB4191", 4, "x")]
         public void ItemMetadataNotAllowed(string expression, string resourceName, string errorCode, int errorPosition, string metadataName)
         {
             Scanner scanner = new(expression, ParserOptions.AllowProperties);

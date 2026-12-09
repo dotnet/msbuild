@@ -241,7 +241,7 @@ namespace Microsoft.Build.Evaluation
                         return true;
 
                     case '\'':
-                        if (!ParseQuotedString())
+                        if (!TryParseQuotedString())
                         {
                             return false;
                         }
@@ -652,71 +652,96 @@ namespace Microsoft.Build.Evaluation
         }
 
         /// <summary>
-        /// Parse any part of the conditional expression that is quoted. It may contain a property, item, or
-        /// metadata element that needs expansion during evaluation.
+        ///  Parses a quoted string starting at the opening quote at the current position.
         /// </summary>
-        private bool ParseQuotedString()
+        /// <returns>
+        ///  <see langword="true"/> if the quoted string was parsed successfully; otherwise, <see langword="false"/>.
+        /// </returns>
+        /// <remarks>
+        ///  The string may contain property, item list, or item metadata references that need expansion during evaluation.
+        ///  Item metadata and item lists are checked against the parser options. Quotes inside an item list don't end the string.
+        /// </remarks>
+        private bool TryParseQuotedString()
         {
             int start = _position;
             _position++;
+
             bool expandable = false;
-            while (_position < _text.Length && _text[_position] != '\'')
+
+            while (_position < _text.Length)
             {
-                // Standalone percent-sign must be allowed within a condition because it's
-                // needed to escape special characters.  However, percent-sign followed
-                // by open-parenthesis is an indication of an item metadata reference, and
-                // that is only allowed in certain contexts.
-                if (_text[_position] == '%' && _position + 1 < _text.Length && _text[_position + 1] == '(')
+                char ch = _text[_position];
+
+                if (ch == '\'')
                 {
-                    expandable = true;
-                    int nameLength = 0;
-
-                    int endOfName = _text.IndexOf(')', _position) - 1;
-                    if (endOfName < 0)
-                    {
-                        endOfName = _text.Length - 1;
-                    }
-
-                    // If it's %(a.b) the name is just 'b'
-                    if (_position + 3 < _text.Length)
-                    {
-                        nameLength = endOfName - _position - 2 + 1;
-                    }
-
-                    if (!CheckForUnexpectedMetadata(_position + 2, nameLength))
-                    {
-                        return false;
-                    }
+                    break;
                 }
-                else if (_text[_position] == '@' && _position + 1 < _text.Length && _text[_position + 1] == '(')
-                {
-                    expandable = true;
 
-                    // If the caller specified that he DOESN'T want to allow item lists ...
-                    if ((_options & ParserOptions.AllowItemLists) == 0)
-                    {
-                        SetError(ResourceNames.ItemListNotAllowedInThisConditional, _position);
-                        return false;
-                    }
+                switch (ch)
+                {
+                    case '%':
+                        // A '%' may start an escape sequence such as "%3B", so the string needs expanding.
+                        expandable = true;
 
-                    // Item lists have to be parsed because of the replacement syntax e.g. @(Foo,'_').
-                    // I have to know how to parse those so I can skip over the tic marks.  I don't
-                    // have to do that with other things like propertygroups, hence itemlists are
-                    // treated specially.
-                    //
-                    // The result is ignored. On failure, _position is at the end of the text, so the loop
-                    // ends and the unclosed quote error is reported.
-                    TryScanItemList();
-                    continue;
-                }
-                else if (_text[_position] == '$' && _position + 1 < _text.Length && _text[_position + 1] == '(')
-                {
-                    expandable = true;
-                }
-                else if (_text[_position] == '%')
-                {
-                    // There may be some escaped characters in the expression
-                    expandable = true;
+                        // "%(" starts an item metadata reference, which the parser options may not allow.
+                        if (IsNext('('))
+                        {
+                            // Move past the "%(" to the start of the name.
+                            _position += 2;
+
+                            // Use the first ')' to choose the name to check. This is only a best guess: the ')' might
+                            // be past the closing quote of this string, or there might not be one at all, in which
+                            // case the name runs to the end of the text.
+                            int closeParen = _text.IndexOf(')', _position);
+                            if (closeParen < 0)
+                            {
+                                closeParen = _text.Length;
+                            }
+
+                            // CheckForUnexpectedMetadata only checks whether built-in or custom metadata is allowed.
+                            // It doesn't check that the range is a well-formed reference.
+                            if (!CheckForUnexpectedMetadata(_position, closeParen - _position))
+                            {
+                                return false;
+                            }
+
+                            // Since the reference hasn't been validated, don't jump to closeParen. Keep scanning from
+                            // the start of the name so that the closing quote and any other references are still
+                            // found. _position is already past the "%(", so skip the _position++ at the bottom of the
+                            // loop.
+                            continue;
+                        }
+
+                        break;
+
+                    case '@' when IsNext('('):
+                        // "@(" starts an item list reference, which needs expanding.
+                        expandable = true;
+
+                        // The parser options may not allow item lists here.
+                        if ((_options & ParserOptions.AllowItemLists) == 0)
+                        {
+                            SetError(ResourceNames.ItemListNotAllowedInThisConditional, _position);
+                            return false;
+                        }
+
+                        // Unlike property and metadata references, an item list can contain quotes, as in
+                        // @(Foo, ';') or @(Foo->'%(Bar)'). Those quotes must not end this string, so scan past
+                        // the whole item list.
+                        //
+                        // The result is ignored on purpose. On success, _position is just past the ')'. On failure,
+                        // _position is at the end of the text, so the loop ends and the unclosed quote error is
+                        // reported. Either way, _position has already moved, so skip the _position++ at the bottom
+                        // of the loop.
+                        _ = TryScanItemList();
+                        continue;
+
+                    case '$' when !expandable && IsNext('('):
+                        expandable = true;
+
+                        // Move past the "$(" and keep scanning.
+                        _position += 2;
+                        continue;
                 }
 
                 _position++;
@@ -729,6 +754,7 @@ namespace Microsoft.Build.Evaluation
                 return false;
             }
 
+            // Create a token for the content of the string, without the surrounding quotes, then move past the closing quote.
             _lookahead = new Token(Token.TokenType.String, _text.Substring(start + 1, _position - start - 1), expandable);
             _position++;
             return true;
@@ -791,6 +817,7 @@ namespace Microsoft.Build.Evaluation
             }
             return true;
         }
+
         private bool ParseNumeric(int start)
         {
             if ((_text.Length - _position) > 2 && _text[_position] == '0' && (_text[_position + 1] == 'x' || _text[_position + 1] == 'X'))
@@ -834,41 +861,48 @@ namespace Microsoft.Build.Evaluation
 
             return true;
         }
+
         private void SkipWhiteSpace()
         {
             while (_position < _text.Length && char.IsWhiteSpace(_text[_position]))
             {
                 _position++;
             }
-
-            return;
         }
+
+        /// <summary>
+        ///  Determines whether the character after the current position is <paramref name="ch"/>.
+        /// </summary>
+        /// <param name="ch">The character to check for.</param>
+        /// <returns>
+        ///  <see langword="true"/> if there is a next character and it is <paramref name="ch"/>; otherwise,
+        ///  <see langword="false"/>.
+        /// </returns>
+        private bool IsNext(char ch)
+            => _position + 1 < _text.Length && _text[_position + 1] == ch;
+
         private void SkipDigits()
         {
             while (_position < _text.Length && char.IsDigit(_text[_position]))
             {
                 _position++;
             }
-
-            return;
         }
+
         private void SkipHexDigits()
         {
             while (_position < _text.Length && CharacterUtilities.IsHexDigit(_text[_position]))
             {
                 _position++;
             }
-
-            return;
         }
+
         private void SkipSimpleStringChars()
         {
             while (_position < _text.Length && CharacterUtilities.IsSimpleStringChar(_text[_position]))
             {
                 _position++;
             }
-
-            return;
         }
     }
 }
