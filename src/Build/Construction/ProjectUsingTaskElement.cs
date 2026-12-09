@@ -3,6 +3,7 @@
 
 using System;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Build.Framework;
 using Microsoft.Build.ObjectModelRemoting;
 using Microsoft.Build.Shared;
@@ -134,6 +135,7 @@ namespace Microsoft.Build.Construction
         /// Returns an empty string if it is not present.
         /// Removes the attribute if the value to set is empty.
         /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
         public string DefaultPhase
         {
             get => GetAttributeValue(XMakeAttributes.defaultPhase);
@@ -209,6 +211,7 @@ namespace Microsoft.Build.Construction
         /// <summary>
         /// Location of the DefaultPhase attribute, if any
         /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
         public ElementLocation DefaultPhaseLocation => GetAttributeLocation(XMakeAttributes.defaultPhase);
 
         /// <summary>

@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Xml;
 using Microsoft.Build.Collections;
 using Microsoft.Build.ObjectModelRemoting;
@@ -122,6 +123,7 @@ namespace Microsoft.Build.Construction
         /// Returns an empty string if it is not present.
         /// Removes the attribute if the value to set is empty.
         /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
         public string MSBuildPhase
         {
             get => GetAttributeValue(XMakeAttributes.msbuildPhase);
@@ -238,6 +240,7 @@ namespace Microsoft.Build.Construction
         /// Location of the "MSBuildPhase" attribute on this element, if any.
         /// If there is no such attribute, returns null.
         /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
         public ElementLocation MSBuildPhaseLocation => GetAttributeLocation(XMakeAttributes.msbuildPhase);
 
         /// <summary>

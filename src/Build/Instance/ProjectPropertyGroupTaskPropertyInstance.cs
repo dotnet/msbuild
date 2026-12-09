@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.Construction;
 
@@ -124,6 +125,7 @@ namespace Microsoft.Build.Execution
         /// Unevaluated MSBuildPhase value.
         /// May be empty string.
         /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
         public string MSBuildPhase
         {
             [DebuggerStepThrough]
@@ -150,6 +152,7 @@ namespace Microsoft.Build.Execution
         /// <summary>
         /// Location of the MSBuildPhase, if any.
         /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
         public ElementLocation MSBuildPhaseLocation
         {
             get { return _msbuildPhaseLocation; }

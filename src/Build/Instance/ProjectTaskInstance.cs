@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.Collections;
 using Microsoft.Build.Construction;
@@ -246,6 +247,7 @@ namespace Microsoft.Build.Execution
         /// Unevaluated MSBuildPhase on the task.
         /// May be empty string.
         /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
         public string MSBuildPhase
         {
             get { return _msbuildPhase; }
@@ -307,6 +309,7 @@ namespace Microsoft.Build.Execution
         /// <summary>
         /// Location of the MSBuildPhase attribute, if any
         /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
         public ElementLocation MSBuildPhaseLocation
         {
             get { return _msbuildPhaseLocation; }

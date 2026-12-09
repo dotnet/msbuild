@@ -3,6 +3,7 @@
 
 using System;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Internal;
 using Microsoft.Build.ObjectModelRemoting;
@@ -63,6 +64,7 @@ namespace Microsoft.Build.Construction
         /// <summary>
         /// Gets or sets the unevaluated phase of a property inside a target.
         /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
         public string MSBuildPhase
         {
             get => GetAttributeValue(XMakeAttributes.msbuildPhase);
@@ -72,6 +74,7 @@ namespace Microsoft.Build.Construction
         /// <summary>
         /// Location of the MSBuildPhase attribute, if present.
         /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
         public ElementLocation MSBuildPhaseLocation => GetAttributeLocation(XMakeAttributes.msbuildPhase);
 
         /// <summary>
