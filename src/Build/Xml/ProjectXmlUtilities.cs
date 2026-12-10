@@ -90,7 +90,8 @@ namespace Microsoft.Build.Internal
             }
             else if (string.IsNullOrEmpty(element.NamespaceURI))
             {
-                if (Path.GetExtension(element.Location.File).Equals(".dwproj", StringComparison.OrdinalIgnoreCase))
+                string filePath = ((XmlDocumentWithLocation)element.OwnerDocument).FullPath;
+                if (!string.IsNullOrEmpty(filePath) && Path.GetExtension(filePath).Equals(".dwproj", StringComparison.OrdinalIgnoreCase))
                 {
                     bool validMSBuildProject = true;
                     foreach (XmlNode child in element.ChildNodes)
@@ -98,7 +99,7 @@ namespace Microsoft.Build.Internal
                         if (child.Name.Equals("Database", StringComparison.OrdinalIgnoreCase))
                         {
                             validMSBuildProject = false;
-                            throw new UnbuildableProjectTypeException(element.Location.File);
+                            throw new UnbuildableProjectTypeException(filePath);
                         }
                     }
 
@@ -126,13 +127,15 @@ namespace Microsoft.Build.Internal
         /// </summary>
         internal static void VerifyThrowProjectAttributeEitherMissingOrNotEmpty(XmlElementWithLocation xmlElement, XmlAttributeWithLocation attribute, string attributeName)
         {
-            ProjectErrorUtilities.VerifyThrowInvalidProject(
-                attribute == null || attribute.Value.Length > 0,
-                attribute?.Location,
-                "InvalidAttributeValue",
-                String.Empty,
-                attributeName,
-                xmlElement.Name);
+            if (attribute != null && attribute.Value.Length == 0)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(
+                    attribute.Location,
+                    "InvalidAttributeValue",
+                    String.Empty,
+                    attributeName,
+                    xmlElement.Name);
+            }
         }
 
         /// <summary>
@@ -155,23 +158,15 @@ namespace Microsoft.Build.Internal
         }
 
         /// <summary>
-        /// If the condition is false, throws an InvalidProjectFileException complaining that the attribute is not valid on this element.
-        /// </summary>
-        internal static void VerifyThrowProjectInvalidAttribute(bool condition, XmlAttributeWithLocation attribute)
-        {
-            if (!condition)
-            {
-                ThrowProjectInvalidAttribute(attribute);
-            }
-        }
-
-        /// <summary>
         /// Verify that the element has the specified required attribute on it and
         /// it has a value other than empty string
         /// </summary>
         internal static void VerifyThrowProjectRequiredAttribute(XmlElementWithLocation element, string attributeName)
         {
-            ProjectErrorUtilities.VerifyThrowInvalidProject(element.GetAttribute(attributeName).Length > 0, element.Location, "MissingRequiredAttribute", attributeName, element.Name);
+            if (element.GetAttribute(attributeName).Length == 0)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "MissingRequiredAttribute", attributeName, element.Name);
+            }
         }
 
         /// <summary>

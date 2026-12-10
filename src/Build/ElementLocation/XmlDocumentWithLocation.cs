@@ -3,7 +3,6 @@
 
 using System;
 using System.IO;
-using System.Threading;
 using System.Xml;
 using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
@@ -27,7 +26,12 @@ namespace Microsoft.Build.Construction
         /// <summary>
         /// Used to cache tag names in loaded files.
         /// </summary>
-        private static readonly NameTable s_nameTable = new XmlNameTableThreadSafe();
+        private static readonly XmlNameTable s_nameTable = new XmlNameTableThreadSafe();
+
+        /// <summary>
+        /// Shared thread-safe name table used by <see cref="XmlDocumentWithLocation"/> and <see cref="XmlReaderExtension"/>.
+        /// </summary>
+        internal static XmlNameTable SharedNameTable => s_nameTable;
 
         /// <summary>
         /// Whether we can selectively load as read-only (eg just when in program files directory)
@@ -50,13 +54,6 @@ namespace Microsoft.Build.Construction
         /// In such a case, we can discard as much as possible on load, like comments and whitespace.
         /// </summary>
         private bool? _loadAsReadOnly;
-
-        /// <summary>
-        /// Location of the element to be created via 'CreateElement' call. So that we can
-        ///  receive and use location from the caller up the stack even if we are being called via
-        /// <see cref="XmlDocument"/> internal methods.
-        /// </summary>
-        private readonly AsyncLocal<ElementLocation> _elementLocation = new AsyncLocal<ElementLocation>();
 
         /// <summary>
         /// Constructor
@@ -127,30 +124,42 @@ namespace Microsoft.Build.Construction
         /// </remarks>
         public override void Load(XmlReader reader)
         {
-            if (reader.BaseURI.Length > 0)
+            if (_loadAsReadOnly is null)
             {
-                string adjustedLocalPath = null;
-
-                if (Uri.TryCreate(reader.BaseURI, UriKind.RelativeOrAbsolute, out Uri uri))
+                if (_fullPath is not null)
                 {
-                    adjustedLocalPath = uri.LocalPath;
+                    DetermineWhetherToLoadReadOnly(_fullPath);
                 }
+                else if (reader.BaseURI.Length > 0)
+                {
+                    string adjustedLocalPath = null;
 
-                DetermineWhetherToLoadReadOnly(adjustedLocalPath);
+                    if (Uri.TryCreate(reader.BaseURI, UriKind.RelativeOrAbsolute, out Uri uri))
+                    {
+                        adjustedLocalPath = uri.LocalPath;
+                    }
+
+                    DetermineWhetherToLoadReadOnly(adjustedLocalPath);
+                }
             }
 
             // Set the line info source if it is available given the specific implementation of XmlReader
             // we've been given.
             _reader = reader as IXmlLineInfo;
 
-            // This call results in calls to our CreateElement and CreateAttribute methods,
-            // which use this.reader within themselves.
-            base.Load(reader);
-
-            // After load, the reader is no use for location information; it isn't updated when
-            // the document is edited. So null it out, so that elements and attributes created by subsequent
-            // editing don't have meaningless location information.
-            _reader = null;
+            try
+            {
+                // This call results in calls to our CreateElement and CreateAttribute methods,
+                // which use this.reader within themselves.
+                base.Load(reader);
+            }
+            finally
+            {
+                // After load, the reader is no use for location information; it isn't updated when
+                // the document is edited. So null it out, so that elements and attributes created by subsequent
+                // editing don't have meaningless location information.
+                _reader = null;
+            }
         }
 
         /// <summary>
@@ -171,26 +180,37 @@ namespace Microsoft.Build.Construction
         /// <summary>
         /// Called during parse, to add an element.
         /// </summary>
-        /// <remarks>
-        /// We create our own kind of element, that we can give location information to.
-        /// In order to pass the location through the callchain, that contains XmlDocument function
-        ///  that then calls back to our XmlDocumentWithLocation (so we cannot use call stack via passing via parameters),
-        ///  we use async local field, that simulates variable on call stack.
-        /// </remarks>
         internal XmlElement CreateElement(string localName, string namespaceURI, ElementLocation location)
         {
-            if (location != null)
-            {
-                this._elementLocation.Value = location;
-            }
-            try
+            if (location is null)
             {
                 return CreateElement(localName, namespaceURI);
             }
-            finally
+
+            return CreateElement(localName, namespaceURI, location.Line, location.Column);
+        }
+
+        /// <summary>
+        /// Called during parse, to add an element with explicit line and column coordinates
+        /// without requiring an eager <see cref="ElementLocation"/> instance.
+        /// </summary>
+        internal XmlElement CreateElement(string qualifiedName, string namespaceURI, int lineNumber, int columnNumber)
+        {
+            string prefix;
+            string localName;
+            int colonPos = qualifiedName.IndexOf(':');
+            if (colonPos <= 0 || colonPos == qualifiedName.Length - 1)
             {
-                this._elementLocation.Value = null;
+                prefix = String.Empty;
+                localName = qualifiedName;
             }
+            else
+            {
+                prefix = qualifiedName.Substring(0, colonPos);
+                localName = qualifiedName.Substring(colonPos + 1);
+            }
+
+            return new XmlElementWithLocation(prefix, localName, namespaceURI, this, lineNumber, columnNumber);
         }
 
         /// <summary>
@@ -204,10 +224,6 @@ namespace Microsoft.Build.Construction
             if (_reader != null)
             {
                 return new XmlElementWithLocation(prefix, localName, namespaceURI, this, _reader.LineNumber, _reader.LinePosition);
-            }
-            else if (_elementLocation?.Value != null)
-            {
-                return new XmlElementWithLocation(prefix, localName, namespaceURI, this, _elementLocation.Value.Line, _elementLocation.Value.Column);
             }
 
             // Must be a subsequent edit; we can't provide location information
@@ -237,13 +253,12 @@ namespace Microsoft.Build.Construction
         /// </summary>
         public override XmlWhitespace CreateWhitespace(string text)
         {
-            if (_loadAsReadOnly.HasValue && _loadAsReadOnly.Value)
+            if (_loadAsReadOnly.GetValueOrDefault() || string.IsNullOrEmpty(text))
             {
-                text = String.Empty;
+                return base.CreateWhitespace(String.Empty);
             }
 
-            string interned = Strings.WeakIntern(text);
-            return base.CreateWhitespace(interned);
+            return base.CreateWhitespace(Strings.WeakIntern(text));
         }
 
         /// <summary>
@@ -253,13 +268,12 @@ namespace Microsoft.Build.Construction
         /// </summary>
         public override XmlSignificantWhitespace CreateSignificantWhitespace(string text)
         {
-            if (_loadAsReadOnly.HasValue && _loadAsReadOnly.Value)
+            if (_loadAsReadOnly.GetValueOrDefault() || string.IsNullOrEmpty(text))
             {
-                text = String.Empty;
+                return base.CreateSignificantWhitespace(String.Empty);
             }
 
-            string interned = Strings.WeakIntern(text);
-            return base.CreateSignificantWhitespace(interned);
+            return base.CreateSignificantWhitespace(Strings.WeakIntern(text));
         }
 
         /// <summary>
@@ -268,7 +282,7 @@ namespace Microsoft.Build.Construction
         /// </summary>
         public override XmlText CreateTextNode(string text)
         {
-            string textNode = Strings.WeakIntern(text);
+            string textNode = string.IsNullOrEmpty(text) ? String.Empty : Strings.WeakIntern(text);
             return base.CreateTextNode(textNode);
         }
 
@@ -278,13 +292,12 @@ namespace Microsoft.Build.Construction
         /// </summary>
         public override XmlComment CreateComment(string data)
         {
-            if (_loadAsReadOnly.HasValue && _loadAsReadOnly.Value)
+            if (_loadAsReadOnly.GetValueOrDefault() || string.IsNullOrEmpty(data))
             {
-                data = String.Empty;
+                return base.CreateComment(String.Empty);
             }
 
-            string interned = Strings.WeakIntern(data);
-            return base.CreateComment(interned);
+            return base.CreateComment(Strings.WeakIntern(data));
         }
 
         /// <summary>
