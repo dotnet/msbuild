@@ -285,7 +285,7 @@ Steps are **mostly parallel** unless noted.
   - [ ] **5.1d** Queue [`msbuild-nuget-release`](https://dev.azure.com/dnceng/internal/_build?definitionId=1700) with `msbuildBuildId` = the build id from 5.1b. Set `validateOnly` to `true` for a dry run, then `false` to publish. Retrying a failed run is rejected; queue a new run instead.
   - [ ] **5.1e** Verify all seven packages list `{{THIS_RELEASE_EXACT_VERSION}}` on nuget.org, e.g. `https://api.nuget.org/v3-flatcontainer/microsoft.build/index.json`. Record the publish run in **Release Output**.
 
-- [ ] **5.2** Publish docs
+- [ ] **5.2** Publish docs. **Start only after 5.1e confirms the packages are on nuget.org.** The vendor generates the docs from the published NuGet packages, so a ticket filed earlier has nothing to build from (18.12: packages published, then ticket [643572](https://dev.azure.com/msft-skilling/Content/_workitems/edit/643572) filed the same day).
 
   > **How publishing works:** The reference-publishing vendor team generates Microsoft Learn reference pages from the shipped MSBuild assemblies/xmldoc and then sends us a docs-repo PR with the regenerated content.
 
