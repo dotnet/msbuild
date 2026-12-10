@@ -289,10 +289,11 @@ namespace Microsoft.Build.Evaluation
         /// See <see cref="SemiColonTokenizer"/> for rules.
         /// </remarks>
         /// <param name="expression">List expression to split</param>
+        /// <param name="lossless">Whether tokens should reconstruct the original expression exactly when concatenated.</param>
         /// <returns>Array of non-empty strings from split list.</returns>
-        internal static SemiColonTokenizer SplitSemiColonSeparatedList(string expression)
+        internal static SemiColonTokenizer SplitSemiColonSeparatedList(string expression, bool lossless = false)
         {
-            return new SemiColonTokenizer(expression);
+            return new SemiColonTokenizer(expression, lossless);
         }
 
         /// <summary>
