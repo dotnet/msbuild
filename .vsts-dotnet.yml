@@ -24,12 +24,12 @@ variables:
   # if OptProfDrop is not set, string '$(OptProfDrop)' will be passed to the build script.
   - name: OptProfDrop
     value: ''
-  # Branch-cut release baseline: before creating a vs* branch, validate and record this exact
-  # MSBuild-owned OptimizationData drop and retention evidence covering support and rebuild needs.
-  # The new branch inherits this literal value and keeps it fixed throughout servicing.
-  # A later main change may prepare a future branch cut, but does not update existing release pins.
+  # Frozen vs18.14 OptProf input: the central VS main profile that the main official build
+  # 20261126.4 resolved at the vs18.14 branch point (45eaf9d656). Release-owner-approved exception
+  # replacing the stale 20261020.2 MSBuild-owned drop (VS Bug 3108478). This central drop expires
+  # on 2027-02-24 unless its retention is extended; re-verify before any later servicing rebuild.
   - name: OptProfBaselineDrop
-    value: 'OptimizationData/DotNet-msbuild-Trusted/main/20261020.2/15759981/1'
+    value: 'OptimizationInputs/DevDiv/VS/dab74b40f219684eb864e8825ace88cf3c7e4385/16148732/dff82428-784c-53b9-024d-fabde72eea29/1'
   - name: requireDefaultChannels
     value: false
   - name: SourceBranch
