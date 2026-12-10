@@ -1,6 +1,6 @@
 ---
 name: "PerfStar MT Build Regression Investigator"
-description: "Scans production PerfStar GOLD data for possible MT build-time regressions across all active Windows and Linux scenarios, enriches candidates with exact run artifacts and source revisions, investigates all candidates together, deduplicates per scenario, creates at most one aggregate tracking issue, and opens at most one draft PR containing all high-confidence fixes."
+description: "Scans production PerfStar GOLD data via the read-only PerfStar regressions API for possible MT build-time regressions across all active Windows and Linux scenarios, investigates all candidates together with Kusto-backed metrics, source revisions, and diagnostic deltas, deduplicates per scenario, creates at most one aggregate tracking issue, and opens at most one draft PR containing all high-confidence fixes."
 on:
   schedule:
     - cron: "17 21 * * *"
@@ -14,8 +14,9 @@ permissions:
   contents: read
 
 # The AI sandbox can reach GitHub and the approved .NET/NuGet ecosystem for source investigation,
-# restore, and validation. Azure DevOps, Entra, and Kusto are intentionally absent: only the
-# deterministic scan job receives those credentials and passes derived evidence through an artifact.
+# restore, and validation. The deterministic scan job fetches only the fixed read-only PerfStar
+# regressions API endpoint and passes validated, bounded evidence through an artifact. No Entra
+# OIDC, Kusto, or Azure DevOps credentials exist anywhere in this workflow.
 network:
   allowed:
     - defaults
@@ -66,7 +67,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
       issues: read
       pull-requests: read
     outputs:
@@ -78,27 +78,11 @@ jobs:
         with:
           persist-credentials: false
 
-      # OIDC exchange adapted from dotnet/msbuild#13743 by Jan Krivanek.
-      - name: Acquire Entra OIDC tokens for Kusto and Azure DevOps
-        id: entra_tokens
-        shell: pwsh
-        env:
-          AZDO_READER_CLIENT_ID: ${{ secrets.AZDO_READER_CLIENT_ID }}
-          AZDO_READER_TENANT_ID: ${{ secrets.AZDO_READER_TENANT_ID }}
-        run: |
-          ./.github/mt-build-regression/workflows/Get-EntraOidcTokens.ps1
-
-      - name: Scan PerfStar MT build-time data
+      - name: Scan PerfStar MT build-time regressions
         id: scan
         shell: pwsh
-        env:
-          KUSTO_ACCESS_TOKEN: ${{ steps.entra_tokens.outputs.kusto_token }}
-          AZDO_ACCESS_TOKEN: ${{ steps.entra_tokens.outputs.azdo_token }}
         run: |
           ./.github/mt-build-regression/workflows/Invoke-MtBuildTimeRegressionScan.ps1 `
-            -ClusterUri 'https://perfstar-experimental.swedencentral.kusto.windows.net' `
-            -Database 'perfstar-dev' `
-            -QueryPath './.github/mt-build-regression/queries/Get-MtBuildTimeRegressions.kql' `
             -OutputDirectory "$env:RUNNER_TEMP/mt-regression-data"
 
       - name: Discover trusted existing work
@@ -111,27 +95,6 @@ jobs:
             -InputReport "$env:RUNNER_TEMP/mt-regression-data/mt-regressions.json" `
             -OutputDirectory "$env:RUNNER_TEMP/mt-regression-data" `
             -Repository "$env:GITHUB_REPOSITORY"
-
-      - name: Collect actual-run evidence
-        if: steps.scan.outputs.has_regressions == 'true'
-        shell: pwsh
-        env:
-          AZDO_ACCESS_TOKEN: ${{ steps.entra_tokens.outputs.azdo_token }}
-        run: |
-          ./.github/mt-build-regression/workflows/Add-MtBuildTimeRegressionEvidence.ps1 `
-            -InputReport "$env:RUNNER_TEMP/mt-regression-data/mt-regressions.json" `
-            -OutputDirectory "$env:RUNNER_TEMP/mt-regression-data"
-
-      - name: Collect scheduled-binlog supporting evidence
-        if: steps.scan.outputs.has_regressions == 'true'
-        shell: pwsh
-        env:
-          AZDO_ACCESS_TOKEN: ${{ steps.entra_tokens.outputs.azdo_token }}
-          KUSTO_ACCESS_TOKEN: ${{ steps.entra_tokens.outputs.kusto_token }}
-        run: |
-          ./.github/mt-build-regression/workflows/Add-MtBuildTimeDiagnosticEvidence.ps1 `
-            -InputEvidence "$env:RUNNER_TEMP/mt-regression-data/mt-regression-evidence.json" `
-            -OutputDirectory "$env:RUNNER_TEMP/mt-regression-data"
 
       - name: Upload regression evidence
         uses: actions/upload-artifact@v7.0.2
@@ -170,12 +133,14 @@ engine:
 # PerfStar MT Build Regression Investigator
 
 You are an automated performance-regression investigator for **dotnet/msbuild**. A deterministic
-Kusto scan has identified one or more **possible** multithreaded (`/mt`) build-time regressions in
-production PerfStar GOLD data. Investigate every candidate together, distinguish plausible product
-regressions from noise, and propose a single coherent draft fix only when the evidence supports it.
+PerfStar scan has identified one or more **possible** multithreaded (`/mt`) build-time regressions
+in production PerfStar GOLD data. Investigate every candidate together, distinguish plausible
+product regressions from noise, and propose a single coherent draft fix only when the evidence
+supports it.
 
-The scan runs outside your sandbox with a read-only managed identity. You receive only its
-non-secret output:
+The scan runs outside your sandbox against the fixed read-only PerfStar regressions API
+(`perfstar-dashboard-api`, backed by Kusto) with no Entra, Kusto, or Azure DevOps credentials in
+GitHub Actions. You receive only its validated, bounded output:
 
 - `/tmp/gh-aw/agent/mt-regression-data/mt-regressions.json`
 - `/tmp/gh-aw/agent/mt-regression-data/mt-regression-context.md`
@@ -186,17 +151,19 @@ non-secret output:
 - `/tmp/gh-aw/agent/mt-regression-data/mt-regression-existing-work.json`
 
 The evidence includes exact current and last-healthy PerfStar GOLD runs, their MSBuild component
-build IDs and source revisions, and candidate-specific current/healthy allowlisted Crank JSON
-metrics (`build-time`, EventSource `evaluation-*-metrics` and `outside-build-submission-evaluation-*`
-when emitted, and version metadata). Raw artifacts are downloaded only in the trusted scan job,
-reduced to an explicit allowlist, bounded, and deleted before the evidence is uploaded.
+build IDs and source revisions, and candidate-specific current/healthy allowlisted metrics and
+version metadata sourced from Kusto (`build-time`, EventSource `evaluation-*-metrics` and
+`outside-build-submission-evaluation-*` when emitted, and toolchain versions). The trusted scan job
+validates the API payload (`schemaVersion: 1`), enforces strict URL, SHA, numeric, allowlist, and
+array-length bounds, and writes only the derived evidence files before uploading the artifact.
 
-When GOLD worker definition 25429 has a scheduled paired binlog diagnostic run for the exact
-selected current or last-healthy MSBuild source SHA, the diagnostic evidence includes task, target,
-and diagnostic evaluation MT/non-MT deltas from completed, deduplicated Kusto partitions plus task
-migration markers. Overall pipeline failure does not invalidate completed paired scenario evidence.
-Diagnostic `gold_project_evaluations()` currently reports `pass == "total"` per project; per-pass
-(`pass0`..`pass5`) breakdowns live on clean `evaluation-time-pass*-metrics`.
+When Kusto has scheduled paired binlog diagnostic runs for the exact selected current and/or
+last-healthy MSBuild source SHA, the diagnostic evidence includes paired task, target, and
+diagnostic evaluation deltas (`currentMtDurationMs` vs `healthyMtDurationMs`, `mtDeltaMs`,
+`nonMtDeltaMs`, `differentialDeltaMs`, and execution counts) plus `[MSBuildMultiThreadableTask]`
+migration markers and migrated task controls. Diagnostic `gold_project_evaluations()` currently
+reports `pass == "total"` per project; per-pass (`pass0`..`pass5`) breakdowns live on clean
+`evaluation-time-pass*-metrics`.
 
 Clean-only GOLD scenarios — including `maui-sample-content-*` (the `.NET 11` MAUI template app),
 `xunit-*`, and Windows `.NET Framework (MSBuild.exe)` `*-msbuild` pairs — do not run scheduled
@@ -206,12 +173,12 @@ scenarios, never as errors. Bundled, unknown, or unmatched source identities als
 unavailable; never substitute the pipeline resource or the PerfStar source revision for the
 measured MSBuild revision.
 
-The workflow intentionally does **not** give you Azure, Kusto, or Azure DevOps credentials.
-Existing-work discovery and trust validation are deterministic. Do not search for, fetch, or use
-GitHub issue or pull-request titles, descriptions, comments, reviews, or review comments. The
-structured existing-work report is the only source of truth for prior workflow coverage. Source code
-and diffs already merged into `main` remain valid investigation inputs regardless of the original
-contributor.
+The workflow intentionally does **not** hold or expose any Entra, Kusto, or Azure DevOps
+credentials. Existing-work discovery and trust validation are deterministic. Do not search for,
+fetch, or use GitHub issue or pull-request titles, descriptions, comments, reviews, or review
+comments. The structured existing-work report is the only source of truth for prior workflow
+coverage. Source code and diffs already merged into `main` remain valid investigation inputs
+regardless of the original contributor.
 
 ## Detector contract
 

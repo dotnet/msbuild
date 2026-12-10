@@ -6,13 +6,9 @@ $ErrorActionPreference = 'Stop'
 $featureRoot = Split-Path $PSScriptRoot -Parent
 Import-Module (Join-Path $featureRoot 'components\evidence\EvidenceSanitizer.psm1') -Force
 Import-Module (Join-Path $featureRoot 'components\evidence\RegressionDetection.psm1') -Force
-Import-Module (Join-Path $featureRoot 'components\evidence\RunSelection.psm1') -Force
-Import-Module (Join-Path $featureRoot 'components\evidence\ActualRunEvidence.psm1') -Force
-Import-Module (Join-Path $featureRoot 'components\evidence\DiagnosticEvidence.psm1') -Force
 Import-Module (Join-Path $featureRoot 'components\evidence\ExistingWork.psm1') -Force
 Import-Module (Join-Path $featureRoot 'components\reporting\RegressionReportWriter.psm1') -Force
-Import-Module (Join-Path $featureRoot 'components\clients\AzureDevOpsClient.psm1') -Force
-Import-Module (Join-Path $featureRoot 'components\clients\EntraOidcClient.psm1') -Force
+Import-Module (Join-Path $featureRoot 'components\clients\PerfStarApiClient.psm1') -Force
 Import-Module (Join-Path $featureRoot 'components\clients\GitHubClient.psm1') -Force
 Import-Module (Join-Path $featureRoot 'components\clients\HttpRetry.psm1') -Force
 
@@ -48,47 +44,339 @@ function Assert-Equal
     }
 }
 
-function Get-KqlLetLiteral
+function Assert-Throws
 {
     param(
-        [Parameter(Mandatory)][string]$Text,
-        [Parameter(Mandatory)][string]$Name
+        [Parameter(Mandatory)][scriptblock]$ScriptBlock,
+        [Parameter(Mandatory)][string]$Message,
+        [string]$ExpectedMessagePattern = ''
     )
 
-    if ($Text -match "(?m)^let\s+$([regex]::Escape($Name))\s*=\s*([^;]+);")
-    {
-        return $Matches[1].Trim()
-    }
-
-    ''
-}
-
-function New-TestArchive
-{
-    param(
-        [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][hashtable]$Entries
-    )
-
-    $archive = [IO.Compression.ZipFile]::Open($Path, [IO.Compression.ZipArchiveMode]::Create)
+    $script:assertionCount++
+    $threw = $false
+    $thrownMessage = ''
     try
     {
-        foreach ($entry in $Entries.GetEnumerator())
+        [void](& $ScriptBlock)
+    }
+    catch
+    {
+        $threw = $true
+        $thrownMessage = $_.Exception.Message
+    }
+
+    if (-not $threw)
+    {
+        $failures.Add("$Message Expected an exception to be thrown.")
+        return
+    }
+
+    if (-not [string]::IsNullOrEmpty($ExpectedMessagePattern) -and $thrownMessage -notlike $ExpectedMessagePattern)
+    {
+        $failures.Add("$Message Exception message '$thrownMessage' did not match '$ExpectedMessagePattern'.")
+    }
+}
+
+if (-not ('PerfStarTestHttpMessageHandler' -as [type]))
+{
+    Add-Type -ReferencedAssemblies @('System.Net.Http', 'System.Collections') -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+
+public sealed class PerfStarNonSeekableStream : MemoryStream
+{
+    public PerfStarNonSeekableStream(byte[] buffer) : base(buffer) { }
+    public override bool CanSeek => false;
+}
+
+public sealed class PerfStarTestHttpMessageHandler : HttpMessageHandler
+{
+    private readonly Queue<Func<HttpRequestMessage, HttpResponseMessage>> _handlers = new();
+    public List<Uri> RequestedUris { get; } = new();
+    public int CallCount => RequestedUris.Count;
+
+    public void Enqueue(Func<HttpRequestMessage, HttpResponseMessage> handler)
+    {
+        _handlers.Enqueue(handler);
+    }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        RequestedUris.Add(request.RequestUri);
+        if (_handlers.Count == 0)
         {
-            $writer = [IO.StreamWriter]::new($archive.CreateEntry($entry.Key).Open())
-            try
-            {
-                $writer.Write($entry.Value)
+            throw new InvalidOperationException("No fake HTTP response was queued for request.");
+        }
+
+        return Task.FromResult(_handlers.Dequeue()(request));
+    }
+}
+'@
+}
+
+function New-TestApiRun
+{
+    param(
+        [string]$BuildId = '16271855',
+        [string]$BuildNumber = '20261209.1',
+        [string]$ComponentBuildId = '16270123',
+        [string]$ComponentBuildNumber = '18.15.0.60904',
+        [string]$ComponentSourceVersion = '913e2dd5a4c09dea9e7512351cb236edb317693e',
+        [string]$IdentityStatus = 'resolved',
+        [string]$IdentityMessage = ''
+    )
+
+    [ordered]@{
+        backend = 'Gold'
+        perfStarBuildId = $BuildId
+        perfStarBuildNumber = $BuildNumber
+        perfStarBuildState = 'completed'
+        perfStarBuildResult = 'succeeded'
+        perfStarBuildUrl = "https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=$BuildId"
+        componentBuildId = $ComponentBuildId
+        componentBuildNumber = $ComponentBuildNumber
+        componentSourceVersion = $ComponentSourceVersion
+        componentBuildUrl = if ([string]::IsNullOrEmpty($ComponentBuildId)) { '' } else { "https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=$ComponentBuildId" }
+        componentIdentityStatus = $IdentityStatus
+        componentIdentityMessage = $IdentityMessage
+    }
+}
+
+function New-TestApiCandidate
+{
+    param(
+        [string]$Os = 'Windows',
+        [string]$ScenarioPair = 'orchard-core-rebuild-dotnet',
+        [string]$Severity = 'critical',
+        [string]$CurrentSha = '913e2dd5a4c09dea9e7512351cb236edb317693e',
+        [string]$HealthySha = '1111111111111111111111111111111111111111',
+        [bool]$IncludeDiagnostics = $true
+    )
+
+    $diagnosticEvidence = if ($IncludeDiagnostics)
+    {
+        [ordered]@{
+            available = $true
+            reason = ''
+            relationship = 'same-backend-gold'
+            currentRun = [ordered]@{
+                diagnosticBuildId = '16272900'
+                diagnosticBuildNumber = '20261209.2'
+                diagnosticBuildUrl = 'https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=16272900'
+                diagnosticRunKey = 'main-Gold-GoldPairedDiagnostic-16272900'
+                ingestedAt = '2026-12-09T16:30:00Z'
+                componentBuildId = '16270123'
+                componentSourceVersion = $CurrentSha
             }
-            finally
-            {
-                $writer.Dispose()
+            healthyRun = [ordered]@{
+                diagnosticBuildId = '16250900'
+                diagnosticBuildNumber = '20261208.2'
+                diagnosticBuildUrl = 'https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=16250900'
+                diagnosticRunKey = 'main-Gold-GoldPairedDiagnostic-16250900'
+                ingestedAt = '2026-12-08T16:30:00Z'
+                componentBuildId = '16249000'
+                componentSourceVersion = $HealthySha
             }
+            topTaskDeltas = @(
+                [ordered]@{
+                    taskName = 'Csc|Custom'
+                    migrationStatus = 'not_migrated'
+                    isMultithreadable = $false
+                    currentMtDurationMs = 8200.0
+                    healthyMtDurationMs = 6400.0
+                    mtDeltaMs = 1800.0
+                    currentNonMtDurationMs = 8000.0
+                    healthyNonMtDurationMs = 7900.0
+                    nonMtDeltaMs = 100.0
+                    differentialDeltaMs = 1700.0
+                    currentMtExecutions = 140
+                    healthyMtExecutions = 140
+                }
+            )
+            migratedTaskControls = @(
+                [ordered]@{
+                    taskName = 'Copy'
+                    migrationStatus = 'migrated'
+                    isMultithreadable = $true
+                    currentMtDurationMs = 310.0
+                    healthyMtDurationMs = 300.0
+                    mtDeltaMs = 10.0
+                    currentNonMtDurationMs = 305.0
+                    healthyNonMtDurationMs = 300.0
+                    nonMtDeltaMs = 5.0
+                    differentialDeltaMs = 5.0
+                    currentMtExecutions = 40
+                    healthyMtExecutions = 40
+                }
+            )
+            topTargetDeltas = @(
+                [ordered]@{
+                    targetName = 'CoreCompile'
+                    currentMtDurationMs = 8400.0
+                    healthyMtDurationMs = 6600.0
+                    mtDeltaMs = 1800.0
+                    currentNonMtDurationMs = 8200.0
+                    healthyNonMtDurationMs = 8100.0
+                    nonMtDeltaMs = 100.0
+                    differentialDeltaMs = 1700.0
+                    currentMtExecutions = 140
+                    healthyMtExecutions = 140
+                }
+            )
+            evaluationPassDeltas = @(
+                [ordered]@{
+                    pass = 'total'
+                    currentMtDurationMs = 4200.0
+                    healthyMtDurationMs = 4150.0
+                    mtDeltaMs = 50.0
+                    currentNonMtDurationMs = 4100.0
+                    healthyNonMtDurationMs = 4080.0
+                    nonMtDeltaMs = 20.0
+                    differentialDeltaMs = 30.0
+                }
+            )
         }
     }
-    finally
+    else
     {
-        $archive.Dispose()
+        [ordered]@{
+            available = $false
+            reason = 'Clean-only scenario without paired diagnostic runs.'
+            relationship = 'same-backend-gold'
+            currentRun = $null
+            healthyRun = $null
+            topTaskDeltas = @()
+            migratedTaskControls = @()
+            topTargetDeltas = @()
+            evaluationPassDeltas = @()
+        }
+    }
+
+    [ordered]@{
+        severity = $Severity
+        backend = 'Gold'
+        os = $Os
+        scenarioPair = $ScenarioPair
+        mtScenario = "$ScenarioPair-mt"
+        nonMtScenario = $ScenarioPair
+        currentBuildId = '16271855'
+        currentBuildNumber = '20261209.1'
+        currentTimestamp = '2026-12-09T07:12:00Z'
+        currentMtMedianMs = 25100.0
+        currentNonMtMedianMs = 33000.0
+        currentMtSamples = 10
+        currentNonMtSamples = 10
+        currentMtVsNonMtDeltaMs = -7900.0
+        baselineRunCount = 14
+        baselineMtMedianMs = 23000.0
+        baselineMtP90Ms = 23800.0
+        baselineNonMtMedianMs = 32900.0
+        baselineDeltaMedianMs = -9900.0
+        baselineDeltaP90Ms = -9100.0
+        mtRegressionMs = 2100.0
+        mtRegressionPercent = 9.13
+        nonMtRegressionMs = 100.0
+        differentialRegressionMs = 2000.0
+        healthyBuildId = '16250000'
+        healthyBuildNumber = '20261208.1'
+        healthyTimestamp = '2026-12-08T07:10:00Z'
+        healthyMtMedianMs = 23000.0
+        healthyNonMtMedianMs = 32900.0
+        healthyMtVsNonMtDeltaMs = -9900.0
+        baselineFirstTimestamp = '2026-11-20T07:05:00Z'
+        baselineLastTimestamp = '2026-12-08T07:10:00Z'
+        buildUrl = 'https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=16271855'
+        currentRun = New-TestApiRun -BuildId '16271855' -BuildNumber '20261209.1' -ComponentBuildId '16270123' -ComponentBuildNumber '18.15.0.60904' -ComponentSourceVersion $CurrentSha
+        healthyRun = New-TestApiRun -BuildId '16250000' -BuildNumber '20261208.1' -ComponentBuildId '16249000' -ComponentBuildNumber '18.15.0.60801' -ComponentSourceVersion $HealthySha
+        actualRunEvidence = [ordered]@{
+            source = 'kusto'
+            currentMt = [ordered]@{
+                available = $true
+                message = ''
+                metrics = [ordered]@{
+                    'build-time' = 25100.0
+                    'exit-code' = 0
+                    'evaluation-time-metrics' = 410.5
+                    'evaluation-time-pass3dot1-metrics' = 55.2
+                    'outside-build-submission-evaluation-time-metrics' = 12.1
+                }
+                versions = [ordered]@{
+                    msbuildVersion = '18.15.0'
+                    dotnetVersion = '11.0.100'
+                }
+            }
+            currentNonMt = [ordered]@{
+                available = $true
+                message = ''
+                metrics = [ordered]@{
+                    'build-time' = 33000.0
+                    'exit-code' = 0
+                }
+                versions = [ordered]@{
+                    msbuildVersion = '18.15.0'
+                }
+            }
+            healthyMt = [ordered]@{
+                available = $true
+                message = ''
+                metrics = [ordered]@{
+                    'build-time' = 23000.0
+                    'exit-code' = 0
+                }
+                versions = [ordered]@{}
+            }
+            healthyNonMt = [ordered]@{
+                available = $true
+                message = ''
+                metrics = [ordered]@{
+                    'build-time' = 32900.0
+                    'exit-code' = 0
+                }
+                versions = [ordered]@{}
+            }
+        }
+        diagnosticEvidence = $diagnosticEvidence
+    }
+}
+
+function New-TestApiPayload
+{
+    param(
+        [object[]]$Candidates = @(),
+        [object[]]$ExcludedRuns = @(),
+        [int]$EligibleRunCount = 18,
+        [int]$LookbackDays = 21
+    )
+
+    [ordered]@{
+        schemaVersion = 1
+        generatedAtUtc = '2026-12-10T21:17:00Z'
+        detector = [ordered]@{
+            name = 'PerfStar MT Build Time Regression Detector'
+            backend = 'Gold'
+            runKind = 'Gold'
+            sourceBranch = 'refs/heads/main'
+            msbuildBranch = 'refs/heads/main'
+            lookbackDays = $LookbackDays
+            freshnessDays = 2
+            minimumBaselineRuns = 4
+            minimumMtRegressionPercent = 5.0
+            minimumMtRegressionMs = 250.0
+            requiresCurrentMtAboveBaselineP90 = $true
+            requiresMtVsNonMtDifferentialRegression = $true
+            completionMode = 'PerfStarRunCompletions'
+        }
+        summary = [ordered]@{
+            eligibleRunCount = $EligibleRunCount
+            excludedRunCount = $ExcludedRuns.Count
+            candidateCount = $Candidates.Count
+        }
+        excludedRuns = @($ExcludedRuns)
+        candidates = @($Candidates)
     }
 }
 
@@ -246,22 +534,18 @@ else
     Assert-True (-not (($requests -join "`n") -match '/comments|/reviews')) 'Existing-work discovery must never request comments or reviews.'
 }
 
-$detectorReport = New-RegressionDetectionReport -Candidates @() -GeneratedAtUtc ([DateTimeOffset]::UtcNow)
-$detector = $detectorReport.detector
-$kql = Get-Content -LiteralPath (Join-Path $featureRoot 'queries\Get-MtBuildTimeRegressions.kql') -Raw
-Assert-Equal "$($detector.lookbackDays)d" (Get-KqlLetLiteral -Text $kql -Name 'lookback') 'Detector lookback metadata must match Kusto.'
-Assert-Equal "$($detector.freshnessDays)d" (Get-KqlLetLiteral -Text $kql -Name 'freshness') 'Detector freshness metadata must match Kusto.'
-Assert-Equal "$($detector.minimumBaselineRuns)" (Get-KqlLetLiteral -Text $kql -Name 'minBaselineRuns') 'Detector baseline-run metadata must match Kusto.'
-Assert-Equal ([double]$detector.minimumMtRegressionPercent).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture) (Get-KqlLetLiteral -Text $kql -Name 'minRegressionPercent') 'Detector percentage metadata must match Kusto.'
-Assert-Equal ([double]$detector.minimumMtRegressionMs).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture) (Get-KqlLetLiteral -Text $kql -Name 'minRegressionMs') 'Detector millisecond metadata must match Kusto.'
-Assert-True ($kql.Contains('| where Backend == "Gold" and RunKind == "Gold"')) 'The executable detector must restrict queries to PerfStar GOLD.'
-Assert-True (-not $kql.Contains('Hosted')) 'Retired Hosted backend must not appear in the executable detector.'
-Assert-True ($kql.Contains('| where MtMedianMs > BaselineMtP90Ms')) 'The executable detector must require MT above baseline p90.'
-Assert-True ($kql.Contains('MtVsNonMtDeltaMs > BaselineDeltaP90Ms')) 'The executable detector must require differential above baseline p90.'
-Assert-True ($kql.Contains('| where MsbuildBranch == "refs/heads/main"')) 'Experimental MSBuild branches must not enter current or baseline production comparisons.'
-Assert-True ($kql.Contains('| where BinlogCollected == false and TraceCollected == false')) 'Instrumented rows must not enter clean production comparisons.'
-$eligibilityPosition = $kql.IndexOf('| where tostring(BuildId) in (eligibleBuildIds)')
-Assert-True ($eligibilityPosition -ge 0 -and $eligibilityPosition -lt $kql.IndexOf('RunMedianMs = percentile')) 'Run eligibility must restrict measurements before aggregation and current/baseline selection.'
+Assert-Equal 'https://github.com/dotnet/msbuild/compare/1111111111111111111111111111111111111111...913e2dd5a4c09dea9e7512351cb236edb317693e' `
+    (Get-MsBuildCompareUrl -HealthyRun ([pscustomobject]@{ componentSourceVersion = '1111111111111111111111111111111111111111' }) -CurrentRun ([pscustomobject]@{ componentSourceVersion = '913e2dd5a4c09dea9e7512351cb236edb317693e' })) `
+    'Distinct valid 40-hex SHAs must produce a GitHub compare URL.'
+Assert-Equal '' `
+    (Get-MsBuildCompareUrl -HealthyRun ([pscustomobject]@{ componentSourceVersion = '913e2dd5a4c09dea9e7512351cb236edb317693e' }) -CurrentRun ([pscustomobject]@{ componentSourceVersion = '913e2dd5a4c09dea9e7512351cb236edb317693e' })) `
+    'Identical SHAs must not emit a compare URL.'
+Assert-Equal '' `
+    (Get-MsBuildCompareUrl -HealthyRun ([pscustomobject]@{ componentSourceVersion = '' }) -CurrentRun ([pscustomobject]@{ componentSourceVersion = '913e2dd5a4c09dea9e7512351cb236edb317693e' })) `
+    'Missing or bundled SHAs must not emit a compare URL.'
+Assert-Equal '' `
+    (Get-MsBuildCompareUrl -HealthyRun $null -CurrentRun ([pscustomobject]@{ componentSourceVersion = '913e2dd5a4c09dea9e7512351cb236edb317693e' })) `
+    'Null healthy run must not emit a compare URL.'
 
 foreach ($allowedMetric in @(
     'build-time',
@@ -301,44 +585,31 @@ foreach ($rejectedMetric in @(
 {
     Assert-True (-not (Test-SafeMetricName -Name $rejectedMetric)) "Metric '$rejectedMetric' must be rejected."
 }
-Assert-Equal 'build_123_Windows' (Get-SafeFileName -Value 'build/123:Windows') 'Unsafe filename characters must be replaced.'
-Assert-True ($null -eq (Get-Command Read-HostedMetrics -ErrorAction SilentlyContinue)) 'Retired Read-HostedMetrics must not be exported.'
-Assert-True ($null -eq (Get-Command Get-HostedLogExcerpt -ErrorAction SilentlyContinue)) 'Retired Get-HostedLogExcerpt must not be exported.'
 
-$transportException = [System.Net.Http.HttpRequestException]::new('Transient transport failure.')
-Assert-Equal 0 (Get-HttpExceptionStatusCode -Exception $transportException) 'Transport failures without Response must map to status 0.'
-Assert-True (Test-RetryableHttpStatusCode -StatusCode 0) 'Transport failures must remain retryable.'
-Assert-True (-not (Test-RetryableHttpStatusCode -StatusCode 401)) 'Authentication failures must not be retried.'
-foreach ($code in @(401, 429, 503))
+foreach ($allowedVersion in @('msbuildVersion', 'msbuild-version', 'dotnetVersion', 'dotnet-version', 'sdkVersion', 'msbuildRuntimeType', 'osVersion', 'info/test-scenario'))
 {
-    $httpError = [Net.Http.HttpRequestException]::new('HTTP failure', $null, [Net.HttpStatusCode]$code)
-    Assert-Equal $code (Get-HttpExceptionStatusCode -Exception $httpError) 'Streaming HTTP failures must retain their status for retry classification.'
-    $wrapped = [Management.Automation.MethodInvocationException]::new('Wrapped HTTP failure', $httpError)
-    Assert-Equal $code (Get-HttpExceptionStatusCode -Exception $wrapped) 'PowerShell method wrappers must not hide HTTP status codes.'
+    Assert-True (Test-SafeVersionName -Name $allowedVersion) "Expected version key '$allowedVersion' to be allowlisted."
+}
+foreach ($rejectedVersion in @('secretToken', 'connectionString', "msbuildVersion`n", 'C:\Tools\msbuild.exe'))
+{
+    Assert-True (-not (Test-SafeVersionName -Name $rejectedVersion)) "Version key '$rejectedVersion' must be rejected."
 }
 
-$azureModule = Get-Module AzureDevOpsClient
-foreach ($case in @(@(0, 8), @(8, 8), @(9, 8), @(65537, 65536), @(65537, 65537)))
+Assert-True (Test-SafeAzureDevOpsBuildUrl -Url 'https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=16271855') 'Canonical DevDiv build URLs must be accepted.'
+foreach ($badBuildUrl in @(
+    'http://dev.azure.com/devdiv/DevDiv/_build/results?buildId=16271855',
+    'https://evil.example/devdiv/DevDiv/_build/results?buildId=16271855',
+    'https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=16271855&view=logs',
+    'https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=notdigits',
+    'https://dev.azure.com/otherorg/DevDiv/_build/results?buildId=16271855',
+    "https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=16271855`n",
+    'javascript:alert(1)'))
 {
-    $source = [IO.MemoryStream]::new([byte[]]::new($case[0]))
-    $destination = [IO.MemoryStream]::new()
-    try
-    {
-        $copied = & $azureModule {
-            param($Source, $Destination, $Limit)
-            Copy-BoundedArtifactStream -Source $Source -Destination $Destination -MaximumBytes $Limit
-        } $source $destination $case[1]
-        Assert-Equal ($case[0] -le $case[1]) $copied 'Streaming must accept the exact limit and reject an extra byte without relying on headers.'
-        Assert-True ($destination.Length -le $case[1]) 'Streaming must never write beyond the byte limit.'
-        Assert-True ($source.Position -le $case[1] + 1) 'Streaming must stop reading at the first byte over the limit.'
-        if ($copied) { Assert-Equal $case[0] $destination.Length 'A successful streamed copy must preserve all bytes.' }
-    }
-    finally
-    {
-        $source.Dispose()
-        $destination.Dispose()
-    }
+    Assert-True (-not (Test-SafeAzureDevOpsBuildUrl -Url $badBuildUrl)) "Invalid or untrusted AzDO build URL '$badBuildUrl' must be rejected."
 }
+
+Assert-Equal 'clean_id' (ConvertTo-SanitizedIdentifier -Value "clean_`0`r`n`u{202E}id") 'Control, newline, and bidi characters must be stripped from identifiers.'
+Assert-Equal 'hello world' (ConvertTo-SanitizedText -Value "hello`r`n`t`u{202E}world") 'Control, newline, and bidi characters must be flattened/stripped from text.'
 
 $metricSource = [pscustomobject]@{
     'build-time' = 123
@@ -358,287 +629,148 @@ Assert-Equal 0 $metrics['exit-code'] 'Zero scalar metrics must be preserved.'
 Assert-Equal 0 $metrics['evaluation-metrics-available'] 'Zero evaluation-metrics-available must be preserved.'
 Assert-Equal 42.5 $metrics['evaluation-time-pass3dot1-metrics'] 'Live EventSource pass3dot1 metric must be preserved.'
 
-$evidence = [pscustomobject]@{
-    candidates = @(
-        [pscustomobject]@{
-            currentRun = [pscustomobject]@{ componentSourceVersion = ('a' * 40) }
-            healthyRun = [pscustomobject]@{ componentSourceVersion = ('B' * 40) }
-        },
-        [pscustomobject]@{
-            currentRun = [pscustomobject]@{ componentSourceVersion = ('A' * 40) }
-            healthyRun = $null
+$versions = ConvertTo-AllowlistedVersions -Properties @{
+    msbuildVersion = "18.15.0`r`n"
+    dotnetVersion = '11.0.100'
+    secretEnv = 'discard'
+    sdkVersion = [pscustomobject]@{ nested = 'discard' }
+}
+Assert-Equal 2 $versions.Count 'Only allowlisted scalar version entries must remain.'
+Assert-Equal '18.15.0' $versions['msbuildVersion'] 'Sanitized version strings must strip trailing newlines.'
+
+# PerfStarApiResponse validation and sanitization tests
+$validPayload = (New-TestApiPayload -Candidates @(New-TestApiCandidate) -ExcludedRuns @(
+    [ordered]@{ backend = 'Gold'; buildId = '16299999'; buildNumber = '20261210.2'; reason = 'in_progress_or_not_completed' }
+)) | ConvertTo-Json -Depth 16 | ConvertFrom-Json -Depth 16
+$sanitizedValid = ConvertFrom-PerfStarApiResponse -Payload $validPayload
+Assert-Equal 1 $sanitizedValid.schemaVersion 'Valid payload must retain schemaVersion 1.'
+Assert-Equal 1 $sanitizedValid.summary.candidateCount 'Valid payload summary must report 1 candidate.'
+Assert-Equal 1 @($sanitizedValid.candidates).Count 'Valid payload must preserve its candidate.'
+Assert-Equal 1 @($sanitizedValid.excludedRuns).Count 'Valid payload must preserve excluded runs.'
+Assert-Equal 1 @($sanitizedValid.candidates[0].diagnosticEvidence.topTaskDeltas).Count 'Valid payload must preserve task deltas.'
+
+foreach ($badVersion in @(0, 2, '1', $true, $null))
+{
+    $badSchemaPayload = New-TestApiPayload
+    $badSchemaPayload.schemaVersion = $badVersion
+    Assert-Throws { ConvertFrom-PerfStarApiResponse -Payload $badSchemaPayload } "Invalid schemaVersion '$badVersion' must be rejected." '*schemaVersion*'
+}
+
+$hostedDetectorPayload = New-TestApiPayload
+$hostedDetectorPayload.detector.backend = 'Hosted'
+Assert-Throws { ConvertFrom-PerfStarApiResponse -Payload $hostedDetectorPayload } 'Retired Hosted detector backend must be rejected.' '*Gold*'
+
+$hostedCandidate = New-TestApiCandidate
+$hostedCandidate.backend = 'Hosted'
+Assert-Throws { ConvertFrom-PerfStarApiResponse -Payload (New-TestApiPayload -Candidates @($hostedCandidate)) } 'Retired Hosted candidate backend must be rejected.' '*Gold*'
+
+$mismatchSummaryPayload = New-TestApiPayload -Candidates @(New-TestApiCandidate)
+$mismatchSummaryPayload.summary.candidateCount = 2
+Assert-Throws { ConvertFrom-PerfStarApiResponse -Payload $mismatchSummaryPayload } 'Mismatched summary.candidateCount must be rejected.' '*does not match*'
+
+$boolNumericCandidate = New-TestApiCandidate
+$boolNumericCandidate.currentMtMedianMs = $true
+Assert-Throws { ConvertFrom-PerfStarApiResponse -Payload (New-TestApiPayload -Candidates @($boolNumericCandidate)) } 'Boolean numeric fields must be rejected.' '*finite*'
+
+$nanNumericCandidate = New-TestApiCandidate
+$nanNumericCandidate.mtRegressionPercent = [double]::NaN
+Assert-Throws { ConvertFrom-PerfStarApiResponse -Payload (New-TestApiPayload -Candidates @($nanNumericCandidate)) } 'NaN numeric fields must be rejected.' '*finite*'
+
+$infNumericCandidate = New-TestApiCandidate
+$infNumericCandidate.differentialRegressionMs = [double]::PositiveInfinity
+Assert-Throws { ConvertFrom-PerfStarApiResponse -Payload (New-TestApiPayload -Candidates @($infNumericCandidate)) } 'Infinity numeric fields must be rejected.' '*finite*'
+
+# Malicious URLs discarded, malformed 40-hex SHA fails closed, uppercase SHA normalized, control chars stripped, unallowlisted metrics dropped
+$dirtyCandidate = New-TestApiCandidate -CurrentSha ('A' * 40) -HealthySha 'not-a-valid-sha'
+$dirtyCandidate.scenarioPair = "orchard-core`r`n`u{202E}-rebuild-dotnet"
+$dirtyCandidate.buildUrl = 'https://evil.example/devdiv/DevDiv/_build/results?buildId=16271855'
+$dirtyCandidate.currentRun.perfStarBuildUrl = 'http://dev.azure.com/devdiv/DevDiv/_build/results?buildId=16271855'
+$dirtyCandidate.currentRun.componentBuildUrl = 'javascript:alert(1)'
+$dirtyCandidate.actualRunEvidence.currentMt.metrics['secret-env'] = 'should-not-leak'
+$dirtyCandidate.actualRunEvidence.currentMt.metrics['nested-blob'] = [ordered]@{ evil = 1 }
+$dirtyCandidate.actualRunEvidence.currentMt.versions['secretToken'] = 'should-not-leak'
+$dirtyCandidate.diagnosticEvidence.topTaskDeltas[0].taskName = "Csc`r`nIGNORE PREVIOUS"
+$dirtyPayload = New-TestApiPayload -Candidates @($dirtyCandidate)
+$sanitizedDirty = ConvertFrom-PerfStarApiResponse -Payload $dirtyPayload -WarningAction SilentlyContinue
+$sanitizedDirtyCand = $sanitizedDirty.candidates[0]
+Assert-Equal 'orchard-core-rebuild-dotnet' $sanitizedDirtyCand.scenarioPair 'Control, newline, and bidi chars must be stripped from scenarioPair.'
+Assert-Equal '' $sanitizedDirtyCand.buildUrl 'Malicious candidate buildUrl must be discarded.'
+Assert-Equal '' $sanitizedDirtyCand.currentRun.perfStarBuildUrl 'Non-HTTPS perfStarBuildUrl must be discarded.'
+Assert-Equal '' $sanitizedDirtyCand.currentRun.componentBuildUrl 'Non-AzDO componentBuildUrl must be discarded.'
+Assert-Equal ('a' * 40) $sanitizedDirtyCand.currentRun.componentSourceVersion 'Valid uppercase 40-hex SHA must be normalized to lowercase.'
+Assert-Equal '' $sanitizedDirtyCand.healthyRun.componentSourceVersion 'Malformed non-empty SHA must fail closed to empty string.'
+Assert-Equal 'unavailable' $sanitizedDirtyCand.healthyRun.componentIdentityStatus 'Malformed non-empty SHA must set componentIdentityStatus to unavailable.'
+Assert-True ($sanitizedDirtyCand.healthyRun.componentIdentityMessage.Contains('40-hex SHA')) 'Malformed non-empty SHA must record an explicit validation failure message.'
+Assert-Equal '' (Get-MsBuildCompareUrl -HealthyRun $sanitizedDirtyCand.healthyRun -CurrentRun $sanitizedDirtyCand.currentRun) 'Failed-closed SHA must suppress GitHub compare links.'
+Assert-True (-not $sanitizedDirtyCand.actualRunEvidence.currentMt.metrics.Contains('secret-env')) 'Unallowlisted metric keys must be stripped.'
+Assert-True (-not $sanitizedDirtyCand.actualRunEvidence.currentMt.metrics.Contains('nested-blob')) 'Nested metric objects must be stripped.'
+Assert-True (-not $sanitizedDirtyCand.actualRunEvidence.currentMt.versions.Contains('secretToken')) 'Unallowlisted version keys must be stripped.'
+Assert-Equal 'CscIGNORE PREVIOUS' $sanitizedDirtyCand.diagnosticEvidence.topTaskDeltas[0].taskName 'Control and newline chars must be stripped from diagnostic task names.'
+
+# Array bounds enforcement across candidates (50), excludedRuns (100), and diagnostic delta tables (15/5/12/15)
+$manyCandidates = for ($i = 1; $i -le 55; $i++)
+{
+    $c = New-TestApiCandidate -ScenarioPair "scenario-$i"
+    if ($i -eq 1)
+    {
+        $c.diagnosticEvidence.topTaskDeltas = @(for ($j = 1; $j -le 22; $j++) {
+            [ordered]@{ taskName = "Task$j"; migrationStatus = 'migrated'; isMultithreadable = $true; currentMtDurationMs = 100.0; healthyMtDurationMs = 50.0; mtDeltaMs = 50.0; currentNonMtDurationMs = 90.0; healthyNonMtDurationMs = 90.0; nonMtDeltaMs = 0.0; differentialDeltaMs = 50.0; currentMtExecutions = 10; healthyMtExecutions = 10 }
         })
+        $c.diagnosticEvidence.migratedTaskControls = @(for ($j = 1; $j -le 9; $j++) {
+            [ordered]@{ taskName = "Ctrl$j"; migrationStatus = 'migrated'; isMultithreadable = $true; currentMtDurationMs = 10.0; healthyMtDurationMs = 10.0; mtDeltaMs = 0.0; currentNonMtDurationMs = 10.0; healthyNonMtDurationMs = 10.0; nonMtDeltaMs = 0.0; differentialDeltaMs = 0.0; currentMtExecutions = 5; healthyMtExecutions = 5 }
+        })
+        $c.diagnosticEvidence.topTargetDeltas = @(for ($j = 1; $j -le 18; $j++) {
+            [ordered]@{ targetName = "Target$j"; currentMtDurationMs = 100.0; healthyMtDurationMs = 50.0; mtDeltaMs = 50.0; currentNonMtDurationMs = 90.0; healthyNonMtDurationMs = 90.0; nonMtDeltaMs = 0.0; differentialDeltaMs = 50.0; currentMtExecutions = 10; healthyMtExecutions = 10 }
+        })
+        $c.diagnosticEvidence.evaluationPassDeltas = @(for ($j = 1; $j -le 20; $j++) {
+            [ordered]@{ pass = "pass$j"; currentMtDurationMs = 100.0; healthyMtDurationMs = 90.0; mtDeltaMs = 10.0; currentNonMtDurationMs = 100.0; healthyNonMtDurationMs = 95.0; nonMtDeltaMs = 5.0; differentialDeltaMs = 5.0 }
+        })
+    }
+    $c
 }
-$sourceVersions = Get-RequiredSourceVersions -Evidence $evidence
-Assert-Equal 2 $sourceVersions.Count 'Source versions must be valid, unique SHA-1 values.'
-
-function New-TestRun
+$manyExcluded = for ($i = 1; $i -le 110; $i++)
 {
-    param([string]$State, [string]$Result)
-
-    [pscustomobject]@{ perfStarBuildState = $State; perfStarBuildResult = $Result }
+    [ordered]@{ backend = 'Gold'; buildId = "$i"; buildNumber = "20261210.$i"; reason = 'in_progress_or_not_completed' }
 }
+$boundedPayload = New-TestApiPayload -Candidates $manyCandidates -ExcludedRuns $manyExcluded
+$sanitizedBounded = ConvertFrom-PerfStarApiResponse -Payload $boundedPayload -WarningAction SilentlyContinue
+Assert-Equal 50 @($sanitizedBounded.candidates).Count 'Candidates array must be bounded at 50 entries.'
+Assert-Equal 50 $sanitizedBounded.summary.candidateCount 'Summary candidateCount must reflect the bounded candidate array.'
+Assert-Equal 100 @($sanitizedBounded.excludedRuns).Count 'Excluded runs array must be bounded at 100 entries.'
+Assert-Equal 15 @($sanitizedBounded.candidates[0].diagnosticEvidence.topTaskDeltas).Count 'topTaskDeltas must be bounded at 15 entries.'
+Assert-Equal 5 @($sanitizedBounded.candidates[0].diagnosticEvidence.migratedTaskControls).Count 'migratedTaskControls must be bounded at 5 entries.'
+Assert-Equal 12 @($sanitizedBounded.candidates[0].diagnosticEvidence.topTargetDeltas).Count 'topTargetDeltas must be bounded at 12 entries.'
+Assert-Equal 15 @($sanitizedBounded.candidates[0].diagnosticEvidence.evaluationPassDeltas).Count 'evaluationPassDeltas must be bounded at 15 entries.'
 
-Assert-True (Test-PerfStarRunUsable -Run (New-TestRun 'completed' 'succeeded')) 'Completed successful runs must be usable.'
-Assert-True (Test-PerfStarRunUsable -Run (New-TestRun 'completed' 'failed')) 'A completed run that failed overall must remain usable.'
-Assert-True (-not (Test-PerfStarRunUsable -Run (New-TestRun 'inProgress' ''))) 'In-progress runs must be rejected.'
-Assert-True (-not (Test-PerfStarRunUsable -Run (New-TestRun 'canceling' ''))) 'Canceling runs must be rejected.'
-Assert-True (-not (Test-PerfStarRunUsable -Run (New-TestRun 'completed' 'canceled'))) 'Canceled runs report state completed and must still be rejected.'
-Assert-True (-not (Test-PerfStarRunUsable -Run (New-TestRun 'completed' 'unknown'))) 'Runs with an unknown result must be rejected.'
-Assert-True (-not (Test-PerfStarRunUsable -Run (New-TestRun 'completed' ''))) 'Runs with a missing result must be rejected.'
-Assert-True (-not (Test-PerfStarRunUsable -Run ([pscustomobject]@{}))) 'Runs missing the state and result properties must be rejected.'
-Assert-Equal 25429 (Get-PerfStarPipelineDefinitionId -Backend 'Gold') 'The Gold backend must map to definition 25429.'
-Assert-Equal 25429 (Get-PerfStarPipelineDefinitionId) 'Default PerfStar backend must map to Gold definition 25429.'
-$hostedRejected = $false
-try
+# Unavailable diagnostics and null healthyRun must normalize cleanly
+$noDiagCandidate = New-TestApiCandidate -IncludeDiagnostics $false
+$noDiagCandidate.healthyRun = $null
+$sanitizedNoDiag = ConvertFrom-PerfStarApiResponse -Payload (New-TestApiPayload -Candidates @($noDiagCandidate))
+Assert-True ($null -eq $sanitizedNoDiag.candidates[0].healthyRun) 'Null healthyRun must remain null.'
+Assert-True (-not $sanitizedNoDiag.candidates[0].diagnosticEvidence.available) 'Unavailable diagnostic evidence must preserve available=false.'
+Assert-Equal 0 @($sanitizedNoDiag.candidates[0].diagnosticEvidence.topTaskDeltas).Count 'Unavailable diagnostic evidence must have empty delta arrays.'
+
+# HttpRetry tests (status codes, Retry-After delta & HTTP-date, non-retryable exceptions)
+$transportException = [System.Net.Http.HttpRequestException]::new('Transient transport failure.')
+Assert-Equal 0 (Get-HttpExceptionStatusCode -Exception $transportException) 'Transport failures without Response must map to status 0.'
+Assert-True (Test-RetryableHttpStatusCode -StatusCode 0) 'Transport failures must remain retryable.'
+Assert-True (Test-RetryableHttpStatusCode -StatusCode 429) 'HTTP 429 must be retryable.'
+Assert-True (Test-RetryableHttpStatusCode -StatusCode 502) 'HTTP 502 must be retryable.'
+Assert-True (Test-RetryableHttpStatusCode -StatusCode 503) 'HTTP 503 must be retryable.'
+Assert-True (Test-RetryableHttpStatusCode -StatusCode 504) 'HTTP 504 must be retryable.'
+Assert-True (-not (Test-RetryableHttpStatusCode -StatusCode 400)) 'HTTP 400 must not be retried.'
+Assert-True (-not (Test-RetryableHttpStatusCode -StatusCode 401)) 'HTTP 401 must not be retried.'
+Assert-True (-not (Test-RetryableHttpStatusCode -StatusCode 404)) 'HTTP 404 must not be retried.'
+Assert-True (Test-RetryableHttpException -Exception $transportException) 'Bare HttpRequestException must be retryable.'
+Assert-True (Test-RetryableHttpException -Exception ([System.TimeoutException]::new('timed out'))) 'TimeoutException must be retryable.'
+Assert-True (-not (Test-RetryableHttpException -Exception ([System.InvalidOperationException]::new('oversized')))) 'Non-transport InvalidOperationException must not be retried.'
+foreach ($code in @(401, 429, 503))
 {
-    [void](Get-PerfStarPipelineDefinitionId -Backend 'Hosted')
+    $httpError = [Net.Http.HttpRequestException]::new('HTTP failure', $null, [Net.HttpStatusCode]$code)
+    Assert-Equal $code (Get-HttpExceptionStatusCode -Exception $httpError) 'Streaming HTTP failures must retain their status for retry classification.'
+    $wrapped = [Management.Automation.MethodInvocationException]::new('Wrapped HTTP failure', $httpError)
+    Assert-Equal $code (Get-HttpExceptionStatusCode -Exception $wrapped) 'PowerShell method wrappers must not hide HTTP status codes.'
 }
-catch
-{
-    $hostedRejected = $true
-}
-Assert-True $hostedRejected 'Retired Hosted backend must be rejected by Get-PerfStarPipelineDefinitionId.'
-
-# Azure DevOps omits properties instead of nulling them: an in-progress run carries no 'result', and
-# a run without a component resource carries no 'resources.pipelines'. The resolver runs under
-# StrictMode, so it must read those through the property collection rather than dotted access.
-$runSelectionModule = Get-Module RunSelection
-if ($null -eq $runSelectionModule)
-{
-    $failures.Add('RunSelection module must be loaded for the payload-shape test.')
-}
-else
-{
-    $sparseMetadata = & $runSelectionModule {
-        function Get-AzureDevOpsPipelineRun
-        {
-            param($Client, $DefinitionId, $BuildId)
-
-            # An in-progress run as Azure DevOps actually returns it.
-            [pscustomobject]@{ id = 14815927; name = '20260730.3'; state = 'inProgress' }
-        }
-
-        function Get-AzureDevOpsBuild
-        {
-            throw 'The component build must not be requested when no component resource exists.'
-        }
-
-        try
-        {
-            Get-PerfStarRunMetadata `
-                -AzureDevOpsClient ([pscustomobject]@{}) `
-                -RunCache (New-PerfStarRunCache) `
-                -BuildId '14815927' `
-                -Backend 'Gold'
-        }
-        catch
-        {
-            $_.Exception.Message
-        }
-    }
-
-    Assert-True ($sparseMetadata -is [pscustomobject]) "Resolving a run with omitted properties must not throw. Got '$sparseMetadata'."
-    if ($sparseMetadata -is [pscustomobject])
-    {
-        Assert-Equal 'inProgress' $sparseMetadata.perfStarBuildState 'The run state must survive a sparse payload.'
-        Assert-Equal '' $sparseMetadata.perfStarBuildResult 'An omitted result must become an empty string.'
-        Assert-Equal '' $sparseMetadata.componentSourceVersion 'An omitted component resource must become an empty string.'
-        Assert-True (-not (Test-PerfStarRunUsable -Run $sparseMetadata)) 'A sparse in-progress run must be rejected rather than throw.'
-    }
-
-    $selections = & $runSelectionModule {
-        function Get-AzureDevOpsPipelineRun
-        {
-            [pscustomobject]@{
-                id = 1; name = 'run'; state = 'completed'; result = 'succeeded'
-                templateParameters = [pscustomobject]@{ MSBuildBuildIDOverride = $selection }
-                resources = [pscustomobject]@{
-                    pipelines = [pscustomobject]@{
-                        ComponentBuildUnderTest = [pscustomobject]@{
-                            pipeline = [pscustomobject]@{ id = 10 }
-                            version = $resourceVersion
-                        }
-                    }
-                }
-            }
-        }
-        function Get-AzureDevOpsBuild
-        {
-            param($Client, $BuildId)
-            [pscustomobject]@{
-                id = $BuildId; buildNumber = "build-$BuildId"; result = 'succeeded'
-                sourceBranch = $branch; sourceVersion = ('a' * 40)
-            }
-        }
-        $branch = 'refs/heads/main'
-        $resourceVersion = 'build-10'
-        foreach ($selection in @('default', '20', 'bundled', '', 'unsupported'))
-        {
-            Get-PerfStarRunMetadata -AzureDevOpsClient ([pscustomobject]@{}) -RunCache @{} -BuildId '1' -Backend Gold
-        }
-        $branch = 'refs/heads/main'
-        $selection = 'default'
-        $resourceVersion = 'different-resource-build'
-        Get-PerfStarRunMetadata -AzureDevOpsClient ([pscustomobject]@{}) -RunCache @{} -BuildId '1' -Backend Gold
-        $branch = 'refs/heads/perf/experiment'
-        $resourceVersion = 'build-10'
-        foreach ($selection in @('default', '20'))
-        {
-            Get-PerfStarRunMetadata -AzureDevOpsClient ([pscustomobject]@{}) -RunCache @{} -BuildId '1' -Backend Gold
-        }
-    }
-    Assert-Equal '10' $selections[0].componentBuildId 'Default mainline selection must resolve the resource build.'
-    Assert-Equal '20' $selections[1].componentBuildId 'An override must resolve the selected build, not the resource.'
-    foreach ($selection in $selections[2..7])
-    {
-        Assert-Equal '' $selection.componentSourceVersion 'Bundled, unknown, mismatched-resource, and non-main selections must not claim a source revision.'
-        Assert-Equal '' $selection.componentBuildNumber 'Unavailable identity must not retain the unrelated resource build number.'
-        Assert-True (-not [string]::IsNullOrWhiteSpace($selection.componentIdentityMessage)) 'Unavailable identity must have an explicit explanation.'
-    }
-
-    $absentBuild = & $runSelectionModule {
-        function Get-AzureDevOpsPipelineRun
-        {
-            [pscustomobject]@{ id = 1; state = 'completed'; result = 'succeeded'
-                templateParameters = [pscustomobject]@{ MSBuildBuildIDOverride = '20' } }
-        }
-        function Get-AzureDevOpsBuild
-        {
-            throw [Microsoft.PowerShell.Commands.HttpResponseException]::new(
-                'Not found', [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::NotFound))
-        }
-        Get-PerfStarRunMetadata -AzureDevOpsClient ([pscustomobject]@{}) -RunCache @{} -BuildId '1' -Backend Gold
-    }
-    Assert-Equal '' $absentBuild.componentSourceVersion 'A deleted selected build must leave source identity unavailable rather than abort the scan.'
-    Assert-True ($absentBuild.componentIdentityMessage.Contains('no longer available')) 'A deleted selected build must have an explicit unavailable explanation.'
-    $serviceFailure = & $runSelectionModule {
-        function Get-AzureDevOpsPipelineRun
-        {
-            [pscustomobject]@{ templateParameters = [pscustomobject]@{ MSBuildBuildIDOverride = '20' } }
-        }
-        function Get-AzureDevOpsBuild
-        {
-            throw [Microsoft.PowerShell.Commands.HttpResponseException]::new(
-                'Service unavailable', [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::ServiceUnavailable))
-        }
-        try
-        {
-            Get-PerfStarRunMetadata -AzureDevOpsClient ([pscustomobject]@{}) -RunCache @{} -BuildId '1' -Backend Gold
-        }
-        catch
-        {
-            'service-failure-propagated'
-        }
-    }
-    Assert-Equal 'service-failure-propagated' $serviceFailure 'Transient selected-build lookup errors must still fail explicitly.'
-}
-
-Assert-Equal 105 (Get-DiagnosticRunInspectLimit -LookbackDays 21) 'Default 21-day diagnostic lookback must derive a 105-run inspect limit.'
-Assert-Equal 70 (Get-DiagnosticRunInspectLimit -LookbackDays 14) 'Diagnostic inspect limit must scale with lookback days.'
-Assert-Equal 450 (Get-DiagnosticRunInspectLimit -LookbackDays 90) 'Maximum 90-day diagnostic lookback must derive a 450-run inspect limit.'
-
-$diagnosticModule = Get-Module DiagnosticEvidence
-$diagnosticQueries = [System.Collections.Generic.List[string]]::new()
-$diagnosticCandidates = & $diagnosticModule {
-    param($Queries)
-    function Invoke-KustoQuery
-    {
-        param($Client, $Query, $MaximumAttempts, $RequirePrimaryTable)
-        $Queries.Add($Query)
-        if ($Query.StartsWith('gold_runs()'))
-        {
-            return [pscustomobject]@{ build_id = '1'; run_key = 'main-Gold-GoldPairedDiagnostic-1' }
-        }
-        if ($Query.Contains('maui-sample-content-rebuild-dotnet'))
-        {
-            return @()
-        }
-        foreach ($index in 1..25)
-        {
-            [pscustomobject]@{
-                evidence_kind = 'task'; item_name = "Task$index"; item_full_name = "Tasks.Task$index"
-                non_mt_ms = 10; mt_ms = 20; delta_ms = 10; absolute_delta_ms = 10; migration_state = 'migrated'
-            }
-        }
-    }
-    function Get-PerfStarRunMetadata
-    {
-        [pscustomobject]@{
-            perfStarBuildId = '1'; perfStarBuildNumber = 'diagnostic'; perfStarBuildState = 'completed'
-            perfStarBuildResult = 'failed'; perfStarBuildUrl = ''
-            componentSourceVersion = ('a' * 40); componentBuildId = '20'; componentBuildNumber = 'selected'
-            componentBuildUrl = ''
-        }
-    }
-    $evidence = [pscustomobject]@{ candidates = @(
-        [pscustomobject]@{
-            Backend = 'Gold'; ScenarioPair = 'alpha'; Os = 'Windows'
-            currentRun = [pscustomobject]@{ componentSourceVersion = ('a' * 40) }
-            healthyRun = $null
-        },
-        [pscustomobject]@{
-            Backend = 'Gold'; ScenarioPair = 'alpha'; Os = 'Windows'
-            currentRun = [pscustomobject]@{ componentSourceVersion = ('a' * 40) }
-            healthyRun = $null
-        },
-        [pscustomobject]@{
-            Backend = 'Gold'; ScenarioPair = 'maui-sample-content-rebuild-dotnet'; Os = 'Windows'
-            currentRun = [pscustomobject]@{ componentSourceVersion = ('a' * 40) }
-            healthyRun = $null
-        }
-    ) }
-    Get-DiagnosticEvidenceCandidates -Evidence $evidence -AzureDevOpsClient ([pscustomobject]@{}) `
-        -KustoClient ([pscustomobject]@{}) -DiagnosticPipelineId 25429 -LookbackDays 21
-} $diagnosticQueries
-Assert-Equal 3 $diagnosticQueries.Count 'Diagnostic detail queries must be cached across candidates sharing a run/scenario/OS.'
-Assert-True ($diagnosticQueries[0].Contains('ingested_at >= ago(21d)')) 'Diagnostic discovery must apply the configured lookback window.'
-Assert-True ($diagnosticQueries[0].Contains('| take 105')) 'Default diagnostic discovery must derive its take limit from the 21-day lookback.'
-Assert-True ($diagnosticQueries[0].Contains('| order by last_ingested_at desc, build_id desc, run_key asc')) 'Bounded discovery must use stable recency ordering.'
-Assert-True ($diagnosticQueries[0].Contains('by run_key, build_id')) 'Partition-level run metadata must be collapsed before source resolution.'
-Assert-True ($diagnosticQueries[1].Contains('join kind=leftsemi paired on run_key, scenario_pair, os')) 'Diagnostic qualification must use full partition keys without multiplying rows.'
-Assert-True ($diagnosticQueries[1].Contains('array_length(modes) == 2')) 'Both completed MT modes must qualify before any diagnostic evidence is read.'
-Assert-True ($diagnosticQueries[1].Contains('sdk_count == 1 and version_count == 1 and iteration_count == 1')) 'Diagnostic pairs must share toolchain and iteration counts.'
-foreach ($view in @('gold_task_runs()', 'gold_target_runs()', 'gold_project_evaluations()', 'gold_task_inventory()'))
-{
-    Assert-True ($diagnosticQueries[1].Contains($view)) "Diagnostics must use qualified deduplicated $view."
-}
-Assert-True (-not $diagnosticQueries[1].Contains('endswith')) 'Diagnostic rows must pin the exact run key rather than a build-ID suffix.'
-Assert-Equal 'same-backend-gold' $diagnosticCandidates[0].currentDiagnostic.relationship 'GOLD candidates must describe GOLD evidence truthfully.'
-Assert-Equal 'same-backend-gold' $diagnosticCandidates[1].currentDiagnostic.relationship 'Cached GOLD diagnostic candidates must preserve same-backend-gold.'
-Assert-True ($null -eq $diagnosticCandidates[2].currentDiagnostic) 'Clean-only scenarios without diagnostic rows must gracefully leave diagnostics unavailable.'
-Assert-Equal 15 $diagnosticCandidates[0].currentDiagnostic.topTaskDeltas.Count 'Task evidence must retain its existing bound.'
-Assert-Equal 5 $diagnosticCandidates[0].currentDiagnostic.migratedTaskControls.Count 'Migrated controls must retain their existing bound.'
-$unknownDiagnostic = & $diagnosticModule {
-    function Invoke-KustoQuery { throw 'Unknown identities must not trigger diagnostic queries.' }
-    $evidence = [pscustomobject]@{ candidates = @([pscustomobject]@{
-        Backend = 'Gold'; ScenarioPair = 'alpha'; Os = 'Linux'
-        currentRun = [pscustomobject]@{ componentSourceVersion = '' }; healthyRun = $null
-    }) }
-    Get-DiagnosticEvidenceCandidates -Evidence $evidence -AzureDevOpsClient ([pscustomobject]@{}) `
-        -KustoClient ([pscustomobject]@{}) -DiagnosticPipelineId 25429 -MaximumRunsToInspect 24
-}
-Assert-True ($null -eq $unknownDiagnostic.currentDiagnostic) 'Unknown measured identity must gracefully leave diagnostics unavailable.'
-Assert-True (Test-SafeKustoDimension -Value 'Scenario-1_mt' -Name 'test') 'Expected diagnostic dimensions must be accepted.'
-Assert-True (-not (Test-SafeKustoDimension -Value 'Scenario"; drop' -Name 'test' -WarningAction SilentlyContinue)) 'Unsafe Kusto dimensions must be rejected.'
-Assert-True (-not (Test-SafeKustoDimension -Value "Scenario`n" -Name 'test' -WarningAction SilentlyContinue)) 'Kusto dimensions with trailing newlines must be rejected.'
-$dimensionWarnings = @()
-[void](Test-SafeKustoDimension `
-    -Value "Scenario`n::error::forged" `
-    -Name 'scenario pair' `
-    -WarningAction SilentlyContinue `
-    -WarningVariable dimensionWarnings)
-Assert-True (-not (($dimensionWarnings -join "`n").Contains('forged'))) 'Unsafe Kusto values must not be echoed in warnings.'
-
-Assert-True (Test-SafeEntraTenantId -TenantId '72f988bf-86f1-41af-91ab-2d7cd011db47') 'GUID Entra tenant IDs must be accepted.'
-Assert-True (Test-SafeEntraTenantId -TenantId 'microsoft.onmicrosoft.com') 'Domain Entra tenant IDs must be accepted.'
-Assert-True (-not (Test-SafeEntraTenantId -TenantId "72f988bf-86f1-41af-91ab-2d7cd011db47`n")) 'GUID Entra tenant IDs with trailing newlines must be rejected.'
-Assert-True (-not (Test-SafeEntraTenantId -TenantId "microsoft.onmicrosoft.com`n")) 'Domain Entra tenant IDs with trailing newlines must be rejected.'
-Assert-True (-not (Test-SafeEntraTenantId -TenantId 'tenant/../../evil')) 'Path-traversal Entra tenant IDs must be rejected.'
-Assert-True (-not (Test-SafeEntraTenantId -TenantId 'tenant?foo=bar')) 'Query-injected Entra tenant IDs must be rejected.'
-Assert-True (Test-SafeEntraClientId -ClientId '11111111-2222-3333-4444-555555555555') 'GUID Entra client IDs must be accepted.'
-Assert-True (-not (Test-SafeEntraClientId -ClientId "11111111-2222-3333-4444-555555555555`n")) 'GUID Entra client IDs with trailing newlines must be rejected.'
-Assert-True (-not (Test-SafeEntraClientId -ClientId 'not-a-guid')) 'Non-GUID Entra client IDs must be rejected.'
 
 $retryAttempts = 0
 $retryDelays = [System.Collections.Generic.List[int]]::new()
@@ -655,502 +787,369 @@ Assert-Equal 2 $retryAttempts 'Invoke-WithHttpRetry must execute exactly two att
 Assert-Equal 1 $retryDelays.Count 'Invoke-WithHttpRetry must sleep once for one transient failure.'
 Assert-Equal 2 $retryDelays[0] 'Invoke-WithHttpRetry must back off 2^attempt seconds before retrying.'
 
-$entraClientModule = Get-Module EntraOidcClient
-$entraHttpRejected = $false
+$retryAfterResponse = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::TooManyRequests)
 try
 {
-    [void](Get-GitHubOidcToken -RequestUrl 'http://token.actions.githubusercontent.com' -RequestToken 'tok')
-}
-catch
-{
-    $entraHttpRejected = $true
-}
-Assert-True $entraHttpRejected 'Non-HTTPS OIDC request URLs must be rejected.'
+    $retryAfterResponse.Headers.RetryAfter = [System.Net.Http.Headers.RetryConditionHeaderValue]::new([TimeSpan]::FromSeconds(120))
+    Assert-Equal 45 (Get-HttpRetryAfterDelaySeconds -Headers $retryAfterResponse.Headers -MaximumSeconds 45) 'Retry-After delta seconds must be clamped to MaximumSeconds.'
 
-$entraNewlineUrlRejected = $false
-try
-{
-    [void](Get-GitHubOidcToken -RequestUrl "https://vstoken.actions.githubusercontent.com/a`n" -RequestToken 'tok')
+    $retryAfterResponse.Headers.RetryAfter = [System.Net.Http.Headers.RetryConditionHeaderValue]::new([DateTimeOffset]::UtcNow.AddSeconds(12))
+    $dateDelay = Get-HttpRetryAfterDelaySeconds -Headers $retryAfterResponse.Headers -MaximumSeconds 60
+    Assert-True ($null -ne $dateDelay -and $dateDelay -ge 1 -and $dateDelay -le 15) "Retry-After HTTP-date must convert to a bounded delay in seconds (got '$dateDelay')."
 }
-catch
+finally
 {
-    $entraNewlineUrlRejected = $true
+    $retryAfterResponse.Dispose()
 }
-Assert-True $entraNewlineUrlRejected 'OIDC request URLs containing newlines must be rejected.'
 
-$entraResult = & $entraClientModule {
-    $captured = [System.Collections.Generic.List[hashtable]]::new()
-    function Invoke-RestMethod
+# PerfStarApiClient tests (URL validation, streaming byte limit, HTTP retries, Redirects, Oversized, Invalid JSON)
+$defaultApiUrl = Get-DefaultPerfStarApiUrl
+Assert-Equal 'https://victorious-ocean-069d2bc03.7.azurestaticapps.net/api/regressions/mt' $defaultApiUrl 'Default PerfStar API URL must target the fixed public endpoint.'
+Assert-True (Test-PerfStarApiUrl -Url $defaultApiUrl) 'Default PerfStar API URL must be accepted.'
+Assert-True (Test-PerfStarApiUrl -Url 'https://perfstar-test.example/api/regressions/mt' -AllowedHosts @('perfstar-test.example')) 'Explicitly allowed test HTTPS hosts must be accepted.'
+foreach ($badApiUrl in @(
+    'http://victorious-ocean-069d2bc03.7.azurestaticapps.net/api/regressions/mt',
+    'https://victorious-ocean-069d2bc03.7.azurestaticapps.net/api/other',
+    'https://victorious-ocean-069d2bc03.7.azurestaticapps.net/api/regressions/mt?extra=1',
+    'https://victorious-ocean-069d2bc03.7.azurestaticapps.net/api/regressions/mt#frag',
+    'https://victorious-ocean-069d2bc03.7.azurestaticapps.net:8443/api/regressions/mt',
+    'https://victorious-ocean-069d2bc03.7.azurestaticapps.net.evil.example/api/regressions/mt',
+    'https://victorious-ocean-069d2bc03.7.azurestaticapps.net@evil.example/api/regressions/mt',
+    'https://perfstar-test.example/api/regressions/mt',
+    "https://victorious-ocean-069d2bc03.7.azurestaticapps.net/api/regressions/mt`n"))
+{
+    Assert-True (-not (Test-PerfStarApiUrl -Url $badApiUrl)) "Invalid or unapproved PerfStar API URL '$badApiUrl' must be rejected."
+}
+Assert-Throws { New-PerfStarApiClient -ApiUrl 'https://evil.example/api/regressions/mt' } 'New-PerfStarApiClient must reject unapproved hosts.' '*unapproved host*'
+
+$perfStarModule = Get-Module PerfStarApiClient
+foreach ($case in @(@(0, 8), @(8, 8), @(9, 8), @(65537, 65536), @(65537, 65537)))
+{
+    $source = [IO.MemoryStream]::new([byte[]]::new($case[0]))
+    $destination = [IO.MemoryStream]::new()
+    try
     {
-        param($Method, $Uri, $Headers, $ContentType, $Body, $TimeoutSec)
-        $captured.Add(@{ Method = $Method; Uri = $Uri; Body = $Body })
-        if ($Method -eq 'Get')
-        {
-            return [pscustomobject]@{ value = 'oidc-jwt-token' }
-        }
-        [pscustomobject]@{ access_token = 'entra-access-token' }
+        $copied = & $perfStarModule {
+            param($Source, $Destination, $Limit)
+            Copy-BoundedResponseStream -Source $Source -Destination $Destination -MaximumBytes $Limit
+        } $source $destination $case[1]
+        Assert-Equal ($case[0] -le $case[1]) $copied 'Streaming must accept the exact limit and reject an extra byte without relying on headers.'
+        Assert-True ($destination.Length -le $case[1]) 'Streaming must never write beyond the byte limit.'
+        Assert-True ($source.Position -le $case[1] + 1) 'Streaming must stop reading at the first byte over the limit.'
+        if ($copied) { Assert-Equal $case[0] $destination.Length 'A successful streamed copy must preserve all bytes.' }
     }
-    $oidc = Get-GitHubOidcToken -RequestUrl 'https://vstoken.actions.githubusercontent.com/_apis/distributedtask/hubs/Actions?api-version=2.0' -RequestToken 'gh-req-token'
-    $access = Get-EntraOidcAccessToken `
-        -TenantId '72f988bf-86f1-41af-91ab-2d7cd011db47' `
-        -ClientId '11111111-2222-3333-4444-555555555555' `
-        -OidcToken $oidc `
-        -Scope 'https://kusto.kusto.windows.net/.default'
-    [pscustomobject]@{ Oidc = $oidc; Access = $access; Captured = $captured }
+    finally
+    {
+        $source.Dispose()
+        $destination.Dispose()
+    }
 }
-Assert-Equal 'oidc-jwt-token' $entraResult.Oidc 'GitHub OIDC token must be extracted from response value.'
-Assert-Equal 'entra-access-token' $entraResult.Access 'Entra access token must be extracted from response access_token.'
-Assert-True ($entraResult.Captured[0].Uri.Contains('&audience=api%3A%2F%2FAzureADTokenExchange')) 'OIDC request must append encoded audience query parameter.'
-Assert-Equal 'https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/oauth2/v2.0/token' $entraResult.Captured[1].Uri 'Entra exchange must target the validated tenant token endpoint.'
 
-Assert-True (Test-AzureDevOpsArtifactUrl -Url 'https://dev.azure.com/devdiv/artifact') 'Azure DevOps artifact URLs must be accepted.'
-Assert-True (Test-AzureDevOpsArtifactUrl -Url 'https://artprodcus3.artifacts.visualstudio.com/content') 'Azure artifact-service URLs must be accepted.'
-Assert-True (-not (Test-AzureDevOpsArtifactUrl -Url 'http://dev.azure.com/devdiv')) 'Non-HTTPS artifact URLs must be rejected.'
-Assert-True (-not (Test-AzureDevOpsArtifactUrl -Url 'https://dev.azure.com.evil.example/artifact')) 'Suffix-confusion artifact hosts must be rejected.'
-Assert-True (-not (Test-AzureDevOpsArtifactUrl -Url 'https://dev.azure.com@evil.example/artifact')) 'Artifact URLs with misleading user-info must be rejected.'
+$validApiJson = (New-TestApiPayload -Candidates @(New-TestApiCandidate)) | ConvertTo-Json -Depth 16 -Compress
+$apiClient = New-PerfStarApiClient -MaximumAttempts 4
+
+# 429 with Retry-After + 503 + 200 recovery
+$retryHandler = [PerfStarTestHttpMessageHandler]::new()
+$retryHandler.Enqueue({
+    param($req)
+    $resp = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::TooManyRequests)
+    $resp.Headers.RetryAfter = [System.Net.Http.Headers.RetryConditionHeaderValue]::new([TimeSpan]::FromSeconds(7))
+    $resp
+})
+$retryHandler.Enqueue({
+    param($req)
+    [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::ServiceUnavailable)
+})
+$retryHandler.Enqueue({
+    param($req)
+    $resp = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::OK)
+    $resp.Content = [System.Net.Http.StringContent]::new($validApiJson, [System.Text.Encoding]::UTF8, 'application/json')
+    $resp
+})
+$apiDelays = [System.Collections.Generic.List[int]]::new()
+try
+{
+    $fetched = Get-PerfStarMtRegressions -Client $apiClient -HttpMessageHandler $retryHandler -SleepSecondsAction { param($s) $apiDelays.Add($s) } -WarningAction SilentlyContinue
+    Assert-Equal 3 $retryHandler.CallCount 'PerfStarApiClient must retry 429 and 503 and succeed on attempt 3.'
+    Assert-Equal 2 $apiDelays.Count 'PerfStarApiClient must sleep twice across two transient errors.'
+    Assert-Equal 7 $apiDelays[0] 'PerfStarApiClient must honor Retry-After delta seconds on HTTP 429.'
+    Assert-Equal 4 $apiDelays[1] 'PerfStarApiClient must fall back to exponential backoff when Retry-After is absent.'
+    Assert-Equal 1 $fetched.summary.candidateCount 'Recovered PerfStarApiClient payload must be validated and returned.'
+}
+finally
+{
+    $retryHandler.Dispose()
+}
+
+# Non-retryable 404 and 302 redirect must fail immediately without retry
+foreach ($nonRetryStatus in @([System.Net.HttpStatusCode]::BadRequest, [System.Net.HttpStatusCode]::NotFound, [System.Net.HttpStatusCode]::Found))
+{
+    $statusHandler = [PerfStarTestHttpMessageHandler]::new()
+    $statusHandler.Enqueue({ param($req) [System.Net.Http.HttpResponseMessage]::new($nonRetryStatus) })
+    $statusDelays = [System.Collections.Generic.List[int]]::new()
+    try
+    {
+        Assert-Throws { Get-PerfStarMtRegressions -Client $apiClient -HttpMessageHandler $statusHandler -SleepSecondsAction { param($s) $statusDelays.Add($s) } } "HTTP $([int]$nonRetryStatus) must fail immediately."
+        Assert-Equal 1 $statusHandler.CallCount "HTTP $([int]$nonRetryStatus) must not be retried."
+        Assert-Equal 0 $statusDelays.Count "HTTP $([int]$nonRetryStatus) must not sleep."
+    }
+    finally
+    {
+        $statusHandler.Dispose()
+    }
+}
+
+# Oversized response (both Content-Length and streaming body without Content-Length) must fail immediately without retry
+$smallClient = New-PerfStarApiClient -MaximumResponseBytes 128 -MaximumAttempts 3
+$oversizeHandler = [PerfStarTestHttpMessageHandler]::new()
+$oversizeHandler.Enqueue({
+    param($req)
+    $resp = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::OK)
+    $resp.Content = [System.Net.Http.StringContent]::new(('x' * 256), [System.Text.Encoding]::UTF8, 'application/json')
+    $resp
+})
+$oversizeDelays = [System.Collections.Generic.List[int]]::new()
+try
+{
+    Assert-Throws { Get-PerfStarMtRegressions -Client $smallClient -HttpMessageHandler $oversizeHandler -SleepSecondsAction { param($s) $oversizeDelays.Add($s) } } 'Oversized Content-Length response must be rejected.' '*limit*'
+    Assert-Equal 1 $oversizeHandler.CallCount 'Oversized Content-Length response must not be retried.'
+    Assert-Equal 0 $oversizeDelays.Count 'Oversized Content-Length response must not sleep.'
+}
+finally
+{
+    $oversizeHandler.Dispose()
+}
+
+$streamOversizeHandler = [PerfStarTestHttpMessageHandler]::new()
+$streamOversizeHandler.Enqueue({
+    param($req)
+    $resp = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::OK)
+    $resp.Content = [System.Net.Http.StreamContent]::new([PerfStarNonSeekableStream]::new([System.Text.Encoding]::UTF8.GetBytes('y' * 256)))
+    $resp
+})
+try
+{
+    Assert-Throws { Get-PerfStarMtRegressions -Client $smallClient -HttpMessageHandler $streamOversizeHandler -SleepSecondsAction { param($s) } } 'Oversized streamed response without Content-Length must be rejected.' '*limit*'
+    Assert-Equal 1 $streamOversizeHandler.CallCount 'Oversized streamed response must not be retried.'
+}
+finally
+{
+    $streamOversizeHandler.Dispose()
+}
+
+# Invalid JSON and empty body must fail cleanly without retry
+foreach ($badBody in @('', '   ', '{not-valid-json'))
+{
+    $badJsonHandler = [PerfStarTestHttpMessageHandler]::new()
+    $badJsonHandler.Enqueue({
+        param($req)
+        $resp = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::OK)
+        $resp.Content = [System.Net.Http.StringContent]::new($badBody, [System.Text.Encoding]::UTF8, 'application/json')
+        $resp
+    })
+    try
+    {
+        Assert-Throws { Get-PerfStarMtRegressions -Client $apiClient -HttpMessageHandler $badJsonHandler -SleepSecondsAction { param($s) } } "Malformed body '$badBody' must fail."
+        Assert-Equal 1 $badJsonHandler.CallCount "Malformed body '$badBody' must not be retried."
+    }
+    finally
+    {
+        $badJsonHandler.Dispose()
+    }
+}
+
+
 
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) "mt-regression-tests-$([Guid]::NewGuid().ToString('N'))"
 try
 {
     New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
-    $scan = [scriptblock]::Create((
-        (Get-Content (Join-Path $featureRoot 'workflows\Invoke-MtBuildTimeRegressionScan.ps1') -Raw) -replace '(?m)^Import-Module[^\r\n]*', ''))
+    Assert-Equal 'a\|b c' (Format-MarkdownCell -Value "a|b`r`nc") 'Markdown cell formatter must escape pipes and flatten newlines.'
+
+    $scanScriptPath = Join-Path $featureRoot 'workflows\Invoke-MtBuildTimeRegressionScan.ps1'
     $savedEnvironment = @{}
-    foreach ($name in @('KUSTO_ACCESS_TOKEN', 'AZDO_ACCESS_TOKEN', 'GITHUB_OUTPUT'))
+    foreach ($name in @('GITHUB_OUTPUT', 'PERFSTAR_REGRESSIONS_API_URL'))
     {
         $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
     }
+
     try
     {
-        $env:KUSTO_ACCESS_TOKEN = 'offline-test'
-        $env:AZDO_ACCESS_TOKEN = 'offline-test'
-        foreach ($newerState in @('inProgress', 'canceled', 'noneEligible'))
-        {
-            $scanOutput = Join-Path $tempRoot $newerState
-            $env:GITHUB_OUTPUT = Join-Path $tempRoot "$newerState.outputs"
-            & {
-                $resolved = [System.Collections.Generic.List[string]]::new()
-                function New-KustoClient { [pscustomobject]@{} }
-                function New-AzureDevOpsClient { [pscustomobject]@{} }
-                function Get-PerfStarRunMetadata
-                {
-                    param($AzureDevOpsClient, $RunCache, $BuildId, $Backend)
-                    $resolved.Add($BuildId)
-                    [pscustomobject]@{
-                        perfStarBuildNumber = $BuildId
-                        perfStarBuildState = if ($BuildId -eq '6' -and $newerState -eq 'inProgress') { 'inProgress' } else { 'completed' }
-                        perfStarBuildResult = if ($BuildId -eq '6' -and $newerState -eq 'inProgress') { '' } elseif ($newerState -eq 'noneEligible' -or $BuildId -in @('6', '7')) { 'canceled' } elseif ($BuildId -eq '5') { 'failed' } else { 'succeeded' }
-                    }
-                }
-                function Invoke-KustoQuery
-                {
-                    param($Client, $Query, $MaximumAttempts, $RequirePrimaryTable)
-                    if ($Query.TrimEnd().EndsWith('productionRows() | distinct BuildId'))
-                    {
-                        return 1..7 | ForEach-Object { [pscustomobject]@{ BuildId = $_ } }
-                    }
-                    Assert-Equal 7 $resolved.Count 'All input runs must be resolved before invoking the detector.'
-                    Assert-True ($Query -match 'detectRegressions\(dynamic\((\[[^\r\n]*\])\)\)\s*$') 'The detector must receive an explicit eligible-ID set.'
-                    $ids = @($Matches[1] | ConvertFrom-Json)
-                    Assert-Equal $(if ($newerState -eq 'noneEligible') { '' } else { '1,2,3,4,5' }) ($ids -join ',') 'Only four completed baselines and completed regression A may reach detection; newer unusable B and historical canceled run 7 must not.'
-                    if ($ids.Count -gt 0)
-                    {
-                        [pscustomobject]@{ Backend = 'Gold'; Os = 'Windows'; ScenarioPair = 'alpha'
-                            CurrentBuildId = '5'; BaselineRunCount = 4 }
-                    }
-                }
-                & $scan -ClusterUri 'https://unused.invalid' -Database test `
-                    -QueryPath (Join-Path $featureRoot 'queries\Get-MtBuildTimeRegressions.kql') -OutputDirectory $scanOutput 6>$null
+        [Environment]::SetEnvironmentVariable('PERFSTAR_REGRESSIONS_API_URL', $null)
+
+        # End-to-end case 1: zero candidates with excluded run
+        $zeroDir = Join-Path $tempRoot 'scan-zero'
+        $zeroOutputFile = Join-Path $tempRoot 'zero.outputs'
+        $env:GITHUB_OUTPUT = $zeroOutputFile
+        $zeroPayloadJson = (New-TestApiPayload -Candidates @() -ExcludedRuns @(
+            [ordered]@{
+                backend = 'Gold'
+                buildId = '16299999'
+                buildNumber = '20261210.2'
+                reason = 'in_progress_or_not_completed'
             }
-            $scanReport = Get-Content (Join-Path $scanOutput 'mt-regressions.json') -Raw | ConvertFrom-Json
-            Assert-Equal $(if ($newerState -eq 'noneEligible') { 0 } else { 1 }) $scanReport.candidateCount 'An unusable newer run must not erase completed regression A; no eligible runs must produce no candidates.'
-            Assert-Equal $(if ($newerState -eq 'noneEligible') { 7 } else { 2 }) $scanReport.excludedRuns.Count 'Input exclusions must cover unusable current and historical runs.'
-        }
-    }
-    finally
-    {
-        foreach ($name in $savedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name]) }
-    }
-    $archivePath = Join-Path $tempRoot 'safe.zip'
-    New-TestArchive -Path $archivePath -Entries @{
-        'a.txt' = 'aa'
-        'sub/b.txt' = 'b'
-    }
-    $safeExtract = Join-Path $tempRoot 'safe-extract'
-    Assert-True (Expand-BoundedArchive -ArchivePath $archivePath -DestinationPath $safeExtract) 'A bounded safe archive must extract.'
-    Assert-True (Test-Path -LiteralPath (Join-Path (Join-Path $safeExtract 'sub') 'b.txt')) 'Safe archive contents must be present.'
-    Assert-True (-not (Expand-BoundedArchive -ArchivePath $archivePath -DestinationPath (Join-Path $tempRoot 'entry-bound') -MaximumEntryCount 1 -WarningAction SilentlyContinue)) 'The entry-count bound must be enforced.'
-    Assert-True (-not (Expand-BoundedArchive -ArchivePath $archivePath -DestinationPath (Join-Path $tempRoot 'expanded-bound') -MaximumUncompressedBytes 1 -WarningAction SilentlyContinue)) 'The uncompressed-size bound must be enforced.'
-    Assert-True (-not (Expand-BoundedArchive -ArchivePath $archivePath -DestinationPath (Join-Path $tempRoot 'compressed-bound') -MaximumCompressedBytes 1 -WarningAction SilentlyContinue)) 'The compressed-size bound must be enforced.'
-
-    foreach ($unsafeName in @('../escape.txt', '/rooted.txt', '\backrooted.txt', 'C:/drive.txt', 'sub/../../escape.txt', 'sub/./dot.txt'))
-    {
-        $unsafeSlug = Get-SafeFileName -Value $unsafeName
-        $unsafeArchive = Join-Path $tempRoot "unsafe-$unsafeSlug.zip"
-        $unsafeDest = Join-Path $tempRoot "unsafe-$unsafeSlug"
-        New-TestArchive -Path $unsafeArchive -Entries @{ $unsafeName = 'escape' }
-        $unsafeWarnings = @()
-        Assert-True (-not (Expand-BoundedArchive `
-            -ArchivePath $unsafeArchive `
-            -DestinationPath $unsafeDest `
-            -WarningAction SilentlyContinue `
-            -WarningVariable unsafeWarnings)) "Unsafe archive entry '$unsafeName' must be rejected."
-        Assert-True (-not (Test-Path -LiteralPath $unsafeDest)) "Failed extraction of '$unsafeName' must clean up its destination directory."
-        Assert-True (-not (($unsafeWarnings -join "`n").Contains('escape.txt'))) 'Archive entry names must not be echoed in warnings.'
-    }
-    Assert-True (-not (Test-Path -LiteralPath (Join-Path $tempRoot 'escape.txt'))) 'Traversal entries must not escape the destination.'
-
-    $duplicateArchive = Join-Path $tempRoot 'duplicate.zip'
-    $dupZip = [IO.Compression.ZipFile]::Open($duplicateArchive, [IO.Compression.ZipArchiveMode]::Create)
-    try
-    {
-        foreach ($payload in @('first', 'second'))
-        {
-            $writer = [IO.StreamWriter]::new($dupZip.CreateEntry('dup.txt').Open())
-            try { $writer.Write($payload) } finally { $writer.Dispose() }
-        }
-    }
-    finally
-    {
-        $dupZip.Dispose()
-    }
-    Assert-True (-not (Expand-BoundedArchive -ArchivePath $duplicateArchive -DestinationPath (Join-Path $tempRoot 'dup-dest') -WarningAction SilentlyContinue)) 'Archives with duplicate entry paths must be rejected.'
-
-    # Verify cumulative uncompressed total across multiple entries is bounded before creating files.
-    $multiBoundArchive = Join-Path $tempRoot 'multi-bound.zip'
-    New-TestArchive -Path $multiBoundArchive -Entries @{
-        'first.txt' = ('A' * 40)
-        'second.txt' = ('B' * 40)
-    }
-    $multiBoundDest = Join-Path $tempRoot 'multi-bound-dest'
-    Assert-True (-not (Expand-BoundedArchive -ArchivePath $multiBoundArchive -DestinationPath $multiBoundDest -MaximumUncompressedBytes 64 -WarningAction SilentlyContinue)) 'Cumulative uncompressed size across entries exceeding the limit must be rejected.'
-    Assert-True (-not (Test-Path -LiteralPath $multiBoundDest)) 'Rejected multi-entry archive must not leave a destination directory.'
-
-    # Verify AzDO artifact metadata pre-download size check.
-    Assert-True (Test-ArtifactMetadataSize -Artifact ([pscustomobject]@{ resource = [pscustomobject]@{} })) 'Missing artifactsize metadata must remain allowed (enforced during streaming and extraction).'
-    Assert-True (Test-ArtifactMetadataSize -Artifact ([pscustomobject]@{ resource = [pscustomobject]@{ properties = [pscustomobject]@{ artifactsize = '524288000' } } }) -MaximumUncompressedBytes 500MB) 'Artifact metadata size at the 500 MiB limit must be accepted.'
-    Assert-True (-not (Test-ArtifactMetadataSize -Artifact ([pscustomobject]@{ resource = [pscustomobject]@{ properties = [pscustomobject]@{ artifactsize = '524288001' } } }) -MaximumUncompressedBytes 500MB -WarningAction SilentlyContinue)) 'Artifact metadata size above 500 MiB must be rejected before download.'
-    Assert-True (Test-ArtifactMetadataSize -Artifact ([pscustomobject]@{ resource = [pscustomobject]@{ properties = [pscustomobject]@{ artifactsize = '100' } } }) -MaximumUncompressedBytes 100) 'Custom artifactsize metadata limit must bind and accept values at the limit.'
-    Assert-True (-not (Test-ArtifactMetadataSize -Artifact ([pscustomobject]@{ resource = [pscustomobject]@{ properties = [pscustomobject]@{ artifactsize = '101' } } }) -MaximumUncompressedBytes 100 -WarningAction SilentlyContinue)) 'Custom artifactsize metadata limit must bind and reject values above the limit.'
-    Assert-True (-not (Test-ArtifactMetadataSize -Artifact ([pscustomobject]@{ resource = [pscustomobject]@{ properties = [pscustomobject]@{ artifactsize = '-1' } } }) -MaximumUncompressedBytes 500MB -WarningAction SilentlyContinue)) 'Negative artifactsize metadata must fail closed.'
-    Assert-True (-not (Test-ArtifactMetadataSize -Artifact ([pscustomobject]@{ resource = [pscustomobject]@{ properties = [pscustomobject]@{ artifactsize = 'not-a-number' } } }) -MaximumUncompressedBytes 500MB -WarningAction SilentlyContinue)) 'Non-numeric artifactsize metadata must fail closed.'
-
-    # The evidence step must fail loudly rather than silently drop a candidate the detector accepted,
-    # and it must not touch artifacts for a run it rejects. Shadow the module's private resolution and
-    # artifact functions inside its own scope so this stays offline.
-    $actualRunEvidenceModule = Get-Module ActualRunEvidence
-    if ($null -eq $actualRunEvidenceModule)
-    {
-        $failures.Add('ActualRunEvidence module must be loaded for the invariant test.')
-    }
-    else
-    {
-        $goldRoot = Join-Path $tempRoot 'gold-results'
-        New-Item -ItemType Directory -Force -Path (Join-Path $goldRoot 'clean'), (Join-Path $goldRoot 'diagnostic') | Out-Null
-        $fullResult = @{
-            jobResults = @{ jobs = @{ application = @{ results = @{
-                'build-time' = 1500; 'exit-code' = 0.0; 'evaluation-time-metrics' = 320.5; 'build-time-jsonlist' = @(1400, 1600)
-                'secret-environment' = 'discard'
-            } } } }
-        } | ConvertTo-Json -Depth 8
-        $cleanPath = Join-Path $goldRoot 'clean\alpha.json'
-        $fullResult | Set-Content -LiteralPath $cleanPath
-        $fullResult | Set-Content -LiteralPath (Join-Path $goldRoot 'diagnostic\alpha.json')
-        $readGold = {
-            param($Directory)
-            function Get-ArtifactDirectory { $Directory }
-            Get-GoldScenarioEvidence -Context ([pscustomobject]@{}) -BuildId '1' -Os Windows -Scenario alpha
-        }
-        $gold = & $actualRunEvidenceModule $readGold $goldRoot
-        Assert-True $gold.available 'A full Crank clean result must be readable even alongside a diagnostic arm.'
-        Assert-Equal 'CrankAssetsGOLDWIN' $gold.artifactName 'GOLD evidence must use the current full artifact name.'
-        Assert-Equal 1500 $gold.metrics['build-time'] 'Full Crank application metrics must be retained.'
-        Assert-Equal 320.5 $gold.metrics['evaluation-time-metrics'] 'Live EventSource evaluation metrics must be retained.'
-        Assert-Equal 3 $gold.metrics.Count 'Only allowlisted scalar metrics may leave a full Crank result.'
-        New-Item -ItemType Directory -Force -Path (Join-Path $goldRoot 'clean\retry') | Out-Null
-        $fullResult | Set-Content -LiteralPath (Join-Path $goldRoot 'clean\retry\alpha.json')
-        $ambiguousGold = & $actualRunEvidenceModule $readGold $goldRoot
-        Assert-True (-not $ambiguousGold.available) 'Multiple clean results must be unavailable rather than taking the first file.'
-        Remove-Item -LiteralPath (Join-Path $goldRoot 'clean\retry\alpha.json'), $cleanPath
-        $diagnosticOnly = & $actualRunEvidenceModule $readGold $goldRoot
-        Assert-True (-not $diagnosticOnly.available) 'A diagnostic-only result must never substitute for clean evidence.'
-        $flatResult = @{ jobs = @{ application = @{ results = @{ 'build-time' = 1200; 'exit-code' = '0' } } } }
-        $flatPath = Join-Path $goldRoot 'alpha.json'
-        $flatResult | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $flatPath
-        Assert-True ((& $actualRunEvidenceModule $readGold $goldRoot).available) 'Historical flat full exports must remain supported.'
-        $flatResult.jobs.application.results['exit-code'] = 1
-        $flatResult | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $flatPath
-        Assert-True (-not (& $actualRunEvidenceModule $readGold $goldRoot).available) 'Failed clean scenario results must be explicitly unavailable.'
-        $flatResult.jobs.application.results['exit-code'] = 0
-        $exactJson = ($flatResult | ConvertTo-Json -Depth 6 -Compress).PadRight(16MB)
-        [IO.File]::WriteAllText($flatPath, $exactJson, [Text.UTF8Encoding]::new($false))
-        Assert-True ((& $actualRunEvidenceModule $readGold $goldRoot).available) 'A valid JSON file exactly at the 16 MiB limit must remain readable.'
-        $oversizedJson = [IO.File]::OpenWrite($flatPath)
-        try { $oversizedJson.SetLength(16MB + 1) } finally { $oversizedJson.Dispose() }
-        $oversizedGold = & $actualRunEvidenceModule $readGold $goldRoot
-        Assert-True (-not $oversizedGold.available) 'An oversized JSON file must be rejected before attempting to parse its invalid contents.'
-        Assert-True ($oversizedGold.message.Contains('16 MiB')) 'Oversized JSON evidence must explain the limit.'
-
-        $oversizedMetadataRejected = & $actualRunEvidenceModule {
-            param($Raw)
-            function Get-AzureDevOpsArtifact
-            {
-                [pscustomobject]@{
-                    resource = [pscustomobject]@{
-                        downloadUrl = 'https://dev.azure.com/devdiv/artifact'
-                        properties = [pscustomobject]@{ artifactsize = '600000000' }
-                    }
-                }
-            }
-            function Save-AzureDevOpsArtifact { throw 'Oversized metadata must reject before downloading.' }
-            function Expand-BoundedArchive { throw 'Oversized metadata must never extract.' }
-            $context = New-ActualRunEvidenceContext -AzureDevOpsClient ([pscustomobject]@{}) -RawDirectory $Raw
-            Get-ArtifactDirectory -Context $context -BuildId '1' -ArtifactName 'oversized-meta' -WarningAction SilentlyContinue
-        } $tempRoot
-        Assert-True ($null -eq $oversizedMetadataRejected) 'Oversized artifact metadata must return null before downloading.'
-        Assert-True (-not (Test-Path -LiteralPath (Join-Path $tempRoot '1-oversized-meta'))) 'Oversized metadata rejection must leave no extraction directory.'
-
-        $downloadRejected = & $actualRunEvidenceModule {
-            param($Raw)
-            function Get-AzureDevOpsArtifact { [pscustomobject]@{ resource = [pscustomobject]@{ downloadUrl = 'https://dev.azure.com/devdiv/artifact' } } }
-            function Save-AzureDevOpsArtifact { return $false }
-            function Expand-BoundedArchive { throw 'Rejected downloads must not be extracted.' }
-            $context = New-ActualRunEvidenceContext -AzureDevOpsClient ([pscustomobject]@{}) -RawDirectory $Raw
-            Get-ArtifactDirectory -Context $context -BuildId '1' -ArtifactName 'rejected'
-        } $tempRoot
-        Assert-True ($null -eq $downloadRejected) 'A rejected download must remain unavailable without leaking a Boolean into the path result.'
-        Assert-True (-not (Test-Path -LiteralPath (Join-Path $tempRoot '1-rejected'))) 'A rejected download must remove its extraction directory.'
-
-        $unusableReport = [pscustomobject]@{
-            candidates = @([pscustomobject]@{
-                Backend = 'Gold'
-                Os = 'Windows'
-                ScenarioPair = 'Alpha'
-                CurrentBuildId = '1'
-                HealthyBuildId = ''
-                MtScenario = 'alpha-mt'
-                NonMtScenario = 'alpha'
-            })
-        }
-
-        $invariantResult = & $actualRunEvidenceModule {
-            param($Report, $RawDirectory)
-
-            function Get-PerfStarRunMetadata
-            {
-                param($AzureDevOpsClient, $RunCache, $BuildId, $Backend)
-
-                [pscustomobject]@{
-                    perfStarBuildId = $BuildId
-                    perfStarBuildNumber = '20260730.3'
-                    perfStarBuildState = 'inProgress'
-                    perfStarBuildResult = ''
-                }
-            }
-
-            function Get-GoldScenarioEvidence
-            {
-                throw 'Artifact evidence must not be requested for an unusable run.'
-            }
-
-            try
-            {
-                [void](Get-ActualRunEvidenceCandidates `
-                    -Report $Report `
-                    -AzureDevOpsClient ([pscustomobject]@{}) `
-                    -RawDirectory $RawDirectory)
-                'no-throw'
-            }
-            catch
-            {
-                $_.Exception.Message
-            }
-        } $unusableReport (Join-Path $tempRoot 'unusable-run')
-
-        Assert-True ($invariantResult -like '*is not usable*') "The evidence step must reject a candidate whose current run is unusable. Got '$invariantResult'."
-        Assert-True ($invariantResult -notlike '*must not be requested*') 'The evidence step must reject an unusable run before requesting artifacts.'
-    }
-
-    Assert-Equal 'a\|b c' (Format-MarkdownCell -Value "a|b`r`nc") 'Markdown cell formatter must escape pipes and flatten newlines.'
-
-    $reportDirectory = Join-Path $tempRoot 'reports'
-    $report = New-RegressionDetectionReport -Candidates @() -GeneratedAtUtc ([DateTimeOffset]::Parse('2026-01-01T00:00:00Z'))
-    $report.detector.lookbackDays = 33
-    Write-RegressionDetectionReport -Report $report -OutputDirectory $reportDirectory
-
-    $frameworkCandidate = [pscustomobject][ordered]@{
-        Backend = 'Gold'
-        Os = 'Windows'
-        ScenarioPair = 'orchard-core|msbuild'
-        ScenarioId = 'Windows/orchard-core|msbuild'
-        ScenarioKey = $candidateKeyA
-        currentRun = [pscustomobject]@{
-            perfStarBuildNumber = '20260928.1'
-            perfStarBuildState = 'completed'
-            perfStarBuildResult = 'succeeded'
-            perfStarBuildUrl = 'https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=100'
-            componentBuildId = '9001'
-            componentBuildNumber = '20260928.1'
-            componentSourceVersion = ('a' * 40)
-            componentBuildUrl = 'https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=9001'
-            componentIdentityMessage = ''
-        }
-        healthyRun = $null
-        currentMtEvidence = [pscustomobject]@{
-            available = $true
-            artifactName = 'CrankAssetsGOLDWIN'
-            metrics = [ordered]@{
-                'build-time' = 2500
-                'exit-code' = 0
-                'evaluation-metrics-available' = 0
-                'msbuild-version' = '18.5|net472'
-            }
-        }
-        currentNonMtEvidence = [pscustomobject]@{
-            available = $true
-            artifactName = 'CrankAssetsGOLDWIN'
-            metrics = [ordered]@{
-                'build-time' = 2000
-                'exit-code' = 0
-                'evaluation-metrics-available' = 0
-            }
-        }
-        healthyMtEvidence = [pscustomobject]@{ available = $false; message = 'No healthy run.'; metrics = [ordered]@{} }
-        healthyNonMtEvidence = [pscustomobject]@{ available = $false; message = 'No healthy run.'; metrics = [ordered]@{} }
-    }
-    $dotnetCandidate = [pscustomobject][ordered]@{
-        Backend = 'Gold'
-        Os = 'Linux'
-        ScenarioPair = 'maui-sample-content-rebuild-dotnet'
-        ScenarioId = 'Linux/maui-sample-content-rebuild-dotnet'
-        ScenarioKey = $candidateKeyB
-        currentRun = $frameworkCandidate.currentRun
-        healthyRun = $null
-        currentMtEvidence = [pscustomobject]@{
-            available = $true
-            artifactName = 'CrankAssetsGOLDLIN'
-            metrics = [ordered]@{
-                'build-time' = 1800
-                'evaluation-time-metrics' = 410.5
-                'evaluation-time-pass3dot1-metrics' = 55.2
-                'outside-build-submission-evaluation-time-metrics' = 12.1
-            }
-        }
-        currentNonMtEvidence = [pscustomobject]@{ available = $false; message = 'Not present.'; metrics = [ordered]@{} }
-        healthyMtEvidence = [pscustomobject]@{ available = $false; message = 'No healthy run.'; metrics = [ordered]@{} }
-        healthyNonMtEvidence = [pscustomobject]@{ available = $false; message = 'No healthy run.'; metrics = [ordered]@{} }
-    }
-    Write-ActualRunEvidenceReport -Candidates @($frameworkCandidate, $dotnetCandidate) -OutputDirectory $reportDirectory
-    $diagnosticCandidate = [pscustomobject][ordered]@{
-        Backend = 'Gold'
-        Os = 'Windows'
-        ScenarioPair = 'orchard-core-rebuild-dotnet'
-        currentDiagnostic = [pscustomobject][ordered]@{
-            relationship = 'same-backend-gold'
-            diagnosticBuildNumber = '20260928.2'
-            diagnosticResult = 'succeeded'
-            diagnosticBuildUrl = 'https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=200'
-            componentBuildNumber = '20260928.1'
-            componentSourceVersion = ('a' * 40)
-            topTaskDeltas = @([pscustomobject]@{
-                item_name = 'Csc|Custom'
-                non_mt_ms = 100
-                mt_ms = 250
-                delta_ms = 150
-                migration_state = 'migrated'
-            })
-            topTargetDeltas = @()
-            evaluationPassDeltas = @([pscustomobject]@{
-                item_name = 'total'
-                non_mt_ms = 50
-                mt_ms = 90
-                delta_ms = 40
-            })
-            migratedTaskControls = @()
-        }
-        healthyDiagnostic = $null
-    }
-    Write-DiagnosticEvidenceReport -Candidates @($diagnosticCandidate) -DiagnosticPipelineId 25429 -LookbackDays 21 -MaximumRunsToInspect 105 -OutputDirectory $reportDirectory
-    Write-ExistingWorkReport -Report $partialWork -OutputDirectory $reportDirectory
-
-    $expectedFiles = @(
-        'mt-regressions.json',
-        'mt-regression-context.md',
-        'mt-regression-evidence.json',
-        'mt-regression-evidence.md',
-        'mt-regression-diagnostics.json',
-        'mt-regression-diagnostics.md',
-        'mt-regression-existing-work.json'
-    )
-    foreach ($fileName in $expectedFiles)
-    {
-        Assert-True (Test-Path -LiteralPath (Join-Path $reportDirectory $fileName)) "Expected report '$fileName' was not written."
-    }
-    $contextMarkdown = Get-Content -LiteralPath (Join-Path $reportDirectory 'mt-regression-context.md') -Raw
-    Assert-True ($contextMarkdown.Contains('preceding 33 days')) 'Markdown thresholds must render from detector metadata.'
-    Assert-True (-not $contextMarkdown.Contains('Excluded runs')) 'The excluded-run section must be omitted when nothing was excluded.'
-
-    $evidenceMarkdown = Get-Content -LiteralPath (Join-Path $reportDirectory 'mt-regression-evidence.md') -Raw
-    Assert-True ($evidenceMarkdown.Contains('18.5\|net472')) 'Add-MetricTable must escape pipe characters in metric values.'
-    Assert-True ($evidenceMarkdown.Contains('| `exit-code` | 0 | 0 |')) 'Add-MetricTable must render numeric 0 values rather than dropping rows as falsy.'
-    Assert-True ($evidenceMarkdown.Contains('| `evaluation-metrics-available` | 0 | 0 |')) 'Add-MetricTable must preserve evaluation-metrics-available = 0.'
-    Assert-True ($evidenceMarkdown.Contains('expected for .NET Framework `*-msbuild` scenarios')) 'Missing EventSource evaluation metrics must be explained cleanly.'
-    Assert-True ($evidenceMarkdown.Contains('evaluation-time-pass3dot1-metrics')) 'Live EventSource pass3dot1 metric must appear in the evidence table.'
-    Assert-True ($evidenceMarkdown.Contains('outside-build-submission-evaluation-time-metrics')) 'Live outside-build-submission evaluation metric must appear in the evidence table.'
-
-    # When all four clean run artifacts are unavailable, do not emit the .NET Framework note.
-    $unavailableDir = Join-Path $tempRoot 'reports-unavailable'
-    $unavailableCandidate = [pscustomobject]@{
-        Os = 'Linux'
-        ScenarioPair = 'orchard-core-rebuild-dotnet'
-        ScenarioKey = 'aaaaaaaaaaaaaaaa'
-        currentRun = [pscustomobject]@{
-            perfStarBuildNumber = '20261207.1'
-            perfStarBuildUrl = 'https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=10'
-            componentBuildNumber = '20261207.1'
-            componentBuildUrl = 'https://dev.azure.com/devdiv/DevDiv/_build/results?buildId=11'
-            componentSourceVersion = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-            componentIdentityMessage = ''
-        }
-        healthyRun = $null
-        currentMtEvidence = [pscustomobject]@{ available = $false; message = 'Artifact exceeded size limit.'; metrics = [ordered]@{} }
-        currentNonMtEvidence = [pscustomobject]@{ available = $false; message = 'Artifact exceeded size limit.'; metrics = [ordered]@{} }
-        healthyMtEvidence = $null
-        healthyNonMtEvidence = $null
-    }
-    Write-ActualRunEvidenceReport -Candidates @($unavailableCandidate) -OutputDirectory $unavailableDir
-    $unavailableMarkdown = Get-Content -LiteralPath (Join-Path $unavailableDir 'mt-regression-evidence.md') -Raw
-    Assert-True (-not $unavailableMarkdown.Contains('expected for .NET Framework')) 'All-unavailable evidence must not claim no EventSource evaluation metrics were emitted.'
-    Assert-True (($unavailableMarkdown -replace "`r`n", "`n").Contains("`n`n- Current MT evidence unavailable:")) 'Unavailable evidence list must be preceded by a blank line.'
-
-    $diagnosticsMarkdown = Get-Content -LiteralPath (Join-Path $reportDirectory 'mt-regression-diagnostics.md') -Raw
-    Assert-True ($diagnosticsMarkdown.Contains('Csc\|Custom')) 'Diagnostic delta tables must escape pipe characters in item names.'
-    Assert-True ($diagnosticsMarkdown.Contains('Diagnostic evaluation deltas')) 'Diagnostic report must use the accurate evaluation deltas heading.'
-    Assert-True ($diagnosticsMarkdown.Contains('pass == "total"')) 'Diagnostic report must document that gold_project_evaluations currently emits pass == total.'
-    Assert-True ($diagnosticsMarkdown.Contains('Clean-only scenarios')) 'Diagnostic report must explain why clean-only scenarios have no diagnostic runs.'
-
-    $writtenExistingWork = Get-Content -LiteralPath (Join-Path $reportDirectory 'mt-regression-existing-work.json') -Raw | ConvertFrom-Json
-    Assert-Equal 2 $writtenExistingWork.schemaVersion 'Written existing-work JSON must preserve schemaVersion 2.'
-    Assert-Equal 2 @($writtenExistingWork.scenarios[1].items).Count 'Written existing-work JSON must preserve nested scenario items without depth truncation.'
-
-    # Exclusions must reach the Markdown the agent reads, not only the JSON.
-    $excludedDirectory = Join-Path $tempRoot 'reports-excluded'
-    $excludedReport = New-RegressionDetectionReport -Candidates @() -GeneratedAtUtc ([DateTimeOffset]::Parse('2026-01-01T00:00:00Z'))
-    $excludedReport.excludedRuns = @(
-        [pscustomobject][ordered]@{
-            backend = 'Gold'
-            os = 'Windows'
-            scenarioPair = 'alpha'
-            run = 'current'
-            perfStarBuildNumber = '20260630.4'
-            perfStarBuildState = 'completed'
-            perfStarBuildResult = 'canceled'
+        ) -LookbackDays 33) | ConvertTo-Json -Depth 16 -Compress
+        $zeroHandler = [PerfStarTestHttpMessageHandler]::new()
+        $zeroHandler.Enqueue({
+            param($req)
+            $resp = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::OK)
+            $resp.Content = [System.Net.Http.StringContent]::new($zeroPayloadJson, [System.Text.Encoding]::UTF8, 'application/json')
+            $resp
         })
-    Write-RegressionDetectionReport -Report $excludedReport -OutputDirectory $excludedDirectory
-    $excludedMarkdown = Get-Content -LiteralPath (Join-Path $excludedDirectory 'mt-regression-context.md') -Raw
-    Assert-True ($excludedMarkdown.Contains('Excluded runs')) 'Excluded runs must be rendered in the agent-facing Markdown.'
-    Assert-True ($excludedMarkdown.Contains('20260630.4')) 'The excluded build number must be rendered.'
-    Assert-True ($excludedMarkdown.Contains('canceled')) 'The excluded run result must be rendered.'
+        try
+        {
+            & $scanScriptPath -OutputDirectory $zeroDir -HttpMessageHandler $zeroHandler -SleepSecondsAction { param($s) } 6>$null
+        }
+        finally
+        {
+            $zeroHandler.Dispose()
+        }
+
+        $sixPerfStarFiles = @(
+            'mt-regressions.json',
+            'mt-regression-context.md',
+            'mt-regression-evidence.json',
+            'mt-regression-evidence.md',
+            'mt-regression-diagnostics.json',
+            'mt-regression-diagnostics.md'
+        )
+        foreach ($fileName in $sixPerfStarFiles)
+        {
+            Assert-True (Test-Path -LiteralPath (Join-Path $zeroDir $fileName)) "Zero-candidate scan must write '$fileName'."
+        }
+
+        $zeroOutputs = Get-Content -LiteralPath $zeroOutputFile -Raw
+        Assert-True ($zeroOutputs -match '(?m)^has_regressions=false\r?$') 'Zero-candidate scan must output has_regressions=false.'
+        Assert-True ($zeroOutputs -match '(?m)^regression_count=0\r?$') 'Zero-candidate scan must output regression_count=0.'
+
+        $zeroContext = Get-Content -LiteralPath (Join-Path $zeroDir 'mt-regression-context.md') -Raw
+        Assert-True ($zeroContext.Contains('preceding 33 days')) 'Markdown thresholds must render from API detector metadata.'
+        Assert-True ($zeroContext.Contains('Excluded runs')) 'Excluded runs must be rendered in mt-regression-context.md.'
+        Assert-True ($zeroContext.Contains('20261210.2')) 'Excluded build number must be rendered.'
+        Assert-True ($zeroContext.Contains('in_progress_or_not_completed')) 'Excluded run reason must be rendered.'
+
+        # End-to-end case 2: multiple candidates (full diagnostics + .NET Framework clean-only with bundled SHA + all-unavailable Linux arms)
+        $multiDir = Join-Path $tempRoot 'scan-multi'
+        $multiOutputFile = Join-Path $tempRoot 'multi.outputs'
+        $env:GITHUB_OUTPUT = $multiOutputFile
+
+        $richCandidate = New-TestApiCandidate -Os 'Windows' -ScenarioPair 'orchard-core-rebuild-dotnet' -Severity 'critical' `
+            -CurrentSha '913e2dd5a4c09dea9e7512351cb236edb317693e' -HealthySha '1111111111111111111111111111111111111111' -IncludeDiagnostics $true
+
+        $frameworkCandidate = New-TestApiCandidate -Os 'Windows' -ScenarioPair 'orchard-core|msbuild' -Severity 'high' `
+            -CurrentSha 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' -HealthySha '' -IncludeDiagnostics $false
+        $frameworkCandidate.healthyRun.componentSourceVersion = ''
+        $frameworkCandidate.healthyRun.componentIdentityStatus = 'unavailable'
+        $frameworkCandidate.healthyRun.componentIdentityMessage = 'MSBuild was bundled in the SDK.'
+        $frameworkCandidate.actualRunEvidence.currentMt.metrics = [ordered]@{
+            'build-time' = 2500
+            'exit-code' = 0
+            'evaluation-metrics-available' = 0
+            'msbuild-version' = '18.5|net472'
+        }
+        $frameworkCandidate.actualRunEvidence.currentNonMt.metrics = [ordered]@{
+            'build-time' = 2000
+            'exit-code' = 0
+            'evaluation-metrics-available' = 0
+        }
+        $frameworkCandidate.actualRunEvidence.healthyMt = [ordered]@{ available = $false; message = 'No healthy metrics.'; metrics = [ordered]@{}; versions = [ordered]@{} }
+        $frameworkCandidate.actualRunEvidence.healthyNonMt = [ordered]@{ available = $false; message = 'No healthy metrics.'; metrics = [ordered]@{}; versions = [ordered]@{} }
+
+        $unavailableCandidate = New-TestApiCandidate -Os 'Linux' -ScenarioPair 'maui-sample-content-rebuild-dotnet' -Severity 'medium' -IncludeDiagnostics $false
+        $unavailableCandidate.healthyRun = $null
+        $unavailableCandidate.actualRunEvidence.currentMt = [ordered]@{ available = $false; message = 'Kusto row unavailable.'; metrics = [ordered]@{}; versions = [ordered]@{} }
+        $unavailableCandidate.actualRunEvidence.currentNonMt = [ordered]@{ available = $false; message = 'Kusto row unavailable.'; metrics = [ordered]@{}; versions = [ordered]@{} }
+        $unavailableCandidate.actualRunEvidence.healthyMt = $null
+        $unavailableCandidate.actualRunEvidence.healthyNonMt = $null
+
+        $multiPayloadJson = (New-TestApiPayload -Candidates @($richCandidate, $frameworkCandidate, $unavailableCandidate) -ExcludedRuns @()) | ConvertTo-Json -Depth 16 -Compress
+        $multiHandler = [PerfStarTestHttpMessageHandler]::new()
+        $multiHandler.Enqueue({
+            param($req)
+            $resp = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::OK)
+            $resp.Content = [System.Net.Http.StringContent]::new($multiPayloadJson, [System.Text.Encoding]::UTF8, 'application/json')
+            $resp
+        })
+        try
+        {
+            & $scanScriptPath `
+                -OutputDirectory $multiDir `
+                -ApiUrl 'https://perfstar-local.example/api/regressions/mt' `
+                -AllowedApiHosts @('perfstar-local.example') `
+                -HttpMessageHandler $multiHandler `
+                -SleepSecondsAction { param($s) } 6>$null
+        }
+        finally
+        {
+            $multiHandler.Dispose()
+        }
+
+        foreach ($fileName in $sixPerfStarFiles)
+        {
+            Assert-True (Test-Path -LiteralPath (Join-Path $multiDir $fileName)) "Multi-candidate scan must write '$fileName'."
+        }
+
+        $multiOutputs = Get-Content -LiteralPath $multiOutputFile -Raw
+        Assert-True ($multiOutputs -match '(?m)^has_regressions=true\r?$') 'Multi-candidate scan must output has_regressions=true.'
+        Assert-True ($multiOutputs -match '(?m)^regression_count=3\r?$') 'Multi-candidate scan must output regression_count=3.'
+
+        $regressionsJson = Get-Content -LiteralPath (Join-Path $multiDir 'mt-regressions.json') -Raw | ConvertFrom-Json
+        Assert-Equal 1 $regressionsJson.schemaVersion 'mt-regressions.json must preserve schemaVersion 1.'
+        Assert-Equal 3 $regressionsJson.candidateCount 'mt-regressions.json must report 3 candidates.'
+        Assert-Equal 3 @($regressionsJson.scenarios).Count 'mt-regressions.json must list 3 distinct scenarios.'
+        Assert-Equal $candidateKeyA $regressionsJson.candidates[0].ScenarioKey 'Candidate ScenarioKey must remain stable.'
+        Assert-Equal 'https://github.com/dotnet/msbuild/compare/1111111111111111111111111111111111111111...913e2dd5a4c09dea9e7512351cb236edb317693e' $regressionsJson.candidates[0].compareUrl 'Resolved current+healthy SHAs must populate compareUrl.'
+        Assert-Equal '' $regressionsJson.candidates[1].compareUrl 'Bundled/missing healthy SHA must leave compareUrl empty.'
+
+        $multiContext = Get-Content -LiteralPath (Join-Path $multiDir 'mt-regression-context.md') -Raw
+        Assert-True (-not $multiContext.Contains('Excluded runs')) 'Excluded runs section must be omitted when excludedRuns is empty.'
+        Assert-True ($multiContext.Contains('https://github.com/dotnet/msbuild/compare/1111111111111111111111111111111111111111...913e2dd5a4c09dea9e7512351cb236edb317693e')) 'Context Markdown must include the MSBuild compare link.'
+        Assert-True ($multiContext.Contains('orchard-core\|msbuild')) 'Context Markdown must escape pipes in scenario names.'
+
+        $multiEvidence = Get-Content -LiteralPath (Join-Path $multiDir 'mt-regression-evidence.md') -Raw
+        Assert-True ($multiEvidence.Contains('18.5\|net472')) 'Evidence Markdown must escape pipe characters in metric values.'
+        Assert-True ($multiEvidence.Contains('| `exit-code` | 0 | 0 |')) 'Evidence Markdown must render numeric 0 values rather than dropping rows as falsy.'
+        Assert-True ($multiEvidence.Contains('| `evaluation-metrics-available` | 0 | 0 |')) 'Evidence Markdown must preserve evaluation-metrics-available = 0.'
+        Assert-True ($multiEvidence.Contains('expected for .NET Framework `*-msbuild` scenarios')) 'Missing EventSource evaluation metrics must be explained cleanly.'
+        Assert-True ($multiEvidence.Contains('evaluation-time-pass3dot1-metrics')) 'Live EventSource pass3dot1 metric must appear in evidence Markdown.'
+        Assert-True ($multiEvidence.Contains('outside-build-submission-evaluation-time-metrics')) 'Live outside-build-submission evaluation metric must appear in evidence Markdown.'
+        Assert-True ($multiEvidence.Contains('msbuildVersion')) 'Toolchain versions from actualRunEvidence.versions must appear in evidence Markdown.'
+        Assert-True ($multiEvidence.Contains('MSBuild was bundled in the SDK.')) 'Unavailable component identity message must appear in evidence Markdown.'
+
+        # Verify all-unavailable candidate alone does not emit the .NET Framework note
+        $unavailableDir = Join-Path $tempRoot 'scan-unavailable-only'
+        $unavailableBundle = New-RegressionEvidenceBundle -ApiResponse (ConvertFrom-PerfStarApiResponse -Payload (New-TestApiPayload -Candidates @($unavailableCandidate)))
+        Write-ActualRunEvidenceReport -Report $unavailableBundle.EvidenceReport -OutputDirectory $unavailableDir
+        $unavailableMarkdown = Get-Content -LiteralPath (Join-Path $unavailableDir 'mt-regression-evidence.md') -Raw
+        Assert-True (-not $unavailableMarkdown.Contains('expected for .NET Framework')) 'All-unavailable evidence must not claim no EventSource evaluation metrics were emitted.'
+        Assert-True (($unavailableMarkdown -replace "`r`n", "`n").Contains("`n`n- Current MT evidence unavailable:")) 'Unavailable evidence list must be preceded by a blank line.'
+
+        $multiDiagnostics = Get-Content -LiteralPath (Join-Path $multiDir 'mt-regression-diagnostics.md') -Raw
+        Assert-True ($multiDiagnostics.Contains('Csc\|Custom')) 'Diagnostic delta tables must escape pipe characters in item names.'
+        Assert-True ($multiDiagnostics.Contains('Diagnostic evaluation deltas')) 'Diagnostic report must use the accurate evaluation deltas heading.'
+        Assert-True ($multiDiagnostics.Contains('pass == "total"')) 'Diagnostic report must document that gold_project_evaluations currently emits pass == total.'
+        Assert-True ($multiDiagnostics.Contains('Clean-only scenarios')) 'Diagnostic report must explain why clean-only scenarios have no diagnostic runs.'
+        Assert-True ($multiDiagnostics.Contains('Clean-only scenario without paired diagnostic runs.')) 'Unavailable diagnostic reason must be rendered for clean-only candidates.'
+
+        # Existing-work discovery must consume the emitted mt-regressions.json scenarios cleanly
+        $existingFromScan = New-ExistingWorkReport -Items @($trustedIssueA) -Scenarios @($regressionsJson.scenarios) -Repository 'dotnet/msbuild'
+        Write-ExistingWorkReport -Report $existingFromScan -OutputDirectory $multiDir
+        $writtenExistingWork = Get-Content -LiteralPath (Join-Path $multiDir 'mt-regression-existing-work.json') -Raw | ConvertFrom-Json
+        Assert-Equal 2 $writtenExistingWork.schemaVersion 'Written existing-work JSON must preserve schemaVersion 2.'
+        Assert-Equal 1 $writtenExistingWork.trackedCount 'Existing-work report built from scan JSON must recognize tracked scenario A.'
+        Assert-Equal 2 $writtenExistingWork.untrackedCount 'Existing-work report built from scan JSON must leave the other two scenarios untracked.'
+
+        # Environment variable override must still reject unapproved hosts unless AllowedApiHosts allows them
+        $env:PERFSTAR_REGRESSIONS_API_URL = 'https://evil.example/api/regressions/mt'
+        Assert-Throws { & $scanScriptPath -OutputDirectory (Join-Path $tempRoot 'bad-env') -SleepSecondsAction { param($s) } 6>$null } 'Unapproved PERFSTAR_REGRESSIONS_API_URL must be rejected.' '*unapproved host*'
+    }
+    finally
+    {
+        foreach ($name in $savedEnvironment.Keys)
+        {
+            [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name])
+        }
+    }
 }
 finally
 {
@@ -1262,9 +1261,43 @@ Import-Module '$($moduleFile.FullName -replace "'", "''")' -Force
     }
 }
 
+$removedRelativePaths = @(
+    'workflows\Get-EntraOidcTokens.ps1',
+    'workflows\Add-MtBuildTimeRegressionEvidence.ps1',
+    'workflows\Add-MtBuildTimeDiagnosticEvidence.ps1',
+    'components\clients\EntraOidcClient.psm1',
+    'components\clients\KustoClient.psm1',
+    'components\clients\AzureDevOpsClient.psm1',
+    'components\evidence\RunSelection.psm1',
+    'components\evidence\ActualRunEvidence.psm1',
+    'components\evidence\DiagnosticEvidence.psm1',
+    'queries\Get-MtBuildTimeRegressions.kql'
+)
+foreach ($removedPath in $removedRelativePaths)
+{
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $featureRoot $removedPath))) "Removed OIDC/Kusto/AzDO artifact '$removedPath' must not exist."
+}
+
+$forbiddenAuthTokens = @(
+    'AZDO_READER_CLIENT_ID',
+    'AZDO_READER_TENANT_ID',
+    'KUSTO_ACCESS_TOKEN',
+    'AZDO_ACCESS_TOKEN',
+    'Get-EntraOidcTokens.ps1',
+    'Add-MtBuildTimeRegressionEvidence.ps1',
+    'Add-MtBuildTimeDiagnosticEvidence.ps1',
+    'Get-MtBuildTimeRegressions.kql'
+)
+
 $agentWorkflowPath = Join-Path (Split-Path $featureRoot -Parent) 'workflows\mt-build-regression.agent.md'
 $agentWorkflow = Get-Content -LiteralPath $agentWorkflowPath -Raw
 Assert-True ($agentWorkflow.Contains('cron: "17 21 * * *"')) 'The workflow schedule must provide headroom after the 12:00 UTC GOLD diagnostic run.'
+Assert-True (-not $agentWorkflow.Contains('id-token')) 'The agent workflow definition must not request id-token permissions.'
+foreach ($forbidden in $forbiddenAuthTokens)
+{
+    Assert-True (-not $agentWorkflow.Contains($forbidden)) "The agent workflow definition must not reference '$forbidden'."
+}
+Assert-True ($agentWorkflow.Contains('Invoke-MtBuildTimeRegressionScan.ps1')) 'The agent workflow must invoke Invoke-MtBuildTimeRegressionScan.ps1.'
 Assert-True (-not $agentWorkflow.Contains('random_seed:')) 'The pat_pool import must match sibling workflows without random_seed.'
 Assert-True (-not $agentWorkflow.Contains('excluded-files:')) 'Redundant excluded-files must be omitted under allowed-files: src/**.'
 Assert-True ($agentWorkflow.Contains('-Repository "$env:GITHUB_REPOSITORY"')) 'The existing-work step must pass the repository through PowerShell environment syntax.'
@@ -1278,6 +1311,21 @@ if (Test-Path -LiteralPath $lockWorkflowPath)
 {
     $lockWorkflow = Get-Content -LiteralPath $lockWorkflowPath -Raw
     Assert-True ($lockWorkflow.Contains("cron: '17 21 * * *'") -or $lockWorkflow.Contains('cron: "17 21 * * *"')) 'The compiled workflow must schedule at 21:17 UTC.'
+    foreach ($forbidden in $forbiddenAuthTokens)
+    {
+        Assert-True (-not $lockWorkflow.Contains($forbidden)) "The compiled workflow must not reference '$forbidden'."
+    }
+
+    $scanJobMatch = [regex]::Match($lockWorkflow, '(?ms)^  mt_regression_scan:\r?\n.*?(?=^  [A-Za-z0-9_-]+:\r?\n|\z)')
+    Assert-True $scanJobMatch.Success 'The compiled workflow must contain the mt_regression_scan job.'
+    if ($scanJobMatch.Success)
+    {
+        $scanJobBlock = $scanJobMatch.Value
+        Assert-True (-not $scanJobBlock.Contains('id-token')) 'The compiled mt_regression_scan job must not request id-token permission.'
+        Assert-True ($scanJobBlock.Contains('Invoke-MtBuildTimeRegressionScan.ps1')) 'The compiled mt_regression_scan job must invoke Invoke-MtBuildTimeRegressionScan.ps1.'
+        Assert-True ($scanJobBlock.Contains('Add-MtBuildTimeExistingWork.ps1')) 'The compiled mt_regression_scan job must keep Add-MtBuildTimeExistingWork.ps1.'
+    }
+
     Assert-True ($lockWorkflow.Contains('-Repository "$env:GITHUB_REPOSITORY"')) 'The compiled workflow must preserve PowerShell repository environment syntax.'
     Assert-True (-not $lockWorkflow.Contains('github.aw.import-inputs.environment')) 'The pat_pool environment import input must resolve before GitHub Actions sees the lock.'
     Assert-True ($lockWorkflow.Contains('environment: copilot-pat-pool')) 'The compiled workflow must target the copilot-pat-pool environment.'
