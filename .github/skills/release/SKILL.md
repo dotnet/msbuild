@@ -89,7 +89,7 @@ It computes `git merge-base origin/main origin/vs{{THIS_RELEASE_VERSION}}`, find
 | **2: DARC Subscription Updates** | Phase 1 branch exists (`vs*` created) | Retarget `main`-targeting subs + VMR backflow to next channel, retired-branch cleanup (batched PR), Arcade verify |
 | **3: Bump Main** | Phase 2 ingested and verified | Branding PR in `main` (`VersionPrefix` → next, ApiCompat baseline, verify future-cut OptProf baseline) |
 | **4: Final Branding** | 7 days before `INSIDERS_SNAP_DATE` | Telemetry, API compatibility, frozen OptProf coverage, VS insertion before Insiders snap |
-| **5: Post-GA** | VS shipped (`VS_SHIP_DATE`) | Resolve the version and commit customers got in the **GA release** from immutable tags (SDK-coupled: `dotnet/dotnet` `v<X.Y.Z00>`; otherwise VS `release/vs/<X.Y>`; never `rel/stable` HEAD or the latest same-`VersionPrefix` build), nuget.org publish via `msbuild-nuget-release`, docs, GitHub release, Change Waves Learn sync, retro |
+| **5: Post-GA** | VS shipped (`VS_SHIP_DATE`) | Find the shipped MSBuild version and commit from the GA SDK or VS build in step 5.1a, publish NuGet packages and then docs, create the GitHub release, sync Change Waves Learn docs, retro |
 
 ## nuget.org Publishing (Phase 5.1)
 
