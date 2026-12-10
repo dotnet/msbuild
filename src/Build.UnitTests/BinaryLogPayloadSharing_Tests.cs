@@ -11,6 +11,7 @@ using System.Reflection;
 using System.Text;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.BackEnd.Logging;
+using Microsoft.Build.Experimental.BuildCheck;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Logging;
 using Microsoft.Build.Shared;
@@ -298,6 +299,51 @@ public class BinaryLogPayloadSharingTests
         {
             Traits.LogAllEnvironmentVariables = initialLogAllEnvironmentVariables;
         }
+    }
+
+    [Fact]
+    public void AutomaticDowngradePreservesBuildCheckAcquisitionAndFollowingEvents()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        env.WithEnvironmentInvariant();
+        env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", null);
+
+        string acquisitionPath = Path.Combine("checks", "CustomBuildCheck.dll");
+        string projectPath = Path.Combine("src", "App", "App.csproj");
+        BuildEventArgs[] events =
+        [
+            new BuildStartedEventArgs("Build started", string.Empty),
+            .. SharingEvents(),
+            new BuildCheckAcquisitionEventArgs(acquisitionPath, projectPath),
+            new BuildFinishedEventArgs("Build finished", null, succeeded: true),
+        ];
+
+        using MemoryStream input = new(Compress(Serialize(events), 29, 29));
+        using MemoryStream output = new();
+        BinaryLogReplayEventSource replay = new();
+        BinaryLogger logger = InitializeLogger(replay, output);
+        try
+        {
+            replay.Replay(input, default);
+        }
+        finally
+        {
+            logger.Shutdown();
+        }
+
+        byte[] downgradedBody = ReadBody(output.ToArray(), 28, 18);
+        Scan(downgradedBody).ShouldNotContain(r => r.Kind == BinaryLogRecordKind.StringSlice || r.Kind == BinaryLogRecordKind.ItemSequence);
+
+        List<BuildEventArgs> result = Read(downgradedBody);
+        result.Count.ShouldBe(events.Length);
+
+        BuildCheckAcquisitionEventArgs acquisition = result.OfType<BuildCheckAcquisitionEventArgs>().ShouldHaveSingleItem();
+        acquisition.AcquisitionPath.ShouldBe(acquisitionPath);
+        acquisition.ProjectPath.ShouldBe(projectPath);
+
+        BuildFinishedEventArgs finished = result.Last().ShouldBeOfType<BuildFinishedEventArgs>();
+        finished.Succeeded.ShouldBeTrue();
+        finished.Message.ShouldBe("Build finished");
     }
 
     [Fact]
