@@ -52,6 +52,8 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private LoadedType _loadedType;
 
+        private TaskRoutingMetadata.MultiThreadableStatus _multiThreadableStatus;
+
 #if FEATURE_APPDOMAIN
         /// <summary>
         /// A cache of tasks and the AppDomains they are loaded in.
@@ -267,6 +269,15 @@ namespace Microsoft.Build.BackEnd
                 using var assemblyLoadsTracker = AssemblyLoadsTracker.StartTracking(targetLoggingContext, AssemblyLoadingContext.TaskRun, assemblyName);
                 _loadedType = _typeLoader.Load(taskName, loadInfo, targetLoggingContext.LogWarning, taskHostExplicitlyRequested, taskHostParamsMatchCurrentProc);
                 ProjectErrorUtilities.VerifyThrowInvalidProject(_loadedType != null, elementLocation, "TaskLoadFailure", taskName, loadInfo.AssemblyLocation, String.Empty);
+
+                try
+                {
+                    _multiThreadableStatus = TaskRoutingMetadata.ReadMultiThreadableStatus(loadInfo.AssemblyFile, _loadedType.Type.FullName);
+                }
+                catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or BadImageFormatException)
+                {
+                    _multiThreadableStatus = TaskRoutingMetadata.MultiThreadableStatus.Unknown;
+                }
             }
             catch (TargetInvocationException e)
             {
@@ -346,7 +357,14 @@ namespace Microsoft.Build.BackEnd
                 && _loadedType?.Type != null
                 && buildComponentHost?.BuildParameters?.MultiThreaded == true)
             {
-                if (TaskRouter.NeedsTaskHostInMultiThreadedMode(_loadedType.Type))
+                bool needsTaskHost = _multiThreadableStatus switch
+                {
+                    TaskRoutingMetadata.MultiThreadableStatus.Marked => false,
+                    TaskRoutingMetadata.MultiThreadableStatus.Unmarked => true,
+                    _ => TaskRouter.NeedsTaskHostInMultiThreadedMode(_loadedType.Type),
+                };
+
+                if (needsTaskHost)
                 {
                     useTaskFactory = true;
                     useTaskHostForMultiThreadedCompatibility =

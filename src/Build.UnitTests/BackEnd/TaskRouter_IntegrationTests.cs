@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using Microsoft.Build.BackEnd;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
@@ -46,6 +47,36 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
 
             // The resolved wave is cached in a static, so it has to be dropped along with the environment variable.
             ChangeWaves.ResetStateForTests();
+        }
+
+        [Theory]
+        [InlineData(typeof(AttributeTestTask), true)]
+        [InlineData(typeof(NestedAttributeTestTask), true)]
+        [InlineData(typeof(Microsoft.Build.Tasks.Message), true)]
+        [InlineData(typeof(DerivedAttributeTestTask), false)]
+        [InlineData(typeof(InterfaceTestTask), false)]
+        public void ReadMultiThreadableStatus_UsesOnlyDirectTaskMarker(Type taskType, bool marked)
+        {
+            TaskRoutingMetadata.ReadMultiThreadableStatus(taskType.Assembly.Location, taskType.FullName)
+                .ShouldBe(marked ? TaskRoutingMetadata.MultiThreadableStatus.Marked : TaskRoutingMetadata.MultiThreadableStatus.Unmarked);
+        }
+
+        [Fact]
+        public void ReadMultiThreadableStatus_DoesNotResolveShortNames()
+        {
+            TaskRoutingMetadata.ReadMultiThreadableStatus(typeof(AttributeTestTask).Assembly.Location, nameof(AttributeTestTask))
+                .ShouldBe(TaskRoutingMetadata.MultiThreadableStatus.Unknown);
+        }
+
+        [Theory]
+        [InlineData(null, "Example.Task")]
+        [InlineData("", "Example.Task")]
+        [InlineData("assembly.dll", null)]
+        [InlineData("assembly.dll", "")]
+        public void ReadMultiThreadableStatus_ReturnsUnknownForMissingIdentity(string assemblyPath, string taskTypeName)
+        {
+            TaskRoutingMetadata.ReadMultiThreadableStatus(assemblyPath, taskTypeName)
+                .ShouldBe(TaskRoutingMetadata.MultiThreadableStatus.Unknown);
         }
 
         /// <summary>
@@ -569,6 +600,14 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_12.ToString());
             BuildEnvironmentHelper.ResetInstance_ForUnitTestsOnly();
         }
+
+#pragma warning disable CS0436 // Type conflicts with imported type - intentional for testing
+        [Microsoft.Build.Framework.MSBuildMultiThreadableTask]
+#pragma warning restore CS0436
+        public sealed class NestedAttributeTestTask : Task
+        {
+            public override bool Execute() => true;
+        }
     }
 
     /// <summary>
@@ -834,6 +873,10 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             Log.LogMessage(MessageImportance.High, "TaskWithAttribute executed");
             return true;
         }
+    }
+
+    internal sealed class DerivedAttributeTestTask : AttributeTestTask
+    {
     }
 
     #endregion
