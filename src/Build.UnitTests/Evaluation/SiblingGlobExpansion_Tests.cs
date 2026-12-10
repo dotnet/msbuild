@@ -149,6 +149,38 @@ public sealed class SiblingGlobExpansion_Tests : IDisposable
             [Normalize("normal/sub/source.cs")]);
     }
 
+    [UnixOnlyTheory]
+    [InlineData(false, "**/b/*.cs", @"b\source.cs", true)]
+    [InlineData(true, "**/b/*.cs", @"b\source.cs", true)]
+    [InlineData(false, "**/sub/*.cs", @"normal/sub/a\b.cs", false)]
+    [InlineData(true, "**/sub/*.cs", @"normal/sub/a\b.cs", false)]
+    public void LegacyWholePathGlobPreservesUnixBackslashMatching(bool disableFusion, string glob, string file, bool matches)
+    {
+        _environment.SetEnvironmentVariable(
+            "MSBUILDDISABLEFEATURESFROMVERSION",
+            disableFusion ? ChangeWaves.Wave18_14.ToString() : null);
+        ChangeWaves.ResetStateForTests();
+        string xml = $"""
+            <Project>
+              <ItemGroup>
+                <None Include="{glob};**/*.targets" />
+                <Independent Include="{glob}" />
+              </ItemGroup>
+            </Project>
+            """;
+        TransientTestProjectWithFiles files = _environment.CreateTestProjectWithFiles(xml, ["root.targets"]);
+        string fullPath = Path.Combine(files.TestRoot, file);
+        TransientTestFolder directory = _environment.CreateFolder(Path.GetDirectoryName(fullPath));
+        directory.CreateFile(Path.GetFileName(fullPath));
+        using ProjectCollection collection = new();
+        collection.RegisterLogger(new MockLogger(_output));
+        Project project = new(files.ProjectFile, null, null, collection);
+
+        project.GetItems("None").Select(item => item.EvaluatedInclude).ShouldBe(
+            matches ? [file, "root.targets"] : ["root.targets"]);
+        project.GetItems("Independent").Select(item => item.EvaluatedInclude).ShouldBe(matches ? [file] : []);
+    }
+
     [Fact]
     public void FalseConditionStillSkipsFilesystemWideSibling()
     {

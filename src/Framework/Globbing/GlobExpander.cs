@@ -23,23 +23,16 @@ internal partial class FileMatcher
         IReadOnlyList<string> specifications,
         List<string>? excludes)
     {
-        private List<Entry>? _entries;
-        private bool[]? _completedSpecifications;
+        private Dictionary<string, Entry>? _entries;
+        private HashSet<string>? _completedSpecifications;
 
         internal void NotifyCompleted(string specification)
         {
             if (_entries is null)
             {
-                _completedSpecifications ??= new bool[specifications.Count];
-                for (int index = 0; index < specifications.Count; index++)
-                {
-                    if (string.Equals(specifications[index], specification, StringComparison.Ordinal))
-                    {
-                        _completedSpecifications[index] = true;
-                    }
-                }
+                (_completedSpecifications ??= new HashSet<string>(StringComparer.Ordinal)).Add(specification);
             }
-            else if (FindEntry(specification) is { } entry)
+            else if (_entries.TryGetValue(specification, out Entry? entry))
             {
                 entry.Matcher = null;
                 entry.Files = null;
@@ -52,8 +45,7 @@ internal partial class FileMatcher
         {
             Initialize();
 
-            Entry? entry = FindEntry(specification);
-            if (entry is not null)
+            if (_entries!.TryGetValue(specification, out Entry? entry))
             {
                 if (entry.Files is null && entry.Matcher is not null)
                 {
@@ -69,19 +61,6 @@ internal partial class FileMatcher
             return fileMatcher.GetFilesForImplementation(projectDirectory, specification, excludes, selection);
         }
 
-        private Entry? FindEntry(string specification)
-        {
-            foreach (Entry entry in _entries!)
-            {
-                if (string.Equals(entry.Specification, specification, StringComparison.Ordinal))
-                {
-                    return entry;
-                }
-            }
-
-            return null;
-        }
-
         private void Initialize()
         {
             if (_entries is not null)
@@ -89,17 +68,17 @@ internal partial class FileMatcher
                 return;
             }
 
-            _entries = new List<Entry>(specifications.Count);
+            _entries = new Dictionary<string, Entry>(specifications.Count, StringComparer.Ordinal);
             for (int index = 0; index < specifications.Count; index++)
             {
                 string specification = specifications[index];
-                if (_completedSpecifications?[index] == true || FindEntry(specification) is not null)
+                if (_completedSpecifications?.Contains(specification) == true || _entries.ContainsKey(specification))
                 {
                     continue;
                 }
 
-                Entry entry = new(specification);
-                _entries.Add(entry);
+                Entry entry = new();
+                _entries.Add(specification, entry);
 
                 // Cached callbacks have their own filename semantics. Other backends keep their existing driver.
                 if (!HasWildcards(specification)
@@ -123,13 +102,17 @@ internal partial class FileMatcher
                     FileMatcherDriver.OptimizedCallback,
                     (state, stripProjectDirectory, matcher, wildcardExcludes, literalExcludes) =>
                     {
+                        // Legacy whole-path searches use different traversal rules as well as matching.
+                        if (selection.Driver == FileMatcherDriver.Legacy && state.SearchData.Filespec is null)
+                        {
+                            return;
+                        }
+
                         entry.State = state;
                         entry.StripProjectDirectory = stripProjectDirectory;
                         entry.Matcher = matcher;
                         entry.Excludes = wildcardExcludes;
                         entry.LiteralExcludes = literalExcludes;
-                        entry.RequiresLegacyPathMatching = selection.Driver == FileMatcherDriver.Legacy
-                            && state.SearchData.Filespec is null;
                     });
             }
 
@@ -139,7 +122,7 @@ internal partial class FileMatcher
         private void ExpandGroup(Entry requested)
         {
             string root = requested.State.BaseDirectory;
-            foreach (Entry entry in _entries!)
+            foreach (Entry entry in _entries!.Values)
             {
                 if (entry.Files is null && entry.Matcher is not null
                     && CanShareTraversal(entry.State.BaseDirectory, root))
@@ -149,7 +132,7 @@ internal partial class FileMatcher
             }
 
             List<Entry> group = [];
-            foreach (Entry entry in _entries)
+            foreach (Entry entry in _entries.Values)
             {
                 if (entry.Files is null && entry.Matcher is not null
                     && CanShareTraversal(root, entry.State.BaseDirectory))
@@ -186,14 +169,13 @@ internal partial class FileMatcher
             for (int index = 0; index < group.Count; index++)
             {
                 if (searches[index].RootReached
-                    && !searches[index].RequiresLegacyFallback
                     && !HasAmbiguousSortOrder(searches[index].Files))
                 {
                     group[index].Files = [.. searches[index].Files];
                 }
                 else
                 {
-                    // Keep the original walk for unreached roots, legacy path matching, or case-insensitive sort ties.
+                    // Keep the original walk for unreached roots or case-insensitive sort ties.
                     group[index].Matcher = null;
                 }
             }
@@ -256,7 +238,6 @@ internal partial class FileMatcher
                     {
                         searches[index].Files.AddRange(partition[index].Files);
                         searches[index].RootReached |= partition[index].RootReached;
-                        searches[index].RequiresLegacyFallback |= partition[index].RequiresLegacyFallback;
                     }
                 }
             }
@@ -387,16 +368,14 @@ internal partial class FileMatcher
             return true;
         }
 
-        private sealed class Entry(string specification)
+        private sealed class Entry
         {
-            internal string Specification { get; } = specification;
             internal string[]? Files;
             internal RecursionState State;
             internal bool StripProjectDirectory;
             internal MSBuildPathMatcher? Matcher;
             internal List<OptimizedFileSearch>? Excludes;
             internal HashSet<string>? LiteralExcludes;
-            internal bool RequiresLegacyPathMatching;
         }
 
         private sealed class Search(Entry entry, string projectDirectory)
@@ -415,7 +394,6 @@ internal partial class FileMatcher
             internal string ProjectDirectory { get; } = projectDirectory;
             internal List<string> Files { get; } = [];
             internal bool RootReached;
-            internal bool RequiresLegacyFallback;
 
             internal bool BeginDirectory(string directory, out bool canMatchDescendants)
             {
@@ -448,13 +426,6 @@ internal partial class FileMatcher
 
             internal void AddFile(string file)
             {
-                if (Entry.RequiresLegacyPathMatching && file.IndexOf('\n') >= 0)
-                {
-                    // The original whole-path predicate can treat newlines differently than segment matching.
-                    RequiresLegacyFallback = true;
-                    return;
-                }
-
                 if ((_filePattern is not null && !IsFileNameMatch(file, _filePattern))
                     || !_matcher.MatchesFileName(file))
                 {

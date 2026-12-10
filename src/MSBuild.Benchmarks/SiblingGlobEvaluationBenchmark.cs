@@ -24,6 +24,7 @@ public class SiblingGlobEvaluationBenchmark
     private string _projectPath = null!;
     private EvaluationContext? _sharedContext;
     private const int PreparedEvaluationCount = 16;
+    private const int AdditionalWarmGlobs = 256;
     private EvaluationContext[] _iterationContexts = [];
     private bool _broadFirst;
     private string? _originalDisabledWave;
@@ -46,6 +47,12 @@ public class SiblingGlobEvaluationBenchmark
 
     [GlobalSetup(Target = nameof(AfterShared))]
     public void SetupAfterShared() => Setup(enableFusion: true, shared: true);
+
+    [GlobalSetup(Target = nameof(BeforeSharedManyGlobs))]
+    public void SetupBeforeSharedManyGlobs() => Setup(enableFusion: false, shared: true, manyGlobs: true);
+
+    [GlobalSetup(Target = nameof(AfterSharedManyGlobs))]
+    public void SetupAfterSharedManyGlobs() => Setup(enableFusion: true, shared: true, manyGlobs: true);
 
     [GlobalSetup(Target = nameof(BeforeWarmDirectories))]
     public void SetupBeforeWarmDirectories() => Setup(enableFusion: false, shared: false);
@@ -102,6 +109,14 @@ public class SiblingGlobEvaluationBenchmark
     [BenchmarkCategory("Shared")]
     public int AfterShared() => Evaluate(_sharedContext);
 
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("SharedManyGlobs")]
+    public int BeforeSharedManyGlobs() => Evaluate(_sharedContext);
+
+    [Benchmark]
+    [BenchmarkCategory("SharedManyGlobs")]
+    public int AfterSharedManyGlobs() => Evaluate(_sharedContext);
+
     [Benchmark(Baseline = true, OperationsPerInvoke = PreparedEvaluationCount)]
     [BenchmarkCategory("WarmDirectories")]
     public int BeforeWarmDirectories() => EvaluatePreparedContexts();
@@ -139,7 +154,7 @@ public class SiblingGlobEvaluationBenchmark
         }
     }
 
-    private void Setup(bool enableFusion, bool shared, bool broadFirst = false)
+    private void Setup(bool enableFusion, bool shared, bool broadFirst = false, bool manyGlobs = false)
     {
         _broadFirst = broadFirst;
         _originalDisabledWave = Environment.GetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION");
@@ -151,6 +166,11 @@ public class SiblingGlobEvaluationBenchmark
         CreateTree();
         _projectPath = Path.Combine(_root, "evaluation.proj");
         string includes = broadFirst ? "**/*;Assets/**/*.props" : "Assets/**;**/*.props;**/*.targets";
+        if (manyGlobs)
+        {
+            includes += ";" + string.Join(";", Enumerable.Range(0, AdditionalWarmGlobs).Select(AdditionalGlob));
+        }
+
         File.WriteAllText(_projectPath, $$"""
             <Project>
               <ItemGroup>
@@ -193,14 +213,21 @@ public class SiblingGlobEvaluationBenchmark
             {
                 throw new InvalidOperationException("Shared-context sibling-glob benchmark results differ.");
             }
+
+            if (manyGlobs && _sharedContext.FileMatcher.GetFiles(_root, AdditionalGlob(AdditionalWarmGlobs - 1), ["obj/**"]).Action != FileMatcher.SearchAction.None)
+            {
+                throw new InvalidOperationException("The additional siblings must be whole-glob cache hits before measurement.");
+            }
         }
     }
+
+    private static string AdditionalGlob(int index) => $"Assets/**/*.unused{index}";
 
     private static void SetFusionEnabled(bool enabled)
     {
         Environment.SetEnvironmentVariable(
             "MSBUILDDISABLEFEATURESFROMVERSION",
-            enabled ? null : ChangeWaves.Wave18_14.ToString());
+            (enabled ? ChangeWaves.Wave18_15 : ChangeWaves.Wave18_14).ToString());
         ChangeWaves.ResetStateForTests();
         if (!ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_11)
             || !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_13)

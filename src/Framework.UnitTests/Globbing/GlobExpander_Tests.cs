@@ -119,6 +119,38 @@ public sealed class GlobExpander_Tests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void WholePathGlobPreservesDotSegmentMatchingAndCachedResults()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = CreateTree(env);
+        string[] specifications = [Normalize("**/styles/./*.props"), Normalize("**/*.targets")];
+        FileMatcher reference = new(FileSystems.Default, fileEntryExpansionCache: new());
+        FileMatcher matcher = new(FileSystems.Default, fileEntryExpansionCache: new());
+        FileMatcher.GlobExpander expander = new(matcher, root, specifications, null);
+        string[] expected = reference.GetFiles(root, specifications[0]).FileList;
+
+        expected.ShouldBe([Normalize("Assets/styles/theme.props")]);
+        matcher.GetFiles(root, specifications[0], globExpander: expander).FileList.ShouldBe(expected);
+        matcher.GetFiles(root, specifications[0]).FileList.ShouldBe(expected);
+    }
+
+    [Fact]
+    public void WholePathGlobPreservesEnumerationFailureOutsideMatchingDirectory()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        string blocked = env.CreateFolder(Path.Combine(root, "blocked")).Path;
+        FileMatcher matcher = CreateRecordingMatcher(new(), failDirectory: blocked);
+        string[] specifications = [Normalize("**/sub/*.cs"), "*.targets"];
+        FileMatcher.GlobExpander expander = new(matcher, root, specifications, null);
+
+        var result = matcher.GetFiles(root, specifications[0], globExpander: expander);
+
+        result.FileList.ShouldBe([specifications[0]]);
+        result.GlobFailure.ShouldNotBeNullOrEmpty();
+    }
+
+    [Fact]
     public void CaseDistinctFixedRootsDoNotCrossMatchOrContaminateTheCache()
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
@@ -190,6 +222,7 @@ public sealed class GlobExpander_Tests(ITestOutputHelper output)
         string child = Path.Combine(root, "glob-test");
         ConcurrentDictionary<string, CountingEntries> entries = new();
         string[] specifications = [Path.Combine(root, "*", "*.props"), Path.Combine(root, "*", "*.targets")];
+        List<string> excludes = [Path.Combine(root, "*", "*.tmp")];
         FileMatcher matcher = new(
             FileSystems.Default,
             (type, path, _, _, _) =>
@@ -203,11 +236,11 @@ public sealed class GlobExpander_Tests(ITestOutputHelper output)
             },
             new(),
             allowDirectEnumeration: true);
-        FileMatcher.GlobExpander expander = new(matcher, projectDirectory, specifications, null);
+        FileMatcher.GlobExpander expander = new(matcher, projectDirectory, specifications, excludes);
 
-        matcher.GetFiles(projectDirectory, specifications[0], globExpander: expander).FileList.ShouldBe(
+        matcher.GetFiles(projectDirectory, specifications[0], excludes, expander).FileList.ShouldBe(
             [Path.Combine(child, "one.props")]);
-        matcher.GetFiles(projectDirectory, specifications[1], globExpander: expander).FileList.ShouldBe(
+        matcher.GetFiles(projectDirectory, specifications[1], excludes, expander).FileList.ShouldBe(
             [Path.Combine(child, "two.targets")]);
         entries.Values.ShouldAllBe(entry => entry.EnumerationCount == 1);
     }
