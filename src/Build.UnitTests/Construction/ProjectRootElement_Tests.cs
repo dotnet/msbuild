@@ -151,30 +151,46 @@ bar", false)]
 
 #if NET
         [RequiresSymbolicLinksFact]
-        public void SymlinkedProjectIsCachedWithAutoReloadAndInvalidatesWhenTargetChanges()
+        public void SymlinkedProjectIsCachedAndInvalidatesWhenRetargetedWithSameTargetTimestamp()
         {
             using TestEnvironment env = TestEnvironment.Create();
             TransientTestFolder folder = env.CreateFolder(createFolder: true);
-            TransientTestFile target = folder.CreateFile("real.proj", "<Project><PropertyGroup><P>1</P></PropertyGroup></Project>");
-            File.SetLastWriteTimeUtc(target.Path, new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+            DateTime sharedTargetTime = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+            TransientTestFile targetA = folder.CreateFile("a.proj", "<Project><PropertyGroup><P>A</P></PropertyGroup></Project>");
+            TransientTestFile targetB = folder.CreateFile("b.proj", "<Project><PropertyGroup><P>B</P></PropertyGroup></Project>");
+            File.SetLastWriteTimeUtc(targetA.Path, sharedTargetTime);
+            File.SetLastWriteTimeUtc(targetB.Path, sharedTargetTime);
 
             string linkPath = Path.Combine(folder.Path, "link.proj");
-            File.CreateSymbolicLink(linkPath, target.Path);
+            File.CreateSymbolicLink(linkPath, targetA.Path);
 
             var cache = new ProjectRootElementCache(autoReloadFromDisk: true);
             ProjectRootElement first = ProjectRootElement.Open(linkPath, cache, isExplicitlyLoaded: true, preserveFormatting: null);
             ProjectRootElement second = ProjectRootElement.Open(linkPath, cache, isExplicitlyLoaded: true, preserveFormatting: null);
 
             second.ShouldBeSameAs(first);
-            first.LastWriteTimeWhenRead.ShouldBe(new FileInfo(target.Path).LastWriteTime);
+            first.Properties.ShouldHaveSingleItem().Value.ShouldBe("A");
 
-            // Modifying the symlink target must invalidate the cached entry.
-            File.WriteAllText(target.Path, "<Project><PropertyGroup><P>2</P></PropertyGroup></Project>");
-            File.SetLastWriteTimeUtc(target.Path, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+            // Replace the symlink to point at a different target that has the exact same target timestamp.
+            File.Delete(linkPath);
+            for (int attempt = 0; attempt < 25; attempt++)
+            {
+                File.CreateSymbolicLink(linkPath, targetB.Path);
+                if (new FileInfo(linkPath).LastWriteTime != first.LastWriteTimeWhenRead)
+                {
+                    break;
+                }
+
+                File.Delete(linkPath);
+                System.Threading.Thread.Sleep(50);
+            }
+
+            new FileInfo(linkPath).LastWriteTime.ShouldNotBe(first.LastWriteTimeWhenRead);
 
             ProjectRootElement third = ProjectRootElement.Open(linkPath, cache, isExplicitlyLoaded: true, preserveFormatting: null);
             third.ShouldNotBeSameAs(first);
-            third.Properties.ShouldHaveSingleItem().Value.ShouldBe("2");
+            third.Properties.ShouldHaveSingleItem().Value.ShouldBe("B");
         }
 #endif
     }

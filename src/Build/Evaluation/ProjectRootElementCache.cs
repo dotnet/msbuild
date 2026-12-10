@@ -186,7 +186,7 @@ namespace Microsoft.Build.Evaluation
                 return false;
             }
 
-            if (ProjectRootElement.GetLastWriteTimeUtc(fileInfo).ToLocalTime() != projectRootElement.LastWriteTimeWhenRead)
+            if (fileInfo.LastWriteTime != projectRootElement.LastWriteTimeWhenRead)
             {
                 // File was changed on disk by external means. Cached version is no longer valid.
                 // We could throw here or ignore the problem, but it is a common and reasonable pattern to change a file

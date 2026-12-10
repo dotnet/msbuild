@@ -1568,7 +1568,7 @@ namespace Microsoft.Build.Construction
                 // come from disk.
                 if (fileInfo != null)
                 {
-                    _lastWriteTimeWhenReadUtc = GetLastWriteTimeUtc(fileInfo);
+                    _lastWriteTimeWhenReadUtc = fileInfo.LastWriteTimeUtc;
                     if (_lastWriteTimeWhenReadUtc > StreamTimeUtc)
                     {
                         StreamTimeUtc = null;
@@ -2115,9 +2115,6 @@ namespace Microsoft.Build.Construction
                 {
                     _encoding = xtr.Encoding;
                     document.Load(xtr.Reader);
-#if NET
-                    _lastWriteTimeWhenReadUtc = xtr.GetLastWriteTimeUtc();
-#endif
                 }
 
                 _projectFileLocation = ElementLocation.Create(fullPath);
@@ -2129,9 +2126,7 @@ namespace Microsoft.Build.Construction
                     XmlDocument.FullPath = fullPath;
                 }
 
-#if !NET
                 _lastWriteTimeWhenReadUtc = FileUtilities.GetFileInfoNoThrow(fullPath).LastWriteTimeUtc;
-#endif
                 if (StreamTimeUtc < _lastWriteTimeWhenReadUtc)
                 {
                     StreamTimeUtc = null;
@@ -2177,32 +2172,6 @@ namespace Microsoft.Build.Construction
         /// Boost the appdomain-unique version counter for this object.
         /// This is done when it is modified, and also when it is loaded.
         /// </summary>
-        /// <summary>
-        /// Gets the last-write time for a file, following symbolic links on .NET so it matches
-        /// <c>XmlReaderExtension.GetLastWriteTimeUtc</c> (which queries the opened target handle).
-        /// </summary>
-        internal static DateTime GetLastWriteTimeUtc(FileInfo fileInfo)
-        {
-#if NET
-            if ((fileInfo.Attributes & FileAttributes.ReparsePoint) != 0)
-            {
-                try
-                {
-                    if (fileInfo.ResolveLinkTarget(returnFinalTarget: true) is FileInfo targetFileInfo)
-                    {
-                        return targetFileInfo.LastWriteTimeUtc;
-                    }
-                }
-                catch (Exception ex) when (ExceptionHandling.IsIoRelatedException(ex))
-                {
-                    // Fall back to the link's own timestamp if target resolution fails.
-                }
-            }
-#endif
-
-            return fileInfo.LastWriteTimeUtc;
-        }
-
         private void IncrementVersion()
         {
             Version = Interlocked.Increment(ref s_globalVersionCounter);

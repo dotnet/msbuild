@@ -90,13 +90,6 @@ namespace Microsoft.Build.Internal
 
         internal Encoding Encoding { get; }
 
-#if NET
-        /// <summary>
-        /// Gets the file's last-write time directly from the open file handle, avoiding a second path-based stat call.
-        /// </summary>
-        internal DateTime GetLastWriteTimeUtc() => File.GetLastWriteTimeUtc(_stream.SafeFileHandle);
-#endif
-
         public void Dispose()
         {
             Reader?.Dispose();
