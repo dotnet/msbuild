@@ -68,7 +68,11 @@ namespace Microsoft.Build.Construction
         public string MSBuildPhase
         {
             get => GetAttributeValue(XMakeAttributes.msbuildPhase);
-            set => SetOrRemoveAttribute(XMakeAttributes.msbuildPhase, value, "Set property MSBuildPhase {0}", value);
+            set
+            {
+                ErrorUtilities.VerifyThrowInvalidOperation(string.IsNullOrEmpty(value) || Parent?.Parent is null or ProjectTargetElement, "OM_CannotAcceptParent");
+                SetOrRemoveAttribute(XMakeAttributes.msbuildPhase, value, "Set property MSBuildPhase {0}", value);
+            }
         }
 
         /// <summary>
@@ -150,6 +154,7 @@ namespace Microsoft.Build.Construction
         internal override void VerifyThrowInvalidOperationAcceptableLocation(ProjectElementContainer parent, ProjectElement previousSibling, ProjectElement nextSibling)
         {
             ErrorUtilities.VerifyThrowInvalidOperation(parent is ProjectPropertyGroupElement, "OM_CannotAcceptParent");
+            ErrorUtilities.VerifyThrowInvalidOperation(MSBuildPhaseLocation is null || parent.Parent is null or ProjectTargetElement, "OM_CannotAcceptParent");
         }
 
         /// <inheritdoc />
