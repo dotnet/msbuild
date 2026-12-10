@@ -521,7 +521,7 @@
       </trans-unit>
       <trans-unit id="Exec.InvalidProcessPriority">
         <source>MSB3078: The process priority "{0}" is invalid. Specify one of Idle, BelowNormal, Normal, AboveNormal, High or RealTime.</source>
-        <target state="new">MSB3078: The process priority "{0}" is invalid. Specify one of Idle, BelowNormal, Normal, AboveNormal, High or RealTime.</target>
+        <target state="translated">MSB3078: 进程优先级“{0}”无效。请指定 Idle、BelowNormal、Normal、AboveNormal、High 或 RealTime 之一。</target>
         <note>{StrBegin="MSB3078: "}LOCALIZATION: "Idle", "BelowNormal", "Normal", "AboveNormal", "High" and "RealTime" should not be localized.</note>
       </trans-unit>
       <trans-unit id="Exec.InvalidRegex">
@@ -2718,7 +2718,7 @@
       </trans-unit>
       <trans-unit id="TarTask.InvalidEntryNamePrefix">
         <source>MSB4348: The EntryNamePrefix value "{0}" is not valid. Specify a relative directory path in the archive, for example "./" or "archive/", without ".." segments or a drive.</source>
-        <target state="new">MSB4348: The EntryNamePrefix value "{0}" is not valid. Specify a relative directory path in the archive, for example "./" or "archive/", without ".." segments or a drive.</target>
+        <target state="translated">MSB4348: EntryNamePrefix 值“{0}”无效。请在存档中指定相对目录路径，例如 "./" 或 "archive/"，不要包含 ".." 段或驱动器。</target>
         <note>{StrBegin="MSB4348: "}{0} is the specified value. "EntryNamePrefix" is a parameter name and should not be translated.</note>
       </trans-unit>
       <trans-unit id="TarTask.ReasonOwnershipNameNotSupportedByFormat">
