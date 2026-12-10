@@ -55,7 +55,7 @@ namespace Microsoft.Build.Evaluation;
 internal sealed class Parser
 {
     // These are set by Parse before anything reads them.
-    private Scanner _lexer = null!;
+    private Scanner _scanner = null!;
     private string _text = null!;
     private ParserOptions _options;
     private IElementLocation _location = null!;
@@ -108,16 +108,16 @@ internal sealed class Parser
 
         try
         {
-            _lexer = new Scanner(text, _options);
+            _scanner = new Scanner(text, _options);
 
-            if (!_lexer.Advance())
+            if (!_scanner.Advance())
             {
                 return ThrowScannerError<ParsedCondition>();
             }
 
             GenericExpressionNode node = OrExpression();
 
-            return _lexer.IsNext(TokenKind.EndOfInput)
+            return _scanner.IsNext(TokenKind.EndOfInput)
                 ? new ParsedCondition(node, new NodeStateLayout(_stringNodeStateCount))
                 : ThrowUnexpectedToken<ParsedCondition>();
         }
@@ -239,7 +239,7 @@ internal sealed class Parser
     private OperatorExpressionNode? ComparisonOperator()
     {
         // Pick the node for the current token, or null if it isn't a comparison operator.
-        OperatorExpressionNode? node = _lexer.CurrentToken.Kind switch
+        OperatorExpressionNode? node = _scanner.CurrentToken.Kind switch
         {
             TokenKind.LessThan => new LessThanExpressionNode(),
             TokenKind.GreaterThan => new GreaterThanExpressionNode(),
@@ -279,7 +279,7 @@ internal sealed class Parser
         }
 
         // If it's not one of those, check for other token kinds.
-        Token current = _lexer.CurrentToken;
+        Token current = _scanner.CurrentToken;
         switch (current.Kind)
         {
             case TokenKind.Function:
@@ -334,7 +334,7 @@ internal sealed class Parser
         var arglist = new List<GenericExpressionNode?>();
 
         // Add each argument, including empty ones, until there are no more commas.
-        if (!_lexer.IsNext(TokenKind.RightParenthesis))
+        if (!_scanner.IsNext(TokenKind.RightParenthesis))
         {
             do
             {
@@ -357,7 +357,7 @@ internal sealed class Parser
     /// </returns>
     private GenericExpressionNode? Argument()
     {
-        Token current = _lexer.CurrentToken;
+        Token current = _scanner.CurrentToken;
 
         // Pick the node for the current token, or null if it isn't an argument.
         GenericExpressionNode? node = current.Kind switch
@@ -410,7 +410,7 @@ internal sealed class Parser
     ///  The current token matched, but the scanner reported an error for the next token.
     /// </exception>
     private bool TryConsume(TokenKind kind)
-        => _lexer.IsNext(kind) && (_lexer.Advance() || ThrowScannerError<bool>());
+        => _scanner.IsNext(kind) && (_scanner.Advance() || ThrowScannerError<bool>());
 
     /// <summary>
     ///  Moves past a required token, or reports the current token as unexpected.
@@ -427,7 +427,7 @@ internal sealed class Parser
     ///  Moves past the current token, or throws if the scanner reports an error for the next token.
     /// </summary>
     private void AdvanceOrThrow()
-        => _ = _lexer.Advance() || ThrowScannerError<bool>();
+        => _ = _scanner.Advance() || ThrowScannerError<bool>();
 
     /// <summary>
     ///  Throws an <see cref="InvalidProjectFileException"/> for the error that the scanner recorded.
@@ -440,15 +440,15 @@ internal sealed class Parser
     [MethodImpl(MethodImplOptions.NoInlining)]
     private T ThrowScannerError<T>()
     {
-        _errorPosition = _lexer.ErrorPosition;
+        _errorPosition = _scanner.ErrorPosition;
 
         // The scanner always records a resource name along with its error.
-        string errorResource = _lexer.ErrorResource!;
+        string errorResource = _scanner.ErrorResource!;
 
         // Only some scanner errors have detail text, such as the unexpected character.
-        if (_lexer.ErrorDetail is not null)
+        if (_scanner.ErrorDetail is not null)
         {
-            ProjectErrorUtilities.ThrowInvalidProject(_location, errorResource, _text, _errorPosition, _lexer.ErrorDetail);
+            ProjectErrorUtilities.ThrowInvalidProject(_location, errorResource, _text, _errorPosition, _scanner.ErrorDetail);
         }
         else
         {
@@ -469,9 +469,9 @@ internal sealed class Parser
     private T ThrowUnexpectedToken<T>()
     {
         // Error positions are reported to users as one-based.
-        _errorPosition = _lexer.TokenPosition + 1;
+        _errorPosition = _scanner.TokenPosition + 1;
         ProjectErrorUtilities.ThrowInvalidProject(
-            _location, ResourceNames.UnexpectedTokenInCondition, _text, _lexer.CurrentToken.Text, _errorPosition);
+            _location, ResourceNames.UnexpectedTokenInCondition, _text, _scanner.CurrentToken.Text, _errorPosition);
 
         return default!;
     }
