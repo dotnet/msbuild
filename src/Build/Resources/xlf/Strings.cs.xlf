@@ -738,12 +738,12 @@
       </trans-unit>
       <trans-unit id="NodeConnectionFailed">
         <source>The last attempt to connect to process {0} through "{1}" failed: {2}</source>
-        <target state="new">The last attempt to connect to process {0} through "{1}" failed: {2}</target>
+        <target state="translated">Poslední pokus o připojení ke zpracování {0} prostřednictvím "{1}" se nezdařil: {2}</target>
         <note>{0} is a process ID. {1} is the name of a named pipe or the path of a Unix domain socket. {2} is the error message, which ends with a period.</note>
       </trans-unit>
       <trans-unit id="NodeConnectionFailedProcessExited">
         <source>The last attempt to connect to process {0} through "{1}" failed: {2} The process exited with code {3}.</source>
-        <target state="new">The last attempt to connect to process {0} through "{1}" failed: {2} The process exited with code {3}.</target>
+        <target state="translated">Poslední pokus o připojení ke {0} procesu prostřednictvím "{1}" se nezdařil: {2} Proces byl ukončen s kódem {3}.</target>
         <note>{0} is a process ID. {1} is the name of a named pipe or the path of a Unix domain socket. {2} is the error message, which ends with a period. {3} is the exit code of the process.</note>
       </trans-unit>
       <trans-unit id="NodeReused">
@@ -1403,7 +1403,7 @@ Chyby: {3}</target>
       </trans-unit>
       <trans-unit id="CouldNotConnectToMSBuildExe">
         <source>MSB4218: Failed to successfully launch or connect to a child MSBuild.exe process. {1} Verify that the MSBuild.exe "{0}" launches successfully, and that it is loading the same microsoft.build.dll that the launching process loaded. If the location seems incorrect, try specifying the correct location in the BuildParameters object, or with the MSBUILD_EXE_PATH environment variable. If the build runs in a sandbox or in another environment that restricts communication between processes, use the -maxCpuCount:1 switch to build in a single process. To log the communication with child processes, set the MSBUILDDEBUGCOMM environment variable to 1.</source>
-        <target state="new">MSB4218: Failed to successfully launch or connect to a child MSBuild.exe process. {1} Verify that the MSBuild.exe "{0}" launches successfully, and that it is loading the same microsoft.build.dll that the launching process loaded. If the location seems incorrect, try specifying the correct location in the BuildParameters object, or with the MSBUILD_EXE_PATH environment variable. If the build runs in a sandbox or in another environment that restricts communication between processes, use the -maxCpuCount:1 switch to build in a single process. To log the communication with child processes, set the MSBUILDDEBUGCOMM environment variable to 1.</target>
+        <target state="translated">MSB4218: Nepodařilo se úspěšně spustit proces podřízeného MSBuild.exe nebo se k němu připojit. {1} Ověřte, zda je MSBuild.exe "{0}" úspěšně spuštěn a zda načítá stejnou microsoft.build.dll jako byl načten proces spuštění. Pokud se umístění zdá nesprávné, zkuste správné umístění zadat v objektu BuildParameters nebo pomocí proměnné prostředí MSBUILD_EXE_PATH. Pokud sestavení běží v sandboxu nebo v jiném prostředí, které omezuje komunikaci mezi procesy, použijte přepínač -maxCpuCount:1 k sestavení v jednom procesu. Chcete-li protokolovat komunikaci s podřízenými procesy, nastavte proměnnou prostředí MSBUILDDEBUGCOMM na hodnotu 1.</target>
         <note>{StrBegin="MSB4218: "} {0} is the path to MSBuild. {1} is the reason for the last failed connection attempt (see NodeConnectionFailed), or empty. Do not translate "-maxCpuCount:1", "MSBUILDDEBUGCOMM", "MSBUILD_EXE_PATH" or "BuildParameters".</note>
       </trans-unit>
       <trans-unit id="CannotModifyReservedItem">

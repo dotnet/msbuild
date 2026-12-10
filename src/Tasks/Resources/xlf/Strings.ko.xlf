@@ -2713,7 +2713,7 @@
       </trans-unit>
       <trans-unit id="TarTask.InvalidCompressionLevel">
         <source>MSB4349: The CompressionLevel value "{0}" is not valid. Specify one of "Optimal", "Fastest", "SmallestSize" or "NoCompression".</source>
-        <target state="new">MSB4349: The CompressionLevel value "{0}" is not valid. Specify one of "Optimal", "Fastest", "SmallestSize" or "NoCompression".</target>
+        <target state="translated">MSB4349: CompressionLevel 값 "{0}"가 잘못되었습니다. "Optimal", "Fastest", "SmallestSize" 또는 "NoCompression" 중 하나를 지정합니다.</target>
         <note>{StrBegin="MSB4349: "}{0} is the specified value. "CompressionLevel" is a parameter name, and "Optimal", "Fastest", "SmallestSize" and "NoCompression" are its values; none should be translated.</note>
       </trans-unit>
       <trans-unit id="TarTask.InvalidEntryNamePrefix">

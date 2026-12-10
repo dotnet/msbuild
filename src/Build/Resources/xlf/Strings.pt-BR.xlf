@@ -738,12 +738,12 @@
       </trans-unit>
       <trans-unit id="NodeConnectionFailed">
         <source>The last attempt to connect to process {0} through "{1}" failed: {2}</source>
-        <target state="new">The last attempt to connect to process {0} through "{1}" failed: {2}</target>
+        <target state="translated">Falha na última tentativa de conexão com o processo {0} por meio de "{1}": {2}</target>
         <note>{0} is a process ID. {1} is the name of a named pipe or the path of a Unix domain socket. {2} is the error message, which ends with a period.</note>
       </trans-unit>
       <trans-unit id="NodeConnectionFailedProcessExited">
         <source>The last attempt to connect to process {0} through "{1}" failed: {2} The process exited with code {3}.</source>
-        <target state="new">The last attempt to connect to process {0} through "{1}" failed: {2} The process exited with code {3}.</target>
+        <target state="translated">A última tentativa de conexão com o processo {0} por meio de "{1}" falhou: {2} O processo foi encerrado com o código {3}.</target>
         <note>{0} is a process ID. {1} is the name of a named pipe or the path of a Unix domain socket. {2} is the error message, which ends with a period. {3} is the exit code of the process.</note>
       </trans-unit>
       <trans-unit id="NodeReused">
