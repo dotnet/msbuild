@@ -12,7 +12,8 @@ namespace Microsoft.Build.BackEnd;
 internal static class RemoteTaskDescriptorFormat
 {
     internal const byte MinimumVersion = 1;
-    internal const byte CurrentVersion = 1;
+    internal const byte PrimitiveTypeCodeVersion = 2;
+    internal const byte CurrentVersion = PrimitiveTypeCodeVersion;
 
     internal static byte NegotiateVersion(byte peerMinimumVersion, byte peerMaximumVersion)
     {
@@ -70,6 +71,7 @@ internal sealed class RemoteTaskParameterDescriptor : ITranslatable
     private RemoteTaskParameterKind _kind;
     private RemoteTaskParameterFlags _flags;
     private byte _formatVersion = RemoteTaskDescriptorFormat.CurrentVersion;
+    private TypeCode _primitiveTypeCode;
 
     public RemoteTaskParameterDescriptor()
     {
@@ -80,7 +82,8 @@ internal sealed class RemoteTaskParameterDescriptor : ITranslatable
         string declaredTypeName,
         RemoteTaskParameterKind kind,
         RemoteTaskParameterFlags flags,
-        byte formatVersion = RemoteTaskDescriptorFormat.CurrentVersion)
+        byte formatVersion = RemoteTaskDescriptorFormat.CurrentVersion,
+        TypeCode primitiveTypeCode = TypeCode.Empty)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
         ArgumentException.ThrowIfNullOrEmpty(declaredTypeName);
@@ -90,6 +93,7 @@ internal sealed class RemoteTaskParameterDescriptor : ITranslatable
         _kind = kind;
         _flags = flags;
         _formatVersion = formatVersion;
+        _primitiveTypeCode = primitiveTypeCode;
         Validate();
     }
 
@@ -102,6 +106,8 @@ internal sealed class RemoteTaskParameterDescriptor : ITranslatable
     internal RemoteTaskParameterKind Kind => _kind;
 
     internal RemoteTaskParameterFlags Flags => _flags;
+
+    internal TypeCode PrimitiveTypeCode => _primitiveTypeCode;
 
     public void Translate(ITranslator translator)
     {
@@ -116,6 +122,14 @@ internal sealed class RemoteTaskParameterDescriptor : ITranslatable
         translator.Translate(ref _declaredTypeName);
         translator.TranslateEnum(ref _kind, (int)_kind);
         translator.TranslateEnum(ref _flags, (int)_flags);
+        if (_formatVersion >= RemoteTaskDescriptorFormat.PrimitiveTypeCodeVersion)
+        {
+            translator.TranslateEnum(ref _primitiveTypeCode, (int)_primitiveTypeCode);
+        }
+        else if (translator.Mode == TranslationDirection.ReadFromStream)
+        {
+            _primitiveTypeCode = TypeCode.Empty;
+        }
         Validate();
     }
 
@@ -130,7 +144,32 @@ internal sealed class RemoteTaskParameterDescriptor : ITranslatable
         {
             throw new InvalidDataException("The remote task parameter descriptor contains an unsupported value.");
         }
+
+        bool hasPrimitiveTypeCode = _formatVersion >= RemoteTaskDescriptorFormat.PrimitiveTypeCodeVersion
+            && _kind == RemoteTaskParameterKind.Primitive;
+        if (hasPrimitiveTypeCode
+                ? !IsSupportedPrimitiveTypeCode(_primitiveTypeCode)
+                : _primitiveTypeCode != TypeCode.Empty)
+        {
+            throw new InvalidDataException("The remote task parameter descriptor contains an invalid primitive type code.");
+        }
     }
+
+    private static bool IsSupportedPrimitiveTypeCode(TypeCode typeCode)
+        => typeCode is TypeCode.Boolean
+            or TypeCode.Char
+            or TypeCode.Byte
+            or TypeCode.SByte
+            or TypeCode.Int16
+            or TypeCode.UInt16
+            or TypeCode.Int32
+            or TypeCode.UInt32
+            or TypeCode.Int64
+            or TypeCode.UInt64
+            or TypeCode.Single
+            or TypeCode.Double
+            or TypeCode.Decimal
+            or TypeCode.DateTime;
 }
 
 internal sealed class RemoteTaskDescriptor : ITranslatable

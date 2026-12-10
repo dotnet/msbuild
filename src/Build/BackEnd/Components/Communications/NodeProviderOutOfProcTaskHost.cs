@@ -438,6 +438,7 @@ namespace Microsoft.Build.BackEnd
 
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.LogMessage, LogMessagePacket.FactoryForDeserialization, this);
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.TaskHostTaskComplete, TaskHostTaskComplete.FactoryForDeserialization, this);
+            (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.TaskHostPrepareTaskResponse, TaskHostPrepareTaskResponse.FactoryForDeserialization, this);
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.NodeShutdown, NodeShutdown.FactoryForDeserialization, this);
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.NodeBuildComplete, NodeBuildComplete.FactoryForDeserialization, this);
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.ConsoleWrite, ConsoleWritePacket.FactoryForDeserialization, this);
@@ -909,15 +910,18 @@ namespace Microsoft.Build.BackEnd
             TaskHostNodeKey requestedNodeKey,
             INodePacketFactory factory,
             INodePacketHandler handler,
-            TaskHostConfiguration configuration,
+            INodePacket initialPacket,
             in TaskHostParameters taskHostParameters,
             bool requiresParameterConversion,
+            bool requiresTaskPreparation,
             out bool parameterConversionUnsupported,
+            out bool taskPreparationUnsupported,
             out int hostProcessId,
             out bool wasNewlyCreated,
             out NodeContext connection)
         {
             parameterConversionUnsupported = false;
+            taskPreparationUnsupported = false;
             hostProcessId = -1;
             wasNewlyCreated = false;
             connection = null;
@@ -1002,6 +1006,22 @@ namespace Microsoft.Build.BackEnd
                 return false;
             }
 
+            if (requiresTaskPreparation
+                && context.NegotiatedPacketVersion < NodePacketTypeExtensions.TaskPreparationMinVersion)
+            {
+                taskPreparationUnsupported = true;
+                try
+                {
+                    hostProcessId = context.Process?.Id ?? -1;
+                }
+                catch (Exception ex) when (!ExceptionHandling.IsCriticalException(ex))
+                {
+                    hostProcessId = -1;
+                }
+
+                return false;
+            }
+
             if (!TryAttachTaskHandler(context, handler))
             {
                 return false;
@@ -1030,7 +1050,7 @@ namespace Microsoft.Build.BackEnd
                     }
                 }
 
-                context.SendData(configuration);
+                context.SendData(initialPacket);
                 connection = context;
                 return true;
             }

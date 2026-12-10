@@ -726,6 +726,37 @@ public class TaskHostConfiguration_Tests
         TranslationHelpers.GetWriteStreamLength().ShouldBeLessThan(version5Length);
     }
 
+    [Fact]
+    public void PreparedTaskHandleIsTranslatedOnlyAtVersion9()
+    {
+        TaskHostConfiguration config = CreateConfigurationWithGlobalProperties(
+            new Dictionary<string, string>(),
+            preparedTaskId: 42);
+
+        ITranslator writeTranslator = TranslationHelpers.GetWriteTranslator();
+        writeTranslator.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion;
+        config.Translate(writeTranslator);
+
+        ITranslator readTranslator = TranslationHelpers.GetReadTranslator();
+        readTranslator.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion;
+        TaskHostConfiguration deserializedConfig =
+            (TaskHostConfiguration)TaskHostConfiguration.FactoryForDeserialization(readTranslator);
+        deserializedConfig.PreparedTaskId.ShouldBe(42);
+
+        TaskHostConfiguration legacyConfig = CreateConfigurationWithGlobalProperties(
+            new Dictionary<string, string>(),
+            preparedTaskId: 42);
+        ITranslator legacyWriter = TranslationHelpers.GetWriteTranslator();
+        legacyWriter.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion - 1;
+        legacyConfig.Translate(legacyWriter);
+
+        ITranslator legacyReader = TranslationHelpers.GetReadTranslator();
+        legacyReader.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion - 1;
+        TaskHostConfiguration deserializedLegacyConfig =
+            (TaskHostConfiguration)TaskHostConfiguration.FactoryForDeserialization(legacyReader);
+        deserializedLegacyConfig.PreparedTaskId.ShouldBe(0);
+    }
+
     /// <summary>
     /// With the environment-delta wire format (packet version >= 5) and
     /// <see cref="InvariantPayloadTransferMode.Identical"/> mode, the build process environment
@@ -946,7 +977,9 @@ public class TaskHostConfiguration_Tests
         reader.Reader.ReadString().ShouldBe("after task host configuration");
     }
 
-    private TaskHostConfiguration CreateConfigurationWithGlobalProperties(Dictionary<string, string> globalProperties)
+    private TaskHostConfiguration CreateConfigurationWithGlobalProperties(
+        Dictionary<string, string> globalProperties,
+        long preparedTaskId = 0)
         => new(
             nodeId: 1,
             startupDirectory: Directory.GetCurrentDirectory(),
@@ -967,7 +1000,8 @@ public class TaskHostConfiguration_Tests
             globalParameters: globalProperties,
             warningsAsErrors: null,
             warningsNotAsErrors: null,
-            warningsAsMessages: null);
+            warningsAsMessages: null,
+            preparedTaskId: preparedTaskId);
 
     private TaskHostConfiguration CreateConfigurationWithEnvironment(Dictionary<string, string> environment, HostServicesData hostServices = null)
         => new(

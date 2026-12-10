@@ -37,6 +37,13 @@ public class RemoteTaskDescriptor_Tests
                     RemoteTaskParameterKind.CustomItem,
                     RemoteTaskParameterFlags.Output,
                     formatVersion),
+                new RemoteTaskParameterDescriptor(
+                    "Count",
+                    "System.Int32",
+                    RemoteTaskParameterKind.Primitive,
+                    RemoteTaskParameterFlags.None,
+                    formatVersion,
+                    TypeCode.Int32),
             ],
             formatVersion: formatVersion);
 
@@ -48,7 +55,7 @@ public class RemoteTaskDescriptor_Tests
         deserialized.TaskTypeName.ShouldBe(descriptor.TaskTypeName);
         deserialized.AssemblyPath.ShouldBe(descriptor.AssemblyPath);
         deserialized.ModuleVersionId.ShouldBe(descriptor.ModuleVersionId);
-        deserialized.Parameters.Count.ShouldBe(2);
+        deserialized.Parameters.Count.ShouldBe(3);
         deserialized.Parameters[0].Name.ShouldBe("Input");
         deserialized.Parameters[0].FormatVersion.ShouldBe(formatVersion);
         deserialized.Parameters[0].DeclaredTypeName.ShouldBe("System.String[]");
@@ -58,6 +65,43 @@ public class RemoteTaskDescriptor_Tests
         deserialized.Parameters[1].FormatVersion.ShouldBe(formatVersion);
         deserialized.Parameters[1].Kind.ShouldBe(RemoteTaskParameterKind.CustomItem);
         deserialized.Parameters[1].Flags.ShouldBe(RemoteTaskParameterFlags.Output);
+        deserialized.Parameters[2].PrimitiveTypeCode.ShouldBe(TypeCode.Int32);
+    }
+
+    [Fact]
+    public void VersionOneDescriptorKeepsItsOriginalPrimitiveWireShape()
+    {
+        RemoteTaskDescriptor descriptor = new(
+            taskName: "ExampleTask",
+            taskTypeName: "Example.Tasks.ExampleTask",
+            assemblyPath: @"C:\Tasks\Example.Tasks.dll",
+            moduleVersionId: "7d17654e-a5c6-40ce-a8c0-7de1de8de88f",
+            parameters:
+            [
+                new RemoteTaskParameterDescriptor(
+                    "Count",
+                    "System.Int32",
+                    RemoteTaskParameterKind.Primitive,
+                    RemoteTaskParameterFlags.None,
+                    formatVersion: 1),
+            ],
+            formatVersion: 1);
+
+        using MemoryStream stream = new();
+        using ITranslator writer = BinaryTranslator.GetWriteTranslator(stream);
+        ((ITranslatable)descriptor).Translate(writer);
+        int sentinel = 42;
+        writer.Translate(ref sentinel);
+
+        stream.Position = 0;
+        using ITranslator reader = BinaryTranslator.GetReadTranslator(stream, InterningBinaryReader.CreateSharedBuffer());
+        RemoteTaskDescriptor deserialized = RemoteTaskDescriptor.FactoryForDeserialization(reader);
+        int deserializedSentinel = 0;
+        reader.Translate(ref deserializedSentinel);
+
+        deserialized.FormatVersion.ShouldBe((byte)1);
+        deserialized.Parameters[0].PrimitiveTypeCode.ShouldBe(TypeCode.Empty);
+        deserializedSentinel.ShouldBe(42);
     }
 
     [Fact]
@@ -161,12 +205,39 @@ public class RemoteTaskDescriptor_Tests
                 (RemoteTaskParameterFlags)int.MaxValue));
     }
 
-    [Theory]
-    [InlineData(1, 1)]
-    [InlineData(1, 255)]
-    public void RemoteTaskDescriptor_NegotiatesHighestCommonFormat(byte minimumVersion, byte maximumVersion)
+    [Fact]
+    public void RemoteTaskParameterDescriptor_RequiresPrimitiveTypeCodeOnlyForPrimitiveKind()
     {
-        RemoteTaskDescriptorFormat.NegotiateVersion(minimumVersion, maximumVersion).ShouldBe((byte)1);
+        Should.Throw<InvalidDataException>(() =>
+            new RemoteTaskParameterDescriptor(
+                "Input",
+                "System.Int32",
+                RemoteTaskParameterKind.Primitive,
+                RemoteTaskParameterFlags.None));
+        Should.Throw<InvalidDataException>(() =>
+            new RemoteTaskParameterDescriptor(
+                "Input",
+                "System.String",
+                RemoteTaskParameterKind.String,
+                RemoteTaskParameterFlags.None,
+                primitiveTypeCode: TypeCode.Int32));
+
+        RemoteTaskParameterDescriptor versionOnePrimitive = new(
+            "Input",
+            "System.Int32",
+            RemoteTaskParameterKind.Primitive,
+            RemoteTaskParameterFlags.None,
+            formatVersion: 1);
+        versionOnePrimitive.PrimitiveTypeCode.ShouldBe(TypeCode.Empty);
+    }
+
+    [Theory]
+    [InlineData(1, 1, 1)]
+    [InlineData(1, 255, 2)]
+    [InlineData(2, 255, 2)]
+    public void RemoteTaskDescriptor_NegotiatesHighestCommonFormat(byte minimumVersion, byte maximumVersion, byte expectedVersion)
+    {
+        RemoteTaskDescriptorFormat.NegotiateVersion(minimumVersion, maximumVersion).ShouldBe(expectedVersion);
     }
 
     [Fact]
@@ -177,7 +248,7 @@ public class RemoteTaskDescriptor_Tests
 
     [Theory]
     [InlineData(0, 0)]
-    [InlineData(2, 2)]
+    [InlineData(3, 3)]
     public void RemoteTaskDescriptor_RejectsPeersWithoutACommonFormat(byte minimumVersion, byte maximumVersion)
     {
         Should.Throw<NotSupportedException>(() =>
@@ -186,9 +257,9 @@ public class RemoteTaskDescriptor_Tests
 
     [Theory]
     [InlineData(true, 0)]
-    [InlineData(true, 2)]
+    [InlineData(true, 3)]
     [InlineData(false, 0)]
-    [InlineData(false, 2)]
+    [InlineData(false, 3)]
     public void RemoteTaskDescriptor_RejectsUnsupportedFormatBeforeReadingPayload(bool parameterDescriptor, byte version)
     {
         using MemoryStream stream = new();

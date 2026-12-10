@@ -52,12 +52,17 @@ internal static class RemoteTaskDescriptorBuilder
                 flags |= RemoteTaskParameterFlags.ReadOnly;
             }
 
+            RemoteTaskParameterKind kind = GetParameterKind(propertyType);
             parameters.Add(new RemoteTaskParameterDescriptor(
                 property.Name,
                 GetDiagnosticTypeName(propertyType),
-                GetParameterKind(propertyType),
+                kind,
                 flags,
-                formatVersion));
+                formatVersion,
+                kind == RemoteTaskParameterKind.Primitive
+                    && formatVersion >= RemoteTaskDescriptorFormat.PrimitiveTypeCodeVersion
+                    ? Type.GetTypeCode(isVector ? propertyType.GetElementType()! : propertyType)
+                    : TypeCode.Empty));
         }
 
         return new RemoteTaskDescriptor(

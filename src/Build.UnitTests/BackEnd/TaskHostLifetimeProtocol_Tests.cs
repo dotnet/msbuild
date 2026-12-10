@@ -217,10 +217,12 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
                 new TaskHostNodeKey(hostContext, 1),
                 provider,
                 new RecordingHandler(),
-                configuration: null,
+                initialPacket: null,
                 TaskHostParameters.Empty,
                 requiresParameterConversion: true,
+                requiresTaskPreparation: false,
                 out bool parameterConversionUnsupported,
+                out _,
                 out _,
                 out bool wasNewlyCreated,
                 out NodeProviderOutOfProcBase.NodeContext connection).ShouldBeFalse();
@@ -230,6 +232,121 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
             connection.ShouldBeNull();
             provider.TaskHandlerRegistrationCount.ShouldBe(1);
             pipe.PacketWritten.IsCompleted.ShouldBeFalse();
+        }
+        finally
+        {
+            pipe.CompleteRead();
+            terminated.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+            context.WaitForSendCompletion(10_000).ShouldBeTrue();
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(7)]
+    public void UnsupportedTaskPreparationDoesNotAttachOrSend(byte negotiatedPacketVersion)
+    {
+        using Process process = Process.GetCurrentProcess();
+        using ControlledReadStream pipe = new();
+        using ManualResetEventSlim terminated = new();
+        NodeProviderOutOfProcTaskHost provider = (NodeProviderOutOfProcTaskHost)NodeProviderOutOfProcTaskHost.CreateComponent(BuildComponentType.OutOfProcTaskHostNodeProvider);
+        provider.InitializeComponent(new MockHost());
+        HandshakeOptions hostContext = HandshakeOptions.TaskHost | HandshakeOptions.NET;
+        TaskHostNodeKey key = new(
+            hostContext,
+            1,
+            LaunchIdentity: new TaskHostLaunchIdentity("host", string.Empty, string.Empty));
+        NodeProviderOutOfProcBase.NodeContext context = new(
+            1, process, pipe, provider, id => { provider.NodeContextTerminated(id); terminated.Set(); },
+            negotiatedPacketVersion, connectionPersistsAcrossBuilds: true);
+        provider.NodeContextCreated(context, key);
+        provider.TryAttachTaskHandler(context, new RecordingHandler()).ShouldBeTrue();
+
+        try
+        {
+            provider.AcquireAndSetUpHost(
+                new TaskHostNodeKey(hostContext, 1),
+                provider,
+                new RecordingHandler(),
+                initialPacket: new TaskHostPrepareTaskRequest(
+                    1,
+                    "Task",
+                    "Task.dll",
+                    RemoteTaskDescriptorFormat.MinimumVersion,
+                    RemoteTaskDescriptorFormat.CurrentVersion),
+                TaskHostParameters.Empty,
+                requiresParameterConversion: false,
+                requiresTaskPreparation: true,
+                out _,
+                out bool taskPreparationUnsupported,
+                out _,
+                out bool wasNewlyCreated,
+                out NodeProviderOutOfProcBase.NodeContext connection).ShouldBeFalse();
+
+            taskPreparationUnsupported.ShouldBeTrue();
+            wasNewlyCreated.ShouldBeFalse();
+            connection.ShouldBeNull();
+            provider.TaskHandlerRegistrationCount.ShouldBe(1);
+            pipe.PacketWritten.IsCompleted.ShouldBeFalse();
+        }
+        finally
+        {
+            pipe.CompleteRead();
+            terminated.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+            context.WaitForSendCompletion(10_000).ShouldBeTrue();
+        }
+    }
+
+    [Fact]
+    public void TaskPreparationResponseIsDeserializedAndRoutedToCurrentHandler()
+    {
+        using Process process = Process.GetCurrentProcess();
+        using ControlledReadStream pipe = new();
+        using ManualResetEventSlim terminated = new();
+        NodeProviderOutOfProcTaskHost provider = (NodeProviderOutOfProcTaskHost)NodeProviderOutOfProcTaskHost.CreateComponent(
+            BuildComponentType.OutOfProcTaskHostNodeProvider);
+        provider.InitializeComponent(new MockHost());
+        HandshakeOptions options = HandshakeOptions.TaskHost | HandshakeOptions.NET;
+        NodeProviderOutOfProcBase.NodeContext context = new(
+            1,
+            process,
+            pipe,
+            provider,
+            id =>
+            {
+                provider.NodeContextTerminated(id);
+                terminated.Set();
+            },
+            NodePacketTypeExtensions.PacketVersion,
+            options);
+        provider.NodeContextCreated(context, new TaskHostNodeKey(options, 1));
+        PacketRecordingHandler handler = new();
+        provider.TryAttachTaskHandler(context, handler).ShouldBeTrue();
+        context.BeginAsyncPacketRead();
+
+        try
+        {
+            RemoteTaskDescriptor descriptor = new(
+                "ExampleTask",
+                "Example.Tasks.ExampleTask",
+                "Example.Tasks.dll",
+                "7d17654e-a5c6-40ce-a8c0-7de1de8de88f",
+                []);
+            TaskHostPrepareTaskResponse response = new(42, 17, descriptor);
+            using MemoryStream stream = new();
+            using ITranslator writer = BinaryTranslator.GetWriteTranslator(stream);
+            writer.NegotiatedPacketVersion = NodePacketTypeExtensions.PacketVersion;
+            ((ITranslatable)response).Translate(writer);
+
+            stream.Position = 0;
+            using ITranslator reader = BinaryTranslator.GetReadTranslator(stream, InterningBinaryReader.CreateSharedBuffer());
+            reader.NegotiatedPacketVersion = NodePacketTypeExtensions.PacketVersion;
+            provider.DeserializeAndRoutePacket(1, NodePacketType.TaskHostPrepareTaskResponse, reader);
+
+            TaskHostPrepareTaskResponse received = handler.Packets.ShouldHaveSingleItem()
+                .ShouldBeOfType<TaskHostPrepareTaskResponse>();
+            received.RequestId.ShouldBe(response.RequestId);
+            received.PreparedTaskId.ShouldBe(response.PreparedTaskId);
         }
         finally
         {

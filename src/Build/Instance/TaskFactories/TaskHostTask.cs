@@ -26,7 +26,7 @@ namespace Microsoft.Build.BackEnd
     /// <summary>
     /// Dispatches a task through the legacy TaskHost protocol.
     /// </summary>
-    internal class TaskHostTask : IGeneratedTask, ICancelableTask, INodePacketFactory, INodePacketHandler
+    internal partial class TaskHostTask : IGeneratedTask, ICancelableTask, INodePacketFactory, INodePacketHandler
     {
         /// <summary>
         /// The IBuildEngine callback object.
@@ -214,6 +214,7 @@ namespace Microsoft.Build.BackEnd
 
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.LogMessage, LogMessagePacket.FactoryForDeserialization, this);
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.TaskHostTaskComplete, TaskHostTaskComplete.FactoryForDeserialization, this);
+            (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.TaskHostPrepareTaskResponse, TaskHostPrepareTaskResponse.FactoryForDeserialization, this);
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.NodeShutdown, NodeShutdown.FactoryForDeserialization, this);
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.TaskHostIsRunningMultipleNodesRequest, TaskHostIsRunningMultipleNodesRequest.FactoryForDeserialization, this);
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.TaskHostCoresRequest, TaskHostCoresRequest.FactoryForDeserialization, this);
@@ -377,17 +378,39 @@ namespace Microsoft.Build.BackEnd
                             nodeReuse: effectiveNodeReuse,
                             taskHostParameters: _plan.HostParameters);
 
-                        _connectedToTaskHost = _taskHostProvider.AcquireAndSetUpHost(
-                            new TaskHostNodeKey(_requiredContext, _scheduledNodeId, _forwardConsoleOutput),
-                            this,
-                            this,
-                            hostConfiguration,
-                            _plan.HostParameters,
-                            RequiresParameterConversion,
-                            out parameterConversionUnsupported,
-                            out hostProcessId,
-                            out wasNewlyCreated,
-                            out _taskHostConnection);
+                        if (_connectedToTaskHost)
+                        {
+                            Assumed.True(_preparedRemoteTask is null
+                                || ReferenceEquals(_preparedRemoteTask.HostSession, _taskHostConnection));
+                            hostProcessId = _preparedHostProcessId;
+                            wasNewlyCreated = _preparedHostWasNewlyCreated;
+                            _taskHostConnection.SendData(hostConfiguration);
+                            parameterConversionUnsupported = false;
+                        }
+                        else
+                        {
+                            int preparationHostProcessId = _preparedHostProcessId;
+                            bool hostWasCreatedForPreparation = _preparedHostWasNewlyCreated;
+                            _connectedToTaskHost = _taskHostProvider.AcquireAndSetUpHost(
+                                new TaskHostNodeKey(_requiredContext, _scheduledNodeId, _forwardConsoleOutput),
+                                this,
+                                this,
+                                hostConfiguration,
+                                _plan.HostParameters,
+                                RequiresParameterConversion,
+                                requiresTaskPreparation: false,
+                                out parameterConversionUnsupported,
+                                out _,
+                                out hostProcessId,
+                                out wasNewlyCreated,
+                                out _taskHostConnection);
+
+                            if (_connectedToTaskHost && preparationHostProcessId >= 0)
+                            {
+                                hostProcessId = preparationHostProcessId;
+                                wasNewlyCreated |= hostWasCreatedForPreparation;
+                            }
+                        }
                     }
 
                     if (parameterConversionUnsupported)
@@ -473,7 +496,8 @@ namespace Microsoft.Build.BackEnd
                 GetGlobalPropertiesForTaskHost(),
                 _taskLoggingContext.GetWarningsAsErrors(),
                 _taskLoggingContext.GetWarningsNotAsErrors(),
-                _taskLoggingContext.GetWarningsAsMessages());
+                _taskLoggingContext.GetWarningsAsMessages(),
+                _preparedRemoteTask?.Handle ?? 0);
 #else
             => new(
                 _buildComponentHost.BuildParameters.NodeId,
@@ -495,7 +519,8 @@ namespace Microsoft.Build.BackEnd
                 GetGlobalPropertiesForTaskHost(),
                 _taskLoggingContext.GetWarningsAsErrors(),
                 _taskLoggingContext.GetWarningsNotAsErrors(),
-                _taskLoggingContext.GetWarningsAsMessages());
+                _taskLoggingContext.GetWarningsAsMessages(),
+                _preparedRemoteTask?.Handle ?? 0);
 #endif
 
         /// <summary>
@@ -607,7 +632,7 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         internal void Cleanup()
         {
-            // for now, do nothing.
+            ReleasePreparedHostConnection();
         }
 
         private void LogUnsupportedParameterConversion()
@@ -634,6 +659,9 @@ namespace Microsoft.Build.BackEnd
                 case NodePacketType.TaskHostTaskComplete:
                     HandleTaskHostTaskComplete(packet as TaskHostTaskComplete);
                     taskFinished = true;
+                    break;
+                case NodePacketType.TaskHostPrepareTaskResponse:
+                    HandleTaskHostPrepareTaskResponse(packet as TaskHostPrepareTaskResponse);
                     break;
                 case NodePacketType.NodeShutdown:
                     HandleNodeShutdown(packet as NodeShutdown);

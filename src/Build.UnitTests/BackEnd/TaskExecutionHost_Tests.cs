@@ -811,6 +811,82 @@ namespace Microsoft.Build.UnitTests.BackEnd
             task.RequiresParameterConversion.ShouldBeFalse();
         }
 
+        [Fact]
+        public void PreparedNetTaskHostBindsParametersAndOutputsFromPortableDescriptor()
+        {
+            TaskHostTask task = UseNetTaskHost();
+            RemoteTaskDescriptor descriptor = new(
+                taskName: "RemoteTask",
+                taskTypeName: "Remote.Tasks.RemoteTask",
+                assemblyPath: "Remote.Tasks.dll",
+                moduleVersionId: "7d17654e-a5c6-40ce-a8c0-7de1de8de88f",
+                parameters:
+                [
+                    new RemoteTaskParameterDescriptor(
+                        "RemoteOnlyEnum",
+                        "Remote.Enums.Mode",
+                        RemoteTaskParameterKind.Enum,
+                        RemoteTaskParameterFlags.Required),
+                    new RemoteTaskParameterDescriptor(
+                        "RemoteOnlyPath",
+                        "System.IO.FileInfo",
+                        RemoteTaskParameterKind.Path,
+                        RemoteTaskParameterFlags.None),
+                    new RemoteTaskParameterDescriptor(
+                        "RemoteOnlyPaths",
+                        "System.IO.FileInfo[]",
+                        RemoteTaskParameterKind.Path,
+                        RemoteTaskParameterFlags.Vector),
+                    new RemoteTaskParameterDescriptor(
+                        "RemoteOnlyCount",
+                        "System.Int32",
+                        RemoteTaskParameterKind.Primitive,
+                        RemoteTaskParameterFlags.None,
+                        primitiveTypeCode: TypeCode.Int32),
+                    new RemoteTaskParameterDescriptor(
+                        "RemoteOnlyItem",
+                        "Example.Tasks.CustomItem",
+                        RemoteTaskParameterKind.CustomItem,
+                        RemoteTaskParameterFlags.None),
+                    new RemoteTaskParameterDescriptor(
+                        "RemoteOnlyOutput",
+                        "System.String",
+                        RemoteTaskParameterKind.String,
+                        RemoteTaskParameterFlags.Output),
+                ]);
+            typeof(TaskHostTask)
+                .GetField("_preparedRemoteTask", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(task, new TaskHostTask.PreparedRemoteTask(null, 1, descriptor));
+
+            var parameters = new Dictionary<string, (string, ElementLocation)>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["RemoteOnlyEnum"] = ("Second", ElementLocation.Create("foo.proj")),
+                ["RemoteOnlyPath"] = ("relative.txt", ElementLocation.Create("foo.proj")),
+                ["RemoteOnlyPaths"] = ("first.txt;second.txt", ElementLocation.Create("foo.proj")),
+                ["RemoteOnlyCount"] = ("42", ElementLocation.Create("foo.proj")),
+                ["RemoteOnlyItem"] = ("custom.txt", ElementLocation.Create("foo.proj")),
+            };
+            _host.SetTaskParameters(parameters).ShouldBeTrue();
+            GetSetParameters(task)["RemoteOnlyEnum"].ShouldBe("Second");
+            Path.IsPathRooted((string)GetSetParameters(task)["RemoteOnlyPath"]).ShouldBeTrue();
+            ((string[])GetSetParameters(task)["RemoteOnlyPaths"])
+                .ShouldAllBe(path => Path.IsPathRooted(path));
+            GetSetParameters(task)["RemoteOnlyCount"].ShouldBe(42);
+            GetSetParameters(task)["RemoteOnlyItem"]
+                .ShouldBeAssignableTo<ITaskItem>()
+                .ItemSpec.ShouldBe("custom.txt");
+            task.RequiresParameterConversion.ShouldBeTrue();
+
+            GetSetParameters(task)["RemoteOnlyOutput"] = new TaskParameter("output-value");
+            _bucket.Lookup.SetProperty(ProjectPropertyInstance.Create("output", "initial-value"));
+            _host.GatherTaskOutputs(
+                "RemoteOnlyOutput",
+                ElementLocation.Create(".", 1, 1),
+                outputTargetIsItem: false,
+                "output").ShouldBeTrue();
+            _bucket.Lookup.GetProperty("output").EvaluatedValue.ShouldBe("output-value");
+        }
+
         /// <summary>
         /// Validate that setting an enum parameter to a value that does not map to a defined member is an error.
         /// </summary>

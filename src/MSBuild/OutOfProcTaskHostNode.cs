@@ -1722,7 +1722,20 @@ namespace Microsoft.Build.CommandLine
                 string taskName = taskConfiguration.TaskName;
                 string taskLocation = taskConfiguration.TaskLocation;
 
-                TaskFactoryUtilities.RegisterAssemblyResolveHandlersFromManifest(taskLocation);
+                LoadedType preparedTaskType = null;
+                if (taskConfiguration.PreparedTaskId != 0)
+                {
+                    if (!_preparedRemoteTasks.TryGet(taskConfiguration.PreparedTaskId, out HostPreparedTask preparedTask))
+                    {
+                        throw new InvalidOperationException($"Prepared task handle {taskConfiguration.PreparedTaskId} is not valid for this TaskHost session.");
+                    }
+
+                    preparedTaskType = preparedTask.TaskType;
+                }
+                else
+                {
+                    TaskFactoryUtilities.RegisterAssemblyResolveHandlersFromManifest(taskLocation);
+                }
 
                 // We will not create an appdomain now because of a bug
                 // As a fix, we will create the class directly without wrapping it in a domain
@@ -1748,7 +1761,8 @@ namespace Microsoft.Build.CommandLine
                     taskConfiguration.AppDomainSetup,
 #endif
                     taskConfiguration.HostServices,
-                    taskParams);
+                    taskParams,
+                    preparedTaskType);
             }
             catch (ThreadAbortException)
             {

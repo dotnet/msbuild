@@ -117,6 +117,8 @@ internal class TaskHostConfiguration : INodePacket
 
     private ICollection<string> _warningsAsMessages;
 
+    private long _preparedTaskId;
+
     /// <summary>
     ///  Initializes a new instance of the <see cref="TaskHostConfiguration"/> class.
     /// </summary>
@@ -140,6 +142,7 @@ internal class TaskHostConfiguration : INodePacket
     /// <param name="warningsAsErrors">A collection of warning codes to be treated as errors.</param>
     /// <param name="warningsNotAsErrors">A collection of warning codes not to be treated as errors.</param>
     /// <param name="warningsAsMessages">A collection of warning codes to be treated as messages.</param>
+    /// <param name="preparedTaskId">The prepared task handle for this TaskHost session, or zero when no task was prepared.</param>
     public TaskHostConfiguration(
         int nodeId,
         string startupDirectory,
@@ -160,7 +163,8 @@ internal class TaskHostConfiguration : INodePacket
         Dictionary<string, string> globalParameters,
         ICollection<string> warningsAsErrors,
         ICollection<string> warningsNotAsErrors,
-        ICollection<string> warningsAsMessages)
+        ICollection<string> warningsAsMessages,
+        long preparedTaskId = 0)
     {
         Assumed.NotNullOrEmpty(taskName);
         Assumed.NotNullOrEmpty(taskLocation);
@@ -188,6 +192,7 @@ internal class TaskHostConfiguration : INodePacket
         _warningsAsErrors = warningsAsErrors;
         _warningsNotAsErrors = warningsNotAsErrors;
         _warningsAsMessages = warningsAsMessages;
+        _preparedTaskId = preparedTaskId;
 
         if (taskParameters != null)
         {
@@ -227,6 +232,7 @@ internal class TaskHostConfiguration : INodePacket
     /// <param name="warningsAsErrors">A collection of warning codes to be treated as errors.</param>
     /// <param name="warningsNotAsErrors">A collection of warning codes not to be treated as errors.</param>
     /// <param name="warningsAsMessages">A collection of warning codes to be treated as messages.</param>
+    /// <param name="preparedTaskId">The prepared task handle for this TaskHost session, or zero when no task was prepared.</param>
     public TaskHostConfiguration(
         int nodeId,
         string startupDirectory,
@@ -248,7 +254,8 @@ internal class TaskHostConfiguration : INodePacket
         Dictionary<string, string> globalParameters,
         ICollection<string> warningsAsErrors,
         ICollection<string> warningsNotAsErrors,
-        ICollection<string> warningsAsMessages)
+        ICollection<string> warningsAsMessages,
+        long preparedTaskId = 0)
         : this(
             nodeId,
             startupDirectory,
@@ -269,7 +276,8 @@ internal class TaskHostConfiguration : INodePacket
             globalParameters,
             warningsAsErrors,
             warningsNotAsErrors,
-            warningsAsMessages)
+            warningsAsMessages,
+            preparedTaskId)
         => _appDomainSetup = appDomainSetup;
 #endif
 
@@ -422,6 +430,8 @@ internal class TaskHostConfiguration : INodePacket
 
     public ICollection<string> WarningsAsMessages => _warningsAsMessages;
 
+    internal long PreparedTaskId => _preparedTaskId;
+
     /// <summary>
     /// Translates the packet to/from binary form.
     /// </summary>
@@ -490,6 +500,11 @@ internal class TaskHostConfiguration : INodePacket
             collection: ref _warningsAsMessages,
             objectTranslator: (ITranslator t, ref string s) => t.Translate(ref s),
             collectionFactory: count => EnumerableExtensions.NewHashSet(count, StringComparer.OrdinalIgnoreCase));
+
+        if (translator.NegotiatedPacketVersion >= NodePacketTypeExtensions.TaskPreparationMinVersion)
+        {
+            translator.Translate(ref _preparedTaskId);
+        }
     }
 
     /// <summary>

@@ -43,13 +43,22 @@ public sealed class RemoteTaskDescriptorBuilder_Tests
             parameter => parameter.Flags.ShouldBe(RemoteTaskParameterFlags.Vector | RemoteTaskParameterFlags.Output));
         GetParameter(descriptor, nameof(DescriptorTask.TypedItem)).Kind.ShouldBe(RemoteTaskParameterKind.CustomItem);
         GetParameter(descriptor, nameof(DescriptorTask.Location)).Kind.ShouldBe(RemoteTaskParameterKind.Path);
-        GetParameter(descriptor, nameof(DescriptorTask.Count)).Kind.ShouldBe(RemoteTaskParameterKind.Primitive);
+        GetParameter(descriptor, nameof(DescriptorTask.Count)).ShouldSatisfyAllConditions(
+            parameter => parameter.Kind.ShouldBe(RemoteTaskParameterKind.Primitive),
+            parameter => parameter.PrimitiveTypeCode.ShouldBe(TypeCode.Int32));
         GetParameter(descriptor, nameof(DescriptorTask.Mode)).Kind.ShouldBe(RemoteTaskParameterKind.Enum);
         GetParameter(descriptor, nameof(DescriptorTask.Unsupported)).Kind.ShouldBe(RemoteTaskParameterKind.Unsupported);
         GetParameter(descriptor, nameof(DescriptorTask.ReadOnly)).Flags.ShouldBe(RemoteTaskParameterFlags.ReadOnly);
         GetParameter(descriptor, nameof(DescriptorTask.Matrix)).ShouldSatisfyAllConditions(
             parameter => parameter.Kind.ShouldBe(RemoteTaskParameterKind.Unsupported),
             parameter => parameter.Flags.ShouldBe(RemoteTaskParameterFlags.Vector));
+
+        RemoteTaskDescriptor versionOneDescriptor = RemoteTaskDescriptorBuilder.Create(
+            "ExampleTask",
+            loadedType,
+            formatVersion: 1);
+        versionOneDescriptor.FormatVersion.ShouldBe((byte)1);
+        GetParameter(versionOneDescriptor, nameof(DescriptorTask.Count)).PrimitiveTypeCode.ShouldBe(TypeCode.Empty);
     }
 
     private static RemoteTaskParameterDescriptor GetParameter(RemoteTaskDescriptor descriptor, string name)

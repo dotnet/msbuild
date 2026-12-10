@@ -111,7 +111,8 @@ namespace Microsoft.Build.CommandLine
             AppDomainSetup appDomainSetup,
 #endif
             HostServicesData hostServicesData,
-            IDictionary<string, TaskParameter> taskParams)
+            IDictionary<string, TaskParameter> taskParams,
+            LoadedType preparedTaskType = null)
         {
             buildEngine = oopTaskHostNode;
             this.taskName = taskName;
@@ -122,16 +123,19 @@ namespace Microsoft.Build.CommandLine
             _hostServices = hostServicesData?.CreateHostServices<HostServices>();
             wrappedTask = null;
 
-            LoadedType taskType = null;
+            LoadedType taskType = preparedTaskType;
             try
             {
-                TypeLoader typeLoader = TypeLoader.Create<ITask>();
-                taskType = typeLoader.Load(
-                    taskName,
-                    AssemblyLoadInfo.Create(null, taskLocation),
-                    logWarning: (format, args) => { },
-                    useTaskHost: false,
-                    taskHostParamsMatchCurrentProc: true);
+                if (taskType == null)
+                {
+                    TypeLoader typeLoader = TypeLoader.Create<ITask>();
+                    taskType = typeLoader.Load(
+                        taskName,
+                        AssemblyLoadInfo.Create(null, taskLocation),
+                        logWarning: (format, args) => { },
+                        useTaskHost: false,
+                        taskHostParamsMatchCurrentProc: true);
+                }
             }
             catch (Exception e) when (!ExceptionHandling.IsCriticalException(e))
             {
