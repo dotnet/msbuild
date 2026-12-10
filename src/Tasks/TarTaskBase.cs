@@ -73,6 +73,18 @@ namespace Microsoft.Build.Tasks
         public string? Compression { get; set; }
 
         /// <summary>
+        /// Gets or sets the compression level to use with <see cref="Compression"/>. Supported values are <c>Optimal</c> (the
+        /// default), <c>Fastest</c>, <c>SmallestSize</c> and <c>NoCompression</c>, matched case-insensitively, like the
+        /// <c>CompressionLevel</c> parameter of the <see cref="ZipDirectory"/> task.
+        /// This parameter is optional, and it's ignored when no compression is applied.
+        /// </summary>
+        /// <remarks>
+        /// <c>Optimal</c> balances speed and size. With <c>GZip</c>, .NET's zlib-ng implementation then creates archives that are a
+        /// few percent larger than <c>tar -z</c> does; <c>SmallestSize</c> creates smaller archives but takes longer.
+        /// </remarks>
+        public string? CompressionLevel { get; set; }
+
+        /// <summary>
         /// Gets or sets the tar entry format to use for the archive. Supported values are <c>Pax</c> (the default),
         /// <c>Ustar</c>, <c>V7</c> and <c>Gnu</c>, matched case-insensitively.
         /// This parameter is optional; when empty, <see cref="TarEntryFormat.Pax"/> is used. <c>Pax</c> archives aren't
@@ -186,6 +198,11 @@ namespace Microsoft.Build.Tasks
         /// Gets the normalized <see cref="EntryNamePrefix"/>, which ends with '/', or an empty string if no prefix was specified.
         /// </summary>
         private protected string ResolvedEntryNamePrefix { get; private set; } = string.Empty;
+
+        /// <summary>
+        /// Gets the <see cref="CompressionLevel"/> to compress the archive with.
+        /// </summary>
+        private System.IO.Compression.CompressionLevel ResolvedCompressionLevel { get; set; } = System.IO.Compression.CompressionLevel.Optimal;
 
         /// <inheritdoc cref="ICancelableTask.Cancel"/>
         public void Cancel()
@@ -619,6 +636,15 @@ namespace Microsoft.Build.Tasks
                 return false;
             }
 
+            if (!TryGetCompressionLevel(out System.IO.Compression.CompressionLevel compressionLevel))
+            {
+                Log.LogErrorWithCodeFromResources("TarTask.InvalidCompressionLevel", CompressionLevel);
+
+                return false;
+            }
+
+            ResolvedCompressionLevel = compressionLevel;
+
             if (!TryResolveOwnership(OwnerId, GroupId, OwnerName, GroupName, format, sourcePath: null, out ownership))
             {
                 return false;
@@ -666,8 +692,8 @@ namespace Microsoft.Build.Tasks
                     // TarEntryFormat so every entry is emitted in that format.
                     using Stream? compressionStream = compression switch
                     {
-                        TarDirectory.TarCompression.GZip => new GZipStream(destinationStream, CompressionLevel.Optimal),
-                        TarDirectory.TarCompression.ZStandard => new ZstandardStream(destinationStream, CompressionLevel.Optimal),
+                        TarDirectory.TarCompression.GZip => new GZipStream(destinationStream, ResolvedCompressionLevel),
+                        TarDirectory.TarCompression.ZStandard => new ZstandardStream(destinationStream, ResolvedCompressionLevel),
                         _ => null,
                     };
 
@@ -865,6 +891,24 @@ namespace Microsoft.Build.Tasks
         }
 
         /// <summary>
+        /// Resolves <see cref="CompressionLevel"/>. An empty value selects <see cref="System.IO.Compression.CompressionLevel.Optimal"/>.
+        /// </summary>
+        /// <returns><see langword="true"/> when the value was empty or named a supported compression level.</returns>
+        private bool TryGetCompressionLevel(out System.IO.Compression.CompressionLevel compressionLevel)
+        {
+            compressionLevel = System.IO.Compression.CompressionLevel.Optimal;
+
+            if (string.IsNullOrWhiteSpace(CompressionLevel))
+            {
+                return true;
+            }
+
+            // Enum.TryParse also accepts numbers and comma-separated names, so accept only a single name.
+            return char.IsLetter(CompressionLevel[0]) && CompressionLevel.IndexOf(',') < 0
+                && Enum.TryParse(CompressionLevel, ignoreCase: true, out compressionLevel);
+        }
+
+        /// <summary>
         /// Resolves <see cref="EntryNamePrefix"/> to a relative directory path in the archive that ends with '/'. Like
         /// <c>ArchivePath</c> metadata, '/' and '\' are separators on every platform and empty segments are removed, but '.'
         /// segments are kept, so that "./" produces the entry names of <c>tar -C directory .</c>.
@@ -957,10 +1001,10 @@ namespace Microsoft.Build.Tasks
             // Windows, where the entry gets either the mode WriteEntry records or the default mode for its type.
             if (!OperatingSystem.IsWindows())
             {
-                if (!isSymbolicLink)
-                {
-                    entry.Mode = info.UnixFileMode;
-                }
+                // FileSystemInfo.UnixFileMode returns a symbolic link's target permissions, and .NET has no API for the link's own
+                // mode. Record 0777 like WriteEntry and GNU tar do on Linux, where every link has that mode, rather than the 0644
+                // default of a new entry.
+                entry.Mode = isSymbolicLink ? SymbolicLinkMode : info.UnixFileMode;
             }
             else if (useDefaultWindowsMode)
             {
@@ -1033,6 +1077,13 @@ namespace Microsoft.Build.Tasks
         /// </summary>
         private const UnixFileMode DefaultWindowsMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
             | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+
+        /// <summary>
+        /// The mode recorded for symbolic links on Unix, which is what Linux reports for every link.
+        /// </summary>
+        private const UnixFileMode SymbolicLinkMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+            | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
+            | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
 
         /// <summary>
         /// The RFC 3339 date-time formats accepted for <see cref="DeterministicTimestamp"/>, mirroring NuGet's
