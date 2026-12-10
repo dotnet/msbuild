@@ -2085,6 +2085,14 @@ namespace Microsoft.Build.Construction
         {
             ErrorUtilities.VerifyThrowInternalRooted(fullPath);
 
+            // The spelling of a project's path becomes MSBuildProjectFullPath and MSBuildProjectName, and from them names such as the default AssemblyName.
+            // A case-insensitive file system opens the file under any spelling, and the ProjectRootElementCache, which matches paths case-insensitively,
+            // would hand whichever spelling loaded the file first to every later load, so take the spelling from the disk instead.
+            if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+            {
+                fullPath = NativeMethodsShared.GetPathWithOnDiskCase(fullPath) ?? fullPath;
+            }
+
             var document = new XmlDocumentWithLocation(loadAsReadOnly ? true : (bool?)null)
             {
                 FullPath = fullPath,

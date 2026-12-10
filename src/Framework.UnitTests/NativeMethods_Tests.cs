@@ -88,6 +88,99 @@ public class NativeMethods_Tests(ITestOutputHelper output)
         directoryTime.ShouldBe(DateTime.MinValue);
     }
 
+    [WindowsOnlyFact]
+    public void GetPathWithOnDiskCaseCorrectsDirectoryAndFileName()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = CreateLongNameFolder(env);
+        Directory.CreateDirectory(Path.Combine(root, "MixedCaseDir"));
+        File.WriteAllText(Path.Combine(root, "MixedCaseDir", "MixedCase.File"), string.Empty);
+
+        string result = NativeMethods.GetPathWithOnDiskCase(Path.Combine(root, "MIXEDCASEDIR", "mixedcase.FILE"));
+
+        result.ShouldNotBeNull();
+        result.ShouldEndWith(Path.Combine("MixedCaseDir", "MixedCase.File"), Case.Sensitive);
+        result.ShouldBe(Path.Combine(root, "MixedCaseDir", "MixedCase.File"), StringCompareShould.IgnoreCase);
+    }
+
+    [WindowsOnlyFact]
+    public void GetPathWithOnDiskCaseKeepsGivenDriveLetter()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = CreateLongNameFolder(env);
+        File.WriteAllText(Path.Combine(root, "MixedCase.File"), string.Empty);
+        string onDiskPath = NativeMethods.GetPathWithOnDiskCase(Path.Combine(root, "MixedCase.File"));
+        onDiskPath.ShouldNotBeNull();
+
+        foreach (string driveLetter in new[] { onDiskPath.Substring(0, 1).ToLowerInvariant(), onDiskPath.Substring(0, 1).ToUpperInvariant() })
+        {
+            string given = driveLetter + onDiskPath.Substring(1, onDiskPath.Length - "MixedCase.File".Length - 1) + "MIXEDCASE.FILE";
+
+            NativeMethods.GetPathWithOnDiskCase(given).ShouldBe(driveLetter + onDiskPath.Substring(1));
+        }
+    }
+
+    [WindowsOnlyFact]
+    public void GetPathWithOnDiskCaseReturnsSameInstanceWhenCaseMatches()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string file = Path.Combine(CreateLongNameFolder(env), "file.txt");
+        File.WriteAllText(file, string.Empty);
+        string onDiskPath = NativeMethods.GetPathWithOnDiskCase(file);
+        onDiskPath.ShouldNotBeNull();
+
+        NativeMethods.GetPathWithOnDiskCase(onDiskPath).ShouldBeSameAs(onDiskPath);
+    }
+
+    [Fact]
+    public void GetPathWithOnDiskCaseReturnsNullForMissingFile()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+
+        NativeMethods.GetPathWithOnDiskCase(env.GetTempFile().Path).ShouldBeNull();
+    }
+
+    [UnixOnlyFact]
+    public void GetPathWithOnDiskCaseReturnsNullOutsideWindows()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+
+        NativeMethods.GetPathWithOnDiskCase(env.CreateFile().Path).ShouldBeNull();
+    }
+
+    /// <summary>
+    /// Resolving the junction would change where the file appears to live, which is more than a change of case.
+    /// </summary>
+    [WindowsOnlyFact]
+    public void GetPathWithOnDiskCaseReturnsNullThroughJunction()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = CreateLongNameFolder(env);
+        string target = Directory.CreateDirectory(Path.Combine(root, "target")).FullName;
+        File.WriteAllText(Path.Combine(target, "file.txt"), string.Empty);
+        string junction = Path.Combine(root, "junction");
+
+        // Unlike a symbolic link, a junction needs no privilege to create.
+        using (System.Diagnostics.Process mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junction}\" \"{target}\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!)
+        {
+            _output.WriteLine(mklink.StandardOutput.ReadToEnd());
+            mklink.WaitForExit();
+            mklink.ExitCode.ShouldBe(0);
+        }
+
+        NativeMethods.GetPathWithOnDiskCase(Path.Combine(target, "FILE.TXT")).ShouldNotBeNull();
+        NativeMethods.GetPathWithOnDiskCase(Path.Combine(junction, "file.txt")).ShouldBeNull();
+    }
+
+    /// <summary>
+    /// A test folder whose path has no 8.3 short names, which the on-disk spelling would expand (a temp directory under a long user name often has one).
+    /// </summary>
+    private static string CreateLongNameFolder(TestEnvironment env)
+    {
+        string path = env.CreateFolder().Path;
+        return NativeMethods.IsWindows ? NativeMethods.GetLongFilePath(path) : path;
+    }
+
     [Fact]
     public void SetCurrentDirectoryDoesNotSetNonexistentFolder()
     {
