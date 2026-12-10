@@ -124,23 +124,16 @@ namespace Microsoft.Build.Construction
         /// </remarks>
         public override void Load(XmlReader reader)
         {
-            if (_loadAsReadOnly is null)
+            if (reader.BaseURI.Length > 0)
             {
-                if (_fullPath is not null)
-                {
-                    DetermineWhetherToLoadReadOnly(_fullPath);
-                }
-                else if (reader.BaseURI.Length > 0)
-                {
-                    string adjustedLocalPath = null;
+                string adjustedLocalPath = null;
 
-                    if (Uri.TryCreate(reader.BaseURI, UriKind.RelativeOrAbsolute, out Uri uri))
-                    {
-                        adjustedLocalPath = uri.LocalPath;
-                    }
-
-                    DetermineWhetherToLoadReadOnly(adjustedLocalPath);
+                if (Uri.TryCreate(reader.BaseURI, UriKind.RelativeOrAbsolute, out Uri uri))
+                {
+                    adjustedLocalPath = uri.LocalPath;
                 }
+
+                DetermineWhetherToLoadReadOnly(adjustedLocalPath);
             }
 
             // Set the line info source if it is available given the specific implementation of XmlReader
@@ -253,12 +246,13 @@ namespace Microsoft.Build.Construction
         /// </summary>
         public override XmlWhitespace CreateWhitespace(string text)
         {
-            if (_loadAsReadOnly.GetValueOrDefault() || string.IsNullOrEmpty(text))
+            if (_loadAsReadOnly.HasValue && _loadAsReadOnly.Value)
             {
-                return base.CreateWhitespace(String.Empty);
+                text = String.Empty;
             }
 
-            return base.CreateWhitespace(Strings.WeakIntern(text));
+            string interned = Strings.WeakIntern(text);
+            return base.CreateWhitespace(interned);
         }
 
         /// <summary>
@@ -268,12 +262,13 @@ namespace Microsoft.Build.Construction
         /// </summary>
         public override XmlSignificantWhitespace CreateSignificantWhitespace(string text)
         {
-            if (_loadAsReadOnly.GetValueOrDefault() || string.IsNullOrEmpty(text))
+            if (_loadAsReadOnly.HasValue && _loadAsReadOnly.Value)
             {
-                return base.CreateSignificantWhitespace(String.Empty);
+                text = String.Empty;
             }
 
-            return base.CreateSignificantWhitespace(Strings.WeakIntern(text));
+            string interned = Strings.WeakIntern(text);
+            return base.CreateSignificantWhitespace(interned);
         }
 
         /// <summary>
@@ -282,7 +277,7 @@ namespace Microsoft.Build.Construction
         /// </summary>
         public override XmlText CreateTextNode(string text)
         {
-            string textNode = string.IsNullOrEmpty(text) ? String.Empty : Strings.WeakIntern(text);
+            string textNode = Strings.WeakIntern(text);
             return base.CreateTextNode(textNode);
         }
 
@@ -292,12 +287,13 @@ namespace Microsoft.Build.Construction
         /// </summary>
         public override XmlComment CreateComment(string data)
         {
-            if (_loadAsReadOnly.GetValueOrDefault() || string.IsNullOrEmpty(data))
+            if (_loadAsReadOnly.HasValue && _loadAsReadOnly.Value)
             {
-                return base.CreateComment(String.Empty);
+                data = String.Empty;
             }
 
-            return base.CreateComment(Strings.WeakIntern(data));
+            string interned = Strings.WeakIntern(data);
+            return base.CreateComment(interned);
         }
 
         /// <summary>

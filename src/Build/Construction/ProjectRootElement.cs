@@ -2111,7 +2111,7 @@ namespace Microsoft.Build.Construction
             try
             {
                 MSBuildEventSource.Log.LoadDocumentStart(fullPath);
-                using (XmlReaderExtension xtr = XmlReaderExtension.Create(fullPath, loadAsReadOnly, setBaseUri: false))
+                using (XmlReaderExtension xtr = XmlReaderExtension.Create(fullPath, loadAsReadOnly))
                 {
                     _encoding = xtr.Encoding;
                     document.Load(xtr.Reader);

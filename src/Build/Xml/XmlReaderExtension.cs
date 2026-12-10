@@ -30,22 +30,17 @@ namespace Microsoft.Build.Internal
         /// </summary>
         /// <param name="filePath">Path to the file on disk.</param>
         /// <param name="loadAsReadOnly">Whether to load the file in read-only mode.</param>
-        /// <param name="setBaseUri">
-        ///     Whether to populate <see cref="XmlReader.BaseURI"/> from <paramref name="filePath"/>.
-        ///     Callers that already supply the path on <see cref="XmlDocumentWithLocation"/> and error locations can
-        ///     pass <see langword="false"/> to skip <see cref="UriBuilder"/> allocation.
-        /// </param>
         /// <returns>Disposable XmlReaderExtension object.</returns>
-        internal static XmlReaderExtension Create(string filePath, bool loadAsReadOnly, bool setBaseUri = true)
+        internal static XmlReaderExtension Create(string filePath, bool loadAsReadOnly)
         {
-            return new XmlReaderExtension(filePath, loadAsReadOnly, setBaseUri);
+            return new XmlReaderExtension(filePath, loadAsReadOnly);
         }
 
         private static readonly Encoding s_utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        private readonly FileStream _stream;
+        private readonly Stream _stream;
         private readonly StreamReader _streamReader;
 
-        private XmlReaderExtension(string file, bool loadAsReadOnly, bool setBaseUri)
+        private XmlReaderExtension(string file, bool loadAsReadOnly)
         {
             try
             {
@@ -66,7 +61,9 @@ namespace Microsoft.Build.Internal
                 _streamReader = new StreamReader(_stream, s_utf8NoBom, detectEncodingFromByteOrderMarks: true);
                 Encoding detectedEncoding;
 
-                Reader = GetXmlReader(file, _streamReader, loadAsReadOnly, setBaseUri, out detectedEncoding);
+                // The XmlDocumentWithLocation class relies on the reader's BaseURI property to be set,
+                // thus we pass the document's file path to the appropriate xml reader constructor.
+                Reader = GetXmlReader(file, _streamReader, loadAsReadOnly, out detectedEncoding);
 
                 // Override detected encoding if an XML encoding attribute is specified and that encoding is sufficiently
                 // different from the detected encoding.
@@ -97,8 +94,10 @@ namespace Microsoft.Build.Internal
             _stream?.Dispose();
         }
 
-        private static XmlReader GetXmlReader(string file, StreamReader input, bool loadAsReadOnly, bool setBaseUri, out Encoding encoding)
+        private static XmlReader GetXmlReader(string file, StreamReader input, bool loadAsReadOnly, out Encoding encoding)
         {
+            string uri = new UriBuilder(Uri.UriSchemeFile, string.Empty) { Path = file }.ToString();
+
             // loadAsReadOnly is currently ignored.
             // Compatibility note: XmlReader.Create normalizes whitespace/newlines in ways that changed
             // observed project values (for example, multiline Exec commands and metadata), breaking
@@ -107,10 +106,7 @@ namespace Microsoft.Build.Internal
             // Related history: #4210, #4213, #4083, #6232, #6669.
             // Share XmlDocumentWithLocation's lock-free XmlNameTable to avoid allocating a per-file NameTable
             // and re-atomizing element/attribute names during XmlDocument.Load.
-            XmlNameTable sharedNameTable = XmlDocumentWithLocation.SharedNameTable;
-            XmlReader reader = setBaseUri
-                ? new XmlTextReader(new UriBuilder(Uri.UriSchemeFile, string.Empty) { Path = file }.ToString(), input, sharedNameTable) { DtdProcessing = DtdProcessing.Ignore }
-                : new XmlTextReader(input, sharedNameTable) { DtdProcessing = DtdProcessing.Ignore };
+            XmlReader reader = new XmlTextReader(uri, input, XmlDocumentWithLocation.SharedNameTable) { DtdProcessing = DtdProcessing.Ignore };
 
             reader.Read();
             encoding = input.CurrentEncoding;
