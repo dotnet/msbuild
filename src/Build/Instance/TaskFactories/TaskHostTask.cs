@@ -192,7 +192,6 @@ namespace Microsoft.Build.BackEnd
             int scheduledNodeId,
             TaskEnvironment taskEnvironment)
         {
-            Assumed.NotNull(plan);
             Assumed.NotNull(taskEnvironment);
 
             _scheduledNodeId = scheduledNodeId;
@@ -359,14 +358,10 @@ namespace Microsoft.Build.BackEnd
                     Assumed.NotNull(_taskHostProvider);
                 }
 
-                TaskHostConfiguration hostConfiguration = CreateConfiguration();
-
                 try
                 {
-                    int hostProcessId;
-                    bool wasNewlyCreated;
+                    NodeProviderOutOfProcTaskHost.HostAcquisition acquisition;
                     bool effectiveNodeReuse;
-                    bool parameterConversionUnsupported;
 
                     lock (_taskHostLock)
                     {
@@ -378,57 +373,54 @@ namespace Microsoft.Build.BackEnd
                             nodeReuse: effectiveNodeReuse,
                             taskHostParameters: _plan.HostParameters);
 
-                        if (_connectedToTaskHost)
+                        if (_plan is PreparedExternalTaskPlan)
                         {
-                            Assumed.True(_preparedRemoteTask is null
-                                || ReferenceEquals(_preparedRemoteTask.HostSession, _taskHostConnection));
-                            hostProcessId = _preparedHostProcessId;
-                            wasNewlyCreated = _preparedHostWasNewlyCreated;
-                            _taskHostConnection.SendData(hostConfiguration);
-                            parameterConversionUnsupported = false;
+                            PreparedRemoteTask prepared = GetRequiredPreparedTask();
+                            if (_connectedToTaskHost)
+                            {
+                                Assumed.True(ReferenceEquals(prepared.Host.Connection, _taskHostConnection));
+                                _taskHostConnection.SendData(CreateConfiguration(new TaskHostExecutionReference.Prepared(prepared.Handle)));
+                                acquisition = prepared.Host;
+                            }
+                            else
+                            {
+                                acquisition = new NodeProviderOutOfProcTaskHost.HostAcquisition.Unavailable();
+                            }
                         }
                         else
                         {
-                            int preparationHostProcessId = _preparedHostProcessId;
-                            bool hostWasCreatedForPreparation = _preparedHostWasNewlyCreated;
-                            _connectedToTaskHost = _taskHostProvider.AcquireAndSetUpHost(
+                            acquisition = _taskHostProvider.AcquireAndSetUpHost(
                                 new TaskHostNodeKey(_requiredContext, _scheduledNodeId, _forwardConsoleOutput),
                                 this,
                                 this,
-                                hostConfiguration,
+                                CreateConfiguration(new TaskHostExecutionReference.Legacy()),
                                 _plan.HostParameters,
                                 RequiresParameterConversion,
-                                requiresTaskPreparation: false,
-                                requiresAssemblyNameTaskPreparation: false,
-                                out parameterConversionUnsupported,
-                                out _,
-                                out hostProcessId,
-                                out wasNewlyCreated,
-                                out _taskHostConnection);
+                                requiresTaskPreparation: false);
 
-                            if (_connectedToTaskHost && preparationHostProcessId >= 0)
+                            if (acquisition is NodeProviderOutOfProcTaskHost.HostAcquisition.Acquired acquired)
                             {
-                                hostProcessId = preparationHostProcessId;
-                                wasNewlyCreated |= hostWasCreatedForPreparation;
+                                _taskHostConnection = acquired.Connection;
+                                _connectedToTaskHost = true;
                             }
                         }
                     }
 
-                    if (parameterConversionUnsupported)
+                    if (acquisition is NodeProviderOutOfProcTaskHost.HostAcquisition.ParameterConversionUnsupported)
                     {
                         LogUnsupportedParameterConversion();
                         return false;
                     }
 
-                    if (_connectedToTaskHost)
+                    if (acquisition is NodeProviderOutOfProcTaskHost.HostAcquisition.Acquired host)
                     {
                         _taskLoggingContext.LogComment(
                             MessageImportance.Low,
                             "TaskHostDetails",
                             _plan.TaskName,
-                            hostProcessId,
+                            host.ProcessId,
                             Process.GetCurrentProcess().Id,
-                            wasNewlyCreated,
+                            host.WasNewlyCreated,
                             _allowNodeReuse,
                             effectiveNodeReuse);
 
@@ -474,7 +466,7 @@ namespace Microsoft.Build.BackEnd
             return _taskExecutionSucceeded;
         }
 
-        private TaskHostConfiguration CreateConfiguration()
+        private TaskHostConfiguration CreateConfiguration(TaskHostExecutionReference executionReference)
 #if FEATURE_APPDOMAIN
             => new(
                 _buildComponentHost.BuildParameters.NodeId,
@@ -498,7 +490,7 @@ namespace Microsoft.Build.BackEnd
                 _taskLoggingContext.GetWarningsAsErrors(),
                 _taskLoggingContext.GetWarningsNotAsErrors(),
                 _taskLoggingContext.GetWarningsAsMessages(),
-                _preparedRemoteTask?.Handle ?? 0);
+                executionReference);
 #else
             => new(
                 _buildComponentHost.BuildParameters.NodeId,
@@ -521,7 +513,7 @@ namespace Microsoft.Build.BackEnd
                 _taskLoggingContext.GetWarningsAsErrors(),
                 _taskLoggingContext.GetWarningsNotAsErrors(),
                 _taskLoggingContext.GetWarningsAsMessages(),
-                _preparedRemoteTask?.Handle ?? 0);
+                executionReference);
 #endif
 
         /// <summary>

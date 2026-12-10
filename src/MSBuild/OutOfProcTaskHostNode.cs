@@ -1722,19 +1722,20 @@ namespace Microsoft.Build.CommandLine
                 string taskName = taskConfiguration.TaskName;
                 string taskLocation = taskConfiguration.TaskLocation;
 
-                LoadedType preparedTaskType = null;
-                if (taskConfiguration.PreparedTaskId != 0)
+                TaskHostExecutionSource executionSource;
+                if (taskConfiguration.ExecutionReference is TaskHostExecutionReference.Prepared preparedReference)
                 {
-                    if (!_preparedRemoteTasks.TryGet(taskConfiguration.PreparedTaskId, out HostPreparedTask preparedTask))
+                    if (!_preparedRemoteTasks.TryGet(preparedReference.Handle, out HostPreparedTask preparedTask))
                     {
-                        throw new InvalidOperationException($"Prepared task handle {taskConfiguration.PreparedTaskId} is not valid for this TaskHost session.");
+                        throw new InvalidOperationException($"Prepared task handle {preparedReference.Handle} is not valid for this TaskHost session.");
                     }
 
-                    preparedTaskType = preparedTask.TaskType;
+                    executionSource = preparedTask;
                 }
                 else
                 {
                     TaskFactoryUtilities.RegisterAssemblyResolveHandlersFromManifest(taskLocation);
+                    executionSource = new TaskHostExecutionSource.LegacyAssembly(taskName, taskLocation);
                 }
 
                 // We will not create an appdomain now because of a bug
@@ -1762,7 +1763,7 @@ namespace Microsoft.Build.CommandLine
 #endif
                     taskConfiguration.HostServices,
                     taskParams,
-                    preparedTaskType);
+                    executionSource);
             }
             catch (ThreadAbortException)
             {

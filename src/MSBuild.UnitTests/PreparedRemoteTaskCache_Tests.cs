@@ -26,22 +26,17 @@ public sealed class PreparedRemoteTaskCache_Tests
             typeof(Microsoft.Build.Framework.ITaskItem));
         PreparedRemoteTaskCache cache = new();
         int loadCount = 0;
-        TaskAssemblyReference assemblyReference = TaskAssemblyReference.FromFilePath(assembly.Location);
-
         HostPreparedTask first = cache.GetOrCreate(
             "ExampleTask",
-            assemblyReference,
-            RemoteTaskDescriptorFormat.CurrentVersion,
+            new TaskAssemblyReference.FilePath(assembly.Location),
             LoadTaskType);
         HostPreparedTask second = cache.GetOrCreate(
             "ExampleTask",
-            assemblyReference,
-            RemoteTaskDescriptorFormat.CurrentVersion,
+            new TaskAssemblyReference.FilePath(assembly.Location),
             LoadTaskType);
         HostPreparedTask assemblyNameRegistration = cache.GetOrCreate(
             "ExampleTask",
-            TaskAssemblyReference.FromAssemblyName(assembly.Location),
-            RemoteTaskDescriptorFormat.CurrentVersion,
+            new TaskAssemblyReference.AssemblyName(assembly.Location),
             LoadTaskType);
 
         loadCount.ShouldBe(2);

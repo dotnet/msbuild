@@ -13,22 +13,19 @@ namespace Microsoft.Build.CommandLine;
 internal sealed class PreparedRemoteTaskCache
 {
     private readonly object _lock = new();
-    private readonly Dictionary<(string TaskName, TaskAssemblyReference AssemblyReference, byte DescriptorFormatVersion), HostPreparedTask> _tasksByRegistration = [];
+    private readonly Dictionary<(string TaskName, TaskAssemblyReference AssemblyReference), HostPreparedTask> _tasksByRegistration = [];
     private readonly Dictionary<long, HostPreparedTask> _tasksById = [];
     private long _nextTaskId;
 
     internal HostPreparedTask GetOrCreate(
         string taskName,
         TaskAssemblyReference assemblyReference,
-        byte descriptorFormatVersion,
         Func<LoadedType> loadTaskType)
     {
         ArgumentException.ThrowIfNullOrEmpty(taskName);
-        ArgumentNullException.ThrowIfNull(assemblyReference);
         ArgumentNullException.ThrowIfNull(loadTaskType);
 
-        RemoteTaskDescriptorFormat.ValidateVersion(descriptorFormatVersion);
-        var registrationKey = (taskName, assemblyReference, descriptorFormatVersion);
+        var registrationKey = (taskName, assemblyReference);
         lock (_lock)
         {
             if (_tasksByRegistration.TryGetValue(registrationKey, out HostPreparedTask? existingTask))
@@ -37,7 +34,7 @@ internal sealed class PreparedRemoteTaskCache
             }
 
             LoadedType taskType = loadTaskType();
-            RemoteTaskDescriptor descriptor = RemoteTaskDescriptorBuilder.Create(taskName, taskType, descriptorFormatVersion);
+            RemoteTaskDescriptor descriptor = RemoteTaskDescriptorBuilder.Create(taskName, taskType);
             HostPreparedTask preparedTask = new(++_nextTaskId, taskType, descriptor);
             _tasksByRegistration.Add(registrationKey, preparedTask);
             _tasksById.Add(preparedTask.Id, preparedTask);

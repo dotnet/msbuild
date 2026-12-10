@@ -714,24 +714,29 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 assemblyName: null,
                 typeof(TaskToTestFactories).GetTypeInfo().Assembly.Location);
             AssemblyTaskFactory taskFactory = new();
+            TaskHostParameters hostParameters = new(
+                XMakeAttributes.MSBuildRuntimeValues.net,
+                XMakeAttributes.MSBuildArchitectureValues.any);
+            TestLoggingContext loggingContext = new(null!, new BuildEventContext(1, 2, 3, 4));
+            ElementLocation location = ElementLocation.Create("NONE");
 
-            LoadedType? loadedType = taskFactory.InitializeFactory(
+            AssemblyTaskFactory.TaskRegistration registration = taskFactory.InitializeFactory(
                 loadInfo,
-                "TaskResolvedOnlyInTheTaskHost",
+                "Example.TaskResolvedOnlyInTheTaskHost",
                 new Dictionary<string, TaskPropertyInfo>(),
                 string.Empty,
-                new TaskHostParameters(
-                    XMakeAttributes.MSBuildRuntimeValues.net,
-                    XMakeAttributes.MSBuildArchitectureValues.any),
+                hostParameters,
                 taskHostExplicitlyRequested: false,
-                new TestLoggingContext(null!, new BuildEventContext(1, 2, 3, 4)),
-                ElementLocation.Create("NONE"),
+                loggingContext,
+                location,
                 string.Empty,
                 deferTaskTypeLoad: true);
 
-            loadedType.ShouldBeNull();
+            (registration is AssemblyTaskFactory.TaskRegistration.Deferred).ShouldBeTrue();
             taskFactory.FactoryName.ShouldBe(loadInfo.AssemblyLocation);
             taskFactory.GetTaskParameters().ShouldBeEmpty();
+            taskFactory.TaskNameCreatableByFactory("TaskResolvedOnlyInTheTaskHost", hostParameters, string.Empty, null!, location).ShouldBeTrue();
+            taskFactory.TaskNameCreatableByFactory(nameof(TaskToTestFactories), hostParameters, string.Empty, null!, location).ShouldBeFalse();
         }
 
 #if NET
@@ -744,13 +749,13 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 unmarkedTaskType.FullName!,
                 TaskHostParameters.Empty,
                 taskHostExplicitlyRequested: false,
-                isMultiThreadedBuild: true).ShouldBeNull();
+                isMultiThreadedBuild: true).ShouldBeTrue();
             InitializeFactoryForTask(
                 unmarkedTaskType,
                 nameof(Microsoft.Build.Engine.UnitTests.BackEnd.NonEnlightenedTestTask),
                 TaskHostParameters.Empty,
                 taskHostExplicitlyRequested: false,
-                isMultiThreadedBuild: true).ShouldNotBeNull();
+                isMultiThreadedBuild: true).ShouldBeFalse();
 
             Type markedTaskType = typeof(Microsoft.Build.Engine.UnitTests.BackEnd.AttributeTestTask);
             InitializeFactoryForTask(
@@ -758,7 +763,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 markedTaskType.FullName!,
                 TaskHostParameters.Empty,
                 taskHostExplicitlyRequested: false,
-                isMultiThreadedBuild: true).ShouldNotBeNull();
+                isMultiThreadedBuild: true).ShouldBeFalse();
 
             string currentArchitecture = XMakeAttributes.GetCurrentMSBuildArchitecture();
             string otherArchitecture = currentArchitecture.Equals(XMakeAttributes.MSBuildArchitectureValues.x86, StringComparison.OrdinalIgnoreCase)
@@ -770,7 +775,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 unmarkedTaskType.FullName!,
                 netTaskHostParameters,
                 taskHostExplicitlyRequested: false,
-                isMultiThreadedBuild: false).ShouldBeNull();
+                isMultiThreadedBuild: false).ShouldBeTrue();
 
             TaskHostParameters clr4TaskHostParameters = new(XMakeAttributes.MSBuildRuntimeValues.clr4, otherArchitecture);
             InitializeFactoryForTask(
@@ -778,16 +783,16 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 unmarkedTaskType.FullName!,
                 clr4TaskHostParameters,
                 taskHostExplicitlyRequested: false,
-                isMultiThreadedBuild: false).ShouldNotBeNull();
+                isMultiThreadedBuild: false).ShouldBeFalse();
 
             InitializeFactoryForTask(
                 unmarkedTaskType,
                 unmarkedTaskType.FullName!,
                 TaskHostParameters.Empty,
                 taskHostExplicitlyRequested: true,
-                isMultiThreadedBuild: false).ShouldBeNull();
+                isMultiThreadedBuild: false).ShouldBeTrue();
 
-            static LoadedType? InitializeFactoryForTask(
+            static bool InitializeFactoryForTask(
                 Type taskType,
                 string taskName,
                 in TaskHostParameters factoryIdentityParameters,
@@ -797,7 +802,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 AssemblyLoadInfo loadInfo = AssemblyLoadInfo.Create(assemblyName: null, taskType.Assembly.Location);
                 AssemblyTaskFactory taskFactory = new();
 
-                LoadedType? loadedType = taskFactory.InitializeFactory(
+                AssemblyTaskFactory.TaskRegistration registration = taskFactory.InitializeFactory(
                     loadInfo,
                     taskName,
                     new Dictionary<string, TaskPropertyInfo>(),
@@ -809,12 +814,13 @@ namespace Microsoft.Build.UnitTests.BackEnd
                     string.Empty,
                     isMultiThreadedBuild);
 
-                if (loadedType is null)
+                bool deferred = registration is AssemblyTaskFactory.TaskRegistration.Deferred;
+                if (deferred)
                 {
                     taskFactory.GetTaskParameters().ShouldBeEmpty();
                 }
 
-                return loadedType;
+                return deferred;
             }
         }
 #endif
@@ -829,7 +835,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 TaskHostParameters factoryParameters = TaskHostParameters.Empty.WithTaskHostFactoryExplicitlyRequested(true);
                 _taskFactory = new AssemblyTaskFactory();
                 _loadInfo = AssemblyLoadInfo.Create(typeof(TaskToTestFactories).GetTypeInfo().Assembly.FullName, assemblyFile: null);
-                _loadedType = _taskFactory.InitializeFactory(
+                _taskFactory.InitializeFactory(
                     _loadInfo,
                     nameof(TaskToTestFactories),
                     new Dictionary<string, TaskPropertyInfo>(),
@@ -953,7 +959,8 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 factoryParameters = factoryParameters.WithTaskHostFactoryExplicitlyRequested(true);
             }
 
-            _loadedType = _taskFactory.InitializeFactory(_loadInfo, "TaskToTestFactories", new Dictionary<string, TaskPropertyInfo>(), string.Empty, factoryParameters, explicitlyLaunchTaskHost, new TestLoggingContext(null!, new BuildEventContext(1, 2, 3, 4)), ElementLocation.Create("NONE"), String.Empty);
+            _loadedType = _taskFactory.InitializeFactory(_loadInfo, "TaskToTestFactories", new Dictionary<string, TaskPropertyInfo>(), string.Empty, factoryParameters, explicitlyLaunchTaskHost, new TestLoggingContext(null!, new BuildEventContext(1, 2, 3, 4)), ElementLocation.Create("NONE"), String.Empty)
+                .Value as LoadedType;
             Assert.True(_loadedType.Assembly.Equals(_loadInfo)); // "Expected the AssemblyLoadInfo to be equal"
         }
 

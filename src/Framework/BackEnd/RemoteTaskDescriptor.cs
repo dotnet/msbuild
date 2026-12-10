@@ -9,46 +9,50 @@ using System.IO;
 
 namespace Microsoft.Build.BackEnd;
 
-internal static class RemoteTaskDescriptorFormat
+internal union RemoteTaskParameterKind(
+    RemoteTaskParameterKind.String,
+    RemoteTaskParameterKind.Primitive,
+    RemoteTaskParameterKind.Enum,
+    RemoteTaskParameterKind.Path,
+    RemoteTaskParameterKind.TaskItem,
+    RemoteTaskParameterKind.CustomItem,
+    RemoteTaskParameterKind.Unsupported,
+    RemoteTaskParameterKind.OutputValueType,
+    RemoteTaskParameterKind.OutputTaskItem)
 {
-    internal const byte MinimumVersion = 1;
-    internal const byte PrimitiveTypeCodeVersion = 2;
-    internal const byte OutputTypeVersion = 3;
-    internal const byte CurrentVersion = OutputTypeVersion;
+    internal readonly record struct String;
 
-    internal static byte NegotiateVersion(byte peerMinimumVersion, byte peerMaximumVersion)
+    internal sealed record Primitive
     {
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(peerMinimumVersion, peerMaximumVersion);
-
-        byte version = Math.Min(CurrentVersion, peerMaximumVersion);
-        if (version < Math.Max(MinimumVersion, peerMinimumVersion))
+        internal Primitive(TypeCode code)
         {
-            throw new NotSupportedException("The peer does not support a compatible remote task descriptor format.");
+            if (code is not (TypeCode.Boolean or TypeCode.Char or TypeCode.Byte or TypeCode.SByte
+                or TypeCode.Int16 or TypeCode.UInt16 or TypeCode.Int32 or TypeCode.UInt32
+                or TypeCode.Int64 or TypeCode.UInt64 or TypeCode.Single or TypeCode.Double
+                or TypeCode.Decimal or TypeCode.DateTime))
+            {
+                throw new InvalidDataException("The remote task parameter descriptor contains an invalid primitive type code.");
+            }
+
+            Code = code;
         }
 
-        return version;
+        internal TypeCode Code { get; }
     }
 
-    internal static void ValidateVersion(byte version)
-    {
-        if (version < MinimumVersion || version > CurrentVersion)
-        {
-            throw new NotSupportedException($"Remote task descriptor format version {version} is not supported.");
-        }
-    }
-}
+    internal readonly record struct Enum;
 
-internal enum RemoteTaskParameterKind
-{
-    String = 0,
-    Primitive = 1,
-    Enum = 2,
-    Path = 3,
-    TaskItem = 4,
-    CustomItem = 5,
-    Unsupported = 6,
-    OutputValueType = 7,
-    OutputTaskItem = 8,
+    internal readonly record struct Path;
+
+    internal readonly record struct TaskItem;
+
+    internal readonly record struct CustomItem;
+
+    internal readonly record struct Unsupported;
+
+    internal readonly record struct OutputValueType;
+
+    internal readonly record struct OutputTaskItem;
 }
 
 [Flags]
@@ -63,6 +67,19 @@ internal enum RemoteTaskParameterFlags
 
 internal sealed class RemoteTaskParameterDescriptor : ITranslatable
 {
+    private enum WireKind
+    {
+        String = 0,
+        Primitive = 1,
+        Enum = 2,
+        Path = 3,
+        TaskItem = 4,
+        CustomItem = 5,
+        Unsupported = 6,
+        OutputValueType = 7,
+        OutputTaskItem = 8,
+    }
+
     private const RemoteTaskParameterFlags AllFlags =
         RemoteTaskParameterFlags.Vector
         | RemoteTaskParameterFlags.Required
@@ -73,8 +90,6 @@ internal sealed class RemoteTaskParameterDescriptor : ITranslatable
     private string _declaredTypeName = string.Empty;
     private RemoteTaskParameterKind _kind;
     private RemoteTaskParameterFlags _flags;
-    private byte _formatVersion = RemoteTaskDescriptorFormat.CurrentVersion;
-    private TypeCode _primitiveTypeCode;
 
     public RemoteTaskParameterDescriptor()
     {
@@ -84,9 +99,7 @@ internal sealed class RemoteTaskParameterDescriptor : ITranslatable
         string name,
         string declaredTypeName,
         RemoteTaskParameterKind kind,
-        RemoteTaskParameterFlags flags,
-        byte formatVersion = RemoteTaskDescriptorFormat.CurrentVersion,
-        TypeCode primitiveTypeCode = TypeCode.Empty)
+        RemoteTaskParameterFlags flags)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
         ArgumentException.ThrowIfNullOrEmpty(declaredTypeName);
@@ -95,12 +108,8 @@ internal sealed class RemoteTaskParameterDescriptor : ITranslatable
         _declaredTypeName = declaredTypeName;
         _kind = kind;
         _flags = flags;
-        _formatVersion = formatVersion;
-        _primitiveTypeCode = primitiveTypeCode;
         Validate();
     }
-
-    internal byte FormatVersion => _formatVersion;
 
     internal string Name => _name;
 
@@ -110,76 +119,78 @@ internal sealed class RemoteTaskParameterDescriptor : ITranslatable
 
     internal RemoteTaskParameterFlags Flags => _flags;
 
-    internal TypeCode PrimitiveTypeCode => _primitiveTypeCode;
-
     public void Translate(ITranslator translator)
     {
+        WireKind kind = default;
+        TypeCode primitiveTypeCode = TypeCode.Empty;
         if (translator.Mode == TranslationDirection.WriteToStream)
         {
             Validate();
+            kind = _kind switch
+            {
+                RemoteTaskParameterKind.String => WireKind.String,
+                RemoteTaskParameterKind.Primitive => WireKind.Primitive,
+                RemoteTaskParameterKind.Enum => WireKind.Enum,
+                RemoteTaskParameterKind.Path => WireKind.Path,
+                RemoteTaskParameterKind.TaskItem => WireKind.TaskItem,
+                RemoteTaskParameterKind.CustomItem => WireKind.CustomItem,
+                RemoteTaskParameterKind.Unsupported => WireKind.Unsupported,
+                RemoteTaskParameterKind.OutputValueType => WireKind.OutputValueType,
+                RemoteTaskParameterKind.OutputTaskItem => WireKind.OutputTaskItem,
+            };
         }
 
-        translator.Translate(ref _formatVersion);
-        RemoteTaskDescriptorFormat.ValidateVersion(_formatVersion);
         translator.Translate(ref _name);
         translator.Translate(ref _declaredTypeName);
-        translator.TranslateEnum(ref _kind, (int)_kind);
+        translator.TranslateEnum(ref kind, (int)kind);
         translator.TranslateEnum(ref _flags, (int)_flags);
-        if (_formatVersion >= RemoteTaskDescriptorFormat.PrimitiveTypeCodeVersion)
+
+        if (kind == WireKind.Primitive)
         {
-            translator.TranslateEnum(ref _primitiveTypeCode, (int)_primitiveTypeCode);
+            if (translator.Mode == TranslationDirection.WriteToStream)
+            {
+                primitiveTypeCode = ((RemoteTaskParameterKind.Primitive)_kind.Value).Code;
+            }
+
+            translator.TranslateEnum(ref primitiveTypeCode, (int)primitiveTypeCode);
         }
-        else if (translator.Mode == TranslationDirection.ReadFromStream)
+
+        if (translator.Mode == TranslationDirection.ReadFromStream)
         {
-            _primitiveTypeCode = TypeCode.Empty;
+            _kind = kind switch
+            {
+                WireKind.String => new RemoteTaskParameterKind.String(),
+                WireKind.Primitive => new RemoteTaskParameterKind.Primitive(primitiveTypeCode),
+                WireKind.Enum => new RemoteTaskParameterKind.Enum(),
+                WireKind.Path => new RemoteTaskParameterKind.Path(),
+                WireKind.TaskItem => new RemoteTaskParameterKind.TaskItem(),
+                WireKind.CustomItem => new RemoteTaskParameterKind.CustomItem(),
+                WireKind.Unsupported => new RemoteTaskParameterKind.Unsupported(),
+                WireKind.OutputValueType => new RemoteTaskParameterKind.OutputValueType(),
+                WireKind.OutputTaskItem => new RemoteTaskParameterKind.OutputTaskItem(),
+                _ => throw new InvalidDataException("The remote task parameter descriptor contains an unsupported value."),
+            };
+
+            Validate();
         }
-        Validate();
     }
 
     internal void Validate()
     {
-        RemoteTaskDescriptorFormat.ValidateVersion(_formatVersion);
-
         if (string.IsNullOrEmpty(_name)
             || string.IsNullOrEmpty(_declaredTypeName)
-            || !Enum.IsDefined(typeof(RemoteTaskParameterKind), _kind)
+            || _kind.Value is null
             || (_flags & ~AllFlags) != 0)
         {
             throw new InvalidDataException("The remote task parameter descriptor contains an unsupported value.");
         }
 
         if ((_kind is RemoteTaskParameterKind.OutputValueType or RemoteTaskParameterKind.OutputTaskItem)
-            && (_formatVersion < RemoteTaskDescriptorFormat.OutputTypeVersion
-                || (_flags & RemoteTaskParameterFlags.Output) == 0))
+            && (_flags & RemoteTaskParameterFlags.Output) == 0)
         {
             throw new InvalidDataException("The remote task parameter descriptor contains an invalid output-only parameter kind.");
         }
-
-        bool hasPrimitiveTypeCode = _formatVersion >= RemoteTaskDescriptorFormat.PrimitiveTypeCodeVersion
-            && _kind == RemoteTaskParameterKind.Primitive;
-        if (hasPrimitiveTypeCode
-                ? !IsSupportedPrimitiveTypeCode(_primitiveTypeCode)
-                : _primitiveTypeCode != TypeCode.Empty)
-        {
-            throw new InvalidDataException("The remote task parameter descriptor contains an invalid primitive type code.");
-        }
     }
-
-    private static bool IsSupportedPrimitiveTypeCode(TypeCode typeCode)
-        => typeCode is TypeCode.Boolean
-            or TypeCode.Char
-            or TypeCode.Byte
-            or TypeCode.SByte
-            or TypeCode.Int16
-            or TypeCode.UInt16
-            or TypeCode.Int32
-            or TypeCode.UInt32
-            or TypeCode.Int64
-            or TypeCode.UInt64
-            or TypeCode.Single
-            or TypeCode.Double
-            or TypeCode.Decimal
-            or TypeCode.DateTime;
 }
 
 internal sealed class RemoteTaskDescriptor : ITranslatable
@@ -189,7 +200,6 @@ internal sealed class RemoteTaskDescriptor : ITranslatable
     private string _assemblyPath = string.Empty;
     private string _moduleVersionId = string.Empty;
     private List<RemoteTaskParameterDescriptor> _parameters = [];
-    private byte _formatVersion = RemoteTaskDescriptorFormat.CurrentVersion;
 
     public RemoteTaskDescriptor()
     {
@@ -200,8 +210,7 @@ internal sealed class RemoteTaskDescriptor : ITranslatable
         string taskTypeName,
         string assemblyPath,
         string moduleVersionId,
-        IEnumerable<RemoteTaskParameterDescriptor> parameters,
-        byte formatVersion = RemoteTaskDescriptorFormat.CurrentVersion)
+        IEnumerable<RemoteTaskParameterDescriptor> parameters)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         ArgumentException.ThrowIfNullOrEmpty(taskName);
@@ -214,11 +223,8 @@ internal sealed class RemoteTaskDescriptor : ITranslatable
         _assemblyPath = assemblyPath;
         _moduleVersionId = moduleVersionId;
         _parameters = new List<RemoteTaskParameterDescriptor>(parameters);
-        _formatVersion = formatVersion;
         Validate();
     }
-
-    internal byte FormatVersion => _formatVersion;
 
     internal string TaskName => _taskName;
 
@@ -237,8 +243,6 @@ internal sealed class RemoteTaskDescriptor : ITranslatable
             Validate();
         }
 
-        translator.Translate(ref _formatVersion);
-        RemoteTaskDescriptorFormat.ValidateVersion(_formatVersion);
         translator.Translate(ref _taskName);
         translator.Translate(ref _taskTypeName);
         translator.Translate(ref _assemblyPath);
@@ -254,8 +258,6 @@ internal sealed class RemoteTaskDescriptor : ITranslatable
 
     private void Validate()
     {
-        RemoteTaskDescriptorFormat.ValidateVersion(_formatVersion);
-
         if (string.IsNullOrEmpty(_taskName)
             || string.IsNullOrEmpty(_taskTypeName)
             || string.IsNullOrEmpty(_assemblyPath)
@@ -273,11 +275,6 @@ internal sealed class RemoteTaskDescriptor : ITranslatable
             }
 
             parameter.Validate();
-
-            if (parameter.FormatVersion != _formatVersion)
-            {
-                throw new InvalidDataException("The remote task descriptor contains a parameter with a different format version.");
-            }
         }
     }
 }

@@ -812,9 +812,19 @@ namespace Microsoft.Build.UnitTests.BackEnd
         }
 
         [Fact]
+        public void PreparedNetTaskHostDoesNotBindFromWorkerMetadataWithoutDescriptor()
+        {
+            UsePreparedNetTaskHost();
+
+            var failure = Should.Throw<InvalidProjectFileException>(() => _host.SetTaskParameters(GetStandardParametersDictionary(true)));
+            failure.ErrorCode.ShouldBe("MSB4062");
+            failure.Message.ShouldContain("RemoteTask");
+        }
+
+        [Fact]
         public void PreparedNetTaskHostBindsParametersAndOutputsFromPortableDescriptor()
         {
-            TaskHostTask task = UseNetTaskHost();
+            TaskHostTask task = UsePreparedNetTaskHost();
             RemoteTaskDescriptor descriptor = new(
                 taskName: "RemoteTask",
                 taskTypeName: "Remote.Tasks.RemoteTask",
@@ -825,38 +835,38 @@ namespace Microsoft.Build.UnitTests.BackEnd
                     new RemoteTaskParameterDescriptor(
                         "RemoteOnlyEnum",
                         "Remote.Enums.Mode",
-                        RemoteTaskParameterKind.Enum,
+                        new RemoteTaskParameterKind.Enum(),
                         RemoteTaskParameterFlags.Required),
                     new RemoteTaskParameterDescriptor(
                         "RemoteOnlyPath",
                         "System.IO.FileInfo",
-                        RemoteTaskParameterKind.Path,
+                        new RemoteTaskParameterKind.Path(),
                         RemoteTaskParameterFlags.None),
                     new RemoteTaskParameterDescriptor(
                         "RemoteOnlyPaths",
                         "System.IO.FileInfo[]",
-                        RemoteTaskParameterKind.Path,
+                        new RemoteTaskParameterKind.Path(),
                         RemoteTaskParameterFlags.Vector),
                     new RemoteTaskParameterDescriptor(
                         "RemoteOnlyCount",
                         "System.Int32",
-                        RemoteTaskParameterKind.Primitive,
-                        RemoteTaskParameterFlags.None,
-                        primitiveTypeCode: TypeCode.Int32),
+                        new RemoteTaskParameterKind.Primitive(TypeCode.Int32),
+                        RemoteTaskParameterFlags.None),
                     new RemoteTaskParameterDescriptor(
                         "RemoteOnlyItem",
                         "Example.Tasks.CustomItem",
-                        RemoteTaskParameterKind.CustomItem,
+                        new RemoteTaskParameterKind.CustomItem(),
                         RemoteTaskParameterFlags.None),
                     new RemoteTaskParameterDescriptor(
                         "RemoteOnlyOutput",
                         "System.String",
-                        RemoteTaskParameterKind.String,
+                        new RemoteTaskParameterKind.String(),
                         RemoteTaskParameterFlags.Output),
                 ]);
             typeof(TaskHostTask)
-                .GetField("_preparedRemoteTask", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(task, new TaskHostTask.PreparedRemoteTask(null, 1, descriptor));
+                .GetField("_preparationOutcome", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(task, (TaskHostTask.PreparationOutcome)new TaskHostTask.PreparedRemoteTask(
+                    new NodeProviderOutOfProcTaskHost.HostAcquisition.Acquired(null, -1, false), 1, descriptor));
 
             var parameters = new Dictionary<string, (string, ElementLocation)>(StringComparer.OrdinalIgnoreCase)
             {
@@ -2588,7 +2598,14 @@ namespace Microsoft.Build.UnitTests.BackEnd
             return parameters;
         }
 
-        private TaskHostTask UseNetTaskHost()
+        private TaskHostTask UsePreparedNetTaskHost()
+            => UseNetTaskHost(new PreparedExternalTaskPlan(
+                new TaskHostParameters("NET", architecture: null),
+                "RemoteTask",
+                "Remote.Tasks.dll",
+                new TaskAssemblyReference.FilePath("Remote.Tasks.dll")));
+
+        private TaskHostTask UseNetTaskHost(ExternalTaskPlan? plan = null)
         {
             var taskHostParameters = new TaskHostParameters(
                 "NET",
@@ -2600,7 +2617,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 ElementLocation.Create("foo.proj"),
                 taskLoggingContext: null,
                 buildComponentHost: null,
-                plan: LegacyExternalTaskPlan.FromTaskType(taskHostParameters, loadedType.Type, loadedType.Assembly.AssemblyLocation),
+                plan: plan ?? LegacyExternalTaskPlan.FromTaskType(taskHostParameters, loadedType.Type, loadedType.Assembly.AssemblyLocation),
                 allowNodeReuse: false,
                 forwardConsoleOutput: false,
                 projectFile: "proj.proj",

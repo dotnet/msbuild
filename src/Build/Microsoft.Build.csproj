@@ -545,7 +545,7 @@
     <Compile Include="Instance\ProjectTaskOutputItemInstance.cs" />
     <Compile Include="Instance\ProjectTaskOutputPropertyInstance.cs" />
     <Compile Include="Instance\TaskFactories\AssemblyTaskFactory.cs" />
-    <Compile Include="Instance\TaskFactories\LegacyExternalTaskPlan.cs" />
+    <Compile Include="Instance\TaskFactories\ExternalTaskPlan.cs" />
     <Compile Include="Instance\TaskFactories\RegisteredTaskFactory.cs" />
     <Compile Include="Instance\TaskFactories\TaskHostTask.cs" />
     <Compile Include="Instance\TaskFactories\TaskHostTask.Preparation.cs" />

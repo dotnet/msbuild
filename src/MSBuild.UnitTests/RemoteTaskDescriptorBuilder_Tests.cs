@@ -40,43 +40,23 @@ public sealed class RemoteTaskDescriptorBuilder_Tests
         descriptor.Parameters.Count.ShouldBe(expectedParameterCount);
 
         GetParameter(descriptor, nameof(DescriptorTask.Names)).ShouldSatisfyAllConditions(
-            parameter => parameter.Kind.ShouldBe(RemoteTaskParameterKind.String),
+            parameter => (parameter.Kind is RemoteTaskParameterKind.String).ShouldBeTrue(),
             parameter => parameter.Flags.ShouldBe(RemoteTaskParameterFlags.Vector | RemoteTaskParameterFlags.Required));
         GetParameter(descriptor, nameof(DescriptorTask.Items)).ShouldSatisfyAllConditions(
-            parameter => parameter.Kind.ShouldBe(RemoteTaskParameterKind.TaskItem),
+            parameter => (parameter.Kind is RemoteTaskParameterKind.TaskItem).ShouldBeTrue(),
             parameter => parameter.Flags.ShouldBe(RemoteTaskParameterFlags.Vector | RemoteTaskParameterFlags.Output));
-        GetParameter(descriptor, nameof(DescriptorTask.TypedItem)).Kind.ShouldBe(RemoteTaskParameterKind.CustomItem);
-        GetParameter(descriptor, nameof(DescriptorTask.Location)).Kind.ShouldBe(RemoteTaskParameterKind.Path);
-        GetParameter(descriptor, nameof(DescriptorTask.Count)).ShouldSatisfyAllConditions(
-            parameter => parameter.Kind.ShouldBe(RemoteTaskParameterKind.Primitive),
-            parameter => parameter.PrimitiveTypeCode.ShouldBe(TypeCode.Int32));
-        GetParameter(descriptor, nameof(DescriptorTask.Mode)).Kind.ShouldBe(RemoteTaskParameterKind.Enum);
-        GetParameter(descriptor, nameof(DescriptorTask.Unsupported)).Kind.ShouldBe(RemoteTaskParameterKind.Unsupported);
+        (GetParameter(descriptor, nameof(DescriptorTask.TypedItem)).Kind is RemoteTaskParameterKind.CustomItem).ShouldBeTrue();
+        (GetParameter(descriptor, nameof(DescriptorTask.Location)).Kind is RemoteTaskParameterKind.Path).ShouldBeTrue();
+        (GetParameter(descriptor, nameof(DescriptorTask.Count)).Kind is RemoteTaskParameterKind.Primitive { Code: TypeCode.Int32 }).ShouldBeTrue();
+        (GetParameter(descriptor, nameof(DescriptorTask.Mode)).Kind is RemoteTaskParameterKind.Enum).ShouldBeTrue();
+        (GetParameter(descriptor, nameof(DescriptorTask.Unsupported)).Kind is RemoteTaskParameterKind.Unsupported).ShouldBeTrue();
         GetParameter(descriptor, nameof(DescriptorTask.ReadOnly)).Flags.ShouldBe(RemoteTaskParameterFlags.ReadOnly);
         GetParameter(descriptor, nameof(DescriptorTask.Matrix)).ShouldSatisfyAllConditions(
-            parameter => parameter.Kind.ShouldBe(RemoteTaskParameterKind.Unsupported),
+            parameter => (parameter.Kind is RemoteTaskParameterKind.Unsupported).ShouldBeTrue(),
             parameter => parameter.Flags.ShouldBe(RemoteTaskParameterFlags.Vector));
 #if NET
-        GetParameter(descriptor, nameof(DescriptorTask.DateOutput)).Kind.ShouldBe(RemoteTaskParameterKind.OutputValueType);
-        GetParameter(descriptor, nameof(DescriptorTask.TypedDateOutput)).Kind.ShouldBe(RemoteTaskParameterKind.OutputTaskItem);
-#endif
-
-        RemoteTaskDescriptor versionOneDescriptor = RemoteTaskDescriptorBuilder.Create(
-            "ExampleTask",
-            loadedType,
-            formatVersion: 1);
-        versionOneDescriptor.FormatVersion.ShouldBe((byte)1);
-        GetParameter(versionOneDescriptor, nameof(DescriptorTask.Count)).PrimitiveTypeCode.ShouldBe(TypeCode.Empty);
-#if NET
-        GetParameter(versionOneDescriptor, nameof(DescriptorTask.DateOutput)).Kind.ShouldBe(RemoteTaskParameterKind.Unsupported);
-        GetParameter(versionOneDescriptor, nameof(DescriptorTask.TypedDateOutput)).Kind.ShouldBe(RemoteTaskParameterKind.Unsupported);
-
-        RemoteTaskDescriptor versionTwoDescriptor = RemoteTaskDescriptorBuilder.Create(
-            "ExampleTask",
-            loadedType,
-            formatVersion: RemoteTaskDescriptorFormat.PrimitiveTypeCodeVersion);
-        GetParameter(versionTwoDescriptor, nameof(DescriptorTask.DateOutput)).Kind.ShouldBe(RemoteTaskParameterKind.Unsupported);
-        GetParameter(versionTwoDescriptor, nameof(DescriptorTask.TypedDateOutput)).Kind.ShouldBe(RemoteTaskParameterKind.Unsupported);
+        (GetParameter(descriptor, nameof(DescriptorTask.DateOutput)).Kind is RemoteTaskParameterKind.OutputValueType).ShouldBeTrue();
+        (GetParameter(descriptor, nameof(DescriptorTask.TypedDateOutput)).Kind is RemoteTaskParameterKind.OutputTaskItem).ShouldBeTrue();
 #endif
     }
 

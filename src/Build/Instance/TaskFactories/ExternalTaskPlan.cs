@@ -9,20 +9,45 @@ using Microsoft.Build.Shared;
 
 namespace Microsoft.Build.BackEnd;
 
-internal abstract record ExternalTaskPlan(
+internal union ExternalTaskPlan(LegacyExternalTaskPlan, PreparedExternalTaskPlan)
+{
+    internal TaskHostParameters HostParameters => this switch
+    {
+        LegacyExternalTaskPlan legacy => legacy.HostParameters,
+        PreparedExternalTaskPlan prepared => prepared.HostParameters,
+    };
+
+    internal string TaskName => this switch
+    {
+        LegacyExternalTaskPlan legacy => legacy.TaskName,
+        PreparedExternalTaskPlan prepared => prepared.TaskName,
+    };
+
+    internal string TaskTypeName => this switch
+    {
+        LegacyExternalTaskPlan legacy => legacy.TaskTypeName,
+        PreparedExternalTaskPlan prepared => prepared.TaskName,
+    };
+
+    internal string RegisteredAssemblyLocation => this switch
+    {
+        LegacyExternalTaskPlan legacy => legacy.RegisteredAssemblyLocation,
+        PreparedExternalTaskPlan prepared => prepared.RegisteredAssemblyLocation,
+    };
+
+    internal string TaskAssemblyLocation => this switch
+    {
+        LegacyExternalTaskPlan legacy => legacy.TaskAssemblyLocation,
+        PreparedExternalTaskPlan prepared => prepared.AssemblyReference.Location,
+    };
+}
+
+internal sealed record LegacyExternalTaskPlan(
     TaskHostParameters HostParameters,
     string TaskName,
     string TaskTypeName,
     string RegisteredAssemblyLocation,
-    string TaskAssemblyLocation);
-
-internal sealed record LegacyExternalTaskPlan(
-    TaskHostParameters hostParameters,
-    string taskName,
-    string taskTypeName,
-    string registeredAssemblyLocation,
-    string taskAssemblyLocation)
-    : ExternalTaskPlan(hostParameters, taskName, taskTypeName, registeredAssemblyLocation, taskAssemblyLocation)
+    string TaskAssemblyLocation)
 {
     internal static LegacyExternalTaskPlan FromTaskType(
         TaskHostParameters hostParameters,
@@ -47,11 +72,10 @@ internal sealed record LegacyExternalTaskPlan(
 }
 
 internal sealed record PreparedExternalTaskPlan(
-    TaskHostParameters hostParameters,
-    string taskName,
-    string registeredAssemblyLocation,
+    TaskHostParameters HostParameters,
+    string TaskName,
+    string RegisteredAssemblyLocation,
     TaskAssemblyReference AssemblyReference)
-    : ExternalTaskPlan(hostParameters, taskName, taskName, registeredAssemblyLocation, AssemblyReference.Value)
 {
     internal static PreparedExternalTaskPlan FromRegistration(
         TaskHostParameters hostParameters,
@@ -62,8 +86,8 @@ internal sealed record PreparedExternalTaskPlan(
         ArgumentNullException.ThrowIfNull(loadInfo);
 
         TaskAssemblyReference assemblyReference = loadInfo.AssemblyName is string assemblyName
-            ? TaskAssemblyReference.FromAssemblyName(assemblyName)
-            : TaskAssemblyReference.FromFilePath(loadInfo.AssemblyFile);
+            ? new TaskAssemblyReference.AssemblyName(assemblyName)
+            : new TaskAssemblyReference.FilePath(loadInfo.AssemblyFile);
 
         return new PreparedExternalTaskPlan(hostParameters, taskName, loadInfo.AssemblyLocation, assemblyReference);
     }

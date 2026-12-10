@@ -29,18 +29,17 @@ internal partial class OutOfProcTaskHostNode
             return;
         }
 
+        TaskAssemblyReference assemblyReference = request.AssemblyReference;
         TaskHostPrepareTaskResponse response;
         try
         {
-            byte descriptorFormatVersion = RemoteTaskDescriptorFormat.NegotiateVersion(
-                request.MinimumDescriptorVersion,
-                request.MaximumDescriptorVersion);
             HostPreparedTask preparedTask = _preparedRemoteTasks.GetOrCreate(
                 request.TaskName,
-                request.AssemblyReference,
-                descriptorFormatVersion,
-                () => LoadTaskType(request.TaskName, request.AssemblyReference));
-            response = new TaskHostPrepareTaskResponse(request.RequestId, preparedTask.Id, preparedTask.Descriptor);
+                assemblyReference,
+                () => LoadTaskType(request.TaskName, assemblyReference));
+            response = new TaskHostPrepareTaskResponse(
+                request.RequestId,
+                new TaskPreparationResult.Prepared(preparedTask.Id, preparedTask.Descriptor));
         }
         catch (Exception exception) when (!ExceptionHandling.IsCriticalException(exception))
         {
@@ -52,8 +51,9 @@ internal partial class OutOfProcTaskHostNode
             }
             response = new TaskHostPrepareTaskResponse(
                 request.RequestId,
-                "TaskInstantiationFailureError",
-                [request.TaskName, request.AssemblyLocation, exceptionToReport.Message]);
+                new TaskPreparationResult.Failed(
+                    "TaskInstantiationFailureError",
+                    [request.TaskName, assemblyReference.Location, exceptionToReport.Message]));
         }
 
         _nodeEndpoint.SendData(response);
@@ -61,17 +61,16 @@ internal partial class OutOfProcTaskHostNode
 
     private static LoadedType LoadTaskType(string taskName, TaskAssemblyReference assemblyReference)
     {
-        AssemblyLoadInfo loadInfo = assemblyReference.Kind switch
+        if (assemblyReference is TaskAssemblyReference.FilePath file)
         {
-            TaskAssemblyReferenceKind.FilePath => AssemblyLoadInfo.Create(null, assemblyReference.Value),
-            TaskAssemblyReferenceKind.AssemblyName => AssemblyLoadInfo.Create(assemblyReference.Value, null),
-            _ => throw new ArgumentOutOfRangeException(nameof(assemblyReference)),
-        };
-
-        if (assemblyReference.Kind == TaskAssemblyReferenceKind.FilePath)
-        {
-            TaskFactoryUtilities.RegisterAssemblyResolveHandlersFromManifest(assemblyReference.Value);
+            TaskFactoryUtilities.RegisterAssemblyResolveHandlersFromManifest(file.Path);
         }
+
+        AssemblyLoadInfo loadInfo = assemblyReference switch
+        {
+            TaskAssemblyReference.FilePath filePath => AssemblyLoadInfo.Create(null, filePath.Path),
+            TaskAssemblyReference.AssemblyName assemblyName => AssemblyLoadInfo.Create(assemblyName.Name, null),
+        };
 
         TypeLoader typeLoader = TypeLoader.Create<ITask>();
         return typeLoader.Load(
@@ -80,6 +79,6 @@ internal partial class OutOfProcTaskHostNode
             logWarning: static (format, args) => { },
             useTaskHost: false,
             taskHostParamsMatchCurrentProc: true)
-            ?? throw new TypeLoadException($"Task '{taskName}' could not be found in '{assemblyReference.Value}'.");
+            ?? throw new TypeLoadException($"Task '{taskName}' could not be found in '{assemblyReference.Location}'.");
     }
 }

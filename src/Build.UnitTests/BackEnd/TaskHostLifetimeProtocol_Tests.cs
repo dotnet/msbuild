@@ -213,24 +213,16 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
 
         try
         {
-            provider.AcquireAndSetUpHost(
+            var acquisition = provider.AcquireAndSetUpHost(
                 new TaskHostNodeKey(hostContext, 1),
                 provider,
                 new RecordingHandler(),
                 initialPacket: null,
                 TaskHostParameters.Empty,
                 requiresParameterConversion: true,
-                requiresTaskPreparation: false,
-                requiresAssemblyNameTaskPreparation: false,
-                out bool parameterConversionUnsupported,
-                out _,
-                out _,
-                out bool wasNewlyCreated,
-                out NodeProviderOutOfProcBase.NodeContext connection).ShouldBeFalse();
+                requiresTaskPreparation: false);
 
-            parameterConversionUnsupported.ShouldBeTrue();
-            wasNewlyCreated.ShouldBeFalse();
-            connection.ShouldBeNull();
+            (acquisition is NodeProviderOutOfProcTaskHost.HostAcquisition.ParameterConversionUnsupported).ShouldBeTrue();
             provider.TaskHandlerRegistrationCount.ShouldBe(1);
             pipe.PacketWritten.IsCompleted.ShouldBeFalse();
         }
@@ -245,8 +237,8 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
     [Theory]
     [InlineData(0)]
     [InlineData(7)]
-    [InlineData(9)]
-    public void UnsupportedAssemblyNameTaskPreparationDoesNotAttachOrSend(byte negotiatedPacketVersion)
+    [InlineData(8)]
+    public void UnsupportedTaskPreparationDoesNotAttachOrSend(byte negotiatedPacketVersion)
     {
         using Process process = Process.GetCurrentProcess();
         using ControlledReadStream pipe = new();
@@ -266,29 +258,19 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
 
         try
         {
-            provider.AcquireAndSetUpHost(
+            var acquisition = provider.AcquireAndSetUpHost(
                 new TaskHostNodeKey(hostContext, 1),
                 provider,
                 new RecordingHandler(),
                 initialPacket: new TaskHostPrepareTaskRequest(
                     1,
                     "Task",
-                    TaskAssemblyReference.FromAssemblyName("Example.Tasks"),
-                    RemoteTaskDescriptorFormat.MinimumVersion,
-                    RemoteTaskDescriptorFormat.CurrentVersion),
+                    new TaskAssemblyReference.AssemblyName("Example.Tasks")),
                 TaskHostParameters.Empty,
                 requiresParameterConversion: false,
-                requiresTaskPreparation: true,
-                requiresAssemblyNameTaskPreparation: true,
-                out _,
-                out bool taskPreparationUnsupported,
-                out _,
-                out bool wasNewlyCreated,
-                out NodeProviderOutOfProcBase.NodeContext connection).ShouldBeFalse();
+                requiresTaskPreparation: true);
 
-            taskPreparationUnsupported.ShouldBeTrue();
-            wasNewlyCreated.ShouldBeFalse();
-            connection.ShouldBeNull();
+            (acquisition is NodeProviderOutOfProcTaskHost.HostAcquisition.TaskPreparationUnsupported).ShouldBeTrue();
             provider.TaskHandlerRegistrationCount.ShouldBe(1);
             pipe.PacketWritten.IsCompleted.ShouldBeFalse();
         }
@@ -335,7 +317,7 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
                 "Example.Tasks.dll",
                 "7d17654e-a5c6-40ce-a8c0-7de1de8de88f",
                 []);
-            TaskHostPrepareTaskResponse response = new(42, 17, descriptor);
+            TaskHostPrepareTaskResponse response = new(42, new TaskPreparationResult.Prepared(17, descriptor));
             using MemoryStream stream = new();
             using ITranslator writer = BinaryTranslator.GetWriteTranslator(stream);
             writer.NegotiatedPacketVersion = NodePacketTypeExtensions.PacketVersion;
@@ -349,7 +331,7 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
             TaskHostPrepareTaskResponse received = handler.Packets.ShouldHaveSingleItem()
                 .ShouldBeOfType<TaskHostPrepareTaskResponse>();
             received.RequestId.ShouldBe(response.RequestId);
-            received.PreparedTaskId.ShouldBe(response.PreparedTaskId);
+            (received.Result is TaskPreparationResult.Prepared { Handle: 17 }).ShouldBeTrue();
         }
         finally
         {

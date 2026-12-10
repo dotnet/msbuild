@@ -19,6 +19,13 @@ using Microsoft.Build.Shared;
 
 namespace Microsoft.Build.CommandLine
 {
+#nullable enable
+    internal union TaskHostExecutionSource(HostPreparedTask, TaskHostExecutionSource.LegacyAssembly)
+    {
+        internal sealed record LegacyAssembly(string TaskName, string AssemblyPath);
+    }
+#nullable disable
+
     /// <summary>
     /// Class for executing a task in an AppDomain
     /// </summary>
@@ -97,6 +104,7 @@ namespace Microsoft.Build.CommandLine
         /// <param name="appDomainSetup">The AppDomainSetup that we want to use to launch our AppDomainIsolated tasks</param>
         /// <param name="hostServicesData">The remote host object registrations, or <see langword="null"/> if none are supplied.</param>
         /// <param name="taskParams">Parameters that will be passed to the task when created</param>
+        /// <param name="executionSource">The prepared task or legacy assembly to load.</param>
         /// <returns>Task completion result showing success, failure or if there was a crash</returns>
         internal OutOfProcTaskHostTaskResult ExecuteTask(
             IBuildEngine oopTaskHostNode,
@@ -112,7 +120,7 @@ namespace Microsoft.Build.CommandLine
 #endif
             HostServicesData hostServicesData,
             IDictionary<string, TaskParameter> taskParams,
-            LoadedType preparedTaskType = null)
+            TaskHostExecutionSource executionSource)
         {
             buildEngine = oopTaskHostNode;
             this.taskName = taskName;
@@ -123,19 +131,19 @@ namespace Microsoft.Build.CommandLine
             _hostServices = hostServicesData?.CreateHostServices<HostServices>();
             wrappedTask = null;
 
-            LoadedType taskType = preparedTaskType;
+            LoadedType taskType;
             try
             {
-                if (taskType == null)
+                taskType = executionSource switch
                 {
-                    TypeLoader typeLoader = TypeLoader.Create<ITask>();
-                    taskType = typeLoader.Load(
-                        taskName,
-                        AssemblyLoadInfo.Create(null, taskLocation),
-                        logWarning: (format, args) => { },
+                    HostPreparedTask prepared => prepared.TaskType,
+                    TaskHostExecutionSource.LegacyAssembly legacy => TypeLoader.Create<ITask>().Load(
+                        legacy.TaskName,
+                        AssemblyLoadInfo.Create(null, legacy.AssemblyPath),
+                        logWarning: static (format, args) => { },
                         useTaskHost: false,
-                        taskHostParamsMatchCurrentProc: true);
-                }
+                        taskHostParamsMatchCurrentProc: true),
+                };
             }
             catch (Exception e) when (!ExceptionHandling.IsCriticalException(e))
             {

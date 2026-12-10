@@ -16,12 +16,10 @@ internal static class RemoteTaskDescriptorBuilder
 {
     internal static RemoteTaskDescriptor Create(
         string taskName,
-        LoadedType loadedType,
-        byte formatVersion = RemoteTaskDescriptorFormat.CurrentVersion)
+        LoadedType loadedType)
     {
         ArgumentException.ThrowIfNullOrEmpty(taskName);
         ArgumentNullException.ThrowIfNull(loadedType);
-        RemoteTaskDescriptorFormat.ValidateVersion(formatVersion);
 
         Type taskType = loadedType.Type;
         List<RemoteTaskParameterDescriptor> parameters = new(loadedType.Properties.Length);
@@ -52,17 +50,11 @@ internal static class RemoteTaskDescriptorBuilder
                 flags |= RemoteTaskParameterFlags.ReadOnly;
             }
 
-            RemoteTaskParameterKind kind = GetParameterKind(propertyType, property.Output, formatVersion);
             parameters.Add(new RemoteTaskParameterDescriptor(
                 property.Name,
                 GetDiagnosticTypeName(propertyType),
-                kind,
-                flags,
-                formatVersion,
-                kind == RemoteTaskParameterKind.Primitive
-                    && formatVersion >= RemoteTaskDescriptorFormat.PrimitiveTypeCodeVersion
-                    ? Type.GetTypeCode(isVector ? propertyType.GetElementType()! : propertyType)
-                    : TypeCode.Empty));
+                GetParameterKind(propertyType, property.Output),
+                flags));
         }
 
         return new RemoteTaskDescriptor(
@@ -70,64 +62,61 @@ internal static class RemoteTaskDescriptorBuilder
             taskType.FullName ?? taskType.Name,
             loadedType.Path,
             loadedType.LoadedAssembly.ManifestModule.ModuleVersionId.ToString("D"),
-            parameters,
-            formatVersion);
+            parameters);
     }
 
     private static string GetDiagnosticTypeName(Type type)
         => type.AssemblyQualifiedName ?? type.FullName ?? type.Name;
 
-    private static RemoteTaskParameterKind GetParameterKind(Type propertyType, bool isOutput, byte formatVersion)
+    private static RemoteTaskParameterKind GetParameterKind(Type propertyType, bool isOutput)
     {
         bool isVector = propertyType.IsArray;
         if (isVector && (propertyType.GetArrayRank() != 1 || propertyType.GetElementType()!.IsArray))
         {
-            return RemoteTaskParameterKind.Unsupported;
+            return new RemoteTaskParameterKind.Unsupported();
         }
 
         Type elementType = isVector ? propertyType.GetElementType()! : propertyType;
 
         if (elementType == typeof(string))
         {
-            return RemoteTaskParameterKind.String;
+            return new RemoteTaskParameterKind.String();
         }
 
         if (elementType.IsEnum)
         {
-            return RemoteTaskParameterKind.Enum;
+            return new RemoteTaskParameterKind.Enum();
         }
 
         if (TaskItemTypeDetector.TryGetTaskItemValueType(elementType, out Type? valueType))
         {
             if (ValueTypeParser.IsSupportedType(valueType))
             {
-                return RemoteTaskParameterKind.CustomItem;
+                return new RemoteTaskParameterKind.CustomItem();
             }
 
-            return isOutput && formatVersion >= RemoteTaskDescriptorFormat.OutputTypeVersion
-                ? RemoteTaskParameterKind.OutputTaskItem
-                : RemoteTaskParameterKind.Unsupported;
+            return isOutput
+                ? new RemoteTaskParameterKind.OutputTaskItem()
+                : new RemoteTaskParameterKind.Unsupported();
         }
 
         if (typeof(ITaskItem).IsAssignableFrom(elementType))
         {
-            return RemoteTaskParameterKind.TaskItem;
+            return new RemoteTaskParameterKind.TaskItem();
         }
 
         if (TaskItemTypeDetector.IsSupportedPathType(elementType))
         {
-            return RemoteTaskParameterKind.Path;
+            return new RemoteTaskParameterKind.Path();
         }
 
         if (ValueTypeParser.IsSupportedType(elementType))
         {
-            return RemoteTaskParameterKind.Primitive;
+            return new RemoteTaskParameterKind.Primitive(Type.GetTypeCode(elementType));
         }
 
-        return isOutput
-            && elementType.IsValueType
-            && formatVersion >= RemoteTaskDescriptorFormat.OutputTypeVersion
-                ? RemoteTaskParameterKind.OutputValueType
-                : RemoteTaskParameterKind.Unsupported;
+        return isOutput && elementType.IsValueType
+            ? new RemoteTaskParameterKind.OutputValueType()
+            : new RemoteTaskParameterKind.Unsupported();
     }
 }

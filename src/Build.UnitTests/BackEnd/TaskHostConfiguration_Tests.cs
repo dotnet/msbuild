@@ -727,11 +727,11 @@ public class TaskHostConfiguration_Tests
     }
 
     [Fact]
-    public void PreparedTaskHandleIsTranslatedOnlyAtVersion9()
+    public void ExecutionReferenceUsesVariantPayloadAtVersion9()
     {
         TaskHostConfiguration config = CreateConfigurationWithGlobalProperties(
             new Dictionary<string, string>(),
-            preparedTaskId: 42);
+            executionReference: new TaskHostExecutionReference.Prepared(42));
 
         ITranslator writeTranslator = TranslationHelpers.GetWriteTranslator();
         writeTranslator.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion;
@@ -741,11 +741,23 @@ public class TaskHostConfiguration_Tests
         readTranslator.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion;
         TaskHostConfiguration deserializedConfig =
             (TaskHostConfiguration)TaskHostConfiguration.FactoryForDeserialization(readTranslator);
-        deserializedConfig.PreparedTaskId.ShouldBe(42);
+        deserializedConfig.ExecutionReference.ShouldBe(new TaskHostExecutionReference.Prepared(42));
+
+        TaskHostConfiguration legacyAtVersion9 = CreateConfigurationWithGlobalProperties(
+            new Dictionary<string, string>(),
+            executionReference: new TaskHostExecutionReference.Legacy());
+        ITranslator legacyVersion9Writer = TranslationHelpers.GetWriteTranslator();
+        legacyVersion9Writer.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion;
+        legacyAtVersion9.Translate(legacyVersion9Writer);
+        ITranslator legacyVersion9Reader = TranslationHelpers.GetReadTranslator();
+        legacyVersion9Reader.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion;
+        TaskHostConfiguration deserializedLegacyAtVersion9 =
+            (TaskHostConfiguration)TaskHostConfiguration.FactoryForDeserialization(legacyVersion9Reader);
+        deserializedLegacyAtVersion9.ExecutionReference.ShouldBe(new TaskHostExecutionReference.Legacy());
 
         TaskHostConfiguration legacyConfig = CreateConfigurationWithGlobalProperties(
             new Dictionary<string, string>(),
-            preparedTaskId: 42);
+            executionReference: new TaskHostExecutionReference.Legacy());
         ITranslator legacyWriter = TranslationHelpers.GetWriteTranslator();
         legacyWriter.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion - 1;
         legacyConfig.Translate(legacyWriter);
@@ -754,7 +766,16 @@ public class TaskHostConfiguration_Tests
         legacyReader.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion - 1;
         TaskHostConfiguration deserializedLegacyConfig =
             (TaskHostConfiguration)TaskHostConfiguration.FactoryForDeserialization(legacyReader);
-        deserializedLegacyConfig.PreparedTaskId.ShouldBe(0);
+        deserializedLegacyConfig.ExecutionReference.ShouldBe(new TaskHostExecutionReference.Legacy());
+
+        using MemoryStream stream = new();
+        using ITranslator unsupportedWriter = BinaryTranslator.GetWriteTranslator(stream);
+        unsupportedWriter.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion - 1;
+        TaskHostConfiguration preparedForUnsupportedPeer = CreateConfigurationWithGlobalProperties(
+            new Dictionary<string, string>(),
+            executionReference: new TaskHostExecutionReference.Prepared(42));
+        Should.Throw<InvalidOperationException>(() => preparedForUnsupportedPeer.Translate(unsupportedWriter));
+        stream.Length.ShouldBe(0);
     }
 
     /// <summary>
@@ -979,7 +1000,7 @@ public class TaskHostConfiguration_Tests
 
     private TaskHostConfiguration CreateConfigurationWithGlobalProperties(
         Dictionary<string, string> globalProperties,
-        long preparedTaskId = 0)
+        TaskHostExecutionReference? executionReference = null)
         => new(
             nodeId: 1,
             startupDirectory: Directory.GetCurrentDirectory(),
@@ -1001,7 +1022,7 @@ public class TaskHostConfiguration_Tests
             warningsAsErrors: null,
             warningsNotAsErrors: null,
             warningsAsMessages: null,
-            preparedTaskId: preparedTaskId);
+            executionReference: executionReference);
 
     private TaskHostConfiguration CreateConfigurationWithEnvironment(Dictionary<string, string> environment, HostServicesData hostServices = null)
         => new(

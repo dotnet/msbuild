@@ -1243,7 +1243,7 @@ namespace Microsoft.Build.Execution
 #else
                         bool deferTaskTypeLoad = hasTaskAssemblyReference && hasExplicitNetRuntime;
 #endif
-                        loadedType = taskFactory.InitializeFactory(
+                        AssemblyTaskFactory.TaskRegistration registration = taskFactory.InitializeFactory(
                             taskFactoryLoadInfo,
                             RegisteredName,
                             ParameterGroupAndTaskBody.UsingTaskParameters,
@@ -1255,6 +1255,7 @@ namespace Microsoft.Build.Execution
                             taskProjectFile,
                             isMultiThreadedBuild,
                             deferTaskTypeLoad);
+                        loadedType = registration is LoadedType workerResolved ? workerResolved : null;
                         factory = taskFactory;
                     }
                     else

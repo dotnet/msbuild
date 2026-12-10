@@ -10,12 +10,12 @@ namespace Microsoft.Build.BackEnd;
 
 internal sealed class TaskHostPrepareTaskRequest : INodePacket
 {
+    private const byte FilePathReference = 0;
+    private const byte AssemblyNameReference = 1;
+
     private int _requestId;
     private string _taskName = string.Empty;
-    private string _assemblyLocation = string.Empty;
-    private byte _assemblyReferenceKind = (byte)TaskAssemblyReferenceKind.FilePath;
-    private byte _minimumDescriptorVersion = RemoteTaskDescriptorFormat.MinimumVersion;
-    private byte _maximumDescriptorVersion = RemoteTaskDescriptorFormat.CurrentVersion;
+    private TaskAssemblyReference _assemblyReference;
 
     public TaskHostPrepareTaskRequest()
     {
@@ -24,34 +24,13 @@ internal sealed class TaskHostPrepareTaskRequest : INodePacket
     internal TaskHostPrepareTaskRequest(
         int requestId,
         string taskName,
-        string assemblyLocation,
-        byte minimumDescriptorVersion,
-        byte maximumDescriptorVersion)
-        : this(
-            requestId,
-            taskName,
-            TaskAssemblyReference.FromFilePath(assemblyLocation),
-            minimumDescriptorVersion,
-            maximumDescriptorVersion)
-    {
-    }
-
-    internal TaskHostPrepareTaskRequest(
-        int requestId,
-        string taskName,
-        TaskAssemblyReference assemblyReference,
-        byte minimumDescriptorVersion,
-        byte maximumDescriptorVersion)
+        TaskAssemblyReference assemblyReference)
     {
         ArgumentException.ThrowIfNullOrEmpty(taskName);
-        ArgumentNullException.ThrowIfNull(assemblyReference);
 
         _requestId = requestId;
         _taskName = taskName;
-        _assemblyLocation = assemblyReference.Value;
-        _assemblyReferenceKind = (byte)assemblyReference.Kind;
-        _minimumDescriptorVersion = minimumDescriptorVersion;
-        _maximumDescriptorVersion = maximumDescriptorVersion;
+        _assemblyReference = assemblyReference;
         Validate();
     }
 
@@ -61,38 +40,48 @@ internal sealed class TaskHostPrepareTaskRequest : INodePacket
 
     internal string TaskName => _taskName;
 
-    internal string AssemblyLocation => _assemblyLocation;
-
-    internal TaskAssemblyReference AssemblyReference
-        => TaskAssemblyReference.Create((TaskAssemblyReferenceKind)_assemblyReferenceKind, _assemblyLocation);
-
-    internal byte MinimumDescriptorVersion => _minimumDescriptorVersion;
-
-    internal byte MaximumDescriptorVersion => _maximumDescriptorVersion;
+    internal TaskAssemblyReference AssemblyReference => _assemblyReference;
 
     public void Translate(ITranslator translator)
     {
-        if (translator.Mode == TranslationDirection.WriteToStream)
+        if (translator.NegotiatedPacketVersion < NodePacketTypeExtensions.TaskPreparationMinVersion)
+        {
+            throw new InvalidOperationException("Task preparation requires packet version 9 or later.");
+        }
+
+        bool writing = translator.Mode == TranslationDirection.WriteToStream;
+        byte discriminator = default;
+        string location = string.Empty;
+        if (writing)
         {
             Validate();
+            discriminator = _assemblyReference switch
+            {
+                TaskAssemblyReference.FilePath => FilePathReference,
+                TaskAssemblyReference.AssemblyName => AssemblyNameReference,
+            };
+            location = _assemblyReference.Location;
         }
 
         translator.Translate(ref _requestId);
         translator.Translate(ref _taskName);
-        translator.Translate(ref _assemblyLocation);
-        translator.Translate(ref _minimumDescriptorVersion);
-        translator.Translate(ref _maximumDescriptorVersion);
-        if (translator.NegotiatedPacketVersion >= NodePacketTypeExtensions.AssemblyNameTaskPreparationMinVersion)
+        translator.Translate(ref discriminator);
+        translator.Translate(ref location);
+        if (!writing)
         {
-            translator.Translate(ref _assemblyReferenceKind);
-        }
-        else if (translator.Mode == TranslationDirection.WriteToStream
-            && _assemblyReferenceKind != (byte)TaskAssemblyReferenceKind.FilePath)
-        {
-            throw new InvalidOperationException("Assembly-name task preparation requires packet version 10 or later.");
-        }
+            if (string.IsNullOrEmpty(location))
+            {
+                throw new InvalidDataException("The TaskHost preparation request contains incomplete task identity.");
+            }
 
-        Validate();
+            _assemblyReference = discriminator switch
+            {
+                FilePathReference => new TaskAssemblyReference.FilePath(location),
+                AssemblyNameReference => new TaskAssemblyReference.AssemblyName(location),
+                _ => throw new InvalidDataException("The TaskHost preparation request contains an invalid assembly reference."),
+            };
+            Validate();
+        }
     }
 
     internal static INodePacket FactoryForDeserialization(ITranslator translator)
@@ -100,20 +89,9 @@ internal sealed class TaskHostPrepareTaskRequest : INodePacket
 
     private void Validate()
     {
-        if (string.IsNullOrEmpty(_taskName) || string.IsNullOrEmpty(_assemblyLocation))
+        if (string.IsNullOrEmpty(_taskName) || _assemblyReference.Value is null)
         {
             throw new InvalidDataException("The TaskHost preparation request contains incomplete task identity.");
         }
-
-        try
-        {
-            _ = AssemblyReference;
-        }
-        catch (ArgumentException exception)
-        {
-            throw new InvalidDataException("The TaskHost preparation request contains an invalid assembly reference.", exception);
-        }
-
-        _ = RemoteTaskDescriptorFormat.NegotiateVersion(_minimumDescriptorVersion, _maximumDescriptorVersion);
     }
 }

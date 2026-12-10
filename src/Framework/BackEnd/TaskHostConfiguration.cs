@@ -4,11 +4,32 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using Microsoft.Build.Experimental.BuildCheck;
 
 #nullable disable
 
 namespace Microsoft.Build.BackEnd;
+
+internal union TaskHostExecutionReference(TaskHostExecutionReference.Legacy, TaskHostExecutionReference.Prepared)
+{
+    internal readonly record struct Legacy;
+
+    internal sealed record Prepared
+    {
+        internal Prepared(long handle)
+        {
+            if (handle <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(handle));
+            }
+
+            Handle = handle;
+        }
+
+        internal long Handle { get; }
+    }
+}
 
 /// <summary>
 /// TaskHostConfiguration contains information needed for the task host to
@@ -117,7 +138,7 @@ internal class TaskHostConfiguration : INodePacket
 
     private ICollection<string> _warningsAsMessages;
 
-    private long _preparedTaskId;
+    private TaskHostExecutionReference _executionReference = new TaskHostExecutionReference.Legacy();
 
     /// <summary>
     ///  Initializes a new instance of the <see cref="TaskHostConfiguration"/> class.
@@ -142,7 +163,7 @@ internal class TaskHostConfiguration : INodePacket
     /// <param name="warningsAsErrors">A collection of warning codes to be treated as errors.</param>
     /// <param name="warningsNotAsErrors">A collection of warning codes not to be treated as errors.</param>
     /// <param name="warningsAsMessages">A collection of warning codes to be treated as messages.</param>
-    /// <param name="preparedTaskId">The prepared task handle for this TaskHost session, or zero when no task was prepared.</param>
+    /// <param name="executionReference">The execution source selected for this task host request.</param>
     public TaskHostConfiguration(
         int nodeId,
         string startupDirectory,
@@ -164,7 +185,7 @@ internal class TaskHostConfiguration : INodePacket
         ICollection<string> warningsAsErrors,
         ICollection<string> warningsNotAsErrors,
         ICollection<string> warningsAsMessages,
-        long preparedTaskId = 0)
+        TaskHostExecutionReference? executionReference = null)
     {
         Assumed.NotNullOrEmpty(taskName);
         Assumed.NotNullOrEmpty(taskLocation);
@@ -192,7 +213,7 @@ internal class TaskHostConfiguration : INodePacket
         _warningsAsErrors = warningsAsErrors;
         _warningsNotAsErrors = warningsNotAsErrors;
         _warningsAsMessages = warningsAsMessages;
-        _preparedTaskId = preparedTaskId;
+        _executionReference = executionReference ?? new TaskHostExecutionReference.Legacy();
 
         if (taskParameters != null)
         {
@@ -232,7 +253,7 @@ internal class TaskHostConfiguration : INodePacket
     /// <param name="warningsAsErrors">A collection of warning codes to be treated as errors.</param>
     /// <param name="warningsNotAsErrors">A collection of warning codes not to be treated as errors.</param>
     /// <param name="warningsAsMessages">A collection of warning codes to be treated as messages.</param>
-    /// <param name="preparedTaskId">The prepared task handle for this TaskHost session, or zero when no task was prepared.</param>
+    /// <param name="executionReference">The execution source selected for this task host request.</param>
     public TaskHostConfiguration(
         int nodeId,
         string startupDirectory,
@@ -255,7 +276,7 @@ internal class TaskHostConfiguration : INodePacket
         ICollection<string> warningsAsErrors,
         ICollection<string> warningsNotAsErrors,
         ICollection<string> warningsAsMessages,
-        long preparedTaskId = 0)
+        TaskHostExecutionReference? executionReference = null)
         : this(
             nodeId,
             startupDirectory,
@@ -277,7 +298,7 @@ internal class TaskHostConfiguration : INodePacket
             warningsAsErrors,
             warningsNotAsErrors,
             warningsAsMessages,
-            preparedTaskId)
+            executionReference)
         => _appDomainSetup = appDomainSetup;
 #endif
 
@@ -430,7 +451,7 @@ internal class TaskHostConfiguration : INodePacket
 
     public ICollection<string> WarningsAsMessages => _warningsAsMessages;
 
-    internal long PreparedTaskId => _preparedTaskId;
+    internal TaskHostExecutionReference ExecutionReference => _executionReference;
 
     /// <summary>
     /// Translates the packet to/from binary form.
@@ -438,6 +459,13 @@ internal class TaskHostConfiguration : INodePacket
     /// <param name="translator">The translator to use.</param>
     public void Translate(ITranslator translator)
     {
+        if (translator.Mode == TranslationDirection.WriteToStream
+            && translator.NegotiatedPacketVersion < NodePacketTypeExtensions.TaskPreparationMinVersion
+            && _executionReference is TaskHostExecutionReference.Prepared)
+        {
+            throw new InvalidOperationException("Prepared task execution requires packet version 9 or later.");
+        }
+
         translator.Translate(ref _nodeId);
         translator.Translate(ref _startupDirectory);
         TranslateBuildProcessEnvironment(translator);
@@ -503,7 +531,50 @@ internal class TaskHostConfiguration : INodePacket
 
         if (translator.NegotiatedPacketVersion >= NodePacketTypeExtensions.TaskPreparationMinVersion)
         {
-            translator.Translate(ref _preparedTaskId);
+            byte discriminator = _executionReference switch
+            {
+                TaskHostExecutionReference.Legacy => 0,
+                TaskHostExecutionReference.Prepared => 1,
+            };
+            translator.Translate(ref discriminator);
+
+            switch (discriminator)
+            {
+                case 0:
+                    if (translator.Mode == TranslationDirection.ReadFromStream)
+                    {
+                        _executionReference = new TaskHostExecutionReference.Legacy();
+                    }
+
+                    break;
+
+                case 1:
+                    long handle = _executionReference is TaskHostExecutionReference.Prepared prepared
+                        ? prepared.Handle
+                        : 0;
+                    translator.Translate(ref handle);
+                    if (translator.Mode == TranslationDirection.ReadFromStream)
+                    {
+                        if (handle <= 0)
+                        {
+                            throw new InvalidDataException("The prepared TaskHost execution reference contains an invalid handle.");
+                        }
+
+                        _executionReference = new TaskHostExecutionReference.Prepared(handle);
+                    }
+
+                    break;
+
+                default:
+                    throw new InvalidDataException("The TaskHost configuration contains an unsupported execution reference.");
+            }
+        }
+        else
+        {
+            if (translator.Mode == TranslationDirection.ReadFromStream)
+            {
+                _executionReference = new TaskHostExecutionReference.Legacy();
+            }
         }
     }
 

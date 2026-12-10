@@ -7,37 +7,33 @@ using System;
 
 namespace Microsoft.Build.BackEnd;
 
-internal enum TaskAssemblyReferenceKind : byte
+internal union TaskAssemblyReference(TaskAssemblyReference.FilePath, TaskAssemblyReference.AssemblyName)
 {
-    FilePath,
-    AssemblyName,
-}
-
-internal sealed record TaskAssemblyReference
-{
-    private TaskAssemblyReference(TaskAssemblyReferenceKind kind, string value)
+    internal string Location => this switch
     {
-        ArgumentException.ThrowIfNullOrEmpty(value);
+        FilePath file => file.Path,
+        AssemblyName assembly => assembly.Name,
+    };
 
-        if (kind is not TaskAssemblyReferenceKind.FilePath and not TaskAssemblyReferenceKind.AssemblyName)
+    internal sealed record FilePath
+    {
+        internal FilePath(string path)
         {
-            throw new ArgumentOutOfRangeException(nameof(kind));
+            ArgumentException.ThrowIfNullOrEmpty(path);
+            Path = path;
         }
 
-        Kind = kind;
-        Value = value;
+        internal string Path { get; }
     }
 
-    internal TaskAssemblyReferenceKind Kind { get; }
+    internal sealed record AssemblyName
+    {
+        internal AssemblyName(string name)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(name);
+            Name = name;
+        }
 
-    internal string Value { get; }
-
-    internal static TaskAssemblyReference FromFilePath(string path)
-        => new(TaskAssemblyReferenceKind.FilePath, path);
-
-    internal static TaskAssemblyReference FromAssemblyName(string name)
-        => new(TaskAssemblyReferenceKind.AssemblyName, name);
-
-    internal static TaskAssemblyReference Create(TaskAssemblyReferenceKind kind, string value)
-        => new(kind, value);
+        internal string Name { get; }
+    }
 }
