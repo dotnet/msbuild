@@ -65,6 +65,19 @@ internal partial class Expander<P, I>
         }
 
         /// <summary>
+        ///  Expands property references in an expression with the normal writer.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static string ExpandPropertiesLeaveEscaped(
+            string expression,
+            IPropertyProvider<P> properties,
+            ExpanderOptions options,
+            IElementLocation elementLocation,
+            PropertiesUseTracker propertiesUseTracker,
+            IFileSystem fileSystem)
+            => ExpandPropertiesLeaveEscaped(expression, properties, options, elementLocation, propertiesUseTracker, fileSystem, default(DefaultExpansionWriter));
+
+        /// <summary>
         ///  Expands property references in an expression and converts the result to a string.
         /// </summary>
         /// <param name="expression">The expression containing property references of the form <c>$(Name)</c>.</param>
@@ -73,6 +86,7 @@ internal partial class Expander<P, I>
         /// <param name="elementLocation">The location used for diagnostics and property-read tracking.</param>
         /// <param name="propertiesUseTracker">The tracker notified when properties are read.</param>
         /// <param name="fileSystem">The file system used by property functions.</param>
+        /// <param name="writer">Expands each property reference.</param>
         /// <returns>
         ///  The expanded expression as an escaped string. Undefined properties and property functions
         ///  returning <see langword="null"/> contribute an empty string.
@@ -80,13 +94,15 @@ internal partial class Expander<P, I>
         /// <remarks>
         ///  The returned value remains escaped and may require unescaping by the caller.
         /// </remarks>
-        internal static string ExpandPropertiesLeaveEscaped(
+        internal static string ExpandPropertiesLeaveEscaped<TWriter>(
             string expression,
             IPropertyProvider<P> properties,
             ExpanderOptions options,
             IElementLocation elementLocation,
             PropertiesUseTracker propertiesUseTracker,
-            IFileSystem fileSystem)
+            IFileSystem fileSystem,
+            TWriter writer)
+            where TWriter : struct, IExpansionWriter
         {
             if ((options & ExpanderOptions.ExpandProperties) == 0 || expression.IsNullOrEmpty())
             {
@@ -107,8 +123,8 @@ internal partial class Expander<P, I>
             PropertyExpander expander = new(properties, options, elementLocation, propertiesUseTracker, fileSystem);
 
             object result = markerIndex == 0 && (flags & PropertyReferenceFlags.EndsExpression) != 0
-                ? expander.ExpandSingleProperty(expression, flags)
-                : expander.ExpandPropertyValues(expression, markerIndex, bodyLength, flags);
+                ? expander.ExpandSingleProperty(expression, flags, writer)
+                : expander.ExpandPropertyValues(expression, markerIndex, bodyLength, flags, writer);
 
             return PropertyValueConverter.ToString(result);
         }
@@ -179,8 +195,8 @@ internal partial class Expander<P, I>
                 PropertyExpander expander = new(properties, options, elementLocation, propertiesUseTracker, fileSystem);
 
                 return markerIndex == 0 && (flags & PropertyReferenceFlags.EndsExpression) != 0
-                    ? expander.ExpandSingleProperty(expression, flags)
-                    : expander.ExpandPropertyValues(expression, markerIndex, bodyLength, flags);
+                    ? expander.ExpandSingleProperty(expression, flags, default(DefaultExpansionWriter))
+                    : expander.ExpandPropertyValues(expression, markerIndex, bodyLength, flags, default(DefaultExpansionWriter));
             }
         }
 
@@ -268,10 +284,12 @@ internal partial class Expander<P, I>
         /// </summary>
         /// <param name="expression">The complete property-reference expression.</param>
         /// <param name="flags">The characteristics discovered while scanning the property reference.</param>
+        /// <param name="writer">Expands the property reference.</param>
         /// <returns>
         ///  The expanded value, preserving its type when it is not a string.
         /// </returns>
-        private object ExpandSingleProperty(string expression, PropertyReferenceFlags flags)
+        private object ExpandSingleProperty<TWriter>(string expression, PropertyReferenceFlags flags, TWriter writer)
+            where TWriter : struct, IExpansionWriter
         {
             Debug.Assert((flags & PropertyReferenceFlags.EndsExpression) != 0, $"{PropertyReferenceFlags.EndsExpression} must be set.");
 
@@ -287,7 +305,7 @@ internal partial class Expander<P, I>
                 return string.Empty;
             }
 
-            object propertyValue = ExpandProperty(expression, startIndex: 2, length: expression.Length - 3, flags);
+            object propertyValue = writer.ExpandPropertyReference(in this, expression, startIndex: 2, length: expression.Length - 3, flags);
 
             if (propertyValue is null)
             {
@@ -315,10 +333,12 @@ internal partial class Expander<P, I>
         /// <param name="markerIndex">The zero-based index of the first <c>$(</c> marker.</param>
         /// <param name="bodyLength">The length of the first property body.</param>
         /// <param name="flags">The characteristics discovered while scanning the first property reference.</param>
+        /// <param name="writer">Expands each property reference.</param>
         /// <returns>
         ///  The concatenated expanded value.
         /// </returns>
-        private object ExpandPropertyValues(string expression, int markerIndex, int bodyLength, PropertyReferenceFlags flags)
+        private object ExpandPropertyValues<TWriter>(string expression, int markerIndex, int bodyLength, PropertyReferenceFlags flags, TWriter writer)
+            where TWriter : struct, IExpansionWriter
         {
             Debug.Assert(markerIndex > 0 || markerIndex + bodyLength + 3 < expression.Length);
 
@@ -345,7 +365,7 @@ internal partial class Expander<P, I>
 
                 int startIndex = markerIndex + 2;
 
-                object propertyValue = ExpandProperty(expression, startIndex, bodyLength, flags);
+                object propertyValue = writer.ExpandPropertyReference(in this, expression, startIndex, bodyLength, flags);
 
                 if (propertyValue != null)
                 {
@@ -385,7 +405,7 @@ internal partial class Expander<P, I>
         /// <returns>
         ///  The expanded property value.
         /// </returns>
-        private object ExpandProperty(string expression, int startIndex, int length, PropertyReferenceFlags flags)
+        internal object ExpandProperty(string expression, int startIndex, int length, PropertyReferenceFlags flags)
         {
             if (length == 0)
             {

@@ -16,8 +16,10 @@ using Microsoft.Build.Evaluation;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
+using Shouldly;
 using Xunit;
 using ElementLocation = Microsoft.Build.Construction.ElementLocation;
+using InvalidProjectFileException = Microsoft.Build.Exceptions.InvalidProjectFileException;
 
 #nullable disable
 
@@ -197,6 +199,40 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 Assert.Equal("Bar", depsEnum.Current.TargetName);
                 depsEnum.MoveNext();
                 Assert.Equal("Foo", depsEnum.Current.TargetName);
+        }
+
+        /// <summary>
+        /// During precompute, a target can batch over precompute items but not over compute-phase items, because its batches
+        /// are graph nodes whose number must be known during precompute.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TargetBatchingOverComputePhaseItemsIsAnError(bool isComputePhase)
+        {
+            string projectFileContents = ObjectModelHelpers.CleanupFileContents(@"
+                <Project ToolsVersion='msbuilddefaulttoolsversion'>
+                    <ItemGroup>
+                        <Compile Include='b.cs' />
+                    </ItemGroup>
+                    <Target Name='Batched' Outputs='%(Compile.Identity)' />
+                </Project>");
+
+            using ProjectFromString projectFromString = new(projectFileContents);
+            ProjectInstance project = projectFromString.Project.CreateProjectInstance();
+            TargetEntry entry = CreateStandardTargetEntry(project, "Batched");
+            entry.GetDependencies(GetProjectLoggingContext(entry.RequestEntry));
+
+            ComputePhaseState state = entry.Lookup.ComputePhaseState = new ComputePhaseState();
+            if (isComputePhase)
+            {
+                state.MarkItemType("Compile", project.GetItems("Compile"));
+                Should.Throw<InvalidProjectFileException>(() => ExecuteEntry(project, entry)).ErrorCode.ShouldBe("MSBPC0007");
+            }
+            else
+            {
+                ExecuteEntry(project, entry);
+            }
         }
 
         /// <summary>

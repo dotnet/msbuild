@@ -21,6 +21,16 @@ public class MessageParserTests
     }
 
     [Theory]
+    [InlineData("MSBPC0001: This is a message.")] // precompute code
+    [InlineData("  MSBPC0001:This is a message.")] // whitespace rules are the same as for other codes
+    public void TryParseMSBuildCode_PrecomputeCode(string input)
+    {
+        MessageParser.TryParseMSBuildCode(input, out string? code, out string? message).ShouldBeTrue();
+        code.ShouldBe("MSBPC0001");
+        message.ShouldBe("This is a message.");
+    }
+
+    [Theory]
     [InlineData("MSB7007:")] // code with no message yields an empty message
     [InlineData("MSB7007:   ")] // code followed by only whitespace yields an empty message
     public void TryParseMSBuildCode_CodeOnly(string input)
@@ -39,6 +49,9 @@ public class MessageParserTests
     [InlineData("7001MSB: This is a message.")] // digits before MSB prefix is not ok
     [InlineData("MSB564B: This is a message.")] // mixing letters and digits is not ok
     [InlineData("msb1001: This is a message.")] // lowercase code is not ok
+    [InlineData("MSBPC001: This is a message.")] // precompute code with less than 4 digits is not ok
+    [InlineData("MSBP0001: This is a message.")] // partial precompute prefix is not ok
+    [InlineData("MSBPC: This is a message.")] // precompute code without digits is not ok
     public void TryParseMSBuildCode_InvalidCode(string input)
     {
         MessageParser.TryParseMSBuildCode(input, out string? code, out string? message).ShouldBeFalse();

@@ -149,6 +149,8 @@
     <Compile Include="Evaluation\Expander.Function.cs" />
     <Compile Include="Evaluation\Expander.FunctionBuilder.cs" />
     <Compile Include="Evaluation\Expander.ItemExpander.cs" />
+    <Compile Include="Evaluation\Expander.ExpansionWriter.cs" />
+    <Compile Include="Evaluation\Expander.PrecomputePhase.cs" />
     <Compile Include="Evaluation\Expander.PropertyExpander.PropertyReferenceFlags.cs" />
     <Compile Include="Evaluation\Expander.TransformEntry.cs" />
     <Compile Include="Evaluation\Expander.ItemExpander.Transforms.cs" />
@@ -335,6 +337,9 @@
     <Compile Include="BackEnd\Components\RequestBuilder\ITargetBuilder.cs" />
     <Compile Include="BackEnd\Components\RequestBuilder\ITaskBuilder.cs" />
     <Compile Include="BackEnd\Components\RequestBuilder\ItemBucket.cs" />
+    <Compile Include="BackEnd\Components\RequestBuilder\ComputeNode.cs" />
+    <Compile Include="BackEnd\Components\RequestBuilder\ComputePhaseState.cs" />
+    <Compile Include="BackEnd\Components\RequestBuilder\ComputeStepCapture.cs" />
     <Compile Include="BackEnd\Components\RequestBuilder\Lookup.cs" />
     <Compile Include="BackEnd\Components\RequestBuilder\RequestBuilder.cs" />
     <Compile Include="BackEnd\Components\RequestBuilder\TargetBuilder.cs" />

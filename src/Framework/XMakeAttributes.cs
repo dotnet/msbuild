@@ -66,6 +66,8 @@ namespace Microsoft.Build.Shared
         internal const string evaluate = "Evaluate";
         internal const string label = "Label";
         internal const string returns = "Returns";
+        internal const string phasePrecompute = "Precompute";
+        internal const string phaseCompute = "Compute";
 
         // Obsolete
         internal const string requiredRuntime = "RequiredRuntime";

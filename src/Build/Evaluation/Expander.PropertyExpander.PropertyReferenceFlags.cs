@@ -13,7 +13,7 @@ internal partial class Expander<P, I>
         ///  Describes characteristics discovered while scanning a property reference.
         /// </summary>
         [Flags]
-        private enum PropertyReferenceFlags
+        internal enum PropertyReferenceFlags
         {
             /// <summary>
             ///  The property body contains no syntax that requires specialized expansion.
