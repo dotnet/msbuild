@@ -632,6 +632,11 @@
         <target state="translated">MSB4234: 잘못된 이진 로거 이벤트 필터: "{0}". 로거당 한 번씩 Exclude=를 지정하고 뒤에 쉼표로 구분된 이벤트 종류 이름을 지정하십시오. 비어 있음, 숫자, 알 수 없음, 보조 및 보호된 수명 주기 종류는 허용되지 않습니다. ProjectEvaluationStarted와 ProjectEvaluationFinished를 함께 제외하거나 둘 다 제외하지 마세요.</target>
         <note>{StrBegin="MSB4234: "}Do not localize Exclude= or the event kind names.</note>
       </trans-unit>
+      <trans-unit id="InvalidPrecomputePath">
+        <source>MSBPC0008: The {0} path "{1}" on target "{2}" could not be normalized. {3}</source>
+        <target state="new">MSBPC0008: The {0} path "{1}" on target "{2}" could not be normalized. {3}</target>
+        <note>{StrBegin="MSBPC0008: "}UE: {0} is "input" or "output". {1} is the evaluated path. {2} is the target name. {3} is the path exception message.</note>
+      </trans-unit>
       <trans-unit id="InvalidVersionFormat">
         <source>Version string was not in a correct format.</source>
         <target state="translated">버전 문자열의 형식이 잘못되었습니다.</target>
