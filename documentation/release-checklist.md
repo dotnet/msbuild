@@ -285,7 +285,7 @@ Steps are **mostly parallel** unless noted.
   - [ ] **5.1d** Queue [`msbuild-nuget-release`](https://dev.azure.com/dnceng/internal/_build?definitionId=1700) with `msbuildBuildId` = the build id from 5.1b. Set `validateOnly` to `true` for a dry run, then `false` to publish. Retrying a failed run is rejected; queue a new run instead.
   - [ ] **5.1e** Verify all seven packages list `{{THIS_RELEASE_EXACT_VERSION}}` on nuget.org, e.g. `https://api.nuget.org/v3-flatcontainer/microsoft.build/index.json`. Record the publish run in **Release Output**.
 
-- [ ] **5.2** Publish docs. **Start only after 5.1e confirms the packages are on nuget.org.** The vendor generates the docs from the published NuGet packages, so a ticket filed earlier has nothing to build from (18.12: packages published, then ticket [643572](https://dev.azure.com/msft-skilling/Content/_workitems/edit/643572) filed the same day).
+- [ ] **5.2** Publish docs. **Start only after 5.1e confirms the packages are on nuget.org.** The vendor generates the docs from the published NuGet packages, so a ticket filed earlier has nothing to build from.
 
   > **How publishing works:** The reference-publishing vendor team generates Microsoft Learn reference pages from the shipped MSBuild assemblies/xmldoc and then sends us a docs-repo PR with the regenerated content.
 
@@ -296,7 +296,7 @@ Steps are **mostly parallel** unless noted.
   `git fetch upstream --tags && git tag --list 'v{{PREVIOUS_RELEASE_EXACT_VERSION}}'` \
   _(Assumes `upstream` is configured as the `dotnet/msbuild` remote. If not: `git remote add upstream https://github.com/dotnet/msbuild.git`.)_ \
   If the tag is missing (e.g. the previous release was never tagged), create and push it **first**.
-  - [ ] **5.3b** **Identify the commit to tag.** It is the source commit of the exact build chosen in **5.1b**: the shipped commit's build, or its infra-only fallback. Never a newer build with the same `VersionPrefix`. Find the SHA in that build run's "Source version" field on the pipeline page.
+  - [ ] **5.3b** **Identify the commit to tag.** It is the source commit of the build identified in **5.1b** (the build that produced `{{THIS_RELEASE_EXACT_VERSION}}`). Find the SHA in that build run's "Source version" field on the pipeline page.
   - [ ] **5.3c** Tag this release and push:
     ```
     git tag v{{THIS_RELEASE_EXACT_VERSION}} <commit identified in 5.3b>
