@@ -61,6 +61,85 @@ public class RemoteTaskDescriptor_Tests
     }
 
     [Fact]
+    public void TaskHostPrepareTaskRequest_RoundTripsIdentityAndDescriptorVersionRange()
+    {
+        TaskHostPrepareTaskRequest request = new(
+            requestId: 42,
+            taskName: "ExampleTask",
+            assemblyLocation: @"C:\Tasks\Example.Tasks.dll",
+            minimumDescriptorVersion: 1,
+            maximumDescriptorVersion: 3);
+
+        ((ITranslatable)request).Translate(TranslationHelpers.GetWriteTranslator());
+        TaskHostPrepareTaskRequest deserialized =
+            (TaskHostPrepareTaskRequest)TaskHostPrepareTaskRequest.FactoryForDeserialization(TranslationHelpers.GetReadTranslator());
+
+        deserialized.RequestId.ShouldBe(request.RequestId);
+        deserialized.TaskName.ShouldBe(request.TaskName);
+        deserialized.AssemblyLocation.ShouldBe(request.AssemblyLocation);
+        deserialized.MinimumDescriptorVersion.ShouldBe((byte)1);
+        deserialized.MaximumDescriptorVersion.ShouldBe((byte)3);
+        NodePacketTypeExtensions.TaskPreparationMinVersion.ShouldBe((byte)9);
+        NodePacketTypeExtensions.PacketVersion.ShouldBe(NodePacketTypeExtensions.TaskPreparationMinVersion);
+        ((byte)request.Type).ShouldBe((byte)0x17);
+    }
+
+    [Fact]
+    public void TaskHostPrepareTaskResponse_RoundTripsPreparedDescriptorAndHandle()
+    {
+        RemoteTaskDescriptor descriptor = new(
+            taskName: "ExampleTask",
+            taskTypeName: "Example.Tasks.ExampleTask",
+            assemblyPath: @"C:\Tasks\Example.Tasks.dll",
+            moduleVersionId: "7d17654e-a5c6-40ce-a8c0-7de1de8de88f",
+            parameters: []);
+        TaskHostPrepareTaskResponse response = new(42, 17, descriptor);
+
+        ((ITranslatable)response).Translate(TranslationHelpers.GetWriteTranslator());
+        TaskHostPrepareTaskResponse deserialized =
+            (TaskHostPrepareTaskResponse)TaskHostPrepareTaskResponse.FactoryForDeserialization(TranslationHelpers.GetReadTranslator());
+
+        deserialized.RequestId.ShouldBe(42);
+        deserialized.PreparedTaskId.ShouldBe(17);
+        deserialized.Descriptor.ShouldNotBeNull();
+        deserialized.Descriptor!.TaskTypeName.ShouldBe(descriptor.TaskTypeName);
+        deserialized.ErrorCode.ShouldBeEmpty();
+        deserialized.ErrorArguments.ShouldBeEmpty();
+        ((byte)response.Type).ShouldBe((byte)0x18);
+    }
+
+    [Fact]
+    public void TaskHostPrepareTaskResponse_RoundTripsStructuredFailure()
+    {
+        TaskHostPrepareTaskResponse response = new(
+            42,
+            "TaskInstantiationFailureError",
+            ["ExampleTask", @"C:\Tasks\Example.Tasks.dll", string.Empty]);
+
+        ((ITranslatable)response).Translate(TranslationHelpers.GetWriteTranslator());
+        TaskHostPrepareTaskResponse deserialized =
+            (TaskHostPrepareTaskResponse)TaskHostPrepareTaskResponse.FactoryForDeserialization(TranslationHelpers.GetReadTranslator());
+
+        deserialized.RequestId.ShouldBe(42);
+        deserialized.PreparedTaskId.ShouldBe(0);
+        deserialized.Descriptor.ShouldBeNull();
+        deserialized.ErrorCode.ShouldBe("TaskInstantiationFailureError");
+        deserialized.ErrorArguments.ShouldBe(["ExampleTask", @"C:\Tasks\Example.Tasks.dll", string.Empty]);
+    }
+
+    [Fact]
+    public void TaskHostPrepareTaskResponse_RejectsIncompleteFailureBeforeWriting()
+    {
+        using MemoryStream stream = new();
+        using ITranslator writer = BinaryTranslator.GetWriteTranslator(stream);
+        TaskHostPrepareTaskResponse response = new();
+
+        Should.Throw<InvalidDataException>(() => response.Translate(writer));
+
+        stream.Length.ShouldBe(0);
+    }
+
+    [Fact]
     public void RemoteTaskParameterDescriptor_RejectsUnknownKinds()
     {
         Should.Throw<InvalidDataException>(() =>

@@ -1,0 +1,80 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+#nullable enable
+
+using System;
+using System.IO;
+using System.Linq;
+using Microsoft.Build.BackEnd;
+using Microsoft.Build.Framework;
+using Microsoft.Build.Shared;
+using Shouldly;
+using Xunit;
+
+namespace Microsoft.Build.CommandLine.UnitTests;
+
+public sealed class RemoteTaskDescriptorBuilder_Tests
+{
+    [Fact]
+    public void Create_DescribesTaskParametersWithoutRetainingRuntimeTypes()
+    {
+        Type taskType = typeof(DescriptorTask);
+        var assembly = taskType.Assembly;
+        LoadedType loadedType = new(
+            taskType,
+            AssemblyLoadInfo.Create(null, assembly.Location),
+            assembly,
+            typeof(ITaskItem));
+
+        RemoteTaskDescriptor descriptor = RemoteTaskDescriptorBuilder.Create("ExampleTask", loadedType);
+
+        descriptor.TaskName.ShouldBe("ExampleTask");
+        descriptor.TaskTypeName.ShouldBe(taskType.FullName);
+        descriptor.AssemblyPath.ShouldBe(loadedType.Path);
+        descriptor.ModuleVersionId.ShouldBe(assembly.ManifestModule.ModuleVersionId.ToString("D"));
+        descriptor.Parameters.Count.ShouldBe(9);
+
+        GetParameter(descriptor, nameof(DescriptorTask.Names)).ShouldSatisfyAllConditions(
+            parameter => parameter.Kind.ShouldBe(RemoteTaskParameterKind.String),
+            parameter => parameter.Flags.ShouldBe(RemoteTaskParameterFlags.Vector | RemoteTaskParameterFlags.Required));
+        GetParameter(descriptor, nameof(DescriptorTask.Items)).ShouldSatisfyAllConditions(
+            parameter => parameter.Kind.ShouldBe(RemoteTaskParameterKind.TaskItem),
+            parameter => parameter.Flags.ShouldBe(RemoteTaskParameterFlags.Vector | RemoteTaskParameterFlags.Output));
+        GetParameter(descriptor, nameof(DescriptorTask.TypedItem)).Kind.ShouldBe(RemoteTaskParameterKind.CustomItem);
+        GetParameter(descriptor, nameof(DescriptorTask.Location)).Kind.ShouldBe(RemoteTaskParameterKind.Path);
+        GetParameter(descriptor, nameof(DescriptorTask.Count)).Kind.ShouldBe(RemoteTaskParameterKind.Primitive);
+        GetParameter(descriptor, nameof(DescriptorTask.Mode)).Kind.ShouldBe(RemoteTaskParameterKind.Enum);
+        GetParameter(descriptor, nameof(DescriptorTask.Unsupported)).Kind.ShouldBe(RemoteTaskParameterKind.Unsupported);
+        GetParameter(descriptor, nameof(DescriptorTask.ReadOnly)).Flags.ShouldBe(RemoteTaskParameterFlags.ReadOnly);
+        GetParameter(descriptor, nameof(DescriptorTask.Matrix)).ShouldSatisfyAllConditions(
+            parameter => parameter.Kind.ShouldBe(RemoteTaskParameterKind.Unsupported),
+            parameter => parameter.Flags.ShouldBe(RemoteTaskParameterFlags.Vector));
+    }
+
+    private static RemoteTaskParameterDescriptor GetParameter(RemoteTaskDescriptor descriptor, string name)
+        => descriptor.Parameters.Single(parameter => parameter.Name == name);
+
+    public sealed class DescriptorTask
+    {
+        [Required]
+        public string[] Names { get; set; } = [];
+
+        [Output]
+        public ITaskItem[] Items { get; set; } = [];
+
+        public ITaskItem<int> TypedItem { get; set; } = new TaskItem<int>();
+
+        public FileInfo Location { get; set; } = new("file.txt");
+
+        public int Count { get; set; }
+
+        public DayOfWeek Mode { get; set; }
+
+        public Guid Unsupported { get; set; }
+
+        public string ReadOnly => string.Empty;
+
+        public int[,] Matrix { get; set; } = new int[0, 0];
+    }
+}

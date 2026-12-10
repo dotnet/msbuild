@@ -30,7 +30,7 @@ namespace Microsoft.Build.CommandLine
     /// <summary>
     /// This class represents an implementation of INode for out-of-proc node for hosting tasks.
     /// </summary>
-    internal class OutOfProcTaskHostNode :
+    internal partial class OutOfProcTaskHostNode :
 #if FEATURE_APPDOMAIN
         MarshalByRefObject,
 #endif
@@ -286,6 +286,7 @@ namespace Microsoft.Build.CommandLine
             INodePacketFactory thisINodePacketFactory = (INodePacketFactory)this;
 
             thisINodePacketFactory.RegisterPacketHandler(NodePacketType.TaskHostConfiguration, TaskHostConfiguration.FactoryForDeserialization, this);
+            thisINodePacketFactory.RegisterPacketHandler(NodePacketType.TaskHostPrepareTaskRequest, TaskHostPrepareTaskRequest.FactoryForDeserialization, this);
             thisINodePacketFactory.RegisterPacketHandler(NodePacketType.TaskHostTaskCancelled, TaskHostTaskCancelled.FactoryForDeserialization, this);
             thisINodePacketFactory.RegisterPacketHandler(NodePacketType.NodeBuildComplete, NodeBuildComplete.FactoryForDeserialization, this);
             thisINodePacketFactory.RegisterPacketHandler(NodePacketType.TaskHostIsRunningMultipleNodesResponse, TaskHostIsRunningMultipleNodesResponse.FactoryForDeserialization, this);
@@ -964,6 +965,9 @@ namespace Microsoft.Build.CommandLine
             {
                 case NodePacketType.TaskHostConfiguration:
                     HandleTaskHostConfiguration(packet as TaskHostConfiguration);
+                    break;
+                case NodePacketType.TaskHostPrepareTaskRequest:
+                    HandleTaskHostPrepareTaskRequest(packet);
                     break;
                 case NodePacketType.TaskHostTaskCancelled:
                     _taskCancelledEvent.Set();
