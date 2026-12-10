@@ -113,7 +113,8 @@ Each attribute of compute work is expanded as far as possible in two phases:
 
 In the examples below, `PFoo` and `PBar` are precompute properties or items and `CFoo` is compute-phase; the prefixes are only for readability.
 A value is *plain* if compute-phase expansion cannot read syntax in it (see [Temporaries](#temporaries)).
-A *temporary*, such as `__PFoo`, is a compute-phase property or item that precompute creates in the node and initializes to a precompute value, so compute-phase expansion can read that value as a normal build would.
+A *temporary*, such as `__PFoo`, is a compute-phase property or item that precompute creates in the project and initializes to a precompute value, so compute-phase expansion can read that value as a normal build would.
+Like any compute-phase value, it flows to the nodes that read it.
 
 | Expression in compute work | Precompute-phase result |
 | --- | --- |
@@ -144,12 +145,12 @@ Work that must observe files produced during compute, such as `Exists()` or `%(M
 Compute-phase expansion rescans the precompute-phase result, which a normal build never does with a substituted value, so precompute-phase expansion writes a precompute value as text only when compute-phase expansion cannot read syntax in it:
 
 1. A precompute property value is written as text if it is plain: it contains none of `$`, `%`, `@`, or `'`, and does not start with `(`.
-   Any other value is stored in the node as a temporary compute-phase property, and precompute-phase expansion writes a reference to it.
+   Any other value is stored as a temporary compute-phase property, and precompute-phase expansion writes a reference to it.
    Compute-phase expansion substitutes the temporary once, at the stage a normal build substitutes the value, so every character keeps the meaning it has in a normal build.
 2. Every precompute property in a property function left for the compute phase is a temporary, because a normal build parses the function before substituting values.
 3. Values of `%(...)` metadata references resolved by a precompute batch are written as text, with `%` written as `%25` unless it starts a `%XX` escape, and in a condition `'` written as `%27`.
    A normal build expands properties and items after metadata, as precompute-phase expansion does, and never reads a metadata value's `%`, or in a condition its `'`, as syntax.
-4. An item expression of precompute items with no compute-phase reference or temporary is evaluated in the precompute phase, including its transforms and item functions, and replaced by a temporary item type holding its result items, so task parameters that take items, and item operations, receive the items with their metadata.
+4. Outside a condition, an item expression of precompute items with no compute-phase reference or temporary is evaluated in the precompute phase, including its transforms and item functions, and replaced by a temporary item type holding its result items, so task parameters that take items, and item operations, receive the items with their metadata.
    In any other item expression, a precompute item type is replaced by a snapshot of its items.
 5. A temporary property whose value contains item syntax has its precompute item types replaced by snapshots, so compute-phase expansion expands them as the item pass of a normal build would at that point.
    This includes the original precompute value of a property that becomes compute-phase.
@@ -172,7 +173,7 @@ Compute-phase expansion rescans the precompute-phase result, which a normal buil
    When `Refs` becomes compute-phase, its original precompute value is stored as `@(__PReference)`.
    If `CFlag` is false during compute, `Refs` keeps that value, and `Csc` still receives the `Reference` items with their metadata.
 
-A temporary is named `__P` followed by the property or item it holds, such as `__PSchema` for `Schema`, with a suffix if the same name is captured more than once in a node.
+A temporary is named `__P` followed by the property or item it holds, such as `__PSchema` for `Schema`, with a suffix if the same name is captured more than once in the project.
 A temporary captures the value at the point it is read, so a later change to the same name, including the name becoming compute-phase, does not affect it.
 This is similar to [static single-assignment form](https://en.wikipedia.org/wiki/Static_single-assignment_form): each temporary is one version of a name, assigned once.
 Compute-phase properties and items are not renamed this way; they are still modified in place within a node.
@@ -182,14 +183,13 @@ Compute-phase properties and items are not renamed this way; they are still modi
 The phase of the whole element determines when its condition is evaluated and when its wildcards are expanded.
 
 - A precompute element's condition is evaluated during precompute; reading a compute-phase value is an error.
-- A compute element's condition goes through precompute-phase expansion.
-  If the result reads no compute-phase value, it is evaluated during precompute: false drops the element, true removes the condition.
-  Otherwise the whole condition is evaluated during compute, with normal short-circuit semantics.
+- A compute element's condition is always evaluated during compute, with normal short-circuit semantics, even if it reads no compute-phase value, so it sees files produced during compute.
 
-Alternatives under consideration:
+In a compute element's condition, precompute-phase expansion only substitutes values, so nothing in the condition is evaluated during precompute:
 
-- A compute element's condition is always evaluated during compute, even if it reads no compute-phase value.
-- New syntax or a property forces a condition into the compute phase, while other conditions follow the rules above.
+- property functions, transforms, and item functions are left for compute, with precompute properties inside them replaced by temporaries;
+- a precompute item type is replaced by a snapshot;
+- a precompute property or precompute batch metadata value outside quotes is always a temporary, so its value stays one operand.
 
 ### Compute Nodes and Values
 
@@ -218,7 +218,7 @@ A missing value is an error; a produced empty value is valid.
 ### Compute Execution
 
 The node executor imports the compute-phase values the node consumes.
-It initializes the node's temporaries, then runs each step's compute-phase expansion: it evaluates the remaining condition and runs the task or the property or item operation with the normal code.
+It then runs each step's compute-phase expansion: it evaluates the remaining condition and runs the task or the property or item operation with the normal code.
 Items created during compute receive the project's item definitions, captured during precompute.
 The node then exports the values it produces.
 
@@ -287,7 +287,7 @@ References:     @(GenRefs)
 OutputAssembly: bin\app.dll
 ```
 
-The condition reads `GenManifest`, which precompute-phase expansion records as a compute-phase reference, so it is evaluated during compute.
+`Csc` is a compute task, so its condition is evaluated during compute.
 
 #### Graph
 
@@ -320,7 +320,7 @@ The following table summarizes what compute work supports when precompute is ena
 | Property functions, transforms, item functions on compute-phase values | Yes | Run by the normal expander in the compute phase |
 | Wildcards in compute item operations | Yes | Expanded in the compute phase, so they see files produced during compute |
 | Compute item `Remove`, metadata-only modifications, and item modifiers | Yes | Compute-phase expansion runs `ItemGroupIntrinsicTask` unchanged |
-| Conditions reading compute-phase values | Yes | Evaluated whole during compute |
+| Conditions on compute elements | Yes | Evaluated whole during compute |
 | Task and operation batching over precompute items | Yes | Resolved during precompute |
 | Task and operation batching over compute-phase items only | Yes | Done in the compute phase |
 | Batching over both precompute and compute-phase items | No | Buckets would mix values from both phases |
@@ -333,7 +333,7 @@ Target batching over compute-phase items could later be supported with a contain
 
 Other differences from a normal build:
 
-- A condition that reads a compute-phase value is evaluated whole during compute and is never partially evaluated during precompute, so it still produces a compute step even if a precompute part would make it false.
+- A compute element's condition is evaluated whole during compute and is never partially evaluated during precompute, so the element still produces a compute step even if a precompute part would make it false.
   The existing condition nodes only evaluate to true or false, and partial evaluation needs an unknown result.
   A possible improvement is to walk only the `and`, `or`, and `not` nodes of the parsed condition, evaluate subtrees that read no compute-phase value with the existing code, and drop the step if the result is false, keeping the original condition text otherwise.
 
@@ -368,6 +368,7 @@ Precompute-phase expansion is the existing expander with a new precompute-phase 
 - The item pass leaves an item expression over a compute-phase item type, or containing a compute-phase reference or temporary, as its text, with a precompute item type replaced by a snapshot.
   After the property pass, the only `$(` left is a compute-phase reference or a temporary, so this is read from the text.
   Any other item expression, including its transforms and item functions, is evaluated and replaced by a reference to a temporary holding its result items.
+- In a compute element's condition, nothing is evaluated: property functions are left as text with precompute properties inside them replaced by temporaries, precompute item types are replaced by snapshots, and precompute properties and batch metadata outside quotes are temporaries (see [Conditions](#conditions)).
 
 The property and item passes take a writer, `IExpansionWriter`, that decides what each part of the expression writes.
 A normal build uses a writer that does exactly what the passes did before, so its code is unchanged.
@@ -400,10 +401,10 @@ A compute step is the element's existing instance with its attributes replaced b
 - item operations use `ProjectItemGroupTaskItemInstance`;
 - tasks use `ProjectTaskInstance`, with each parameter's precompute-phase result.
 
-Each step keeps its condition, if it was not resolved during precompute, and its source locations.
+Each step keeps its condition and its source locations.
 Bucket metadata from precompute batching is substituted in the precompute phase, so steps carry no batching state.
 
-The node payload holds its steps, its temporaries as `ProjectPropertyInstance` and `ProjectItemInstance` values, the compute-phase values it imports, an item definition table for the item types it creates, and the project's defining file.
+The node payload holds its steps, the compute-phase values it imports, including temporaries, as `ProjectPropertyInstance` and `ProjectItemInstance` values, an item definition table for the item types it creates, and the project's defining file.
 All of these already implement `ITranslatable`.
 
 Precompute-phase expansion records each compute-phase property and item it leaves in a step's result; the node depends on their producers.
@@ -411,7 +412,7 @@ A reference that compute-phase expansion skips, such as one in a short-circuited
 
 ### Compute Execution
 
-During compute, the node builds a `Lookup` from its temporaries and imports.
+During compute, the node builds a `Lookup` from its imports.
 It runs each step with the normal code: `PropertyGroupIntrinsicTask` or `ItemGroupIntrinsicTask` for property and item operations, and normal parameter expansion and binding for tasks.
 Items created during compute look up their item definitions by item type, as they would in the project instance.
 The node then exports the values it produces.
