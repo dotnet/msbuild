@@ -31,6 +31,8 @@ public sealed class GlobExpander_Tests(ITestOutputHelper output)
     [InlineData("./**/*.props;**/*.props;**/*.targets")]
     [InlineData("Assets/../**/*.props;**/*.targets")]
     [InlineData("./**/*.props;./**/*.targets")]
+    [InlineData("Assets/styles/**/*.props;build/**/*.targets;Assets/**/*.svg;**/*.targets;build/generated/**")]
+    [InlineData("build/generated/**;Assets/styles/**;build/**/*.targets")]
     public void MatchesIndividualExpansionForEveryFragment(string include)
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
@@ -118,20 +120,34 @@ public sealed class GlobExpander_Tests(ITestOutputHelper output)
         }
     }
 
-    [Fact]
-    public void WholePathGlobPreservesDotSegmentMatchingAndCachedResults()
+    [Theory]
+    [InlineData("**/styles/./*.props", "Assets/styles/theme.props")]
+    [InlineData("**/./**/*.props", "")]
+    [InlineData("**/./**/*.cs", "")]
+    [InlineData("**/./**/*.svg", "")]
+    public void DotSegmentGlobPreservesLegacyMatchingAndCachedResults(string specification, string expectedFile)
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
         string root = CreateTree(env);
-        string[] specifications = [Normalize("**/styles/./*.props"), Normalize("**/*.targets")];
+        string[] specifications = [Normalize(specification), Normalize("**/*.targets")];
         FileMatcher reference = new(FileSystems.Default, fileEntryExpansionCache: new());
         FileMatcher matcher = new(FileSystems.Default, fileEntryExpansionCache: new());
         FileMatcher.GlobExpander expander = new(matcher, root, specifications, null);
         string[] expected = reference.GetFiles(root, specifications[0]).FileList;
 
-        expected.ShouldBe([Normalize("Assets/styles/theme.props")]);
+        if (expectedFile.Length > 0)
+        {
+            expected.ShouldBe([Normalize(expectedFile)]);
+        }
+        else
+        {
+            expected.ShouldBeEmpty();
+        }
+
         matcher.GetFiles(root, specifications[0], globExpander: expander).FileList.ShouldBe(expected);
         matcher.GetFiles(root, specifications[0]).FileList.ShouldBe(expected);
+        matcher.GetFiles(root, specifications[1], globExpander: expander).FileList.ShouldBe(
+            reference.GetFiles(root, specifications[1]).FileList);
     }
 
     [Fact]
@@ -512,6 +528,7 @@ public sealed class GlobExpander_Tests(ITestOutputHelper output)
             "Directory.Build.props",
             "Assets/logo.svg",
             "Assets/styles/theme.props",
+            "Assets/styles/source.cs",
             "Assets/styles/ignored.tmp",
             "build/Common.targets",
             "build/generated/extra.targets",

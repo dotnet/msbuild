@@ -93,6 +93,36 @@ public sealed class SiblingGlobExpansion_Tests : IDisposable
         ]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DotAnchoredSiblingGlobPreservesLegacyItems(bool disableFusion)
+    {
+        _environment.SetEnvironmentVariable(
+            "MSBUILDDISABLEFEATURESFROMVERSION",
+            disableFusion ? ChangeWaves.Wave18_14.ToString() : null);
+        ChangeWaves.ResetStateForTests();
+        ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14).ShouldBe(!disableFusion);
+        const string xml = """
+            <Project>
+              <ItemGroup>
+                <None Include="**/./**/*.cs;**/*.targets" />
+                <Independent Include="**/./**/*.cs" />
+              </ItemGroup>
+            </Project>
+            """;
+        TransientTestProjectWithFiles files = _environment.CreateTestProjectWithFiles(
+            xml,
+            [Normalize("src/source.cs"), Normalize("build/Common.targets")]);
+        using ProjectCollection collection = new();
+        collection.RegisterLogger(new MockLogger(_output));
+        Project project = new(files.ProjectFile, null, null, collection);
+
+        project.GetItems("None").Select(item => item.EvaluatedInclude).ShouldBe(
+            [Normalize("build/Common.targets")]);
+        project.GetItems("Independent").ShouldBeEmpty();
+    }
+
     [Fact]
     public void LazyWildcardRemainsUnexpandedBetweenEagerSiblings()
     {

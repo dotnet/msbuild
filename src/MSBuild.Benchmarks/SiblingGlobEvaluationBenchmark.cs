@@ -72,6 +72,18 @@ public class SiblingGlobEvaluationBenchmark
     [GlobalSetup(Target = nameof(AfterBroadIsolated))]
     public void SetupAfterBroadIsolated() => Setup(enableFusion: true, shared: false, broadFirst: true);
 
+    [GlobalSetup(Target = nameof(BeforeManyRootsIsolated))]
+    public void SetupBeforeManyRootsIsolated() => Setup(enableFusion: false, shared: false, roots: RootMode.Many);
+
+    [GlobalSetup(Target = nameof(AfterManyRootsIsolated))]
+    public void SetupAfterManyRootsIsolated() => Setup(enableFusion: true, shared: false, roots: RootMode.Many);
+
+    [GlobalSetup(Target = nameof(BeforeDisjointRootsIsolated))]
+    public void SetupBeforeDisjointRootsIsolated() => Setup(enableFusion: false, shared: false, roots: RootMode.Disjoint);
+
+    [GlobalSetup(Target = nameof(AfterDisjointRootsIsolated))]
+    public void SetupAfterDisjointRootsIsolated() => Setup(enableFusion: true, shared: false, roots: RootMode.Disjoint);
+
     [IterationSetup(Targets = [nameof(BeforeWarmDirectories), nameof(AfterWarmDirectories), nameof(BeforePartiallyWarm), nameof(AfterPartiallyWarm)])]
     public void PrepareIterationContexts()
     {
@@ -141,6 +153,22 @@ public class SiblingGlobEvaluationBenchmark
     [BenchmarkCategory("BroadIsolated")]
     public int AfterBroadIsolated() => Evaluate(evaluationContext: null);
 
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("ManyRootsIsolated")]
+    public int BeforeManyRootsIsolated() => Evaluate(evaluationContext: null);
+
+    [Benchmark]
+    [BenchmarkCategory("ManyRootsIsolated")]
+    public int AfterManyRootsIsolated() => Evaluate(evaluationContext: null);
+
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("DisjointRootsIsolated")]
+    public int BeforeDisjointRootsIsolated() => Evaluate(evaluationContext: null);
+
+    [Benchmark]
+    [BenchmarkCategory("DisjointRootsIsolated")]
+    public int AfterDisjointRootsIsolated() => Evaluate(evaluationContext: null);
+
     [GlobalCleanup]
     public void Cleanup()
     {
@@ -154,7 +182,7 @@ public class SiblingGlobEvaluationBenchmark
         }
     }
 
-    private void Setup(bool enableFusion, bool shared, bool broadFirst = false, bool manyGlobs = false)
+    private void Setup(bool enableFusion, bool shared, bool broadFirst = false, bool manyGlobs = false, RootMode roots = RootMode.Single)
     {
         _broadFirst = broadFirst;
         _originalDisabledWave = Environment.GetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION");
@@ -165,7 +193,13 @@ public class SiblingGlobEvaluationBenchmark
         Directory.CreateDirectory(_root);
         CreateTree();
         _projectPath = Path.Combine(_root, "evaluation.proj");
-        string includes = broadFirst ? "**/*;Assets/**/*.props" : "Assets/**;**/*.props;**/*.targets";
+        string includes = roots switch
+        {
+            // One broad sibling beside a fixed root per directory, or only disjoint fixed roots.
+            RootMode.Many => "**/*.targets;" + GroupGlobs(),
+            RootMode.Disjoint => GroupGlobs(),
+            _ => broadFirst ? "**/*;Assets/**/*.props" : "Assets/**;**/*.props;**/*.targets",
+        };
         if (manyGlobs)
         {
             includes += ";" + string.Join(";", Enumerable.Range(0, AdditionalWarmGlobs).Select(AdditionalGlob));
@@ -189,7 +223,15 @@ public class SiblingGlobEvaluationBenchmark
 
         SetFusionEnabled(false);
         var before = ReadItems(evaluationContext: null);
-        if (broadFirst)
+        if (roots != RootMode.Single)
+        {
+            expected = before;
+            if (expected.Length != DirectoryCount * NonMatchingFilesPerDirectory / 2 + (roots == RootMode.Many ? 1 : 0))
+            {
+                throw new InvalidOperationException("The fixed-root siblings must match their directories and the broad sibling its targets.");
+            }
+        }
+        else if (broadFirst)
         {
             expected = before;
             if (expected.Length != DirectoryCount * NonMatchingFilesPerDirectory + 5)
@@ -222,6 +264,9 @@ public class SiblingGlobEvaluationBenchmark
     }
 
     private static string AdditionalGlob(int index) => $"Assets/**/*.unused{index}";
+
+    private string GroupGlobs() =>
+        string.Join(";", Enumerable.Range(0, DirectoryCount).Select(index => $"src/group{index:D3}/**/*.groupprops"));
 
     private static void SetFusionEnabled(bool enabled)
     {
@@ -292,10 +337,19 @@ public class SiblingGlobEvaluationBenchmark
             Directory.CreateDirectory(directory);
             for (int fileIndex = 0; fileIndex < NonMatchingFilesPerDirectory; fileIndex++)
             {
-                File.WriteAllText(Path.Combine(directory, $"content{fileIndex:D3}.txt"), string.Empty);
+                // Half the files match the fixed-root siblings without matching the original scenarios' globs.
+                string extension = fileIndex % 2 == 0 ? "txt" : "groupprops";
+                File.WriteAllText(Path.Combine(directory, $"content{fileIndex:D3}.{extension}"), string.Empty);
             }
         }
     }
 
     private static string Normalize(string path) => path.Replace('/', Path.DirectorySeparatorChar);
+
+    private enum RootMode
+    {
+        Single,
+        Many,
+        Disjoint,
+    }
 }

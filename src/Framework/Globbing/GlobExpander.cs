@@ -102,8 +102,9 @@ internal partial class FileMatcher
                     FileMatcherDriver.OptimizedCallback,
                     (state, stripProjectDirectory, matcher, wildcardExcludes, literalExcludes) =>
                     {
-                        // Legacy whole-path searches use different traversal rules as well as matching.
-                        if (selection.Driver == FileMatcherDriver.Legacy && state.SearchData.Filespec is null)
+                        // Legacy whole-path and dot-anchored searches use different traversal rules as well as matching.
+                        if (selection.Driver == FileMatcherDriver.Legacy
+                            && (state.SearchData.Filespec is null || state.SearchData.DirectoryPattern == "."))
                         {
                             return;
                         }
@@ -117,28 +118,125 @@ internal partial class FileMatcher
             }
 
             _completedSpecifications = null;
+            AssignTraversalGroups();
         }
 
-        private void ExpandGroup(Entry requested)
+        /// <summary>
+        /// Groups prepared entries once, so expanding each fragment does not rescan every sibling.
+        /// </summary>
+        private void AssignTraversalGroups()
         {
-            string root = requested.State.BaseDirectory;
+            List<Entry> prepared = [];
             foreach (Entry entry in _entries!.Values)
             {
-                if (entry.Files is null && entry.Matcher is not null
-                    && CanShareTraversal(entry.State.BaseDirectory, root))
+                if (entry.Matcher is not null)
                 {
-                    root = entry.State.BaseDirectory;
+                    prepared.Add(entry);
                 }
             }
 
-            List<Entry> group = [];
-            foreach (Entry entry in _entries.Values)
+            // Parents sort immediately before their descendants, so each traversal group is contiguous.
+            prepared.Sort(static (x, y) => CompareTraversalOrder(x.State.BaseDirectory, y.State.BaseDirectory));
+
+            List<Entry>? group = null;
+            List<Entry>? relativeGroup = null;
+            foreach (Entry entry in prepared)
             {
-                if (entry.Files is null && entry.Matcher is not null
-                    && CanShareTraversal(root, entry.State.BaseDirectory))
+                string baseDirectory = entry.State.BaseDirectory;
+                if (group is not null && CanShareTraversal(group[0].State.BaseDirectory, baseDirectory))
                 {
                     group.Add(entry);
                 }
+                else if (relativeGroup is not null && CanShareTraversal(relativeGroup[0].State.BaseDirectory, baseDirectory))
+                {
+                    relativeGroup.Add(entry);
+                }
+                else
+                {
+                    CompleteTraversalGroup(relativeGroup);
+                    if (group is not null && ContainsRoot(group[0].State.BaseDirectory, baseDirectory))
+                    {
+                        // Roots reached through relative segments get their own group inside the current one.
+                        relativeGroup = [entry];
+                    }
+                    else
+                    {
+                        CompleteTraversalGroup(group);
+                        relativeGroup = null;
+                        group = [entry];
+                    }
+                }
+            }
+
+            CompleteTraversalGroup(relativeGroup);
+            CompleteTraversalGroup(group);
+        }
+
+        private static void CompleteTraversalGroup(List<Entry>? group)
+        {
+            if (group is null)
+            {
+                return;
+            }
+
+            if (group.Count < 2)
+            {
+                group[0].Matcher = null;
+                return;
+            }
+
+            foreach (Entry entry in group)
+            {
+                entry.Group = group;
+            }
+        }
+
+        private static int CompareTraversalOrder(string x, string y)
+        {
+            bool ignoreCase = FileUtilities.PathComparison == StringComparison.OrdinalIgnoreCase;
+            int length = Math.Min(x.Length, y.Length);
+            for (int index = 0; index < length; index++)
+            {
+                char xChar = GetTraversalOrderChar(x[index], ignoreCase);
+                char yChar = GetTraversalOrderChar(y[index], ignoreCase);
+                if (xChar != yChar)
+                {
+                    return xChar.CompareTo(yChar);
+                }
+            }
+
+            return x.Length.CompareTo(y.Length);
+        }
+
+        private static char GetTraversalOrderChar(char value, bool ignoreCase) =>
+            IsDirectorySeparator(value) ? '\0' : ignoreCase ? char.ToUpperInvariant(value) : value;
+
+        private void ExpandGroup(Entry requested)
+        {
+            // Completed siblings may have split the group, so take the remaining subgroup that contains the request.
+            List<Entry> group = [];
+            string? root = null;
+            bool containsRequested = false;
+            foreach (Entry entry in requested.Group!)
+            {
+                if (entry.Files is not null || entry.Matcher is null)
+                {
+                    continue;
+                }
+
+                if (root is null || !CanShareTraversal(root, entry.State.BaseDirectory))
+                {
+                    if (containsRequested)
+                    {
+                        break;
+                    }
+
+                    group.Clear();
+                    root = entry.State.BaseDirectory;
+                }
+
+                group.Add(entry);
+                containsRequested |= entry == requested;
             }
 
             if (group.Count < 2)
@@ -150,10 +248,7 @@ internal partial class FileMatcher
             Search[] searches = CreateSearches(group);
             try
             {
-                if (CanVisitDirectory(root, searches))
-                {
-                    EnumerateGroup(root, searches);
-                }
+                EnumerateGroup(root!, searches);
             }
             catch (Exception exception) when (IsIoRelatedExceptionOrAggregate(exception))
             {
@@ -186,7 +281,7 @@ internal partial class FileMatcher
             Search[] searches = new Search[group.Count];
             for (int index = 0; index < searches.Length; index++)
             {
-                searches[index] = new Search(group[index], projectDirectory!);
+                searches[index] = new Search(group[index], projectDirectory!, index);
             }
 
             return searches;
@@ -197,14 +292,21 @@ internal partial class FileMatcher
 
         private void EnumerateGroup(string root, Search[] searches)
         {
+            Search[]? rootSearches = GetActiveSearches(root, searches);
+            if (rootSearches is null)
+            {
+                return;
+            }
+
             int maxDegree = Math.Max(1, NativeMethods.GetLogicalCoreCount() / 2);
-            List<string> pending = [root];
+            List<(string Directory, Search[] Searches)> pending = [(root, rootSearches)];
             int first = 0;
 
             // Look past common parent directories without serially preparing an unbounded tree.
             while (first < pending.Count && first < maxDegree && pending.Count - first < maxDegree)
             {
-                EnumerateDirectory(pending[first++], searches, pending);
+                (string directory, Search[] directorySearches) = pending[first++];
+                EnumerateDirectory(directory, directorySearches, pending);
             }
 
             int degree = Math.Min(pending.Count - first, maxDegree);
@@ -212,7 +314,7 @@ internal partial class FileMatcher
             {
                 for (int index = first; index < pending.Count; index++)
                 {
-                    EnumerateDirectory(pending[index], searches);
+                    EnumerateDirectory(pending[index].Directory, pending[index].Searches);
                 }
 
                 return;
@@ -224,7 +326,7 @@ internal partial class FileMatcher
                 Search[] localSearches = CreateSearchesForPartition(searches);
                 for (int index = first + partition; index < pending.Count; index += degree)
                 {
-                    EnumerateDirectory(pending[index], localSearches);
+                    EnumerateDirectory(pending[index].Directory, MapToPartition(pending[index].Searches, localSearches));
                 }
 
                 partitions[partition] = localSearches;
@@ -243,7 +345,10 @@ internal partial class FileMatcher
             }
         }
 
-        private void EnumerateDirectory(string directory, Search[] searches, List<string>? pending = null)
+        private void EnumerateDirectory(
+            string directory,
+            Search[] searches,
+            List<(string Directory, Search[] Searches)>? pending = null)
         {
             if (ShouldSkipRecursiveDirectory(directory))
             {
@@ -251,16 +356,35 @@ internal partial class FileMatcher
             }
 
             using BufferScope<int> fileSearches = new(stackalloc int[8], searches.Length);
+            using BufferScope<int> descendantSearches = new(stackalloc int[8], searches.Length);
             int fileSearchCount = 0;
-            bool recurse = false;
+            int descendantSearchCount = 0;
+
+            // Searches whose roots are still below this directory, keyed by the child directory leading to them.
+            Dictionary<string, List<Search>>? searchesByNextDirectory = null;
             for (int index = 0; index < searches.Length; index++)
             {
-                if (searches[index].BeginDirectory(directory, out bool canMatchDescendants))
+                Search search = searches[index];
+                if (search.BeginDirectory(directory, out bool canMatchDescendants, out string? nextRootDirectory))
                 {
                     fileSearches[fileSearchCount++] = index;
                 }
 
-                recurse |= canMatchDescendants;
+                if (nextRootDirectory is not null)
+                {
+                    searchesByNextDirectory ??= new Dictionary<string, List<Search>>(FileUtilities.PathComparer);
+                    if (!searchesByNextDirectory.TryGetValue(nextRootDirectory, out List<Search>? next))
+                    {
+                        next = [];
+                        searchesByNextDirectory.Add(nextRootDirectory, next);
+                    }
+
+                    next.Add(search);
+                }
+                else if (canMatchDescendants)
+                {
+                    descendantSearches[descendantSearchCount++] = index;
+                }
             }
 
             if (fileSearchCount > 0)
@@ -277,38 +401,74 @@ internal partial class FileMatcher
                 }
             }
 
-            if (recurse)
+            if (descendantSearchCount == 0 && searchesByNextDirectory is null)
             {
-                IReadOnlyList<string> subdirectories = fileMatcher._getFileSystemEntries(
-                    FileSystemEntity.Directories, directory, null, null, false);
-                foreach (string subdirectory in subdirectories)
+                return;
+            }
+
+            using BufferScope<int> activeSearches = new(stackalloc int[8], descendantSearchCount);
+            IReadOnlyList<string> subdirectories = fileMatcher._getFileSystemEntries(
+                FileSystemEntity.Directories, directory, null, null, false);
+            foreach (string subdirectory in subdirectories)
+            {
+                // Only searches rooted at or above this directory can match below it, so each child checks just those.
+                int activeCount = 0;
+                for (int index = 0; index < descendantSearchCount; index++)
                 {
-                    if (CanVisitDirectory(subdirectory, searches))
+                    int searchIndex = descendantSearches[index];
+                    if (searches[searchIndex].MatchesDirectory(subdirectory) != DirectoryMatchType.NoDescendantFilesMatch)
                     {
-                        if (pending is not null)
-                        {
-                            pending.Add(subdirectory);
-                        }
-                        else
-                        {
-                            EnumerateDirectory(subdirectory, searches);
-                        }
+                        activeSearches[activeCount++] = searchIndex;
                     }
+                }
+
+                List<Search>? next = null;
+                searchesByNextDirectory?.TryGetValue(Path.GetFileName(subdirectory), out next);
+                int count = activeCount + (next?.Count ?? 0);
+                if (count == 0)
+                {
+                    continue;
+                }
+
+                Search[] subdirectorySearches;
+                if (count == searches.Length)
+                {
+                    subdirectorySearches = searches;
+                }
+                else
+                {
+                    subdirectorySearches = new Search[count];
+                    for (int index = 0; index < activeCount; index++)
+                    {
+                        subdirectorySearches[index] = searches[activeSearches[index]];
+                    }
+
+                    next?.CopyTo(subdirectorySearches, activeCount);
+                }
+
+                if (pending is not null)
+                {
+                    pending.Add((subdirectory, subdirectorySearches));
+                }
+                else
+                {
+                    EnumerateDirectory(subdirectory, subdirectorySearches);
                 }
             }
         }
 
-        private static bool CanVisitDirectory(string directory, Search[] searches)
+        private static Search[]? GetActiveSearches(string directory, Search[] searches)
         {
-            foreach (Search search in searches)
+            List<Search>? active = null;
+            for (int index = 0; index < searches.Length; index++)
             {
-                if (search.MatchesDirectory(directory) != DirectoryMatchType.NoDescendantFilesMatch)
+                if (searches[index].MatchesDirectory(directory) != DirectoryMatchType.NoDescendantFilesMatch)
                 {
-                    return true;
+                    (active ??= new List<Search>(searches.Length)).Add(searches[index]);
                 }
             }
 
-            return false;
+            return active is null ? null : active.Count == searches.Length ? searches : [.. active];
         }
 
         private static Search[] CreateSearchesForPartition(Search[] searches)
@@ -316,15 +476,58 @@ internal partial class FileMatcher
             Search[] partition = new Search[searches.Length];
             for (int index = 0; index < partition.Length; index++)
             {
-                partition[index] = new Search(searches[index].Entry, searches[index].ProjectDirectory);
+                partition[index] = new Search(searches[index].Entry, searches[index].ProjectDirectory, index);
             }
 
             return partition;
         }
 
+        private static Search[] MapToPartition(Search[] searches, Search[] localSearches)
+        {
+            // Each search appears at most once, so a full-length set is every search.
+            if (searches.Length == localSearches.Length)
+            {
+                return localSearches;
+            }
+
+            Search[] mapped = new Search[searches.Length];
+            for (int index = 0; index < mapped.Length; index++)
+            {
+                mapped[index] = localSearches[searches[index].Index];
+            }
+
+            return mapped;
+        }
+
         private static bool ContainsRoot(string parent, string child) =>
             string.Equals(parent, child, FileUtilities.PathComparison)
             || IsSubdirectoryOf(child, parent, FileUtilities.PathComparison);
+
+        /// <summary>
+        /// Returns the name of the child of <paramref name="directory"/> on the way to a root strictly below it.
+        /// </summary>
+        private static string? GetNextRootDirectoryName(string directory, string baseDirectory)
+        {
+            if (baseDirectory.Length <= directory.Length
+                || !IsSubdirectoryOf(baseDirectory, directory, FileUtilities.PathComparison))
+            {
+                return null;
+            }
+
+            int start = directory.Length;
+            while (start < baseDirectory.Length && IsDirectorySeparator(baseDirectory[start]))
+            {
+                start++;
+            }
+
+            int end = start;
+            while (end < baseDirectory.Length && !IsDirectorySeparator(baseDirectory[end]))
+            {
+                end++;
+            }
+
+            return end > start ? baseDirectory.Substring(start, end - start) : null;
+        }
 
         private static bool CanShareTraversal(string parent, string child) =>
             ContainsRoot(parent, child)
@@ -376,9 +579,10 @@ internal partial class FileMatcher
             internal MSBuildPathMatcher? Matcher;
             internal List<OptimizedFileSearch>? Excludes;
             internal HashSet<string>? LiteralExcludes;
+            internal List<Entry>? Group;
         }
 
-        private sealed class Search(Entry entry, string projectDirectory)
+        private sealed class Search(Entry entry, string projectDirectory, int index)
         {
             private readonly bool[] _activeExcludes = new bool[entry.Excludes?.Count ?? 0];
             private readonly MSBuildPathMatcher _matcher = entry.Matcher!;
@@ -392,15 +596,18 @@ internal partial class FileMatcher
 
             internal Entry Entry { get; } = entry;
             internal string ProjectDirectory { get; } = projectDirectory;
+            internal int Index { get; } = index;
             internal List<string> Files { get; } = [];
             internal bool RootReached;
 
-            internal bool BeginDirectory(string directory, out bool canMatchDescendants)
+            internal bool BeginDirectory(string directory, out bool canMatchDescendants, out string? nextRootDirectory)
             {
                 _directory = directory;
+                nextRootDirectory = null;
                 if (!TryGetRelativeIncludeDirectory(Entry.State.BaseDirectory, directory, out ReadOnlySpan<char> relativeDirectory))
                 {
-                    canMatchDescendants = ContainsRoot(directory, Entry.State.BaseDirectory);
+                    nextRootDirectory = GetNextRootDirectoryName(directory, Entry.State.BaseDirectory);
+                    canMatchDescendants = nextRootDirectory is not null;
                     return false;
                 }
 
