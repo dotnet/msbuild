@@ -915,6 +915,115 @@ internal static class NativeMethods
 #endif
 
     /// <summary>
+    /// Returns <paramref name="fullPath"/> with each directory and the file name spelled in the case they have on disk,
+    /// or <see langword="null"/> when that spelling isn't available without changing the path in more than case.
+    /// The drive letter, or the server and share of a UNC path, keep the spelling given.
+    /// </summary>
+    /// <remarks>
+    /// Always returns <see langword="null"/> outside Windows, and when the file can't be opened.
+    /// Returns <paramref name="fullPath"/> itself, without allocating, when its case already matches.
+    /// </remarks>
+    internal static string GetPathWithOnDiskCase(string fullPath)
+    {
+#if FEATURE_WINDOWSINTEROP
+        if (IsWindows)
+        {
+            return GetPathWithOnDiskCaseWindows(fullPath);
+        }
+#endif
+        return null;
+    }
+
+#if FEATURE_WINDOWSINTEROP
+    [SupportedOSPlatform("windows6.1")]
+    private static unsafe string GetPathWithOnDiskCaseWindows(string fullPath)
+    {
+        // No access rights are needed to query the name, and asking for none can't conflict with how anyone else has the file open.
+        HANDLE h = PInvoke.CreateFile(
+            fullPath,
+            0,
+            FILE_SHARE_MODE.FILE_SHARE_READ | FILE_SHARE_MODE.FILE_SHARE_WRITE | FILE_SHARE_MODE.FILE_SHARE_DELETE,
+            null,
+            FILE_CREATION_DISPOSITION.OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_NORMAL,
+            HANDLE.Null);
+        using SafeFileHandle handle = new((IntPtr)h.Value, ownsHandle: true);
+        if (handle.IsInvalid)
+        {
+            return null;
+        }
+
+        const GETFINALPATHNAMEBYHANDLE_FLAGS flags = GETFINALPATHNAMEBYHANDLE_FLAGS.FILE_NAME_NORMALIZED | GETFINALPATHNAMEBYHANDLE_FLAGS.VOLUME_NAME_DOS;
+        Span<char> buffer = stackalloc char[(int)PInvoke.MAX_PATH + 8];
+        uint length;
+        fixed (char* p = buffer)
+        {
+            length = PInvoke.GetFinalPathNameByHandle((HANDLE)handle.DangerousGetHandle(), p, (uint)buffer.Length, flags);
+        }
+
+        if (length > buffer.Length)
+        {
+            // Too long for the buffer: length is the size needed, terminator included.
+            buffer = new char[length];
+            fixed (char* p = buffer)
+            {
+                length = PInvoke.GetFinalPathNameByHandle((HANDLE)handle.DangerousGetHandle(), p, (uint)buffer.Length, flags);
+            }
+        }
+
+        if (length == 0 || length > buffer.Length)
+        {
+            return null;
+        }
+
+        // Line up the final path with the given one: "\\?\C:\dir\file" against "C:\dir\file", and "\\?\UNC\server\share\dir\file" against "\\server\share\dir\file".
+        ReadOnlySpan<char> finalPath = buffer.Slice(0, (int)length);
+        ReadOnlySpan<char> givenPath = fullPath.AsSpan();
+        ReadOnlySpan<char> uncPrefix = @"\\?\UNC\".AsSpan();
+        ReadOnlySpan<char> localPrefix = @"\\?\".AsSpan();
+        int rootLength;
+        if (finalPath.StartsWith(uncPrefix, StringComparison.Ordinal))
+        {
+            if (!givenPath.StartsWith(@"\\".AsSpan(), StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            finalPath = finalPath.Slice(uncPrefix.Length);
+            givenPath = givenPath.Slice(2);
+            int serverEnd = finalPath.IndexOf('\\');
+            int shareEnd = serverEnd < 0 ? -1 : finalPath.Slice(serverEnd + 1).IndexOf('\\');
+            rootLength = shareEnd < 0 ? finalPath.Length : serverEnd + 1 + shareEnd;
+        }
+        else if (finalPath.StartsWith(localPrefix, StringComparison.Ordinal))
+        {
+            finalPath = finalPath.Slice(localPrefix.Length);
+            rootLength = 2;
+        }
+        else
+        {
+            return null;
+        }
+
+        // The final path also resolves symbolic links, junctions, substituted and mapped drives, and 8.3 short names.
+        // A result that differs in more than case would change where the file appears to live, so it is refused rather than adopted.
+        if (!finalPath.Equals(givenPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        // The drive letter or server and share stay as given: they name a volume, not a directory entry with a spelling of its own.
+        ReadOnlySpan<char> finalBelowRoot = finalPath.Slice(rootLength);
+        if (finalBelowRoot.SequenceEqual(givenPath.Slice(rootLength)))
+        {
+            return fullPath;
+        }
+
+        return fullPath.Substring(0, fullPath.Length - finalBelowRoot.Length) + finalBelowRoot.ToString();
+    }
+#endif
+
+    /// <summary>
     /// Given an error code, converts it to an HRESULT and throws the appropriate exception.
     /// </summary>
     /// <param name="errorCode"></param>

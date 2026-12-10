@@ -792,6 +792,22 @@ namespace Microsoft.Build.UnitTests
             result.ShouldNotContain("MSB1025");
         }
 
+        /// <summary>
+        /// The graph node's project is evaluated under the file's on-disk spelling, which can differ from the entry point's.
+        /// </summary>
+        [WindowsOnlyFact]
+        public void GetTargetResultWithGraphBuildFindsEntryPointGivenInDifferentCase()
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            TransientTestFile project = env.CreateFile("CaseProject.proj", "<Project><Target Name='Build' /></Project>");
+            string wrongCasePath = Path.Combine(Path.GetDirectoryName(project.Path), "CASEPROJECT.PROJ");
+
+            string result = RunnerUtilities.ExecMSBuild($" \"{wrongCasePath}\" -getTargetResult:Build -graph", out bool success, _output);
+
+            success.ShouldBeTrue(result);
+            result.ShouldContain("\"Result\": \"Success\"");
+        }
+
         [Theory]
         [InlineData("-getProperty:Foo;Bar", true, "EvalValue", false, false, false, true, false)]
         [InlineData("-getProperty:Foo;Bar -t:Build", true, "TargetValue", false, false, false, true, false)]
