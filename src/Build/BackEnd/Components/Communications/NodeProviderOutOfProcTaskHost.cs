@@ -914,6 +914,7 @@ namespace Microsoft.Build.BackEnd
             in TaskHostParameters taskHostParameters,
             bool requiresParameterConversion,
             bool requiresTaskPreparation,
+            bool requiresAssemblyNameTaskPreparation,
             out bool parameterConversionUnsupported,
             out bool taskPreparationUnsupported,
             out int hostProcessId,
@@ -1007,7 +1008,10 @@ namespace Microsoft.Build.BackEnd
             }
 
             if (requiresTaskPreparation
-                && context.NegotiatedPacketVersion < NodePacketTypeExtensions.TaskPreparationMinVersion)
+                && context.NegotiatedPacketVersion
+                    < (requiresAssemblyNameTaskPreparation
+                        ? NodePacketTypeExtensions.AssemblyNameTaskPreparationMinVersion
+                        : NodePacketTypeExtensions.TaskPreparationMinVersion))
             {
                 taskPreparationUnsupported = true;
                 try

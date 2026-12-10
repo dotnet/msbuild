@@ -706,6 +706,120 @@ namespace Microsoft.Build.UnitTests.BackEnd
             }
         }
 
+#nullable enable
+        [Fact]
+        public void InitializeFactory_CanDeferTaskTypeLoadForExternalTask()
+        {
+            AssemblyLoadInfo loadInfo = AssemblyLoadInfo.Create(
+                assemblyName: null,
+                typeof(TaskToTestFactories).GetTypeInfo().Assembly.Location);
+            AssemblyTaskFactory taskFactory = new();
+
+            LoadedType? loadedType = taskFactory.InitializeFactory(
+                loadInfo,
+                "TaskResolvedOnlyInTheTaskHost",
+                new Dictionary<string, TaskPropertyInfo>(),
+                string.Empty,
+                new TaskHostParameters(
+                    XMakeAttributes.MSBuildRuntimeValues.net,
+                    XMakeAttributes.MSBuildArchitectureValues.any),
+                taskHostExplicitlyRequested: false,
+                new TestLoggingContext(null!, new BuildEventContext(1, 2, 3, 4)),
+                ElementLocation.Create("NONE"),
+                string.Empty,
+                deferTaskTypeLoad: true);
+
+            loadedType.ShouldBeNull();
+            taskFactory.FactoryName.ShouldBe(loadInfo.AssemblyLocation);
+            taskFactory.GetTaskParameters().ShouldBeEmpty();
+        }
+
+#if NET
+        [Fact]
+        public void InitializeFactory_DefersTaskLoadingOnlyForPreparedTaskHostRoutes()
+        {
+            Type unmarkedTaskType = typeof(Microsoft.Build.Engine.UnitTests.BackEnd.NonEnlightenedTestTask);
+            InitializeFactoryForTask(
+                unmarkedTaskType,
+                unmarkedTaskType.FullName!,
+                TaskHostParameters.Empty,
+                taskHostExplicitlyRequested: false,
+                isMultiThreadedBuild: true).ShouldBeNull();
+            InitializeFactoryForTask(
+                unmarkedTaskType,
+                nameof(Microsoft.Build.Engine.UnitTests.BackEnd.NonEnlightenedTestTask),
+                TaskHostParameters.Empty,
+                taskHostExplicitlyRequested: false,
+                isMultiThreadedBuild: true).ShouldNotBeNull();
+
+            Type markedTaskType = typeof(Microsoft.Build.Engine.UnitTests.BackEnd.AttributeTestTask);
+            InitializeFactoryForTask(
+                markedTaskType,
+                markedTaskType.FullName!,
+                TaskHostParameters.Empty,
+                taskHostExplicitlyRequested: false,
+                isMultiThreadedBuild: true).ShouldNotBeNull();
+
+            string currentArchitecture = XMakeAttributes.GetCurrentMSBuildArchitecture();
+            string otherArchitecture = currentArchitecture.Equals(XMakeAttributes.MSBuildArchitectureValues.x86, StringComparison.OrdinalIgnoreCase)
+                ? XMakeAttributes.MSBuildArchitectureValues.x64
+                : XMakeAttributes.MSBuildArchitectureValues.x86;
+            TaskHostParameters netTaskHostParameters = new(XMakeAttributes.MSBuildRuntimeValues.net, otherArchitecture);
+            InitializeFactoryForTask(
+                unmarkedTaskType,
+                unmarkedTaskType.FullName!,
+                netTaskHostParameters,
+                taskHostExplicitlyRequested: false,
+                isMultiThreadedBuild: false).ShouldBeNull();
+
+            TaskHostParameters clr4TaskHostParameters = new(XMakeAttributes.MSBuildRuntimeValues.clr4, otherArchitecture);
+            InitializeFactoryForTask(
+                unmarkedTaskType,
+                unmarkedTaskType.FullName!,
+                clr4TaskHostParameters,
+                taskHostExplicitlyRequested: false,
+                isMultiThreadedBuild: false).ShouldNotBeNull();
+
+            InitializeFactoryForTask(
+                unmarkedTaskType,
+                unmarkedTaskType.FullName!,
+                TaskHostParameters.Empty,
+                taskHostExplicitlyRequested: true,
+                isMultiThreadedBuild: false).ShouldBeNull();
+
+            static LoadedType? InitializeFactoryForTask(
+                Type taskType,
+                string taskName,
+                in TaskHostParameters factoryIdentityParameters,
+                bool taskHostExplicitlyRequested,
+                bool isMultiThreadedBuild)
+            {
+                AssemblyLoadInfo loadInfo = AssemblyLoadInfo.Create(assemblyName: null, taskType.Assembly.Location);
+                AssemblyTaskFactory taskFactory = new();
+
+                LoadedType? loadedType = taskFactory.InitializeFactory(
+                    loadInfo,
+                    taskName,
+                    new Dictionary<string, TaskPropertyInfo>(),
+                    string.Empty,
+                    factoryIdentityParameters,
+                    taskHostExplicitlyRequested,
+                    new TestLoggingContext(null!, new BuildEventContext(1, 2, 3, 4)),
+                    ElementLocation.Create("NONE"),
+                    string.Empty,
+                    isMultiThreadedBuild);
+
+                if (loadedType is null)
+                {
+                    taskFactory.GetTaskParameters().ShouldBeEmpty();
+                }
+
+                return loadedType;
+            }
+        }
+#endif
+#nullable disable
+
         [Fact]
         public void ExplicitAssemblyNameTaskHostDoesNotForwardConsoleInMultiThreadedMode()
         {

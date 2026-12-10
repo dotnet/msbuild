@@ -33,7 +33,11 @@ public sealed class RemoteTaskDescriptorBuilder_Tests
         descriptor.TaskTypeName.ShouldBe(taskType.FullName);
         descriptor.AssemblyPath.ShouldBe(loadedType.Path);
         descriptor.ModuleVersionId.ShouldBe(assembly.ManifestModule.ModuleVersionId.ToString("D"));
-        descriptor.Parameters.Count.ShouldBe(9);
+        int expectedParameterCount = 9;
+#if NET
+        expectedParameterCount += 2;
+#endif
+        descriptor.Parameters.Count.ShouldBe(expectedParameterCount);
 
         GetParameter(descriptor, nameof(DescriptorTask.Names)).ShouldSatisfyAllConditions(
             parameter => parameter.Kind.ShouldBe(RemoteTaskParameterKind.String),
@@ -52,6 +56,10 @@ public sealed class RemoteTaskDescriptorBuilder_Tests
         GetParameter(descriptor, nameof(DescriptorTask.Matrix)).ShouldSatisfyAllConditions(
             parameter => parameter.Kind.ShouldBe(RemoteTaskParameterKind.Unsupported),
             parameter => parameter.Flags.ShouldBe(RemoteTaskParameterFlags.Vector));
+#if NET
+        GetParameter(descriptor, nameof(DescriptorTask.DateOutput)).Kind.ShouldBe(RemoteTaskParameterKind.OutputValueType);
+        GetParameter(descriptor, nameof(DescriptorTask.TypedDateOutput)).Kind.ShouldBe(RemoteTaskParameterKind.OutputTaskItem);
+#endif
 
         RemoteTaskDescriptor versionOneDescriptor = RemoteTaskDescriptorBuilder.Create(
             "ExampleTask",
@@ -59,6 +67,17 @@ public sealed class RemoteTaskDescriptorBuilder_Tests
             formatVersion: 1);
         versionOneDescriptor.FormatVersion.ShouldBe((byte)1);
         GetParameter(versionOneDescriptor, nameof(DescriptorTask.Count)).PrimitiveTypeCode.ShouldBe(TypeCode.Empty);
+#if NET
+        GetParameter(versionOneDescriptor, nameof(DescriptorTask.DateOutput)).Kind.ShouldBe(RemoteTaskParameterKind.Unsupported);
+        GetParameter(versionOneDescriptor, nameof(DescriptorTask.TypedDateOutput)).Kind.ShouldBe(RemoteTaskParameterKind.Unsupported);
+
+        RemoteTaskDescriptor versionTwoDescriptor = RemoteTaskDescriptorBuilder.Create(
+            "ExampleTask",
+            loadedType,
+            formatVersion: RemoteTaskDescriptorFormat.PrimitiveTypeCodeVersion);
+        GetParameter(versionTwoDescriptor, nameof(DescriptorTask.DateOutput)).Kind.ShouldBe(RemoteTaskParameterKind.Unsupported);
+        GetParameter(versionTwoDescriptor, nameof(DescriptorTask.TypedDateOutput)).Kind.ShouldBe(RemoteTaskParameterKind.Unsupported);
+#endif
     }
 
     private static RemoteTaskParameterDescriptor GetParameter(RemoteTaskDescriptor descriptor, string name)
@@ -85,5 +104,13 @@ public sealed class RemoteTaskDescriptorBuilder_Tests
         public string ReadOnly => string.Empty;
 
         public int[,] Matrix { get; set; } = new int[0, 0];
+
+#if NET
+        [Output]
+        public DateOnly DateOutput { get; set; }
+
+        [Output]
+        public ITaskItem<DateOnly> TypedDateOutput { get; set; } = new TaskItem<DateOnly>();
+#endif
     }
 }

@@ -201,6 +201,37 @@ namespace Microsoft.Build.Engine.UnitTests
         }
 
         [WindowsFullFrameworkOnlyFact]
+        public void NetTaskHost_PreparesAssemblyNameRegistrationInSelectedHost()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            string coreDirectory = Path.Combine(RunnerUtilities.BootstrapRootPath, "core");
+            env.SetEnvironmentVariable("DOTNET_MSBUILD_SDK_RESOLVER_CLI_DIR", coreDirectory);
+
+            TransientTestFile source = env.CreateFile("assembly-name-source.txt", "assembly-name task preparation");
+            string destinationDirectory = env.CreateFolder().Path;
+            string destination = Path.Combine(destinationDirectory, "assembly-name-copy.txt");
+            TransientTestFile project = env.CreateFile("assembly-name-task.proj", $"""
+                <Project>
+                  <UsingTask TaskName="Copy"
+                             AssemblyName="Microsoft.Build.Tasks.Core"
+                             TaskFactory="TaskHostFactory"
+                             Runtime="NET" />
+                  <Target Name="Build">
+                    <Copy SourceFiles="{source.Path}" DestinationFiles="{destination}" />
+                  </Target>
+                </Project>
+                """);
+            string sdkDirectory = Path.Combine(coreDirectory, "sdk", RunnerUtilities.BootstrapSdkVersion);
+            string output = RunnerUtilities.ExecBootstrapedMSBuild(
+                $"\"{project.Path}\" -t:Build -v:n -nodeReuse:false -p:NetCoreSdkRoot=\"{sdkDirectory}\" -p:LatestDotNetCoreForMSBuild={RunnerUtilities.LatestDotNetCoreForMSBuild}",
+                out bool success,
+                outputHelper: _output);
+
+            success.ShouldBeTrue(customMessage: output);
+            File.ReadAllText(destination).ShouldBe("assembly-name task preparation");
+        }
+
+        [WindowsFullFrameworkOnlyFact]
         public void NetTaskHost_BindsTaskItemFileInfoParameter()
         {
             using TestEnvironment env = TestEnvironment.Create(_output);

@@ -13,7 +13,8 @@ internal static class RemoteTaskDescriptorFormat
 {
     internal const byte MinimumVersion = 1;
     internal const byte PrimitiveTypeCodeVersion = 2;
-    internal const byte CurrentVersion = PrimitiveTypeCodeVersion;
+    internal const byte OutputTypeVersion = 3;
+    internal const byte CurrentVersion = OutputTypeVersion;
 
     internal static byte NegotiateVersion(byte peerMinimumVersion, byte peerMaximumVersion)
     {
@@ -46,6 +47,8 @@ internal enum RemoteTaskParameterKind
     TaskItem = 4,
     CustomItem = 5,
     Unsupported = 6,
+    OutputValueType = 7,
+    OutputTaskItem = 8,
 }
 
 [Flags]
@@ -143,6 +146,13 @@ internal sealed class RemoteTaskParameterDescriptor : ITranslatable
             || (_flags & ~AllFlags) != 0)
         {
             throw new InvalidDataException("The remote task parameter descriptor contains an unsupported value.");
+        }
+
+        if ((_kind is RemoteTaskParameterKind.OutputValueType or RemoteTaskParameterKind.OutputTaskItem)
+            && (_formatVersion < RemoteTaskDescriptorFormat.OutputTypeVersion
+                || (_flags & RemoteTaskParameterFlags.Output) == 0))
+        {
+            throw new InvalidDataException("The remote task parameter descriptor contains an invalid output-only parameter kind.");
         }
 
         bool hasPrimitiveTypeCode = _formatVersion >= RemoteTaskDescriptorFormat.PrimitiveTypeCodeVersion

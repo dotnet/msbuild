@@ -287,7 +287,7 @@ namespace Microsoft.Build.Execution
                         targetLoggingContext.LogComment(MessageImportance.Low, "TaskFoundFromFactory", taskName, taskFactory.Name);
                     }
 
-                    if (taskFactory.TaskFactoryLoadedType.HasSTAThreadAttribute)
+                    if (taskFactory.TaskFactoryLoadedType?.HasSTAThreadAttribute == true)
                     {
                         targetLoggingContext.LogComment(MessageImportance.Low, "TaskNeedsSTA", taskName);
                     }
@@ -1227,7 +1227,34 @@ namespace Microsoft.Build.Execution
 
                         // Create an instance of the internal assembly task factory, it has the error handling built into its methods.
                         AssemblyTaskFactory taskFactory = new AssemblyTaskFactory();
-                        loadedType = taskFactory.InitializeFactory(taskFactoryLoadInfo, RegisteredName, ParameterGroupAndTaskBody.UsingTaskParameters, ParameterGroupAndTaskBody.InlineTaskXmlBody, TaskFactoryParameters, launchTaskHost, targetLoggingContext, elementLocation, taskProjectFile, isMultiThreadedBuild);
+                        // Only the .NET TaskHost supports host-owned task preparation. On .NET Framework, an
+                        // explicit Runtime="NET" selects that external host even with the default task factory.
+                        bool hasExplicitNetRuntime =
+                            TaskFactoryParameters.Runtime is not null
+                            && TaskFactoryParameters.Runtime.Equals(XMakeAttributes.MSBuildRuntimeValues.net, StringComparison.OrdinalIgnoreCase);
+                        bool hasTaskAssemblyReference =
+                            (taskFactoryLoadInfo.AssemblyFile is not null || taskFactoryLoadInfo.AssemblyName is not null)
+                            && !taskFactoryLoadInfo.IsInlineTask;
+#if NET
+                        bool deferTaskTypeLoad =
+                            hasTaskAssemblyReference
+                            && isTaskHostFactory
+                            && (hasExplicitNetRuntime || TaskFactoryParameters.Runtime is null);
+#else
+                        bool deferTaskTypeLoad = hasTaskAssemblyReference && hasExplicitNetRuntime;
+#endif
+                        loadedType = taskFactory.InitializeFactory(
+                            taskFactoryLoadInfo,
+                            RegisteredName,
+                            ParameterGroupAndTaskBody.UsingTaskParameters,
+                            ParameterGroupAndTaskBody.InlineTaskXmlBody,
+                            TaskFactoryParameters,
+                            launchTaskHost,
+                            targetLoggingContext,
+                            elementLocation,
+                            taskProjectFile,
+                            isMultiThreadedBuild,
+                            deferTaskTypeLoad);
                         factory = taskFactory;
                     }
                     else

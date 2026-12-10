@@ -221,6 +221,7 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
                 TaskHostParameters.Empty,
                 requiresParameterConversion: true,
                 requiresTaskPreparation: false,
+                requiresAssemblyNameTaskPreparation: false,
                 out bool parameterConversionUnsupported,
                 out _,
                 out _,
@@ -244,7 +245,8 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
     [Theory]
     [InlineData(0)]
     [InlineData(7)]
-    public void UnsupportedTaskPreparationDoesNotAttachOrSend(byte negotiatedPacketVersion)
+    [InlineData(9)]
+    public void UnsupportedAssemblyNameTaskPreparationDoesNotAttachOrSend(byte negotiatedPacketVersion)
     {
         using Process process = Process.GetCurrentProcess();
         using ControlledReadStream pipe = new();
@@ -271,12 +273,13 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
                 initialPacket: new TaskHostPrepareTaskRequest(
                     1,
                     "Task",
-                    "Task.dll",
+                    TaskAssemblyReference.FromAssemblyName("Example.Tasks"),
                     RemoteTaskDescriptorFormat.MinimumVersion,
                     RemoteTaskDescriptorFormat.CurrentVersion),
                 TaskHostParameters.Empty,
                 requiresParameterConversion: false,
                 requiresTaskPreparation: true,
+                requiresAssemblyNameTaskPreparation: true,
                 out _,
                 out bool taskPreparationUnsupported,
                 out _,

@@ -86,7 +86,7 @@ namespace Microsoft.Build.Execution
         /// </summary>
         internal TaskFactoryWrapper(
             ITaskFactory taskFactory,
-            LoadedType taskFactoryLoadInfo,
+            LoadedType? taskFactoryLoadInfo,
             string taskName,
             TaskHostParameters factoryIdentityParameters,
             TaskRegistry.RegisteredTaskRecord.Stats? statistics = null)
@@ -108,7 +108,7 @@ namespace Microsoft.Build.Execution
         /// <summary>
         /// Load information about the task factory itself
         /// </summary>
-        public LoadedType TaskFactoryLoadedType
+        public LoadedType? TaskFactoryLoadedType
         {
             get;
             private set;

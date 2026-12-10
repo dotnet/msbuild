@@ -13,22 +13,22 @@ namespace Microsoft.Build.CommandLine;
 internal sealed class PreparedRemoteTaskCache
 {
     private readonly object _lock = new();
-    private readonly Dictionary<(string TaskName, string AssemblyLocation, byte DescriptorFormatVersion), HostPreparedTask> _tasksByRegistration = [];
+    private readonly Dictionary<(string TaskName, TaskAssemblyReference AssemblyReference, byte DescriptorFormatVersion), HostPreparedTask> _tasksByRegistration = [];
     private readonly Dictionary<long, HostPreparedTask> _tasksById = [];
     private long _nextTaskId;
 
     internal HostPreparedTask GetOrCreate(
         string taskName,
-        string assemblyLocation,
+        TaskAssemblyReference assemblyReference,
         byte descriptorFormatVersion,
         Func<LoadedType> loadTaskType)
     {
         ArgumentException.ThrowIfNullOrEmpty(taskName);
-        ArgumentException.ThrowIfNullOrEmpty(assemblyLocation);
+        ArgumentNullException.ThrowIfNull(assemblyReference);
         ArgumentNullException.ThrowIfNull(loadTaskType);
 
         RemoteTaskDescriptorFormat.ValidateVersion(descriptorFormatVersion);
-        var registrationKey = (taskName, assemblyLocation, descriptorFormatVersion);
+        var registrationKey = (taskName, assemblyReference, descriptorFormatVersion);
         lock (_lock)
         {
             if (_tasksByRegistration.TryGetValue(registrationKey, out HostPreparedTask? existingTask))

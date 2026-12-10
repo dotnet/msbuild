@@ -3,6 +3,7 @@
 
 #nullable enable
 
+using System;
 using System.Threading;
 using Microsoft.Build.Internal;
 
@@ -12,11 +13,14 @@ internal partial class TaskHostTask
 {
     private static int s_nextPreparationRequestId;
     private TaskHostPrepareTaskResponse? _preparationResponse;
+    private TaskHostPrepareTaskResponse? _preparationFailureResponse;
     private PreparedRemoteTask? _preparedRemoteTask;
+    private bool _taskPreparationUnsupported;
     private int _preparedHostProcessId = -1;
     private bool _preparedHostWasNewlyCreated;
 
     internal RemoteTaskDescriptor? PreparedTaskDescriptor => _preparedRemoteTask?.Descriptor;
+    internal bool RequiresTaskPreparation => _plan is PreparedExternalTaskPlan;
 
     internal void PrepareRemoteTask()
     {
@@ -38,10 +42,12 @@ internal partial class TaskHostTask
             taskHostParameters: _plan.HostParameters);
 
         int requestId = Interlocked.Increment(ref s_nextPreparationRequestId);
+        PreparedExternalTaskPlan preparedPlan = _plan as PreparedExternalTaskPlan
+            ?? throw new InvalidOperationException("Task preparation requires a prepared external task plan.");
         TaskHostPrepareTaskRequest request = new(
             requestId,
             _plan.TaskTypeName,
-            _plan.TaskAssemblyPath,
+            preparedPlan.AssemblyReference,
             RemoteTaskDescriptorFormat.MinimumVersion,
             RemoteTaskDescriptorFormat.CurrentVersion);
 
@@ -57,6 +63,8 @@ internal partial class TaskHostTask
                 _plan.HostParameters,
                 requiresParameterConversion: false,
                 requiresTaskPreparation: true,
+                requiresAssemblyNameTaskPreparation:
+                    preparedPlan.AssemblyReference.Kind == TaskAssemblyReferenceKind.AssemblyName,
                 out _,
                 out taskPreparationUnsupported,
                 out _preparedHostProcessId,
@@ -71,6 +79,7 @@ internal partial class TaskHostTask
 
         if (!connected || taskPreparationUnsupported)
         {
+            _taskPreparationUnsupported = taskPreparationUnsupported;
             return;
         }
 
@@ -89,6 +98,39 @@ internal partial class TaskHostTask
                 response.PreparedTaskId,
                 descriptor);
         }
+        else
+        {
+            _preparationFailureResponse = response;
+        }
+    }
+
+    internal void EnsurePreparationSucceeded(Microsoft.Build.Shared.IElementLocation location)
+    {
+        if (!RequiresTaskPreparation)
+        {
+            return;
+        }
+
+        if (PreparedTaskDescriptor is RemoteTaskDescriptor descriptor
+            && descriptor.FormatVersion >= RemoteTaskDescriptorFormat.PrimitiveTypeCodeVersion)
+        {
+            return;
+        }
+
+        if (_preparationFailureResponse is TaskHostPrepareTaskResponse response)
+        {
+            ProjectErrorUtilities.ThrowInvalidProject(location, response.ErrorCode, response.ErrorArguments);
+        }
+
+        string failureReason = _taskPreparationUnsupported
+            ? "The selected TaskHost does not support task preparation."
+            : "The selected TaskHost did not return a compatible prepared task descriptor.";
+        ProjectErrorUtilities.ThrowInvalidProject(
+            location,
+            "TaskLoadFailure",
+            _plan.TaskName,
+            _plan.RegisteredAssemblyLocation,
+            failureReason);
     }
 
     private TaskHostPrepareTaskResponse? WaitForPreparationResponse()

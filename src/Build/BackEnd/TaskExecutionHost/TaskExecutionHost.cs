@@ -365,12 +365,13 @@ namespace Microsoft.Build.BackEnd
             // not get STA / separate-AppDomain treatment. That is acceptable for the in-process registered-task
             // path (separate AppDomains do not exist on .NET Core regardless); the reflective JIT path, which
             // loads the full type, observes the attributes exactly as before.
-            if (_taskFactoryWrapper.TaskFactoryLoadedType.HasSTAThreadAttribute)
+            LoadedType taskLoadedType = _taskFactoryWrapper.TaskFactoryLoadedType;
+            if (taskLoadedType?.HasSTAThreadAttribute == true)
             {
                 requirements |= TaskRequirements.RequireSTAThread;
             }
 
-            if (_taskFactoryWrapper.TaskFactoryLoadedType.HasLoadInSeparateAppDomainAttribute)
+            if (taskLoadedType?.HasLoadInSeparateAppDomainAttribute == true)
             {
                 requirements |= TaskRequirements.RequireSeparateAppDomain;
 
@@ -469,10 +470,12 @@ namespace Microsoft.Build.BackEnd
             // We need to temporarily subscribe to the AppDomain.AssemblyResolve event to fix it.
             // A registered task's assembly is already loaded (the host referenced it statically), so it
             // needs no assembly-resolve handler.
-            if (_registeredTaskFactory is null && _resolver == null)
+            if (_registeredTaskFactory is null
+                && _resolver == null
+                && _taskFactoryWrapper.TaskFactoryLoadedType is LoadedType loadedType)
             {
                 _resolver = new TaskEngineAssemblyResolver();
-                _resolver.Initialize(_taskFactoryWrapper.TaskFactoryLoadedType.Assembly.AssemblyFile);
+                _resolver.Initialize(loadedType.Assembly.AssemblyFile);
                 _resolver.InstallHandler();
             }
 #endif
@@ -532,9 +535,11 @@ namespace Microsoft.Build.BackEnd
                 // which can cause confusing task behavior. This validation logs a message when the loaded
                 // assembly location does not match the path we resolved the task from.
                 string realTaskAssemblyLocation = TaskInstance.GetType().Assembly.Location;
-                if (!string.IsNullOrWhiteSpace(realTaskAssemblyLocation) && realTaskAssemblyLocation != _taskFactoryWrapper.TaskFactoryLoadedType.Path)
+                if (_taskFactoryWrapper.TaskFactoryLoadedType is LoadedType registeredTaskType
+                    && !string.IsNullOrWhiteSpace(realTaskAssemblyLocation)
+                    && realTaskAssemblyLocation != registeredTaskType.Path)
                 {
-                    _taskLoggingContext.LogComment(MessageImportance.Normal, "TaskAssemblyLocationMismatch", realTaskAssemblyLocation, _taskFactoryWrapper.TaskFactoryLoadedType.Path);
+                    _taskLoggingContext.LogComment(MessageImportance.Normal, "TaskAssemblyLocationMismatch", realTaskAssemblyLocation, registeredTaskType.Path);
                 }
             }
 
@@ -549,6 +554,7 @@ namespace Microsoft.Build.BackEnd
             if (TaskInstance is TaskHostTask taskHostTask)
             {
                 taskHostTask.PrepareRemoteTask();
+                taskHostTask.EnsurePreparationSucceeded(_taskLocation);
             }
 
             return true;
@@ -673,7 +679,9 @@ namespace Microsoft.Build.BackEnd
                 else
                 {
                     parameter = _taskFactoryWrapper.GetProperty(parameterName);
-                    foreach (TaskPropertyInfo prop in _taskFactoryWrapper.TaskFactoryLoadedType.Properties)
+                    LoadedType taskLoadedType = _taskFactoryWrapper.TaskFactoryLoadedType;
+                    Assumed.NotNull(taskLoadedType);
+                    foreach (TaskPropertyInfo prop in taskLoadedType.Properties)
                     {
                         if (prop.Name.Equals(parameterName, StringComparison.OrdinalIgnoreCase))
                         {
@@ -1433,6 +1441,7 @@ namespace Microsoft.Build.BackEnd
             {
                 // check if the task has a .NET property corresponding to the parameter
                 LoadedType loadedType = _taskFactoryWrapper.TaskFactoryLoadedType;
+                Assumed.NotNull(loadedType);
                 int indexOfParameter = -1;
                 for (int i = 0; i < loadedType.Properties.Length; i++)
                 {
@@ -1553,8 +1562,8 @@ namespace Microsoft.Build.BackEnd
                         "UnexpectedTaskAttribute",
                         parameterName,
                         _taskName,
-                        _taskFactoryWrapper.TaskFactoryLoadedType.LoadedAssemblyName.FullName,
-                        _taskFactoryWrapper.TaskFactoryLoadedType.Path);
+                        loadedType.LoadedAssemblyName.FullName,
+                        loadedType.Path);
                 }
             }
             catch (AmbiguousMatchException)
@@ -1598,7 +1607,9 @@ namespace Microsoft.Build.BackEnd
                 return false;
             }
 
-            if (remoteParameter.Kind == RemoteTaskParameterKind.Unsupported)
+            if (remoteParameter.Kind is RemoteTaskParameterKind.Unsupported
+                or RemoteTaskParameterKind.OutputValueType
+                or RemoteTaskParameterKind.OutputTaskItem)
             {
                 ProjectErrorUtilities.ThrowInvalidProject(
                     parameterLocation,
@@ -1776,7 +1787,10 @@ namespace Microsoft.Build.BackEnd
                     => isVector ? typeof(string[]) : typeof(string),
                 RemoteTaskParameterKind.Primitive => GetPrimitiveType(parameter.PrimitiveTypeCode, isVector),
                 RemoteTaskParameterKind.TaskItem or RemoteTaskParameterKind.CustomItem
+                    or RemoteTaskParameterKind.OutputTaskItem
                     => isVector ? typeof(ITaskItem[]) : typeof(ITaskItem),
+                RemoteTaskParameterKind.OutputValueType
+                    => isVector ? typeof(string[]) : typeof(string),
                 _ => typeof(object),
             };
 

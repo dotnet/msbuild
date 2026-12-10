@@ -37,9 +37,9 @@ internal partial class OutOfProcTaskHostNode
                 request.MaximumDescriptorVersion);
             HostPreparedTask preparedTask = _preparedRemoteTasks.GetOrCreate(
                 request.TaskName,
-                request.AssemblyLocation,
+                request.AssemblyReference,
                 descriptorFormatVersion,
-                () => LoadTaskType(request.TaskName, request.AssemblyLocation));
+                () => LoadTaskType(request.TaskName, request.AssemblyReference));
             response = new TaskHostPrepareTaskResponse(request.RequestId, preparedTask.Id, preparedTask.Descriptor);
         }
         catch (Exception exception) when (!ExceptionHandling.IsCriticalException(exception))
@@ -59,16 +59,27 @@ internal partial class OutOfProcTaskHostNode
         _nodeEndpoint.SendData(response);
     }
 
-    private static LoadedType LoadTaskType(string taskName, string assemblyLocation)
+    private static LoadedType LoadTaskType(string taskName, TaskAssemblyReference assemblyReference)
     {
-        TaskFactoryUtilities.RegisterAssemblyResolveHandlersFromManifest(assemblyLocation);
+        AssemblyLoadInfo loadInfo = assemblyReference.Kind switch
+        {
+            TaskAssemblyReferenceKind.FilePath => AssemblyLoadInfo.Create(null, assemblyReference.Value),
+            TaskAssemblyReferenceKind.AssemblyName => AssemblyLoadInfo.Create(assemblyReference.Value, null),
+            _ => throw new ArgumentOutOfRangeException(nameof(assemblyReference)),
+        };
+
+        if (assemblyReference.Kind == TaskAssemblyReferenceKind.FilePath)
+        {
+            TaskFactoryUtilities.RegisterAssemblyResolveHandlersFromManifest(assemblyReference.Value);
+        }
+
         TypeLoader typeLoader = TypeLoader.Create<ITask>();
         return typeLoader.Load(
             taskName,
-            AssemblyLoadInfo.Create(null, assemblyLocation),
+            loadInfo,
             logWarning: static (format, args) => { },
             useTaskHost: false,
             taskHostParamsMatchCurrentProc: true)
-            ?? throw new TypeLoadException($"Task '{taskName}' could not be found in '{assemblyLocation}'.");
+            ?? throw new TypeLoadException($"Task '{taskName}' could not be found in '{assemblyReference.Value}'.");
     }
 }

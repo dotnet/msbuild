@@ -24,7 +24,7 @@ using Microsoft.Build.FileAccesses;
 namespace Microsoft.Build.BackEnd
 {
     /// <summary>
-    /// Dispatches a task through the legacy TaskHost protocol.
+    /// Dispatches an external task through its selected TaskHost protocol.
     /// </summary>
     internal partial class TaskHostTask : IGeneratedTask, ICancelableTask, INodePacketFactory, INodePacketHandler
     {
@@ -70,7 +70,7 @@ namespace Microsoft.Build.BackEnd
         private ConcurrentQueue<INodePacket> _receivedPackets;
 
 #nullable enable
-        private readonly LegacyExternalTaskPlan _plan;
+        private readonly ExternalTaskPlan _plan;
 #nullable disable
 
 #if FEATURE_APPDOMAIN
@@ -180,7 +180,7 @@ namespace Microsoft.Build.BackEnd
             TaskLoggingContext taskLoggingContext,
             IBuildComponentHost buildComponentHost,
 #nullable enable
-            LegacyExternalTaskPlan plan,
+            ExternalTaskPlan plan,
 #nullable disable
             bool allowNodeReuse,
             bool forwardConsoleOutput,
@@ -399,6 +399,7 @@ namespace Microsoft.Build.BackEnd
                                 _plan.HostParameters,
                                 RequiresParameterConversion,
                                 requiresTaskPreparation: false,
+                                requiresAssemblyNameTaskPreparation: false,
                                 out parameterConversionUnsupported,
                                 out _,
                                 out hostProcessId,
@@ -488,7 +489,7 @@ namespace Microsoft.Build.BackEnd
                 BuildEngine.ProjectFileOfTaskNode,
                 BuildEngine.ContinueOnError,
                 _plan.TaskTypeName,
-                _plan.TaskAssemblyPath,
+                _plan.TaskAssemblyLocation,
                 _taskLoggingContext?.TargetLoggingContext?.Target?.Name,
                 _projectFile,
                 _buildComponentHost.BuildParameters.LogTaskInputs,
@@ -511,7 +512,7 @@ namespace Microsoft.Build.BackEnd
                 BuildEngine.ProjectFileOfTaskNode,
                 BuildEngine.ContinueOnError,
                 _plan.TaskTypeName,
-                _plan.TaskAssemblyPath,
+                _plan.TaskAssemblyLocation,
                 _taskLoggingContext?.TargetLoggingContext?.Target?.Name,
                 _projectFile,
                 _buildComponentHost.BuildParameters.LogTaskInputs,
@@ -745,7 +746,7 @@ namespace Microsoft.Build.BackEnd
                 else
                 {
                     exceptionMessageArgs = [_plan.TaskName,
-                        _plan.TaskAssemblyPath,
+                        _plan.TaskAssemblyLocation,
                         string.Empty];
                 }
 

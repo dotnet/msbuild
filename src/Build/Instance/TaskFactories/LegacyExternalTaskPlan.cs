@@ -5,22 +5,25 @@
 
 using System;
 using Microsoft.Build.Framework;
+using Microsoft.Build.Shared;
 
 namespace Microsoft.Build.BackEnd;
 
-internal sealed class LegacyExternalTaskPlan(
+internal abstract record ExternalTaskPlan(
+    TaskHostParameters HostParameters,
+    string TaskName,
+    string TaskTypeName,
+    string RegisteredAssemblyLocation,
+    string TaskAssemblyLocation);
+
+internal sealed record LegacyExternalTaskPlan(
     TaskHostParameters hostParameters,
     string taskName,
     string taskTypeName,
     string registeredAssemblyLocation,
-    string taskAssemblyPath)
+    string taskAssemblyLocation)
+    : ExternalTaskPlan(hostParameters, taskName, taskTypeName, registeredAssemblyLocation, taskAssemblyLocation)
 {
-    internal TaskHostParameters HostParameters { get; } = hostParameters;
-    internal string TaskName { get; } = taskName;
-    internal string TaskTypeName { get; } = taskTypeName;
-    internal string RegisteredAssemblyLocation { get; } = registeredAssemblyLocation;
-    internal string TaskAssemblyPath { get; } = taskAssemblyPath;
-
     internal static LegacyExternalTaskPlan FromTaskType(
         TaskHostParameters hostParameters,
         Type taskType,
@@ -40,5 +43,28 @@ internal sealed class LegacyExternalTaskPlan(
             taskTypeName,
             registeredAssemblyLocation,
             string.IsNullOrEmpty(loadedAssemblyLocation) ? registeredAssemblyLocation : loadedAssemblyLocation);
+    }
+}
+
+internal sealed record PreparedExternalTaskPlan(
+    TaskHostParameters hostParameters,
+    string taskName,
+    string registeredAssemblyLocation,
+    TaskAssemblyReference AssemblyReference)
+    : ExternalTaskPlan(hostParameters, taskName, taskName, registeredAssemblyLocation, AssemblyReference.Value)
+{
+    internal static PreparedExternalTaskPlan FromRegistration(
+        TaskHostParameters hostParameters,
+        string taskName,
+        AssemblyLoadInfo loadInfo)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(taskName);
+        ArgumentNullException.ThrowIfNull(loadInfo);
+
+        TaskAssemblyReference assemblyReference = loadInfo.AssemblyName is string assemblyName
+            ? TaskAssemblyReference.FromAssemblyName(assemblyName)
+            : TaskAssemblyReference.FromFilePath(loadInfo.AssemblyFile);
+
+        return new PreparedExternalTaskPlan(hostParameters, taskName, loadInfo.AssemblyLocation, assemblyReference);
     }
 }

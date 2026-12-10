@@ -89,6 +89,32 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             TaskRoutingMetadata.ReadMultiThreadableStatus(assemblyPath, taskTypeName)
                 .ShouldBe(TaskRoutingMetadata.MultiThreadableStatus.Unknown);
         }
+
+        [Fact]
+        public void ReadTaskRequirements_ReadsRequirementsFromCurrentModuleBaseTypes()
+        {
+            TaskRoutingMetadata.ReadTaskRequirements(
+                typeof(SeparateDomainDerivedTask).Assembly.Location,
+                typeof(SeparateDomainDerivedTask).FullName)
+                .ShouldBe(new TaskRoutingMetadata.TaskRequirements(RequiresSTAThread: true, RequiresSeparateAppDomain: true));
+        }
+
+        [Fact]
+        public void ReadTaskRequirements_ReturnsUnknownWhenBaseTypeLeavesModule()
+        {
+            TaskRoutingMetadata.ReadTaskRequirements(typeof(AttributeTestTask).Assembly.Location, typeof(AttributeTestTask).FullName)
+                .ShouldBeNull();
+        }
+
+        [RunInSTA]
+        [LoadInSeparateAppDomain]
+        private class SeparateDomainBaseTask
+        {
+        }
+
+        private sealed class SeparateDomainDerivedTask : SeparateDomainBaseTask
+        {
+        }
 #nullable disable
 
         /// <summary>
