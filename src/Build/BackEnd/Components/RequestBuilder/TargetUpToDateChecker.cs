@@ -54,7 +54,7 @@ namespace Microsoft.Build.BackEnd
         /// <summary>
         /// Creates an instance of this class for the given target.
         /// </summary>
-        internal TargetUpToDateChecker(ProjectInstance project, ProjectTargetInstance targetToAnalyze, ILoggingService loggingServices, BuildEventContext buildEventContext)
+        internal TargetUpToDateChecker(ProjectInstance project, ProjectTargetInstance targetToAnalyze, ILoggingService loggingServices, BuildEventContext buildEventContext, Func<string, DateTime> getLastWriteTimeUtc = null)
         {
             Assumed.NotNull(project, "Need a project.");
             Assumed.NotNull(targetToAnalyze, "Need a target to analyze.");
@@ -65,6 +65,7 @@ namespace Microsoft.Build.BackEnd
             _targetOutputSpecification = targetToAnalyze.Outputs;
             _loggingService = loggingServices;
             _buildEventContext = buildEventContext;
+            _getLastWriteTimeUtc = getLastWriteTimeUtc ?? NativeMethodsShared.GetLastWriteFileUtcTime;
         }
 
         #endregion
@@ -570,7 +571,7 @@ namespace Microsoft.Build.BackEnd
                 }
 
                 // if any output item is out-of-date w.r.t. any discrete input item, do a full build
-                bool someOutOfDate = IsAnyOutOfDate(out DependencyAnalysisLogDetail dependencyAnalysisDetailEntry, _project.Directory, inputs, outputs);
+                bool someOutOfDate = IsAnyOutOfDate(out DependencyAnalysisLogDetail dependencyAnalysisDetailEntry, _project.Directory, inputs, outputs, _getLastWriteTimeUtc);
 
                 if (someOutOfDate)
                 {
@@ -666,7 +667,7 @@ namespace Microsoft.Build.BackEnd
                             else
                             {
                                 // if any input is newer than any output, do a full build
-                                bool someOutOfDate = IsAnyOutOfDate(out DependencyAnalysisLogDetail dependencyAnalysisDetailEntry, _project.Directory, upToDateInputItems, outputItems);
+                                bool someOutOfDate = IsAnyOutOfDate(out DependencyAnalysisLogDetail dependencyAnalysisDetailEntry, _project.Directory, upToDateInputItems, outputItems, _getLastWriteTimeUtc);
 
                                 if (someOutOfDate)
                                 {
@@ -765,7 +766,7 @@ namespace Microsoft.Build.BackEnd
             }
 
             // if any input is newer than any output, do a full build
-            bool someOutOfDate = IsAnyOutOfDate(out DependencyAnalysisLogDetail dependencyAnalysisDetailEntry, _project.Directory, inputs, outputs);
+            bool someOutOfDate = IsAnyOutOfDate(out DependencyAnalysisLogDetail dependencyAnalysisDetailEntry, _project.Directory, inputs, outputs, _getLastWriteTimeUtc);
 
             DependencyAnalysisResult result;
             if (someOutOfDate)
@@ -963,8 +964,9 @@ namespace Microsoft.Build.BackEnd
         /// NOTE: Internal for unit test purposes only.
         /// </remarks>
         /// <returns>true, if any "input" is newer than any "output", or if any input or output does not exist.</returns>
-        internal static bool IsAnyOutOfDate<T>(out DependencyAnalysisLogDetail dependencyAnalysisDetailEntry, string projectDirectory, IList<T> inputs, IList<T> outputs)
+        internal static bool IsAnyOutOfDate<T>(out DependencyAnalysisLogDetail dependencyAnalysisDetailEntry, string projectDirectory, IList<T> inputs, IList<T> outputs, Func<string, DateTime> getLastWriteTimeUtc = null)
         {
+            getLastWriteTimeUtc ??= NativeMethodsShared.GetLastWriteFileUtcTime;
             Assumed.Positive(inputs.Count, "Need to specify inputs.");
             Assumed.Positive(outputs.Count, "Need to specify outputs.");
             if (inputs.Count > 0)
@@ -991,7 +993,7 @@ namespace Microsoft.Build.BackEnd
             try
             {
                 string oldestOutputFullPath = Path.Combine(projectDirectory, oldestOutput);
-                oldestOutputFileTime = NativeMethodsShared.GetLastWriteFileUtcTime(oldestOutputFullPath);
+                oldestOutputFileTime = getLastWriteTimeUtc(oldestOutputFullPath);
             }
             catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
             {
@@ -1016,7 +1018,7 @@ namespace Microsoft.Build.BackEnd
                 try
                 {
                     string candidateOutputFullPath = Path.Combine(projectDirectory, candidateOutput);
-                    candidateOutputFileTime = NativeMethodsShared.GetLastWriteFileUtcTime(candidateOutputFullPath);
+                    candidateOutputFileTime = getLastWriteTimeUtc(candidateOutputFullPath);
                 }
                 catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
                 {
@@ -1051,7 +1053,7 @@ namespace Microsoft.Build.BackEnd
                 try
                 {
                     string unescapedInputFullPath = Path.Combine(projectDirectory, unescapedInput);
-                    inputFileTime = NativeMethodsShared.GetLastWriteFileUtcTime(unescapedInputFullPath);
+                    inputFileTime = getLastWriteTimeUtc(unescapedInputFullPath);
                 }
                 catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
                 {
@@ -1206,10 +1208,10 @@ namespace Microsoft.Build.BackEnd
             Assumed.NotNullOrEmpty(path2);
 
             path1 = Path.Combine(_project.Directory, path1);
-            var path1WriteTime = NativeMethodsShared.GetLastWriteFileUtcTime(path1);
+            var path1WriteTime = _getLastWriteTimeUtc(path1);
 
             path2 = Path.Combine(_project.Directory, path2);
-            var path2WriteTime = NativeMethodsShared.GetLastWriteFileUtcTime(path2);
+            var path2WriteTime = _getLastWriteTimeUtc(path2);
 
             path1DoesNotExist = (path1WriteTime == DateTime.MinValue);
             path2DoesNotExist = (path2WriteTime == DateTime.MinValue);
@@ -1256,6 +1258,9 @@ namespace Microsoft.Build.BackEnd
         private ILoggingService _loggingService;
         // Event context information where event is raised from
         private BuildEventContext _buildEventContext;
+
+        // test hook for getting the last write time of a file
+        private readonly Func<string, DateTime> _getLastWriteTimeUtc;
 
         /// <summary>
         /// By default we do not sort target inputs and outputs as it has significant perf impact.
