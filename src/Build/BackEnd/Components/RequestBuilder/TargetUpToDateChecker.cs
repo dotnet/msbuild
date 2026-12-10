@@ -157,7 +157,8 @@ namespace Microsoft.Build.BackEnd
             }
             else
             {
-                ParseTargetInputOutputSpecifications(bucket,
+                DependencyAnalysisResult? specificationResult = ParseTargetInputOutputSpecifications(
+                    bucket,
                     out ItemVectorPartitionCollection itemVectorsInTargetInputs,
                     out ItemVectorPartitionCollection itemVectorTransformsInTargetInputs,
                     out Dictionary<string, string> discreteItemsInTargetInputs,
@@ -166,13 +167,15 @@ namespace Microsoft.Build.BackEnd
                     out List<string> targetOutputItemSpecs);
                 List<string> itemVectorsReferencedOnlyInTargetOutputs = null;
 
-                // if the target has no outputs because the output specification evaluated to empty
-                if (targetOutputItemSpecs.Count == 0)
+                if (specificationResult.HasValue)
                 {
-                    result = PerformDependencyAnalysisIfNoOutputs();
+                    result = specificationResult.Value;
+                    LogReasonForBuildingTarget(result, question);
+                    return result;
                 }
+
                 // if there are no discrete output items...
-                else if (discreteItemsInTargetOutputs.Count == 0)
+                if (discreteItemsInTargetOutputs.Count == 0)
                 {
                     // try to correlate inputs and outputs by checking:
                     // 1) which item vectors are referenced by both input and output items
@@ -409,7 +412,7 @@ namespace Microsoft.Build.BackEnd
         /// <param name="itemVectorsInTargetOutputs"></param>
         /// <param name="discreteItemsInTargetOutputs"></param>
         /// <param name="targetOutputItemSpecs"></param>
-        private void ParseTargetInputOutputSpecifications(
+        private DependencyAnalysisResult? ParseTargetInputOutputSpecifications(
             ItemBucket bucket,
             out ItemVectorPartitionCollection itemVectorsInTargetInputs,
             out ItemVectorPartitionCollection itemVectorTransformsInTargetInputs,
@@ -451,6 +454,22 @@ namespace Microsoft.Build.BackEnd
             // list out all the output item-specs
             targetOutputItemSpecs = GetItemSpecsFromItemVectors(itemVectorsInTargetOutputs);
             targetOutputItemSpecs.AddRange(discreteItemsInTargetOutputs.Values);
+
+            // Item transforms intentionally preserve null entries so vector cardinality remains available for correlation.
+            // Keep those entries in the parsed collections and check for effective emptiness by looking for non-null item specs.
+            if (targetOutputItemSpecs.All(itemSpec => itemSpec == null))
+            {
+                return PerformDependencyAnalysisIfNoOutputs();
+            }
+
+            if (IsItemVectorEmpty(itemVectorsInTargetInputs) &&
+                IsItemVectorEmpty(itemVectorTransformsInTargetInputs) &&
+                discreteItemsInTargetInputs.Values.All(itemSpec => itemSpec == null))
+            {
+                return PerformDependencyAnalysisIfNoInputs();
+            }
+
+            return null;
         }
 
         /// <summary>
@@ -562,13 +581,10 @@ namespace Microsoft.Build.BackEnd
 
                 if (inputs.Count == 0)
                 {
-                    return PerformDependencyAnalysisIfNoInputs();
+                    return result;
                 }
 
-                if (outputs.Count == 0)
-                {
-                    return PerformDependencyAnalysisIfNoOutputs();
-                }
+                Assumed.Positive(outputs.Count, "Target dependency parsing must reject empty outputs.");
 
                 // if any output item is out-of-date w.r.t. any discrete input item, do a full build
                 bool someOutOfDate = IsAnyOutOfDate(out DependencyAnalysisLogDetail dependencyAnalysisDetailEntry, _project.Directory, inputs, outputs, _getLastWriteTimeUtc);
@@ -755,15 +771,8 @@ namespace Microsoft.Build.BackEnd
             List<string> inputs = CollectionHelpers.RemoveNulls<string>(targetInputItemSpecs);
             List<string> outputs = CollectionHelpers.RemoveNulls<string>(targetOutputItemSpecs);
 
-            if (inputs.Count == 0)
-            {
-                return PerformDependencyAnalysisIfNoInputs();
-            }
-
-            if (outputs.Count == 0)
-            {
-                return PerformDependencyAnalysisIfNoOutputs();
-            }
+            Assumed.Positive(inputs.Count, "Target dependency parsing must reject empty inputs.");
+            Assumed.Positive(outputs.Count, "Target dependency parsing must reject empty outputs.");
 
             // if any input is newer than any output, do a full build
             bool someOutOfDate = IsAnyOutOfDate(out DependencyAnalysisLogDetail dependencyAnalysisDetailEntry, _project.Directory, inputs, outputs, _getLastWriteTimeUtc);
@@ -871,7 +880,7 @@ namespace Microsoft.Build.BackEnd
         {
             foreach (KeyValuePair<string, ItemVectorPartition> item in itemVectors)
             {
-                if (GetItemSpecsFromItemVectors(itemVectors, item.Key, item.Value).Any())
+                if (GetItemSpecsFromItemVectors(itemVectors, item.Key, item.Value).Any(itemSpec => itemSpec != null))
                 {
                     return false;
                 }
