@@ -521,7 +521,7 @@
       </trans-unit>
       <trans-unit id="Exec.InvalidProcessPriority">
         <source>MSB3078: The process priority "{0}" is invalid. Specify one of Idle, BelowNormal, Normal, AboveNormal, High or RealTime.</source>
-        <target state="new">MSB3078: The process priority "{0}" is invalid. Specify one of Idle, BelowNormal, Normal, AboveNormal, High or RealTime.</target>
+        <target state="translated">MSB3078: a prioridade do processo "{0}" é inválida. Especifique uma destas opções: Idle, BelowNormal, Normal, AboveNormal, High ou RealTime.</target>
         <note>{StrBegin="MSB3078: "}LOCALIZATION: "Idle", "BelowNormal", "Normal", "AboveNormal", "High" and "RealTime" should not be localized.</note>
       </trans-unit>
       <trans-unit id="Exec.InvalidRegex">

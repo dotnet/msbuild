@@ -1091,7 +1091,7 @@ Esta marca es experimental y puede que no funcione según lo previsto.
         MSBuild MyApp.csproj -t:Clean
                              -p:Configuration=Debug;EnableFeatureX=true
     </source>
-        <target state="new">Examples:
+        <target state="translated">Ejemplos:
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean

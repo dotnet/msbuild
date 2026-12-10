@@ -1090,7 +1090,7 @@
         MSBuild MyApp.csproj -t:Clean
                              -p:Configuration=Debug;EnableFeatureX=true
     </source>
-        <target state="new">Examples:
+        <target state="translated">Příklady:
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean
@@ -1721,7 +1721,7 @@
       </trans-unit>
       <trans-unit id="MissingPropertyValueError">
         <source>MSBUILD : error MSB1086: No value was given for property "{0}" defined on the command line.</source>
-        <target state="new">MSBUILD : error MSB1086: No value was given for property "{0}" defined on the command line.</target>
+        <target state="translated">MSBUILD : error MSB1086: Pro vlastnost „{0}“, která je definovaná na příkazovém řádku, nebyla zadána žádná hodnota.</target>
         <note>{StrBegin="MSBUILD : error MSB1086: "}LOCALIZATION: {0} is the property name, as in "msbuild.exe -property:Configuration".</note>
       </trans-unit>
       <trans-unit id="MissingResponseFileError">
