@@ -632,6 +632,11 @@
         <target state="translated">MSB4234: filtro de evento de agente binário inválido: "{0}". Especifique Exclude= uma vez por agente, seguido por nomes de tipo de evento separados por vírgula. Não são permitidos tipos de ciclo de vida vazios, numéricos, desconhecidos, auxiliares e protegidos. Exclua ProjectEvaluationStarted e ProjectEvaluationFinished juntos, ou nenhum dos dois.</target>
         <note>{StrBegin="MSB4234: "}Do not localize Exclude= or the event kind names.</note>
       </trans-unit>
+      <trans-unit id="InvalidPrecomputePath">
+        <source>MSBPC0008: The {0} path "{1}" on target "{2}" could not be normalized. {3}</source>
+        <target state="new">MSBPC0008: The {0} path "{1}" on target "{2}" could not be normalized. {3}</target>
+        <note>{StrBegin="MSBPC0008: "}UE: {0} is "input" or "output". {1} is the evaluated path. {2} is the target name. {3} is the path exception message.</note>
+      </trans-unit>
       <trans-unit id="InvalidVersionFormat">
         <source>Version string was not in a correct format.</source>
         <target state="translated">A cadeia de caracteres de versão não estava em um formato correto.</target>

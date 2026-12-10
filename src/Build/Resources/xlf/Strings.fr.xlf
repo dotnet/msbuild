@@ -632,6 +632,11 @@
         <target state="translated">MSB4234: Filtre d’événements de l’enregistreur binaire non valide : « {0} ». Spécifiez Exclude= une seule fois par journaliseur, suivi des noms de types d’événements séparés par des virgules. Les types de cycle de vie vides, numériques, inconnus, auxiliaires et protégés ne sont pas autorisés. Excluez ProjectEvaluationStarted et ProjectEvaluationFinished ensemble, ou aucun des deux.</target>
         <note>{StrBegin="MSB4234: "}Do not localize Exclude= or the event kind names.</note>
       </trans-unit>
+      <trans-unit id="InvalidPrecomputePath">
+        <source>MSBPC0008: The {0} path "{1}" on target "{2}" could not be normalized. {3}</source>
+        <target state="new">MSBPC0008: The {0} path "{1}" on target "{2}" could not be normalized. {3}</target>
+        <note>{StrBegin="MSBPC0008: "}UE: {0} is "input" or "output". {1} is the evaluated path. {2} is the target name. {3} is the path exception message.</note>
+      </trans-unit>
       <trans-unit id="InvalidVersionFormat">
         <source>Version string was not in a correct format.</source>
         <target state="translated">La chaîne de version n'était pas au format approprié.</target>
