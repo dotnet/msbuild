@@ -521,7 +521,7 @@ namespace Microsoft.Build.Logging
             // https://github.com/dotnet/runtime/issues/39233#issuecomment-745598847
             stream = new BufferedStream(stream, bufferSize: 32768);
             binaryWriter = new BinaryWriter(stream);
-            eventArgsWriter = new BuildEventArgsWriter(binaryWriter, enablePayloadSharing);
+            eventArgsWriter = new BuildEventArgsWriter(binaryWriter, enablePayloadSharing: enablePayloadSharing, preserveBuildEnvironment: replayEventSource is not null);
 
             if (projectImportsCollector != null)
             {

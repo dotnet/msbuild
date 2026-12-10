@@ -10,6 +10,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using Microsoft.Build.BackEnd;
+using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Logging;
 using Microsoft.Build.Shared;
@@ -188,6 +189,150 @@ public class BinaryLogPayloadSharingTests
         errors.Count.ShouldBe(future && raw ? 1 : 0);
     }
 
+    [Theory]
+    [InlineData(29, 29, false)]
+    [InlineData(30, 29, false)]
+    [InlineData(28, 18, false)]
+    [InlineData(28, 18, true)]
+    public void StructuredReplayPreservesRecordedBuildEnvironment(int version, int minimum, bool excludeMessages)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        env.WithEnvironmentInvariant();
+        env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", null);
+        bool initialLogAllEnvironmentVariables = Traits.LogAllEnvironmentVariables;
+        try
+        {
+            Traits.LogAllEnvironmentVariables = false;
+            BuildStartedEventArgs started = BuildStartedWithEnvironment();
+            BuildEventArgs[] events = [started, Message("recorded message")];
+            byte[] body = Serialize(events, enablePayloadSharing: version >= 29, preserveBuildEnvironment: true);
+            bool future = version > BinaryLogger.MaxSupportedFileFormatVersion;
+            if (future)
+            {
+                body = [.. body.Take(body.Length - 1), 127, 3, 1, 2, 3, (byte)BinaryLogRecordKind.EndOfFile];
+            }
+            using MemoryStream input = new(Compress(body, version, minimum));
+            using MemoryStream output = new();
+            BinaryLogReplayEventSource replay = new() { AllowForwardCompatibility = true };
+            List<BinaryLogReaderErrorEventArgs> errors = [];
+            if (future)
+            {
+                replay.RecoverableReadError += errors.Add;
+            }
+            if (version == 28 && !excludeMessages)
+            {
+                replay.AnyEventRaised += (_, _) => { };
+            }
+            BinaryLogger logger = InitializeLogger(replay, output, excludeMessages);
+            try
+            {
+                replay.Replay(input, default);
+            }
+            finally
+            {
+                logger.Shutdown();
+            }
+
+            List<BuildEventArgs> result = Read(ReadBody(output.ToArray(), 28, 18));
+            result.Count.ShouldBe(2);
+            result.OfType<BuildStartedEventArgs>().ShouldHaveSingleItem().BuildEnvironment
+                .ShouldBe(started.BuildEnvironment, ignoreOrder: true);
+            BuildMessageEventArgs message = result.OfType<BuildMessageEventArgs>().ShouldHaveSingleItem();
+            if (excludeMessages)
+            {
+                message.HelpKeyword.ShouldBe("MSBuild.BinaryLogger.FilteredLog");
+                message.Message.ShouldNotBe("recorded message");
+            }
+            else
+            {
+                message.Message.ShouldBe("recorded message");
+            }
+            errors.Count.ShouldBe(future ? 1 : 0);
+        }
+        finally
+        {
+            Traits.LogAllEnvironmentVariables = initialLogAllEnvironmentVariables;
+        }
+    }
+
+    [Fact]
+    public void AutomaticDowngradePreservesScrubbedBuildEnvironment()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        env.WithEnvironmentInvariant();
+        env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", null);
+        bool initialLogAllEnvironmentVariables = Traits.LogAllEnvironmentVariables;
+        try
+        {
+            Traits.LogAllEnvironmentVariables = false;
+            BuildStartedEventArgs started = BuildStartedWithEnvironment();
+            using MemoryStream input = new(Compress(
+                Serialize([started, Message("private-value")], preserveBuildEnvironment: true), 29, 29));
+            using MemoryStream output = new();
+            BinaryLogReplayEventSource replay = new();
+            ((IBuildEventArgsReaderNotifications)replay).StringReadDone += args =>
+                args.StringToBeUsed = args.OriginalString.Replace("CUSTOM_PRIVATE_VAR", "SCRUBBED_PRIVATE_VAR")
+                    .Replace("private-value", "[redacted]");
+            BinaryLogger logger = InitializeLogger(replay, output);
+            try
+            {
+                replay.Replay(input, default);
+            }
+            finally
+            {
+                logger.Shutdown();
+            }
+
+            List<string> outputStrings = [];
+            List<BuildEventArgs> result = Read(ReadBody(output.ToArray(), 28, 18),
+                reader => reader.StringReadDone += args => outputStrings.Add(args.OriginalString));
+            var expectedEnvironment = new Dictionary<string, string>(started.BuildEnvironment!);
+            expectedEnvironment.Remove("CUSTOM_PRIVATE_VAR");
+            expectedEnvironment["SCRUBBED_PRIVATE_VAR"] = "[redacted]";
+            result.OfType<BuildStartedEventArgs>().ShouldHaveSingleItem().BuildEnvironment
+                .ShouldBe(expectedEnvironment, ignoreOrder: true);
+            result.OfType<BuildMessageEventArgs>().ShouldHaveSingleItem().Message.ShouldBe("[redacted]");
+            outputStrings.ShouldNotContain(text => text.Contains("CUSTOM_PRIVATE_VAR") || text.Contains("private-value"));
+        }
+        finally
+        {
+            Traits.LogAllEnvironmentVariables = initialLogAllEnvironmentVariables;
+        }
+    }
+
+    [Fact]
+    public void LiveBuildStillFiltersBuildEnvironment()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        env.WithEnvironmentInvariant();
+        env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", null);
+        bool initialLogAllEnvironmentVariables = Traits.LogAllEnvironmentVariables;
+        try
+        {
+            Traits.LogAllEnvironmentVariables = false;
+            EventSourceSink source = new();
+            using MemoryStream output = new();
+            BinaryLogger logger = InitializeLogger(source, output);
+            try
+            {
+                source.Consume(BuildStartedWithEnvironment());
+            }
+            finally
+            {
+                logger.Shutdown();
+            }
+
+            IDictionary<string, string> result = Read(ReadBody(output.ToArray(), 28, 18)).ShouldHaveSingleItem()
+                .ShouldBeOfType<BuildStartedEventArgs>().BuildEnvironment.ShouldNotBeNull();
+            result.Keys.ShouldBe(["MSBUILD_TEST_ENVIRONMENT"]);
+            result["MSBUILD_TEST_ENVIRONMENT"].ShouldBe("allowlisted-value");
+        }
+        finally
+        {
+            Traits.LogAllEnvironmentVariables = initialLogAllEnvironmentVariables;
+        }
+    }
+
     [Fact]
     public void EarlierLoggerVetoIsNotOverriddenByLastLogger()
     {
@@ -200,24 +345,34 @@ public class BinaryLogPayloadSharingTests
         env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", "1");
         using MemoryStream sharingOutput = new();
         BinaryLogger sharingLogger = InitializeLogger(replay, sharingOutput);
-        BuildEventArgs[] events = SharingEvents();
+        BuildStartedEventArgs started = BuildStartedWithEnvironment();
+        BuildEventArgs[] events = [started, .. SharingEvents()];
+        bool initialLogAllEnvironmentVariables = Traits.LogAllEnvironmentVariables;
         try
         {
-            using MemoryStream input = new(Compress(Serialize(events), 29, 29));
+            Traits.LogAllEnvironmentVariables = false;
+            using MemoryStream input = new(Compress(Serialize(events, preserveBuildEnvironment: true), 29, 29));
             replay.Replay(input, default);
         }
         finally
         {
+            Traits.LogAllEnvironmentVariables = initialLogAllEnvironmentVariables;
             sharingLogger.Shutdown();
             defaultLogger.Shutdown();
         }
         byte[] defaultBody = ReadBody(defaultOutput.ToArray(), 28, 18);
         Scan(defaultBody).ShouldNotContain(r => r.Kind == BinaryLogRecordKind.StringSlice || r.Kind == BinaryLogRecordKind.ItemSequence);
-        Snapshot(Read(defaultBody)).ShouldBe(Snapshot(events));
+        List<BuildEventArgs> defaultEvents = Read(defaultBody);
+        Snapshot(defaultEvents).ShouldBe(Snapshot(events));
+        defaultEvents.OfType<BuildStartedEventArgs>().ShouldHaveSingleItem().BuildEnvironment
+            .ShouldBe(started.BuildEnvironment, ignoreOrder: true);
         byte[] sharingBody = ReadBody(sharingOutput.ToArray(), 29, 29);
         Scan(sharingBody).ShouldContain(r => r.Kind == BinaryLogRecordKind.StringSlice);
         Scan(sharingBody).ShouldContain(r => r.Kind == BinaryLogRecordKind.ItemSequence);
-        Snapshot(Read(sharingBody)).ShouldBe(Snapshot(events));
+        List<BuildEventArgs> sharingEvents = Read(sharingBody);
+        Snapshot(sharingEvents).ShouldBe(Snapshot(events));
+        sharingEvents.OfType<BuildStartedEventArgs>().ShouldHaveSingleItem().BuildEnvironment
+            .ShouldBe(started.BuildEnvironment, ignoreOrder: true);
     }
 
     [Fact]
@@ -835,9 +990,21 @@ public class BinaryLogPayloadSharingTests
             new TargetFinishedEventArgs(null, null, "Target", "project.proj", "targets", true, items)];
     }
 
-    private static BinaryLogger InitializeLogger(IEventSource source, Stream output)
+    private static BuildStartedEventArgs BuildStartedWithEnvironment()
+        => new("Build started", null, new Dictionary<string, string>
+        {
+            ["PATH"] = "recorded-path",
+            ["CUSTOM_PRIVATE_VAR"] = "private-value",
+            ["MSBUILD_TEST_ENVIRONMENT"] = "allowlisted-value",
+        });
+
+    private static BinaryLogger InitializeLogger(IEventSource source, Stream output, bool excludeMessages = false)
     {
-        BinaryLogger logger = new() { Parameters = "LogFile=payload-sharing.binlog;OmitInitialInfo;ProjectImports=None" };
+        BinaryLogger logger = new()
+        {
+            Parameters = "LogFile=payload-sharing.binlog;OmitInitialInfo;ProjectImports=None"
+                + (excludeMessages ? ";Exclude=Message" : string.Empty),
+        };
         logger.Initialize(source, output);
         return logger;
     }
@@ -899,7 +1066,7 @@ public class BinaryLogPayloadSharingTests
             _ => string.Empty,
         })).ToArray();
 
-    private static byte[] Serialize(IEnumerable<BuildEventArgs> events, Action<string>? embed = null, bool enablePayloadSharing = true)
+    private static byte[] Serialize(IEnumerable<BuildEventArgs> events, Action<string>? embed = null, bool enablePayloadSharing = true, bool preserveBuildEnvironment = false)
         => Encode((writer, _) =>
         {
             writer.EmbedFile += embed;
@@ -915,13 +1082,13 @@ public class BinaryLogPayloadSharingTests
             }
             archive.Position = 0;
             writer.WriteBlob(BinaryLogRecordKind.ProjectImportArchive, archive);
-        }, enablePayloadSharing);
+        }, enablePayloadSharing, preserveBuildEnvironment);
 
-    private static byte[] Encode(Action<BuildEventArgsWriter, BinaryWriter> write, bool enablePayloadSharing = true)
+    private static byte[] Encode(Action<BuildEventArgsWriter, BinaryWriter> write, bool enablePayloadSharing = true, bool preserveBuildEnvironment = false)
     {
         using MemoryStream stream = new();
         using BinaryWriter binary = new(stream, Encoding.UTF8, leaveOpen: true);
-        write(new BuildEventArgsWriter(binary, enablePayloadSharing), binary);
+        write(new BuildEventArgsWriter(binary, enablePayloadSharing, preserveBuildEnvironment), binary);
         stream.WriteByte((byte)BinaryLogRecordKind.EndOfFile);
         return stream.ToArray();
     }

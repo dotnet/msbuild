@@ -44,6 +44,15 @@ If the binary log contains the projects/imports files the MSBuild Structured Log
 
 By default, MSBuild logs only the environment variables that are used to influence MSBuild, which is a subset of what is set in the environment. This reduces, but does not eliminate, the likelihood of leaking sensitive information through logs. This behavior can be changed to log the full environment by setting the environment variable `MSBUILDLOGALLENVIRONMENTVARIABLES=1`.
 
+These controls govern live-build capture. Controls such as `-clp:ShowEnvironment` also set
+the static `Traits.LogAllEnvironmentVariables` flag. Binlog-to-binlog replay through
+`BinaryLogger` preserves the `BuildStarted` environment already recorded in retained events
+after any explicit string scrubbing, rather than applying the live-build environment
+allowlist again. Replay wrapped by `-check` is treated as a live build and still uses that
+capture policy. Unlike the payload-sharing trait described below,
+`MSBUILDLOGALLENVIRONMENTVARIABLES` initializes a static flag that is not refreshed by
+`Traits.UpdateFromEnvironment()`.
+
 # Replaying a binary log
 
 Instead of passing the project/solution to MSBuild.exe you can now pass a binary log to "build". This will replay all events to all other loggers (just the console by default). Here's an example of replaying a `.binlog` file to the diagnostic verbosity text log:
@@ -126,12 +135,14 @@ The format is backwards compatible, i.e. MSBuild will be able to play back .binl
 ### Opt-in payload sharing: compiler response strings and item sequences (version 29)
 
 New binary logs and structured rewrites default to **format 28, minimum reader 18**, without
-string slices or item sequences. Set `MSBUILDENABLEBINARYLOGPAYLOADSHARING=1` before starting
-MSBuild (or its host, such as Visual Studio) to opt in to **format 29, minimum reader 29**.
+string slices or item sequences. Set `MSBUILDENABLEBINARYLOGPAYLOADSHARING=1` to opt in to
+**format 29, minimum reader 29**.
 Only the exact value `1` enables sharing; unset, `0`, and `true` leave it disabled.
-The trait is cached for the production process lifetime, not reread for every logger;
-changing it in a running host does not reconfigure logging. Each logger captures its value
-once during initialization.
+This payload-sharing trait is read when traits are initialized or refreshed, not for every
+logger. Set it before startup in in-process hosts such as Visual Studio that do not refresh
+traits. MSBuild Server calls `Traits.UpdateFromEnvironment()` for each build request,
+refreshing this trait from the client's environment. Each `BinaryLogger` captures the current
+value once during initialization; later trait refreshes do not reconfigure that logger.
 
 Reader support through version 29 is independent of this writer opt-in: the reader can open
 sharing-bearing v29 logs without the environment variable. Readers implementing only format 28
@@ -205,6 +216,9 @@ format. Without other structured subscribers or filtering, v18/v21/v28 inputs re
 headers. A v29 input, or another accepted input declaring minimum reader 29 or newer, forces a
 structured rewrite when any binary logger has not opted in, including an input declaring
 `29/18`; opted-out outputs then use `28/18` without sharing.
+These structured rewrites preserve already-recorded `BuildStarted` environments in retained
+events after any explicit string scrubbing, rather than re-filtering them according to the
+rewriting process's live-build capture policy.
 Opted-in outputs use `29/29` for structured writes and may preserve v29 input raw.
 All deferred loggers must permit raw replay; a later opt-in logger cannot override an earlier
 logger's veto.
@@ -359,10 +373,11 @@ Each replay output receives its own complete archive unless `ProjectImports=None
 the binary logger's own metadata messages, except for the filtering notice;
 `OmitInitialInfo` can suppress initial metadata without excluding other messages
 or the filtering notice. **Filtering is not redaction**, and does not guarantee
-a smaller output.
+a smaller output. Retained `BuildStarted` environments are preserved after any explicit string
+scrubbing, not re-filtered using live-build environment capture settings.
 
 For CLI filtered replay, the input must use a format supported by this reader, no newer
-than its current format.
+than the newest format this reader supports (29).
 Unlike ordinary forward-compatible replay, filtered rewriting does not skip unknown
 records or fields. It writes the current binlog format, not a byte-for-byte copy.
 

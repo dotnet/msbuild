@@ -122,7 +122,10 @@ namespace Microsoft.Build.Framework
         public readonly bool LogAllAssemblyLoads = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MSBUILDLOGALLASSEMBLYLOADS"));
 
         /// <summary>
-        /// Opt in to binary log payload sharing. Set before starting the host process.
+        /// Opt in to binary log payload sharing. Read when traits are initialized or refreshed.
+        /// Set before startup in hosts such as Visual Studio that do not refresh traits.
+        /// MSBuild Server refreshes traits from the client environment for each build request.
+        /// Each BinaryLogger captures the value during initialization.
         /// </summary>
         public readonly bool EnableBinaryLogPayloadSharing = Environment.GetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING") == "1";
 

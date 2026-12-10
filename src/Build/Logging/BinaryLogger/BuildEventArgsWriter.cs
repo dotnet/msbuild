@@ -84,6 +84,7 @@ namespace Microsoft.Build.Logging
         /// </summary>
         private BinaryWriter binaryWriter;
         private bool _enablePayloadSharing;
+        private readonly bool _preserveBuildEnvironment;
 
         /// <summary>
         /// Hashtable used for deduplicating strings. When we need to write a string,
@@ -165,9 +166,11 @@ namespace Microsoft.Build.Logging
         /// </summary>
         /// <param name="binaryWriter">A BinaryWriter to write the BuildEventArgs instances to</param>
         /// <param name="enablePayloadSharing">Whether to emit version 29 string slices and item sequences.</param>
-        public BuildEventArgsWriter(BinaryWriter binaryWriter, bool enablePayloadSharing = false)
+        /// <param name="preserveBuildEnvironment">Whether to preserve recorded build environment entries during binlog replay.</param>
+        public BuildEventArgsWriter(BinaryWriter binaryWriter, bool enablePayloadSharing = false, bool preserveBuildEnvironment = false)
         {
             _enablePayloadSharing = enablePayloadSharing;
+            _preserveBuildEnvironment = preserveBuildEnvironment;
             originalStream = binaryWriter.BaseStream;
 
             // this doesn't exceed 30K for smaller binlogs so seems like a reasonable
@@ -405,7 +408,8 @@ namespace Microsoft.Build.Logging
         private BinaryLogRecordKind Write(BuildStartedEventArgs e)
         {
             WriteBuildEventArgsFields(e);
-            if (Traits.LogAllEnvironmentVariables)
+            // Live builds filter environment variables unless full capture is enabled; binlog replay preserves recorded entries.
+            if (_preserveBuildEnvironment || Traits.LogAllEnvironmentVariables)
             {
                 Write(e.BuildEnvironment);
             }
