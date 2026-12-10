@@ -36,6 +36,11 @@ namespace Microsoft.Build.Execution
     /// 1) specifying a task assembly using BOTH its assembly name (strong or weak) AND its file path is not allowed
     /// 2) when specifying the assembly name, the file extension (usually ".dll") must NOT be specified
     /// 3) when specifying the assembly file, the file extension MUST be specified
+    ///
+    /// UseLoadFreeResolution indicates that the registry should pick the appropriate registration without
+    /// loading the factory and/or inspecting the task type. This is important for precompute scenarios where the
+    /// task may not exist during precompute and thus we cannot inspect it.
+    /// All TaskRegistries must have UseLoadFreeResolution set to the same value when composed together (i.e. from the Toolset).
     /// </remarks>
     /// <example>
     /// &lt;UsingTask TaskName="Microsoft.Build.Tasks.Csc"                     ==> look for the "Csc" task in the
@@ -53,10 +58,22 @@ namespace Microsoft.Build.Execution
     /// </example>
     internal sealed partial class TaskRegistry : ITranslatable
     {
+        internal enum IntrinsicTaskType
+        {
+            None,
+            MSBuild,
+            CallTarget,
+        }
+
         /// <summary>
         /// The fallback task registry
         /// </summary>
         private Toolset _toolset;
+
+        /// <summary>
+        /// Indicates whether the registry should pick the appropriate registration without loading the factory or inspecting the task type.
+        /// </summary>
+        private bool _useLoadFreeResolution;
 
         /// <summary>
         /// Monotonically increasing counter for registered tasks.
@@ -67,7 +84,7 @@ namespace Microsoft.Build.Execution
         /// Cache of tasks already found using exact matching,
         /// keyed by the task identity requested.
         /// </summary>
-        private readonly ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> _cachedTaskRecordsWithExactMatch =
+        private readonly ConcurrentDictionary<RegisteredTaskIdentity, TaskRegistrationResolution> _cachedTaskResolutionsWithExactMatch =
             new(RegisteredTaskIdentity.RegisteredTaskIdentityComparer.Exact);
 
         /// <summary>
@@ -76,7 +93,7 @@ namespace Microsoft.Build.Execution
         /// Value is a dictionary of all possible matches for that
         /// task name, by unique identity.
         /// </summary>
-        private readonly ConcurrentDictionary<string, ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord>> _cachedTaskRecordsWithFuzzyMatch = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, ConcurrentDictionary<RegisteredTaskIdentity, TaskRegistrationResolution>> _cachedTaskResolutionsWithFuzzyMatch = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// Cache of task declarations i.e. the &lt;UsingTask&gt; tags fed to this registry,
@@ -112,11 +129,12 @@ namespace Microsoft.Build.Execution
         /// Creates a task registry that does not fall back to any other task registry.
         /// Default constructor does no work because the tables are initialized lazily when a task is registered
         /// </summary>
-        internal TaskRegistry(ProjectRootElementCacheBase projectRootElementCache)
+        internal TaskRegistry(ProjectRootElementCacheBase projectRootElementCache, bool useLoadFreeResolution = false)
         {
             Assumed.NotNull(projectRootElementCache);
 
             RootElementCache = projectRootElementCache;
+            _useLoadFreeResolution = useLoadFreeResolution;
         }
 
         private TaskRegistry()
@@ -132,13 +150,15 @@ namespace Microsoft.Build.Execution
         /// </summary>
         /// <param name="toolset">The Toolset containing the toolser task registry</param>
         /// <param name="projectRootElementCache">The <see cref="ProjectRootElementCache"/> to use.</param>
-        internal TaskRegistry(Toolset toolset, ProjectRootElementCacheBase projectRootElementCache)
+        /// <param name="useLoadFreeResolution">Whether task registration resolution must avoid loading task factories.</param>
+        internal TaskRegistry(Toolset toolset, ProjectRootElementCacheBase projectRootElementCache, bool useLoadFreeResolution = false)
         {
             Assumed.NotNull(projectRootElementCache);
             Assumed.NotNull(toolset);
 
             RootElementCache = projectRootElementCache;
             _toolset = toolset;
+            _useLoadFreeResolution = useLoadFreeResolution;
         }
 
         /// <summary>
@@ -175,6 +195,51 @@ namespace Microsoft.Build.Execution
         }
 
         internal bool IsLoaded => RootElementCache != null;
+
+        internal bool UseLoadFreeResolution => _useLoadFreeResolution;
+
+        internal readonly struct TaskRegistrationResolution
+        {
+            private enum ResolutionState
+            {
+                NotFound,
+                Resolved,
+                Ambiguous,
+            }
+
+            private TaskRegistrationResolution(ResolutionState state, RegisteredTaskRecord record, IReadOnlyList<string> ambiguousRegisteredNames, bool retrievedFromCache)
+            {
+                State = state;
+                Record = record;
+                AmbiguousRegisteredNames = ambiguousRegisteredNames;
+                RetrievedFromCache = retrievedFromCache;
+            }
+
+            private ResolutionState State { get; }
+            internal RegisteredTaskRecord Record { get; }
+            internal IReadOnlyList<string> AmbiguousRegisteredNames { get; }
+            internal bool IsNotFound => State == ResolutionState.NotFound;
+            internal bool ResolvedUnambiguously => State == ResolutionState.Resolved;
+            internal bool IsAmbiguous => State == ResolutionState.Ambiguous;
+            internal bool RetrievedFromCache { get; }
+
+            internal static TaskRegistrationResolution NotFound => default;
+
+            internal static TaskRegistrationResolution Resolved(RegisteredTaskRecord record)
+            {
+                ArgumentNullException.ThrowIfNull(record);
+                return new(ResolutionState.Resolved, record, ambiguousRegisteredNames: null, retrievedFromCache: false);
+            }
+
+            internal static TaskRegistrationResolution Ambiguous(IReadOnlyList<string> registeredNames)
+            {
+                ArgumentNullException.ThrowIfNull(registeredNames);
+                return new(ResolutionState.Ambiguous, record: null, ambiguousRegisteredNames: registeredNames, retrievedFromCache: false);
+            }
+
+            internal TaskRegistrationResolution FromCache() =>
+                new(State, Record, AmbiguousRegisteredNames, retrievedFromCache: true);
+        }
 
         /// <summary>
         /// Evaluate the usingtask and add the result into the data passed in
@@ -246,29 +311,70 @@ namespace Microsoft.Build.Execution
 
             taskRegistry.RegisterTask(in info, loggingContext, projectUsingTaskXml);
         }
-                // if the given task name is longer than the registered task name
-                // we will use the longer name to help disambiguate between multiple matches
-                string mostSpecificTaskName = (taskName.Length > record.RegisteredName.Length) ? taskName : record.RegisteredName;
-                taskFactory = record.GetTaskFactoryFromRegistrationRecord(mostSpecificTaskName, taskProjectFile, taskIdentityParameters, targetLoggingContext, elementLocation, isMultiThreadedBuild);
 
-                if (taskFactory != null && !retrievedFromCache)
+        [RequiresUnreferencedCode("Creates and loads a task factory by reflecting over an assembly discovered at runtime, which is incompatible with trimming.")]
+        internal TaskFactoryWrapper GetTaskFactoryWrapperForRegistration(
+            TaskRegistrationResolution resolution,
+            string taskName,
+            string taskProjectFile,
+            in TaskHostParameters taskIdentityParameters,
+            TargetLoggingContext targetLoggingContext,
+            ElementLocation elementLocation,
+            bool isMultiThreadedBuild)
+        {
+            RegisteredTaskRecord record = resolution.Record;
+            if (record == null)
+            {
+                return null;
+            }
+
+            // if the given task name is longer than the registered task name
+            // we will use the longer name to help disambiguate between multiple matches
+            string mostSpecificTaskName = (taskName.Length > record.RegisteredName.Length) ? taskName : record.RegisteredName;
+            TaskFactoryWrapper taskFactory = record.GetTaskFactoryFromRegistrationRecord(mostSpecificTaskName, taskProjectFile, taskIdentityParameters, targetLoggingContext, elementLocation, isMultiThreadedBuild);
+
+            if (taskFactory != null && !resolution.RetrievedFromCache)
+            {
+                if (record.TaskFactoryAttributeName.Equals(RegisteredTaskRecord.AssemblyTaskFactory) || record.TaskFactoryAttributeName.Equals(RegisteredTaskRecord.TaskHostFactory))
                 {
-                    if (record.TaskFactoryAttributeName.Equals(RegisteredTaskRecord.AssemblyTaskFactory) || record.TaskFactoryAttributeName.Equals(RegisteredTaskRecord.TaskHostFactory))
-                    {
-                        targetLoggingContext.LogComment(MessageImportance.Low, "TaskFound", taskName, taskFactory.Name);
-                    }
-                    else
-                    {
-                        targetLoggingContext.LogComment(MessageImportance.Low, "TaskFoundFromFactory", taskName, taskFactory.Name);
-                    }
-
-                    if (taskFactory.TaskFactoryLoadedType.HasSTAThreadAttribute)
-                    {
-                        targetLoggingContext.LogComment(MessageImportance.Low, "TaskNeedsSTA", taskName);
-                    }
+                    targetLoggingContext.LogComment(MessageImportance.Low, "TaskFound", taskName, taskFactory.Name);
                 }
-            RegisteredTaskRecord taskRecord = null;
-            retrievedFromCache = false;
+                else
+                {
+                    targetLoggingContext.LogComment(MessageImportance.Low, "TaskFoundFromFactory", taskName, taskFactory.Name);
+                }
+
+                if (taskFactory.TaskFactoryLoadedType.HasSTAThreadAttribute)
+                {
+                    targetLoggingContext.LogComment(MessageImportance.Low, "TaskNeedsSTA", taskName);
+                }
+            }
+
+            return taskFactory;
+        }
+
+        /// <summary>
+        /// Retrieves the task registration record for the specified task.
+        /// </summary>
+        /// <param name="taskName">The name of the task to retrieve.</param>
+        /// <param name="taskProjectFile">The task's project file.</param>
+        /// <param name="taskIdentityParameters">The set of task identity parameters to be used to identify the
+        /// correct task record match.</param>
+        /// <param name="exactMatchRequired">True if an exact name match is required.</param>
+        /// <param name="targetLoggingContext">The logging context.</param>
+        /// <param name="elementLocation">The location of the task element in the project file.</param>
+        /// <param name="isMultiThreadedBuild">Whether the build is running in multi-threaded mode.</param>
+        /// <returns>The task registration record, or null if none was found.</returns>
+        [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Factory validation is used only by the factory-validated registry mode.")]
+        internal TaskRegistrationResolution ResolveTaskRegistration(
+            string taskName,
+            string taskProjectFile,
+            in TaskHostParameters taskIdentityParameters,
+            bool exactMatchRequired,
+            TargetLoggingContext targetLoggingContext,
+            ElementLocation elementLocation,
+            bool isMultiThreadedBuild)
+        {
             RegisteredTaskIdentity taskIdentity = new(taskName, taskIdentityParameters);
 
             // Project-level override tasks are keyed by task name (unqualified).
@@ -283,54 +389,57 @@ namespace Microsoft.Build.Execution
                 {
                     if (RegisteredTaskIdentity.RegisteredTaskIdentityComparer.IsPartialMatch(taskIdentity, rec.TaskIdentity))
                     {
-                        return rec;
+                        return TaskRegistrationResolution.Resolved(rec);
                     }
                 }
             }
+
+            TaskRegistrationResolution resolution = TaskRegistrationResolution.NotFound;
 
             // Try the override task registry first
             if (_toolset != null)
             {
                 TaskRegistry toolsetRegistry = _toolset.GetOverrideTaskRegistry(targetLoggingContext, RootElementCache);
-                taskRecord = toolsetRegistry.GetTaskRegistrationRecord(taskName, taskProjectFile, taskIdentityParameters, exactMatchRequired, targetLoggingContext, elementLocation, out retrievedFromCache, isMultiThreadedBuild);
+                Assumed.Equal(_useLoadFreeResolution, toolsetRegistry._useLoadFreeResolution);
+
+                resolution = toolsetRegistry.ResolveTaskRegistration(taskName, taskProjectFile, taskIdentityParameters, exactMatchRequired, targetLoggingContext, elementLocation, isMultiThreadedBuild);
             }
 
             // Try the current task registry
-            if (taskRecord == null && _taskRegistrations?.Count > 0)
+            if (resolution.IsNotFound && _taskRegistrations?.Count > 0)
             {
                 if (exactMatchRequired)
                 {
-                    if (_cachedTaskRecordsWithExactMatch.TryGetValue(taskIdentity, out taskRecord))
+                    if (_cachedTaskResolutionsWithExactMatch.TryGetValue(taskIdentity, out TaskRegistrationResolution cachedResolution))
                     {
-                        retrievedFromCache = true;
-                        return taskRecord;
+                        return cachedResolution.FromCache();
                     }
                 }
                 else
                 {
-                    if (_cachedTaskRecordsWithFuzzyMatch.TryGetValue(taskIdentity.Name, out ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> taskRecords))
+                    if (_cachedTaskResolutionsWithFuzzyMatch.TryGetValue(taskIdentity.Name, out ConcurrentDictionary<RegisteredTaskIdentity, TaskRegistrationResolution> cachedResolutions))
                     {
                         // if we've looked up this exact one before, just grab it and return
-                        if (taskRecords.TryGetValue(taskIdentity, out taskRecord))
+                        if (cachedResolutions.TryGetValue(taskIdentity, out TaskRegistrationResolution cachedResolution))
                         {
-                            retrievedFromCache = true;
-                            return taskRecord;
+                            return cachedResolution.FromCache();
                         }
-                        else
+
+                        // Load-free resolution cannot ask factories whether they support a fuzzy task-name match.
+                        if (!_useLoadFreeResolution)
                         {
                             // otherwise, check the "short list" of everything else included here to see if one of them matches
-                            foreach (RegisteredTaskRecord record in taskRecords.Values)
+                            foreach (TaskRegistrationResolution candidate in cachedResolutions.Values)
                             {
                                 // Just return the first one that actually matches.  There may be nulls in here as well, if we've previously attempted to
                                 // find a variation on this task record and failed.  In that case, since it wasn't an exact match (otherwise it would have
                                 // been picked up by the check above) just ignore it, the way we ignore task records that don't work with this set of
                                 // parameters.
-                                if (record != null)
+                                if (candidate.Record != null)
                                 {
-                                    if (record.CanTaskBeCreatedByFactory(taskName, taskProjectFile, taskIdentityParameters, targetLoggingContext, elementLocation, isMultiThreadedBuild))
+                                    if (candidate.Record.CanTaskBeCreatedByFactory(taskName, taskProjectFile, taskIdentityParameters, targetLoggingContext, elementLocation, isMultiThreadedBuild))
                                     {
-                                        retrievedFromCache = true;
-                                        return record;
+                                        return candidate.FromCache();
                                     }
                                 }
                             }
@@ -342,48 +451,60 @@ namespace Microsoft.Build.Execution
 
                 IEnumerable<RegisteredTaskRecord> registrations = GetRelevantOrderedRegistrations(taskIdentity, exactMatchRequired);
 
-                // look for the given task name in the registry; if not found, gather all registered task names that partially
-                // match the given name
-                taskRecord = GetMatchingRegistration(taskName, registrations, taskProjectFile, taskIdentityParameters, targetLoggingContext, elementLocation, isMultiThreadedBuild);
+                if (_useLoadFreeResolution)
+                {
+                    resolution = GetMatchingRegistrationLoadFree(taskName, registrations);
+                }
+                else
+                {
+                    // look for the given task name in the registry; if not found, gather all registered task names that partially
+                    // match the given name
+                    RegisteredTaskRecord record = GetMatchingRegistration(taskName, registrations, taskProjectFile, taskIdentityParameters, targetLoggingContext, elementLocation, isMultiThreadedBuild);
+                    resolution = record == null ? TaskRegistrationResolution.NotFound : TaskRegistrationResolution.Resolved(record);
+                }
             }
 
             // If we didn't find the task but we have a fallback registry in the toolset state, try that one.
-            if (taskRecord == null && _toolset != null)
+            if (resolution.IsNotFound && _toolset != null)
             {
                 TaskRegistry toolsetRegistry = _toolset.GetTaskRegistry(targetLoggingContext, RootElementCache);
-                taskRecord = toolsetRegistry.GetTaskRegistrationRecord(taskName, taskProjectFile, taskIdentityParameters, exactMatchRequired, targetLoggingContext, elementLocation, out retrievedFromCache, isMultiThreadedBuild);
+                Assumed.Equal(_useLoadFreeResolution, toolsetRegistry._useLoadFreeResolution);
+
+                resolution = toolsetRegistry.ResolveTaskRegistration(taskName, taskProjectFile, taskIdentityParameters, exactMatchRequired, targetLoggingContext, elementLocation, isMultiThreadedBuild);
             }
 
-            // Cache the result, even if it is null.  We should never again do the work we just did, for this task name.
-            if (exactMatchRequired)
+            if (!resolution.IsAmbiguous)
             {
-                _cachedTaskRecordsWithExactMatch[taskIdentity] = taskRecord;
-            }
-            else
-            {
-                // Since this is a fuzzy match, we could conceivably have several sets of task identity parameters that match
-                // each other ... but might be mutually exclusive themselves.  E.g. CLR4|x86 and CLR2|x64 both match *|*.
-                //
-                // To prevent us inadvertently leaking something incompatible, in this case, we need to store not just the
-                // record that we got this time, but ALL of the records that have previously matched this key.
-                //
-                // Furthermore, the first level key needs to be the name of the task, not its identity -- otherwise we might
-                // end up with multiple entries containing subsets of the same fuzzy-matchable tasks.  E.g. with the following
-                // set of steps:
-                // 1. Look up Foo | bar
-                // 2. Look up Foo | * (goes into Foo | bar cache entry)
-                // 3. Look up Foo | baz (gets its own entry because it doesn't match Foo | bar)
-                // 4. Look up Foo | * (should get the Foo | * under Foo | bar, but depending on what the dictionary looks up
-                //    first, might get Foo | baz, which also matches, instead)
-                ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> taskRecords
-                    = _cachedTaskRecordsWithFuzzyMatch.GetOrAdd(taskIdentity.Name,
-                        _ => new(RegisteredTaskIdentity.RegisteredTaskIdentityComparer.Exact));
+                if (exactMatchRequired)
+                {
+                    _cachedTaskResolutionsWithExactMatch[taskIdentity] = resolution;
+                }
+                else
+                {
+                    // Since this is a fuzzy match, we could conceivably have several sets of task identity parameters that match
+                    // each other ... but might be mutually exclusive themselves. E.g. CLR4|x86 and CLR2|x64 both match *|*.
+                    //
+                    // To prevent us inadvertently leaking something incompatible, in this case, we need to store not just the
+                    // record that we got this time, but ALL of the records that have previously matched this key.
+                    //
+                    // Furthermore, the first level key needs to be the name of the task, not its identity -- otherwise we might
+                    // end up with multiple entries containing subsets of the same fuzzy-matchable tasks.  E.g. with the following
+                    // set of steps:
+                    // 1. Look up Foo | bar
+                    // 2. Look up Foo | * (goes into Foo | bar cache entry)
+                    // 3. Look up Foo | baz (gets its own entry because it doesn't match Foo | bar)
+                    // 4. Look up Foo | * (should get the Foo | * under Foo | bar, but depending on what the dictionary looks up
+                    //    first, might get Foo | baz, which also matches, instead)
+                    ConcurrentDictionary<RegisteredTaskIdentity, TaskRegistrationResolution> cachedResolutions =
+                        _cachedTaskResolutionsWithFuzzyMatch.GetOrAdd(taskIdentity.Name,
+                            _ => new(RegisteredTaskIdentity.RegisteredTaskIdentityComparer.Exact));
 
-                taskRecords[taskIdentity] = taskRecord;
-                _cachedTaskRecordsWithFuzzyMatch[taskIdentity.Name] = taskRecords;
+                    cachedResolutions[taskIdentity] = resolution;
+                }
             }
 
-            return taskRecord;
+            return resolution;
+        }
 
         /// <summary>
         /// Given a task name, this method retrieves the task class. If the task has been requested before, it will be found in
@@ -402,16 +523,8 @@ namespace Microsoft.Build.Execution
 #if DEBUG
             Assumed.True(_isInitialized, "Attempt to read from TaskRegistry before its initialization was finished.");
 #endif
-            TaskFactoryWrapper taskFactory = null;
-
-            // If there are no usingtask tags in the project don't bother caching or looking for tasks locally
-            RegisteredTaskRecord record = GetTaskRegistrationRecord(taskName, taskProjectFile, taskIdentityParameters, exactMatchRequired, targetLoggingContext, elementLocation, out bool retrievedFromCache, isMultiThreadedBuild);
-
-            if (record != null)
-            {
-            }
-
-            return taskFactory;
+            TaskRegistrationResolution resolution = ResolveTaskRegistration(taskName, taskProjectFile, taskIdentityParameters, exactMatchRequired, targetLoggingContext, elementLocation, isMultiThreadedBuild);
+            return GetTaskFactoryWrapperForRegistration(resolution, taskName, taskProjectFile, taskIdentityParameters, targetLoggingContext, elementLocation, isMultiThreadedBuild);
         }
 
         /// <summary>
@@ -438,6 +551,17 @@ namespace Microsoft.Build.Execution
             out bool retrievedFromCache,
             bool isMultiThreadedBuild)
         {
+            TaskRegistrationResolution resolution = ResolveTaskRegistration(
+                taskName,
+                taskProjectFile,
+                taskIdentityParameters,
+                exactMatchRequired,
+                targetLoggingContext,
+                elementLocation,
+                isMultiThreadedBuild);
+
+            retrievedFromCache = resolution.RetrievedFromCache;
+            return resolution.Record;
         }
 
         /// <summary>
@@ -537,6 +661,36 @@ namespace Microsoft.Build.Execution
             return capacity != null
                 ? new Dictionary<RegisteredTaskIdentity, List<RegisteredTaskRecord>>(capacity.Value, RegisteredTaskIdentity.RegisteredTaskIdentityComparer.Exact)
                 : new Dictionary<RegisteredTaskIdentity, List<RegisteredTaskRecord>>(RegisteredTaskIdentity.RegisteredTaskIdentityComparer.Exact);
+        }
+
+        /// <summary>
+        /// Selects from registrations already filtered by task identity without loading or querying their factories.
+        /// An exact registered name wins; otherwise one distinct partial name is selected and multiple names are ambiguous.
+        /// </summary>
+        private static TaskRegistrationResolution GetMatchingRegistrationLoadFree(
+            string taskName,
+            IEnumerable<RegisteredTaskRecord> taskRecords)
+        {
+            List<RegisteredTaskRecord> candidates = taskRecords.ToList();
+            RegisteredTaskRecord exactNameCandidate = candidates.FirstOrDefault(
+                record => string.Equals(record.RegisteredName, taskName, StringComparison.OrdinalIgnoreCase));
+
+            if (exactNameCandidate != null)
+            {
+                return TaskRegistrationResolution.Resolved(exactNameCandidate);
+            }
+
+            string[] candidateNames = candidates
+                .Select(record => record.RegisteredName)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            return candidateNames.Length switch
+            {
+                0 => TaskRegistrationResolution.NotFound,
+                1 => TaskRegistrationResolution.Resolved(candidates[0]),
+                _ => TaskRegistrationResolution.Ambiguous(candidateNames),
+            };
         }
 
         /// <summary>
@@ -785,6 +939,12 @@ namespace Microsoft.Build.Execution
         /// </summary>
         internal class RegisteredTaskRecord : ITranslatable
         {
+            private const string TasksCoreSimpleName = "Microsoft.Build.Tasks.Core";
+            private const string MSBuildTaskName = "MSBuild";
+            private const string MSBuildTaskFullName = "Microsoft.Build.Tasks.MSBuild";
+            private const string CallTargetTaskName = "CallTarget";
+            private const string CallTargetTaskFullName = "Microsoft.Build.Tasks.CallTarget";
+
             /// <summary>
             /// Default task factory to use if one is not specified
             /// </summary>
@@ -1068,6 +1228,40 @@ namespace Microsoft.Build.Execution
                 [DebuggerStepThrough]
                 get
                 { return _taskFactory; }
+            }
+
+            /// <summary>
+            /// Returns the engine intrinsic directly identified by this registration,
+            /// or <see cref="IntrinsicTaskType.None"/> when factory loading is required to determine the task type.
+            /// </summary>
+            internal IntrinsicTaskType GetIntrinsicTaskType()
+            {
+                if (!string.Equals(TaskFactoryAttributeName, AssemblyTaskFactory, StringComparison.OrdinalIgnoreCase)
+                    || !IsTasksCoreAssembly(TaskFactoryAssemblyLoadInfo))
+                {
+                    return IntrinsicTaskType.None;
+                }
+
+                if (string.Equals(RegisteredName, MSBuildTaskName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(RegisteredName, MSBuildTaskFullName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return IntrinsicTaskType.MSBuild;
+                }
+
+                if (string.Equals(RegisteredName, CallTargetTaskName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(RegisteredName, CallTargetTaskFullName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return IntrinsicTaskType.CallTarget;
+                }
+
+                return IntrinsicTaskType.None;
+            }
+
+            private static bool IsTasksCoreAssembly(AssemblyLoadInfo assemblyLoadInfo)
+            {
+                string assemblyName = assemblyLoadInfo.AssemblyName;
+                return string.Equals(assemblyName, TasksCoreSimpleName, StringComparison.OrdinalIgnoreCase)
+                    || assemblyName?.StartsWith(TasksCoreSimpleName + ",", StringComparison.OrdinalIgnoreCase) == true;
             }
 
             /// <summary>
@@ -1767,6 +1961,7 @@ namespace Microsoft.Build.Execution
         {
             translator.Translate(ref _toolset, Toolset.FactoryForDeserialization);
             translator.Translate(ref _nextRegistrationOrderId);
+            translator.Translate(ref _useLoadFreeResolution);
             IDictionary<RegisteredTaskIdentity, List<RegisteredTaskRecord>> copy = _taskRegistrations;
             translator.TranslateDictionary(ref copy, TranslateTaskRegistrationKey, TranslateTaskRegistrationValue, count => CreateRegisteredTaskDictionary(count));
 
