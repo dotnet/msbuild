@@ -459,78 +459,61 @@ namespace Microsoft.Build.BackEnd
             // Keep those entries in the parsed collections and check for effective emptiness by looking for non-null item specs.
             if (targetOutputItemSpecs.All(itemSpec => itemSpec == null))
             {
-            DependencyAnalysisResult result = DependencyAnalysisResult.SkipNoOutputs;
+                DependencyAnalysisResult result = DependencyAnalysisResult.SkipNoOutputs;
 
-            // If the target has no inputs declared and the outputs evaluated to empty, do a full build. Remember that somebody
-            // may specify Outputs="@(blah)", where the item list "blah" is actually produced by some task within this target. So
-            // at the beginning, when we're trying to do to the dependency analysis, there's nothing in the "blah" list, but after
-            // the target executes, there will be.
-            if (TargetInputSpecification.Length == 0)
-            {
-                result = DependencyAnalysisResult.FullBuild;
-            }
-            // otherwise, don't build the target
-            else
-            {
-                _loggingService.LogComment(_buildEventContext, MessageImportance.Normal,
-                    "SkipTargetBecauseNoOutputs", TargetToAnalyze.Name);
-                // detailed reason is low importance to keep log clean
-                _loggingService.LogComment(_buildEventContext, MessageImportance.Low,
-                    "SkipTargetBecauseNoOutputsDetail");
-            }
+                // If the target has no inputs declared and the outputs evaluated to empty, do a full build. Remember that somebody
+                // may specify Outputs="@(blah)", where the item list "blah" is actually produced by some task within this target. So
+                // at the beginning, when we're trying to do to the dependency analysis, there's nothing in the "blah" list, but after
+                // the target executes, there will be.
+                if (TargetInputSpecification.Length == 0)
+                {
+                    result = DependencyAnalysisResult.FullBuild;
+                }
+                // otherwise, don't build the target
+                else
+                {
+                    _loggingService.LogComment(_buildEventContext, MessageImportance.Normal,
+                        "SkipTargetBecauseNoOutputs", TargetToAnalyze.Name);
+                    // detailed reason is low importance to keep log clean
+                    _loggingService.LogComment(_buildEventContext, MessageImportance.Low,
+                        "SkipTargetBecauseNoOutputsDetail");
+                }
 
-            return result;
-                return PerformDependencyAnalysisIfNoOutputs();
+                return result;
             }
 
             if (IsItemVectorEmpty(itemVectorsInTargetInputs) &&
                 IsItemVectorEmpty(itemVectorTransformsInTargetInputs) &&
                 discreteItemsInTargetInputs.Values.All(itemSpec => itemSpec == null))
             {
-            DependencyAnalysisResult result;
+                DependencyAnalysisResult result;
 
-            // if the target did declare inputs, but the specification evaluated to nothing
-            if (TargetInputSpecification.Length > 0)
-            {
-                _loggingService.LogComment(_buildEventContext, MessageImportance.Normal,
-                    "SkipTargetBecauseNoInputs", TargetToAnalyze.Name);
-                // detailed reason is low importance to keep log clean
-                _loggingService.LogComment(_buildEventContext, MessageImportance.Low,
-                    "SkipTargetBecauseNoInputsDetail");
+                // if the target did declare inputs, but the specification evaluated to nothing
+                if (TargetInputSpecification.Length > 0)
+                {
+                    _loggingService.LogComment(_buildEventContext, MessageImportance.Normal,
+                        "SkipTargetBecauseNoInputs", TargetToAnalyze.Name);
+                    // detailed reason is low importance to keep log clean
+                    _loggingService.LogComment(_buildEventContext, MessageImportance.Low,
+                        "SkipTargetBecauseNoInputsDetail");
 
-                // don't build the target
-                result = DependencyAnalysisResult.SkipNoInputs;
-            }
-            else
-            {
-                // There were no inputs specified, so build completely
-                _loggingService.LogComment(_buildEventContext, MessageImportance.Low, "BuildTargetCompletely", _targetToAnalyze.Name);
-                _loggingService.LogComment(_buildEventContext, MessageImportance.Low, "BuildTargetCompletelyNoInputsSpecified");
+                    // don't build the target
+                    result = DependencyAnalysisResult.SkipNoInputs;
+                }
+                else
+                {
+                    // There were no inputs specified, so build completely
+                    _loggingService.LogComment(_buildEventContext, MessageImportance.Low, "BuildTargetCompletely", _targetToAnalyze.Name);
+                    _loggingService.LogComment(_buildEventContext, MessageImportance.Low, "BuildTargetCompletelyNoInputsSpecified");
 
-                // otherwise, do a full build
-                result = DependencyAnalysisResult.FullBuild;
-            }
+                    // otherwise, do a full build
+                    result = DependencyAnalysisResult.FullBuild;
+                }
 
-            return result;
-                return PerformDependencyAnalysisIfNoInputs();
+                return result;
             }
 
             return null;
-        }
-
-        /// <summary>
-        /// Determines if the target needs to be built/rebuilt/skipped if it has no inputs (because they evaluated to empty).
-        /// </summary>
-        private DependencyAnalysisResult PerformDependencyAnalysisIfNoInputs()
-        {
-        }
-
-        /// <summary>
-        /// Determines if the target needs to be built/rebuilt/skipped if it has no outputs (because they evaluated to empty).
-        /// </summary>
-        /// <returns>Indication of how to build the target.</returns>
-        private DependencyAnalysisResult PerformDependencyAnalysisIfNoOutputs()
-        {
         }
 
         /// <summary>
