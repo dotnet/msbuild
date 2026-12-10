@@ -10,6 +10,7 @@ using System.Threading;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.FileSystem;
+using Microsoft.Build.Shared.Globbing;
 using Microsoft.Build.Utilities;
 
 #nullable disable
@@ -41,6 +42,12 @@ namespace Microsoft.Build.Tasks
         /// Stores the exclude patterns after parsing.
         /// </summary>
         private string[] _excludePatterns;
+
+        /// <summary>
+        /// Indicates whether the <see cref="ChangeWaves.Wave18_15"/> behavior is enabled: a single <see cref="Include"/> or
+        /// <see cref="Exclude"/> pattern is normalized like a list of patterns, so that it matches the normalized entry names.
+        /// </summary>
+        private bool _wave18_15Enabled;
 
         /// <summary>
         /// Gets or sets a <see cref="ITaskItem"/> with a destination folder path to unzip the files to.
@@ -88,10 +95,13 @@ namespace Microsoft.Build.Tasks
         /// <inheritdoc cref="Task.Execute"/>
         public override bool Execute()
         {
+            _wave18_15Enabled = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15);
+
             DirectoryInfo destinationDirectory;
             try
             {
                 AbsolutePath destinationPath = TaskEnvironment.GetAbsolutePath(DestinationFolder.ItemSpec);
+                // CodeQL [SM00414] False positive: DestinationFolder is a trusted task input path in the project file.
                 destinationDirectory = Directory.CreateDirectory(destinationPath);
             }
             catch (Exception e)
@@ -186,9 +196,11 @@ namespace Microsoft.Build.Tasks
                     continue;
                 }
 
+                // CodeQL [SM02729] False positive: fullDestinationPath is canonicalized via TaskEnvironment.GetAbsolutePath().GetCanonicalForm() and verified with StartsWith(fullDestinationDirectoryPath) on the next line.
                 AbsolutePath fullDestinationPath = TaskEnvironment.GetAbsolutePath(Path.Combine(destinationDirectory.FullName, zipArchiveEntry.FullName)).GetCanonicalForm();
                 ErrorUtilities.VerifyThrowInvalidOperation(fullDestinationPath.Value.StartsWith(fullDestinationDirectoryPath, FileUtilities.PathComparison), "Unzip.ZipSlipExploit", fullDestinationPath);
 
+                // CodeQL [SM02729] False positive: fullDestinationPath is verified above against ZipSlip path traversal before constructing FileInfo.
                 FileInfo destinationPath = new(fullDestinationPath);
 
                 // Zip archives can have directory entries listed explicitly.
@@ -304,12 +316,12 @@ namespace Microsoft.Build.Tasks
 
             if (_includePatterns.Length > 0)
             {
-                result = _includePatterns.All(pattern => !FileMatcher.IsMatch(FileMatcher.Normalize(zipArchiveEntry.FullName), pattern));
+                result = _includePatterns.All(pattern => !GlobPattern.MatchesName(FileMatcher.Normalize(zipArchiveEntry.FullName).AsSpan(), pattern));
             }
 
             if (_excludePatterns.Length > 0)
             {
-                result |= _excludePatterns.Any(pattern => FileMatcher.IsMatch(FileMatcher.Normalize(zipArchiveEntry.FullName), pattern));
+                result |= _excludePatterns.Any(pattern => GlobPattern.MatchesName(FileMatcher.Normalize(zipArchiveEntry.FullName).AsSpan(), pattern));
             }
 
             return result;
@@ -351,9 +363,9 @@ namespace Microsoft.Build.Tasks
                 }
                 else
                 {
-                    patterns = pattern.Contains(';')
-                                   ? pattern.Split([';'], StringSplitOptions.RemoveEmptyEntries).Select(FileMatcher.Normalize).ToArray()
-                                   : [pattern];
+                    // Under the wave, a single pattern is normalized like a list of patterns, so that it matches the normalized
+                    // entry names.
+                    patterns = _wave18_15Enabled || pattern.Contains(';') ? ArchiveEntryPatterns.Split(pattern) : [pattern];
                 }
             }
         }

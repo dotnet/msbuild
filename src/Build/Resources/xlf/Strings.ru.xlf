@@ -68,7 +68,7 @@
       </trans-unit>
       <trans-unit id="Binlog_FilteredLog">
         <source>This binary log is filtered. Excluded event kinds: {0}.</source>
-        <target state="new">This binary log is filtered. Excluded event kinds: {0}.</target>
+        <target state="translated">Этот двоичный журнал отфильтрован. Исключенные типы событий: {0}.</target>
         <note>LOCALIZATION: {0} is a comma-separated list of binary log event kind names. Do not localize the event kind names.</note>
       </trans-unit>
       <trans-unit id="Binlog_FwdCompatUnsupported">
@@ -300,6 +300,16 @@
         <source>Downloads folder is untrusted for projects building.</source>
         <target state="translated">Папка "Загрузки" недоверена для сборки проектов.</target>
         <note />
+      </trans-unit>
+      <trans-unit id="BuildCheck_BC0303_MessageFmt">
+        <source>The 'WriteLinesToFile' task in project {0} does not specify the 'Overwrite' parameter. Set it explicitly to 'true' to overwrite the file or 'false' to append to it.</source>
+        <target state="translated">Задача "WriteLinesToFile" в проекте {0} не указывает параметр "Overwrite". Установите его явно в значение "true", чтобы перезаписать файл, или в "false", чтобы добавить к нему.</target>
+        <note>Terms in quotes are not to be translated.</note>
+      </trans-unit>
+      <trans-unit id="BuildCheck_BC0303_Title">
+        <source>The 'Overwrite' parameter should be specified when using the 'WriteLinesToFile' task.</source>
+        <target state="translated">Параметр "Overwrite" должен быть указан при использовании задачи "WriteLinesToFile".</target>
+        <note>Terms in quotes are not to be translated.</note>
       </trans-unit>
       <trans-unit id="BuildFinished">
         <source>Build {0} in {1}s</source>
@@ -725,6 +735,16 @@
         <source>MSB4270: No project cache plugins found in assembly "{0}". Expected one.</source>
         <target state="translated">MSB4270: не найдены подключаемые модули кэша проектов в сборке "{0}". Должен быть указан один модуль.</target>
         <note />
+      </trans-unit>
+      <trans-unit id="NodeConnectionFailed">
+        <source>The last attempt to connect to process {0} through "{1}" failed: {2}</source>
+        <target state="new">The last attempt to connect to process {0} through "{1}" failed: {2}</target>
+        <note>{0} is a process ID. {1} is the name of a named pipe or the path of a Unix domain socket. {2} is the error message, which ends with a period.</note>
+      </trans-unit>
+      <trans-unit id="NodeConnectionFailedProcessExited">
+        <source>The last attempt to connect to process {0} through "{1}" failed: {2} The process exited with code {3}.</source>
+        <target state="new">The last attempt to connect to process {0} through "{1}" failed: {2} The process exited with code {3}.</target>
+        <note>{0} is a process ID. {1} is the name of a named pipe or the path of a Unix domain socket. {2} is the error message, which ends with a period. {3} is the exit code of the process.</note>
       </trans-unit>
       <trans-unit id="NodeReused">
         <source>Reusing node {0} (PID: {1}).</source>
@@ -1382,9 +1402,9 @@ Errors: {3}</source>
         <note>{StrBegin="MSB4193: "}</note>
       </trans-unit>
       <trans-unit id="CouldNotConnectToMSBuildExe">
-        <source>MSB4218: Failed to successfully launch or connect to a child MSBuild.exe process. Verify that the MSBuild.exe "{0}" launches successfully, and that it is loading the same microsoft.build.dll that the launching process loaded. If the location seems incorrect, try specifying the correct location in the BuildParameters object, or with the MSBUILD_EXE_PATH environment variable.</source>
-        <target state="translated">MSB4218: не удалось успешно запустить дочерний процесс MSBuild.exe или подключиться к нему. Убедитесь, что процесс MSBuild.exe "{0}" успешно запускается и загружает ту же библиотеку microsoft.build.dll, которая загружена запускающим процессом. Если имеются признаки неверного задания расположения, попробуйте указать правильное расположение в объекте BuildParameters или переменной среды MSBUILD_EXE_PATH.</target>
-        <note>{StrBegin="MSB4218: "}</note>
+        <source>MSB4218: Failed to successfully launch or connect to a child MSBuild.exe process. {1} Verify that the MSBuild.exe "{0}" launches successfully, and that it is loading the same microsoft.build.dll that the launching process loaded. If the location seems incorrect, try specifying the correct location in the BuildParameters object, or with the MSBUILD_EXE_PATH environment variable. If the build runs in a sandbox or in another environment that restricts communication between processes, use the -maxCpuCount:1 switch to build in a single process. To log the communication with child processes, set the MSBUILDDEBUGCOMM environment variable to 1.</source>
+        <target state="new">MSB4218: Failed to successfully launch or connect to a child MSBuild.exe process. {1} Verify that the MSBuild.exe "{0}" launches successfully, and that it is loading the same microsoft.build.dll that the launching process loaded. If the location seems incorrect, try specifying the correct location in the BuildParameters object, or with the MSBUILD_EXE_PATH environment variable. If the build runs in a sandbox or in another environment that restricts communication between processes, use the -maxCpuCount:1 switch to build in a single process. To log the communication with child processes, set the MSBUILDDEBUGCOMM environment variable to 1.</target>
+        <note>{StrBegin="MSB4218: "} {0} is the path to MSBuild. {1} is the reason for the last failed connection attempt (see NodeConnectionFailed), or empty. Do not translate "-maxCpuCount:1", "MSBUILDDEBUGCOMM", "MSBUILD_EXE_PATH" or "BuildParameters".</note>
       </trans-unit>
       <trans-unit id="CannotModifyReservedItem">
         <source>MSB4117: The "{0}" item name is reserved, and cannot be used.</source>
@@ -3491,14 +3511,6 @@ Utilization:          {0} Average Utilization: {1:###.0}</source>
         <source>MSB5015: The properties could not be read from the WebsiteProperties section of the "{0}" project.</source>
         <target state="translated">MSB5015: не удалось прочитать свойства из раздела WebsiteProperties проекта "{0}".</target>
         <note>{StrBegin="MSB5015: "}UE: The solution filename is provided separately to loggers.</note>
-      </trans-unit>
-      <trans-unit id="SubCategoryForSolutionParsingErrors">
-        <source>Solution file</source>
-        <target state="translated">Файл решения</target>
-        <note>UE: this fragment is used to describe errors found while parsing solution files. For example, if a normal error is
-      displayed like this: "MSBUILD : error MSB0000: This is an error.", then an error from solution parsing would look like this:
-      "MSBUILD : Solution file error MSB0000: This is an error."
-      LOCALIZATION: This fragment needs to be localized.</note>
       </trans-unit>
       <trans-unit id="UnrecognizedSolutionComment">
         <source>Unrecognized solution version "{0}", attempting to continue.</source>

@@ -56,25 +56,14 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Ensure that Net35WinFormsApp is not included in the build. -->
+    <!-- Ensure that the .NET Framework 3.5 test assets are not included in the build. -->
     <Compile Remove=".\TestAssets\Net35WinFormsApp\**\*.*" />
     <EmbeddedResource Remove=".\TestAssets\Net35WinFormsApp\**\*.*" />
     <Content Remove=".\TestAssets\Net35WinFormsApp\**\*.*" />
+    <Compile Remove=".\TestAssets\Net35BuildEngineCallbackTask\**\*.*" />
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\Shared\UnitTests\PrintLineDebugger_Tests.cs" />
-    <Compile Include="..\Shared\UnitTests\TypeLoader_Tests.cs" />
-    <Compile Include="..\Shared\UnitTests\TypeLoader_Dependencies_Tests.cs" />
-    <Compile Include="..\Shared\UnitTests\XmakeAttributes_Tests.cs">
-      <Link>XmakeAttributes_Tests.cs</Link>
-    </Compile>
-    <Compile Include="..\Shared\UnitTests\AssemblyNameEx_Tests.cs">
-      <Link>AssemblyNameEx_Tests.cs</Link>
-    </Compile>
-    <Compile Include="..\Shared\UnitTests\TaskParameter_Tests.cs">
-      <Link>TaskParameter_Tests.cs</Link>
-    </Compile>
     <Compile Include="..\GlobalUsings.cs" Link="GlobalUsings.cs" />
 
     <None Include="..\Shared\UnitTests\App.config">

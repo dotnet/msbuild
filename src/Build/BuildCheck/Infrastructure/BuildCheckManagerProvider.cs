@@ -7,13 +7,14 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
-using Microsoft.Build.Construction;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.BuildCheck.Infrastructure;
+using Microsoft.Build.Construction;
 using Microsoft.Build.Experimental.BuildCheck.Acquisition;
 using Microsoft.Build.Experimental.BuildCheck.Checks;
 using Microsoft.Build.Framework;
+using Microsoft.Build.Internal;
 
 namespace Microsoft.Build.Experimental.BuildCheck.Infrastructure;
 
@@ -104,7 +105,8 @@ internal sealed class BuildCheckManagerProvider : IBuildCheckManagerProvider
             ICheckContext checkContext)
         {
             Stopwatch stopwatch = Stopwatch.StartNew();
-            if (IsInProcNode)
+            // The central logger and replay can acquire checks before build execution starts.
+            if (_enabledDataSources[(int)BuildCheckDataSource.EventArgs])
             {
                 var checksFactories = _acquisitionModule.CreateCheckFactories(acquisitionData, checkContext);
                 if (checksFactories.Count != 0)
@@ -151,6 +153,7 @@ internal sealed class BuildCheckManagerProvider : IBuildCheckManagerProvider
                 new BuiltInCheckFactory([CopyAlwaysCheck.SupportedRule.Id], CopyAlwaysCheck.SupportedRule.DefaultConfiguration.IsEnabled ?? false, Construct<CopyAlwaysCheck>),
                 new BuiltInCheckFactory([DoubleWritesCheck.SupportedRule.Id], DoubleWritesCheck.SupportedRule.DefaultConfiguration.IsEnabled ?? false, Construct<DoubleWritesCheck>),
                 new BuiltInCheckFactory([ExecCliBuildCheck.SupportedRule.Id], ExecCliBuildCheck.SupportedRule.DefaultConfiguration.IsEnabled ?? false, Construct<ExecCliBuildCheck>),
+                new BuiltInCheckFactory([WriteLinesToFileBuildCheck.SupportedRule.Id], WriteLinesToFileBuildCheck.SupportedRule.DefaultConfiguration.IsEnabled ?? false, Construct<WriteLinesToFileBuildCheck>),
                 new BuiltInCheckFactory([NoEnvironmentVariablePropertyCheck.SupportedRule.Id], NoEnvironmentVariablePropertyCheck.SupportedRule.DefaultConfiguration.IsEnabled ?? false, Construct<NoEnvironmentVariablePropertyCheck>),
                 new BuiltInCheckFactory([EmbeddedResourceCheck.SupportedRule.Id], EmbeddedResourceCheck.SupportedRule.DefaultConfiguration.IsEnabled ?? false, Construct<EmbeddedResourceCheck>),
                 new BuiltInCheckFactory([TargetFrameworkConfusionCheck.SupportedRule.Id], TargetFrameworkConfusionCheck.SupportedRule.DefaultConfiguration.IsEnabled ?? false, Construct<TargetFrameworkConfusionCheck>),
@@ -215,29 +218,33 @@ internal sealed class BuildCheckManagerProvider : IBuildCheckManagerProvider
                     var instance = factory();
                     if (instance != null && instance.SupportedRules.Any())
                     {
-                        var checkFactoryContext = new CheckFactoryContext(
-                            factory,
-                            instance.SupportedRules.Select(r => r.Id).ToArray(),
-                            instance.SupportedRules.Any(r => r.DefaultConfiguration.IsEnabled == true));
-
-                        if (checkFactoryContext != null)
+                        Type checkType = instance.GetType();
+                        CheckFactoryContext? checkFactoryContext = _checkRegistry.FirstOrDefault(c => c.CustomCheckType == checkType);
+                        if (checkFactoryContext is null)
                         {
+                            checkFactoryContext = new CheckFactoryContext(
+                                factory,
+                                instance.SupportedRules.Select(r => r.Id).ToArray(),
+                                instance.SupportedRules.Any(r => r.DefaultConfiguration.IsEnabled == true),
+                                checkType);
                             _checkRegistry.Add(checkFactoryContext);
-                            try
-                            {
-                                SetupSingleCheck(checkFactoryContext, projectPath);
-                                checkContext.DispatchAsComment(MessageImportance.Normal, "CustomCheckSuccessfulAcquisition", instance.FriendlyName);
-                            }
-                            catch (BuildCheckConfigurationException e)
-                            {
-                                checkContext.DispatchAsWarningFromText(
-                                    null,
-                                    null,
-                                    null,
-                                    ElementLocation.Create(projectPath),
-                                    e.Message);
-                                invalidChecksToRemove.Add(checkFactoryContext);
-                            }
+                        }
+
+                        // Reuse the registration, but still apply this project's configuration.
+                        try
+                        {
+                            SetupSingleCheck(checkFactoryContext, projectPath);
+                            checkContext.DispatchAsComment(MessageImportance.Normal, "CustomCheckSuccessfulAcquisition", instance.FriendlyName);
+                        }
+                        catch (BuildCheckConfigurationException e)
+                        {
+                            checkContext.DispatchAsWarningFromText(
+                                DiagnosticSubcategory.None,
+                                warningCode: null,
+                                helpKeyword: null,
+                                ElementLocation.Create(projectPath),
+                                e.Message);
+                            invalidChecksToRemove.Add(checkFactoryContext);
                         }
                     }
                     RemoveInvalidChecks(invalidChecksToRemove, checkContext);
@@ -342,9 +349,9 @@ internal sealed class BuildCheckManagerProvider : IBuildCheckManagerProvider
                 catch (BuildCheckConfigurationException e)
                 {
                     checkContext.DispatchAsWarningFromText(
-                        null,
-                        null,
-                        null,
+                        DiagnosticSubcategory.None,
+                        warningCode: null,
+                        helpKeyword: null,
                         ElementLocation.Create(projectFullPath),
                         e.Message);
                     invalidChecksToRemove.Add(checkFactoryContext);
@@ -394,7 +401,7 @@ internal sealed class BuildCheckManagerProvider : IBuildCheckManagerProvider
         private void RemoveCheck(CheckFactoryContext checkToRemove)
         {
             var tempColl = new ConcurrentBag<CheckFactoryContext>();
-            
+
             // Take items one by one and only keep those we don't want to remove
             while (_checkRegistry.TryTake(out var item))
             {
@@ -405,13 +412,13 @@ internal sealed class BuildCheckManagerProvider : IBuildCheckManagerProvider
                 else if (item.MaterializedCheck is not null)
                 {
                     _buildCheckCentralContext.DeregisterCheck(item.MaterializedCheck);
-                    
+
                     var telemetryData = item.MaterializedCheck.GetRuleTelemetryData();
                     foreach (var data in telemetryData)
                     {
                         _ruleTelemetryData.Add(data);
                     }
-                    
+
                     item.MaterializedCheck.Check.Dispose();
                 }
             }
@@ -751,8 +758,11 @@ internal sealed class BuildCheckManagerProvider : IBuildCheckManagerProvider
         private class CheckFactoryContext(
             CheckFactory factory,
             string[] ruleIds,
-            bool isEnabledByDefault)
+            bool isEnabledByDefault,
+            Type? customCheckType = null)
         {
+            public Type? CustomCheckType { get; } = customCheckType;
+
             public Check Factory()
             {
                 Check ba = factory();

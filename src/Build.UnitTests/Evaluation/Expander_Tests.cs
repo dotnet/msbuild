@@ -17,6 +17,7 @@ using Microsoft.Build.BackEnd;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Collections;
 using Microsoft.Build.Engine.UnitTests;
+using Microsoft.Build.Engine.UnitTests.Evaluation;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Experimental.BuildCheck;
@@ -2494,6 +2495,42 @@ namespace Microsoft.Build.UnitTests.Evaluation
         }
 
         /// <summary>
+        ///  Verifies conversion of property-function results across scalar, collection, and nested collection values.
+        /// </summary>
+        /// <param name="scenario">The property-value conversion scenario to exercise.</param>
+        /// <param name="expected">The expected escaped string representation.</param>
+        [Theory]
+        [InlineData("Null", "")]
+        [InlineData("EmptyString", "")]
+        [InlineData("String", "a%3bb")]
+        [InlineData("Scalar", "42")]
+        [InlineData("EmptyDictionary", "")]
+        [InlineData("EmptyArray", "")]
+        [InlineData("EmptyEnumerable", "")]
+        [InlineData("Dictionary", "a%3bb=c%25d")]
+        [InlineData("EnumerableWithEmptyElements", "a;;b%3bc")]
+        [InlineData("NonzeroLowerBoundArray", "a;b")]
+        [InlineData("MultidimensionalArray", "a;b;c;d")]
+        [InlineData("NestedEnumerable", "a%25253bb%253bc")]
+        [InlineData("NestedDictionary", "key=a%253bb%3bc")]
+        public void PropertyFunctionConvertsComplexValues(string scenario, string expected)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(properties, FileSystems.Default);
+            string typeName = typeof(PropertyValueConversionTestData).AssemblyQualifiedName;
+
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$([{typeName}]::GetValue(`{scenario}`))",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            result.ShouldBe(expected);
+        }
+
+        /// <summary>
         /// Expand property function that returns an array
         /// </summary>
         [Fact]
@@ -2779,26 +2816,22 @@ namespace Microsoft.Build.UnitTests.Evaluation
         }
 
         /// <summary>
-        /// Expand property function that creates an instance of a type
+        /// Expand a typed property-function result as an argument to another property function.
         /// </summary>
         [Fact]
-        public void PropertyFunctionConstructor1()
+        public void PropertyFunctionConstructorResultIsPreservedAsTypedArgument()
         {
             PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
             pg.Set(ProjectPropertyInstance.Create("ver1", @"1.2.3.4"));
 
             Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
 
-            object result = expander.ExpandPropertiesLeaveTypedAndEscaped(@"$([System.Version]::new($(ver1)))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                @"$([System.Version]::new($(ver1)).Equals($([System.Version]::new($(ver1)))))",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
 
-            Assert.IsType<Version>(result);
-
-            Version v = (Version)result;
-
-            Assert.Equal(1, v.Major);
-            Assert.Equal(2, v.Minor);
-            Assert.Equal(3, v.Build);
-            Assert.Equal(4, v.Revision);
+            result.ShouldBe(bool.TrueString);
         }
 
         /// <summary>
@@ -3616,23 +3649,23 @@ namespace Microsoft.Build.UnitTests.Evaluation
 
         private void AssertThrows(Expander<ProjectPropertyInstance, ProjectItemInstance> expander, string expression, string expectedMessage)
         {
-            var ex = Assert.Throws<InvalidProjectFileException>(
-                () => expander.ExpandPropertiesLeaveTypedAndEscaped(
+            InvalidProjectFileException ex = Should.Throw<InvalidProjectFileException>(
+                () => expander.ExpandIntoStringLeaveEscaped(
                     expression,
                     ExpanderOptions.ExpandProperties,
                     MockElementLocation.Instance));
 
-            Assert.Contains(expectedMessage, ex.Message);
+            ex.Message.ShouldContain(expectedMessage);
         }
 
         private void AssertSuccess(Expander<ProjectPropertyInstance, ProjectItemInstance> expander, object expected, string expression)
         {
-            var actual = expander.ExpandPropertiesLeaveTypedAndEscaped(
+            string actual = expander.ExpandIntoStringLeaveEscaped(
                 expression,
                 ExpanderOptions.ExpandProperties,
                 MockElementLocation.Instance);
 
-            Assert.Equal(expected, actual);
+            actual.ShouldBe(expected.ToString());
         }
 
         /// <summary>
@@ -3989,6 +4022,32 @@ namespace Microsoft.Build.UnitTests.Evaluation
         }
 
         /// <summary>
+        /// FileInfo and DirectoryInfo constructors are available without MSBUILDENABLEALLPROPERTYFUNCTIONS,
+        /// and their path argument is unescaped before the constructor is called.
+        /// </summary>
+        [Fact]
+        public void PropertyFunctionFileSystemInfoConstructors()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var folder = env.CreateFolder(createFolder: true);
+            var emptyFile = folder.CreateFile("empty;file.txt", contents: string.Empty);
+            var file = folder.CreateFile("data.txt", "content");
+
+            var pg = new PropertyDictionary<ProjectPropertyInstance>();
+            pg.Set(ProjectPropertyInstance.Create("EmptyFile", EscapingUtilities.Escape(emptyFile.Path)));
+            pg.Set(ProjectPropertyInstance.Create("File", file.Path));
+            pg.Set(ProjectPropertyInstance.Create("Folder", folder.Path));
+            var expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
+
+            string Expand(string expression) => expander.ExpandIntoStringLeaveEscaped(expression, ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+
+            Expand("$([System.IO.FileInfo]::new('$(EmptyFile)').Length)").ShouldBe("0");
+            Expand("$([System.IO.FileInfo]::NEW('$(File)').Length)").ShouldBe("7");
+            Expand("$([System.IO.DirectoryInfo]::new('$(Folder)').Exists)").ShouldBe("True");
+            Expand("$([System.IO.FileInfo]::new('$(File)').Directory.FullName)").ShouldBe(folder.Path);
+        }
+
+        /// <summary>
         /// Expand intrinsic property function calls a static arithmetic method
         /// </summary>
         [Fact]
@@ -4240,8 +4299,11 @@ namespace Microsoft.Build.UnitTests.Evaluation
                 "cat1s"
             };
             string hashTypeString = hashType == null ? "" : $", '{hashType}'";
-            object[] hashes = stringsToHash.Select(toHash =>
-                expander.ExpandPropertiesLeaveTypedAndEscaped($"$([MSBuild]::StableStringHash('{toHash}'{hashTypeString}))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance))
+            string[] hashes = stringsToHash.Select(toHash =>
+                expander.ExpandIntoStringLeaveEscaped(
+                    $"$([MSBuild]::StableStringHash('{toHash}'{hashTypeString}))",
+                    ExpanderOptions.ExpandProperties,
+                    MockElementLocation.Instance))
                 .ToArray();
             for (int a = 0; a < hashes.Length; a++)
             {
@@ -4261,13 +4323,9 @@ namespace Microsoft.Build.UnitTests.Evaluation
 
         [Theory]
         [MemberData(nameof(GetHashAlgoTypes))]
-        public void PropertyFunctionHashCodeReturnsExpectedType(string hashType)
+        public void StableStringHashReturnsExpectedType(string hashType)
         {
-            PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
-            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-            Type expectedType;
-
-            expectedType = hashType switch
+            Type expectedType = hashType switch
             {
                 null => typeof(int),
                 "Legacy" => typeof(int),
@@ -4276,14 +4334,18 @@ namespace Microsoft.Build.UnitTests.Evaluation
                 "Fnv1a64bit" => typeof(long),
                 "Fnv1a64bitFast" => typeof(long),
                 "Sha256" => typeof(string),
-                _ => throw new ArgumentOutOfRangeException(nameof(hashType))
+
+                _ => Assumed.Unreachable<Type>(),
             };
 
-
-            string hashTypeString = hashType == null ? "" : $", '{hashType}'";
-            object hashValue = expander.ExpandPropertiesLeaveTypedAndEscaped($"$([MSBuild]::StableStringHash('FooBar'{hashTypeString}))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            object hashValue = hashType is null
+                ? IntrinsicFunctions.StableStringHash("FooBar")
+                : IntrinsicFunctions.StableStringHash("FooBar", ParseHashType(hashType));
 
             hashValue.ShouldBeOfType(expectedType);
+
+            static IntrinsicFunctions.StringHashingAlgorithm ParseHashType(string hashType)
+                => (IntrinsicFunctions.StringHashingAlgorithm)Enum.Parse(typeof(IntrinsicFunctions.StringHashingAlgorithm), hashType);
         }
 
         [Theory]
@@ -4294,9 +4356,9 @@ namespace Microsoft.Build.UnitTests.Evaluation
         {
             PropertyDictionary<ProjectPropertyInstance> pg = new();
             Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(pg, FileSystems.Default);
-            string intermediate = expander.ExpandPropertiesLeaveTypedAndEscaped($"$([MSBuild]::ConvertToBase64('{testCase}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance) as string;
+            string intermediate = expander.ExpandIntoStringLeaveEscaped($"$([MSBuild]::ConvertToBase64('{testCase}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
             intermediate.Trim('=').All(c => char.IsLetterOrDigit(c) || c == '+' || c == '/').ShouldBeTrue();
-            string original = expander.ExpandPropertiesLeaveTypedAndEscaped($"$([MSBuild]::ConvertFromBase64('{intermediate}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance) as string;
+            string original = expander.ExpandIntoStringLeaveEscaped($"$([MSBuild]::ConvertFromBase64('{intermediate}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
             original.ShouldBe(testCase);
         }
 
@@ -4308,7 +4370,7 @@ namespace Microsoft.Build.UnitTests.Evaluation
         {
             PropertyDictionary<ProjectPropertyInstance> pg = new();
             Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(pg, FileSystems.Default);
-            string intermediate = expander.ExpandPropertiesLeaveTypedAndEscaped($"$([MSBuild]::ConvertToBase64('{plaintext}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance) as string;
+            string intermediate = expander.ExpandIntoStringLeaveEscaped($"$([MSBuild]::ConvertToBase64('{plaintext}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
             intermediate.ShouldBe(base64);
         }
 
@@ -4320,7 +4382,7 @@ namespace Microsoft.Build.UnitTests.Evaluation
         {
             PropertyDictionary<ProjectPropertyInstance> pg = new();
             Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(pg, FileSystems.Default);
-            string original = expander.ExpandPropertiesLeaveTypedAndEscaped($"$([MSBuild]::ConvertFromBase64('{base64}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance) as string;
+            string original = expander.ExpandIntoStringLeaveEscaped($"$([MSBuild]::ConvertFromBase64('{base64}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
             original.ShouldBe(plaintext);
         }
 
@@ -5846,6 +5908,185 @@ $(
             result.ShouldBe(bool.TrueString);
             var acquisition = logger.AllBuildEvents.ShouldHaveSingleItem().ShouldBeOfType<BuildCheckAcquisitionEventArgs>();
             acquisition.AcquisitionPath.ShouldBe(Path.Combine(correctDir.Path, "check.dll"));
+        }
+
+        [Fact]
+        public void MakeRelative_RelativeBaseDirectory_ResolvesFromThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            Directory.CreateDirectory(Path.Combine(correctDir.Path, "obj"));
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                $"$([MSBuild]::MakeRelative('obj', '{Path.Combine(correctDir.Path, "obj", "sub", "file.txt")}'))",
+                correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.Combine("sub", "file.txt"));
+        }
+
+        [Fact]
+        public void MakeRelative_RelativeTarget_RemainsRelative()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                $"$([MSBuild]::MakeRelative('{wrongDir.Path}', 'sub/file.txt'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe("sub/file.txt");
+        }
+
+        [Fact]
+        public void PathGetFullPath_RelativePath_ResolvesFromThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            Directory.CreateDirectory(Path.Combine(correctDir.Path, "obj"));
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                "$([System.IO.Path]::GetFullPath('obj'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.Combine(correctDir.Path, "obj"));
+        }
+
+        [Fact]
+        public void PathGetFullPath_EmptyPath_Throws()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+
+            var expected = Should.Throw<ArgumentException>(() => Path.GetFullPath(string.Empty));
+            var actual = Should.Throw<InvalidProjectFileException>(() => ExpandWithThreadWorkingDirectory(env,
+                "$([System.IO.Path]::GetFullPath('$(UndefinedProperty)'))", correctDir.Path, wrongDir.Path));
+
+            actual.BaseMessage.ShouldContain(expected.Message.Replace("\r\n", " "));
+        }
+
+        [Fact]
+        public void PathGetFullPath_EmptyPath_ReturnsThreadWorkingDirectoryWhenWaveDisabled()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                "$([System.IO.Path]::GetFullPath('$(UndefinedProperty)'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.GetFullPath(correctDir.Path));
+        }
+
+#if NET
+        [Fact]
+        public void PathGetRelativePath_RelativeBasePath_ResolvesFromThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                $"$([System.IO.Path]::GetRelativePath('obj', '{Path.Combine(correctDir.Path, "bin", "file.txt")}'))",
+                correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.Combine("..", "bin", "file.txt"));
+        }
+
+        [Fact]
+        public void PathGetRelativePath_RelativePath_ResolvesFromThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                $"$([System.IO.Path]::GetRelativePath('{correctDir.Path}', 'bin/file.txt'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.Combine("bin", "file.txt"));
+        }
+
+        [Fact]
+        public void PathExists_RelativePath_ResolvesFromThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            Directory.CreateDirectory(Path.Combine(correctDir.Path, "obj"));
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                "$([System.IO.Path]::Exists('obj'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(bool.TrueString);
+        }
+#endif
+
+        [WindowsOnlyFact]
+        public void PathGetFullPath_DriveRelativePath_ResolvesFromThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            string drive = Path.GetPathRoot(correctDir.Path).Substring(0, 2);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                $"$([System.IO.Path]::GetFullPath('{drive}obj'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.Combine(correctDir.Path, "obj"));
+        }
+
+        [WindowsOnlyFact]
+        public void PathGetFullPath_DriveRelativePath_UsesProcessWorkingDirectoryWhenWaveDisabled()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            string drive = Path.GetPathRoot(correctDir.Path).Substring(0, 2);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                $"$([System.IO.Path]::GetFullPath('{drive}obj'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.Combine(wrongDir.Path, "obj"));
+        }
+
+        [Fact]
+        public void LogPropertyFunctionsRequiringReflection_WritesToThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            env.SetEnvironmentVariable("MSBuildLogPropertyFunctionsRequiringReflection", "1");
+
+            ExpandWithThreadWorkingDirectory(env,
+                "$([System.Convert]::ToString(5))", correctDir.Path, wrongDir.Path);
+
+            File.Exists(Path.Combine(correctDir.Path, "PropertyFunctionsRequiringReflection")).ShouldBeTrue();
+            File.Exists(Path.Combine(wrongDir.Path, "PropertyFunctionsRequiringReflection")).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void FileSystemInfoConstructors_RelativePath_ResolveFromThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+
+            correctDir.CreateFile("notes.txt", "correct");
+            wrongDir.CreateFile("notes.txt", "wrong content");
+
+            ExpandWithThreadWorkingDirectory(env,
+                "$([System.IO.FileInfo]::new('notes.txt').Length)", correctDir.Path, wrongDir.Path).ShouldBe("7");
+            ExpandWithThreadWorkingDirectory(env,
+                "$([System.IO.DirectoryInfo]::new('.').FullName)", correctDir.Path, wrongDir.Path).ShouldBe(correctDir.Path);
         }
 
         [Fact]

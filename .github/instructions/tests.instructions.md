@@ -1,5 +1,5 @@
 ---
-applyTo: "src/*.UnitTests/**/*.cs"
+applyTo: "src/*.Tests/**/*.cs,src/*.UnitTests/**/*.cs"
 ---
 
 # Testing Instructions
@@ -15,6 +15,14 @@ Inject xUnit's `ITestOutputHelper` via the test class constructor and store it a
 Use `TestEnvironment` (`Microsoft.Build.UnitTests.TestEnvironment`) to manage test state. Create with `using TestEnvironment env = TestEnvironment.Create(output);` — prefer a `using` declaration (no braces/indentation). `TestEnvironment` automatically reverts all registered state on dispose. Don't write manual `try`/`finally` blocks to restore state.
 
 `TestEnvironment` can manage environment variables, temporary files and folders, the working directory, the system temp path, `ProjectCollection` lifetimes, test project scaffolding (`TransientTestProjectWithFiles`), process lifetimes, and test invariants.
+
+Create test files and folders through `TestEnvironment`, not raw `System.IO` calls. Use `env.CreateFolder(createFolder: true)` for folders and `folder.CreateFile("name.txt", "contents")` or `env.CreateFile(folder, "name.txt", "contents")` for files; use the returned `.Path`. Don't write `File.WriteAllText(Path.Combine(folder.Path, ...))`, `Directory.CreateDirectory`, or `Path.GetTempPath()` for new test files. Many existing tests still use those patterns; don't copy them into new tests.
+
+```csharp
+using TestEnvironment env = TestEnvironment.Create(_output);
+TransientTestFolder folder = env.CreateFolder(createFolder: true);
+TransientTestFile file = folder.CreateFile("data.txt", "content");
+```
 
 ## Writing Project XML in Tests
 
@@ -47,7 +55,7 @@ Test assemblies use assembly fixtures (for example, `Microsoft.Build.UnitTests.M
 
 ## Data-Driven and Async Tests
 
-Prefer a focused regression that directly proves the requested behavior over a Boolean matrix covering unrelated modes or languages. For task-routing tests, compare the task's PID with a known in-process assembly task. Avoid duplicating existing end-to-end routing coverage.
+Prefer a focused regression that directly proves the requested behavior over a Boolean matrix covering unrelated modes or languages. Do not retest behavior owned by external frameworks, and keep process-test matrices to the minimum needed because each case adds runtime and resource-exhaustion flake risk. For task-routing tests, compare the task's PID with a known in-process assembly task. Avoid duplicating existing end-to-end routing coverage.
 
 Use `[Theory]` with `[InlineData]` for simple inputs. Use `[MemberData]` or `TheoryData<T>` for complex objects (returning `IEnumerable<object[]>`). If the data type is custom, implement `IXunitSerializable`.
 

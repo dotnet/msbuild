@@ -545,7 +545,7 @@ namespace Microsoft.Build.UnitTests
                 }
             }
 
-            debugPath = FrameworkDebugUtils.DebugPath;
+            debugPath = DebugUtils.DebugPath;
             if (debugPath != null)
             {
                 try
@@ -719,7 +719,8 @@ namespace Microsoft.Build.UnitTests
             {
                 try
                 {
-                    Process.GetProcessById(_processId).KillTree(1000);
+                    using Process process = Process.GetProcessById(_processId);
+                    process.KillTree(1000);
                 }
                 catch
                 {

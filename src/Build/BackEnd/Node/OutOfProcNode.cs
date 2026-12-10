@@ -554,6 +554,7 @@ namespace Microsoft.Build.Execution
 
                 _nodeEndpoint.Disconnect();
                 CleanupCaches();
+                _componentFactories.ShutdownComponent(BuildComponentType.BuildCheckManagerProvider);
             }
 
             CommunicationsUtilities.Trace("Shut down complete.");
@@ -628,7 +629,9 @@ namespace Microsoft.Build.Execution
 #else
                     _loggingService.LogWarning(
 #endif
-                        _loggingContext?.BuildEventContext ?? BuildEventContext.Invalid, null, ElementLocation.Empty,
+                        _loggingContext?.BuildEventContext ?? BuildEventContext.Invalid,
+                        DiagnosticSubcategory.None,
+                        ElementLocation.Empty,
                         "DeprecatedEventSerialization",
                         buildEvent?.GetType().Name ?? string.Empty);
                 }

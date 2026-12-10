@@ -572,6 +572,12 @@ namespace Microsoft.Build.BackEnd
                     projectLoadSettings |= ProjectLoadSettings.FailOnUnresolvedSdk;
                 }
 
+                // Match non-MT evaluation without changing process CWD or the request's execution directory.
+                using EvaluationDirectoryScope evaluationDirectory = new(
+                    componentHost.BuildParameters.MultiThreaded
+                        ? BuildParameters.StartupDirectory
+                        : null);
+
                 return new ProjectInstance(
                     ProjectFullPath,
                     globalProperties,
@@ -1198,7 +1204,7 @@ namespace Microsoft.Build.BackEnd
             }
             if (FileUtilities.IsVCProjFilename(data.ProjectFullPath))
             {
-                ProjectFileErrorUtilities.ThrowInvalidProjectFile(ElementLocation.Create(data.ProjectFullPath), "ProjectUpgradeNeededToVcxProj", data.ProjectFullPath);
+                ProjectErrorUtilities.ThrowInvalidProject(ElementLocation.Create(data.ProjectFullPath), "ProjectUpgradeNeededToVcxProj", data.ProjectFullPath);
             }
 
             // We used to "sniff" the tools version from the project XML by opening it and reading the attribute.

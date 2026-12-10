@@ -32,7 +32,7 @@ Some of the env variables listed here are unsupported, meaning there is no guara
 - `MsBuildSkipEagerWildCardEvaluationRegexes`
   - If specified, overrides the default behavior of glob expansion. During glob expansion, if the path with wildcards that is being processed matches one of the regular expressions provided in the [environment variable](#msbuildskipeagerwildcardevaluationregexes), the path is not processed (expanded).
   - The value of the environment variable is a list of regular expressions, separated by semicolon (;).
-- `MSBUILDFORCEALLTASKSOUTOFPROCESS`
+- `MSBUILDFORCEALLTASKSOUTOFPROC`
   - Set this to force all tasks to run out of process (except inline tasks).
 - `MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC`
   - Set this to force all inline tasks to run out of process. It is not compatible with custom TaskFactories.
@@ -41,4 +41,12 @@ Some of the env variables listed here are unsupported, meaning there is no guara
 - `MSBUILDENABLEMULTITHREADED=1`
   - Enable multi-threaded mode by default while allowing an explicit `-multiThreaded:false` / `-mt:false` command-line switch to disable it.
 - `MSBUILD_CONSOLE_USE_DEFAULT_ENCODING`
-  - It opts out automatic console encoding UTF-8. Make Console use default encoding in the system.
+  - It opts out automatic console encoding UTF-8. Make Console use default encoding in the system. On .NET Framework, this does not disable stripping the BOM from a pre-existing UTF-8 console input encoding (set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to opt out).
+- `MSBUILD_TELEMETRY_OPTOUT=1`
+  - Turns off telemetry for MSBuild on .NET Framework, both in `MSBuild.exe` and inside Visual Studio. `DOTNET_CLI_TELEMETRY_OPTOUT` also turns it off there, and is the only one of the two that applies to MSBuild running on .NET. See [Consent](../VS-Telemetry-Data.md#consent).
+- `MSBUILD_HOST_NAME`
+  - Overrides the host name reported in build telemetry, for example `Azure DevOps` or `GitHub Action`, which are otherwise detected from `TF_BUILD` and `GITHUB_ACTIONS`.
+- `MSBUILD_TELEMETRY_SHUTDOWN_TIMEOUT_MS`
+  - Total time in milliseconds that `MSBuild.exe` on .NET Framework waits on exit to save or upload telemetry. The default is `10000`, and `0` means don't wait. In CI the upload gets up to 80% of it, and the rest is kept for saving the events locally if the upload doesn't complete. See [Delivery](../VS-Telemetry-Data.md#delivery).
+- `MSBUILD_TELEMETRY_DIAGNOSTICS=1`
+  - Writes telemetry status messages, without event data, to standard error.

@@ -25,6 +25,7 @@ using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.Debugging;
 using Microsoft.Build.TelemetryInfra;
+using Microsoft.Build.Utilities;
 using NodeLoggingContext = Microsoft.Build.BackEnd.Logging.NodeLoggingContext;
 using ProjectLoggingContext = Microsoft.Build.BackEnd.Logging.ProjectLoggingContext;
 
@@ -167,6 +168,11 @@ namespace Microsoft.Build.BackEnd
             /// </summary>
             Unblocked
         }
+
+        /// <summary>
+        /// Exposes the shared dedicated scheduler for testing.
+        /// </summary>
+        internal static TaskScheduler DedicatedScheduler => s_dedicatedScheduler;
 
         /// <summary>
         /// Retrieves the request entry associated with this RequestBuilder.
@@ -1269,12 +1275,12 @@ namespace Microsoft.Build.BackEnd
                     string entries = scope.VerifyUnresolvedPathWrites(location, out bool recovered);
                     if (recovered)
                     {
-                        _projectLoggingContext.LogWarning(null, location,
+                        _projectLoggingContext.LogWarning(DiagnosticSubcategory.None, location,
                             "MultiThreadedStrictModeSentinelMissing", scope.SentinelDirectory);
                     }
                     else if (entries is not null)
                     {
-                        _projectLoggingContext.LogWarning(null, location,
+                        _projectLoggingContext.LogWarning(DiagnosticSubcategory.None, location,
                             "MultiThreadedStrictModeUnresolvedPathWrite", entries, scope.SentinelDirectory);
                     }
                 }
@@ -1378,16 +1384,18 @@ namespace Microsoft.Build.BackEnd
 
             foreach (var projectTargetInstance in _requestEntry.RequestConfiguration.Project.Targets)
             {
-                bool wasExecuted =
+                bool hasMatchingResult =
                     unfilteredResult.ResultsByTarget.TryGetValue(projectTargetInstance.Key, out TargetResult targetResult) &&
                     // We need to match on location of target as well - as multiple targets with same name can be defined.
                     // E.g. _SourceLinkHasSingleProvider can be brought explicitly via nuget (Microsoft.SourceLink.GitHub) as well as sdk
                     projectTargetInstance.Value.Location.Equals(targetResult.TargetLocation);
 
-                // Get skip reason from TargetResult - it's set when targets are skipped for various reasons:
-                // - ConditionWasFalse: target's condition evaluated to false
-                // - PreviouslyBuiltSuccessfully/Unsuccessfully: target was already built in this session
+                // Get the local skip reason recorded when the target result was produced.
                 TargetSkipReason skipReason = targetResult?.SkipReason ?? TargetSkipReason.None;
+                bool wasExecuted =
+                    hasMatchingResult &&
+                    skipReason == TargetSkipReason.None &&
+                    targetResult.ResultCode != TargetResultCode.Skipped;
 
                 bool isFromNuget, isMetaprojTarget, isCustom;
 
@@ -1640,7 +1648,12 @@ namespace Microsoft.Build.BackEnd
             {
                 var thread = new Thread(() =>
                 {
-                    foreach (Task t in _tasks.GetConsumingEnumerable())
+                    // Do not use GetConsumingEnumerable here: its yield-return iterator retains
+                    // the last task in Current while waiting for the next one, rooting completed
+                    // build request continuations and their project graphs on idle workers.
+                    // TryTake clears its out parameter before blocking, so explicitly clearing t
+                    // after TryExecuteTask is not necessary.
+                    while (_tasks.TryTake(out Task t, Timeout.Infinite))
                     {
                         TryExecuteTask(t);
                         Interlocked.Increment(ref _availableThreads);

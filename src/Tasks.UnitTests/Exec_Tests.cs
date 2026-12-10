@@ -3,9 +3,11 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.Versioning;
 using System.Text;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Execution;
@@ -1048,6 +1050,116 @@ echo line 3"" />
                 result.ShouldBeTrue();
                 exec.ConsoleOutput.Length.ShouldBe(1);
                 exec.ConsoleOutput[0].ItemSpec.ShouldBe(lineWithLeadingWhitespace);
+            }
+        }
+
+        [Theory]
+        [InlineData("Fast")]
+        [InlineData("64")]
+        [InlineData("+32")]
+        [InlineData("Idle,Idle")]
+        public void InvalidProcessPriorityIsAnError(string processPriority)
+        {
+            Exec exec = PrepareExec("echo Hello");
+            exec.ProcessPriority = processPriority;
+
+            exec.Execute().ShouldBeFalse();
+
+            ((MockEngine)exec.BuildEngine).AssertLogContains("MSB3078");
+        }
+
+        // Idle isn't tested end to end, because an Idle-priority process barely runs on a busy machine.
+        [Fact]
+        public void ProcessPriorityAppliesToTheCommand()
+        {
+            Exec exec = PrepareExec(NativeMethodsShared.IsWindows
+                ? "powershell -NoProfile -NonInteractive -Command \"[System.Diagnostics.Process]::GetCurrentProcess().PriorityClass\""
+                : "ps -o nice= -p $$");
+            exec.ProcessPriority = "belownormal";
+            exec.ConsoleToMSBuild = true;
+
+            exec.Execute().ShouldBeTrue();
+
+            exec.ConsoleOutput.Length.ShouldBe(1);
+            exec.ConsoleOutput[0].ItemSpec.Trim().ShouldBe(NativeMethodsShared.IsWindows ? "BelowNormal" : "10");
+        }
+
+#if NET
+        [UnixOnlyFact]
+        [UnsupportedOSPlatform("windows")]
+        public void ProcessPriorityThatCannotBeAppliedIsIgnored()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+
+            // Fail like renice does without the privilege to raise the priority, whether or not the test has it.
+            TransientTestFile renice = env.CreateFile(folder, "renice", "#!/bin/sh\necho 'renice: failed to set priority: Permission denied' >&2\nexit 1\n");
+            File.SetUnixFileMode(renice.Path, File.GetUnixFileMode(renice.Path) | UnixFileMode.UserExecute);
+
+            Exec exec = PrepareExec("echo Hello");
+            exec.EnvironmentVariables = [$"PATH={folder.Path}:{Environment.GetEnvironmentVariable("PATH")}"];
+            exec.ProcessPriority = "High";
+            exec.LogStandardErrorAsError = true;
+            exec.ConsoleToMSBuild = true;
+
+            exec.Execute().ShouldBeTrue();
+
+            ((MockEngine)exec.BuildEngine).Errors.ShouldBe(0);
+            exec.ConsoleOutput.Length.ShouldBe(1);
+            exec.ConsoleOutput[0].ItemSpec.ShouldBe("Hello");
+        }
+
+        [UnixOnlyFact]
+        [UnsupportedOSPlatform("windows")]
+        public void ProcessPriorityNiceValueIsCultureInvariant()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            string argsFile = Path.Combine(folder.Path, "renice-args");
+
+            TransientTestFile renice = env.CreateFile(folder, "renice", $"#!/bin/sh\necho \"$1\" > '{argsFile}'\n");
+            File.SetUnixFileMode(renice.Path, File.GetUnixFileMode(renice.Path) | UnixFileMode.UserExecute);
+
+            // Some cultures use U+2212 as the negative sign, which renice rejects.
+            CultureInfo originalCulture = CultureInfo.CurrentCulture;
+            CultureInfo culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+            culture.NumberFormat.NegativeSign = "\u2212";
+            try
+            {
+                CultureInfo.CurrentCulture = culture;
+
+                Exec exec = PrepareExec("echo Hello");
+                exec.EnvironmentVariables = [$"PATH={folder.Path}:{Environment.GetEnvironmentVariable("PATH")}"];
+                exec.ProcessPriority = "AboveNormal";
+
+                exec.Execute().ShouldBeTrue();
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = originalCulture;
+            }
+
+            File.ReadAllText(argsFile).Trim().ShouldBe("-6");
+        }
+#endif
+
+        [Fact]
+        public void ProcessPriorityPreservesExitCode()
+        {
+            using (var env = TestEnvironment.Create(_output))
+            {
+                // An environment variable named "errorlevel" must not hide the exit code.
+                env.SetEnvironmentVariable("errorlevel", "0");
+
+                Exec exec = PrepareExec("echo Hello && exit 3");
+                exec.ProcessPriority = "BelowNormal";
+                exec.ConsoleToMSBuild = true;
+
+                exec.Execute().ShouldBeFalse();
+
+                exec.ExitCode.ShouldBe(3);
+                exec.ConsoleOutput.Select(o => o.ItemSpec.Trim()).ShouldContain("Hello");
+                ((MockEngine)exec.BuildEngine).AssertLogContains("MSB3073");
             }
         }
 

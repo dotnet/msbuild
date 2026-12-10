@@ -12,6 +12,7 @@ using Microsoft.Build.Definition;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Evaluation.Context;
 using Microsoft.Build.Execution;
+using Microsoft.Build.FileSystem;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared.FileSystem;
 using Microsoft.Build.Unittest;
@@ -126,6 +127,181 @@ namespace Microsoft.Build.UnitTests.Definition
                     }.OrderBy(kvp => kvp.Key));
 
             fileSystem.FileOrDirectoryExistsCalls.ShouldBe(2);
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void PassedInFileSystemShouldAnswerFilePropertyFunctions(bool relativePaths, bool multiThreaded)
+        {
+            // The file system expects full paths, so relative arguments are resolved first, as System.IO resolves them:
+            // against the thread working directory in -mt, otherwise against the process current directory.
+            _env.SetCurrentDirectory(_env.CreateFolder(createFolder: true).Path);
+            string originalThreadWorkingDirectory = FileUtilities.CurrentThreadWorkingDirectory;
+            string directory;
+            if (multiThreaded)
+            {
+                directory = _env.CreateFolder(createFolder: true).Path;
+                FileUtilities.CurrentThreadWorkingDirectory = directory;
+            }
+            else
+            {
+                // The OS may report the current directory with symbolic links resolved (on macOS /var is /private/var),
+                // and that reported directory is what relative paths resolve against.
+                directory = Directory.GetCurrentDirectory();
+            }
+
+            string prefix = relativePaths ? string.Empty : directory + Path.DirectorySeparatorChar;
+
+            try
+            {
+                Project project = EvaluateWithFileSystem(
+                    $"""
+                    <Project>
+                      <PropertyGroup>
+                        <FileExists>$([System.IO.File]::Exists('{prefix}virtual.file'))</FileExists>
+                        <MSBuildFileExists>$([MSBuild]::FileExists('{prefix}virtual.file'))</MSBuildFileExists>
+                        <DirectoryExists>$([System.IO.Directory]::Exists('{prefix}virtualDirectory'))</DirectoryExists>
+                        <MSBuildDirectoryExists>$([MSBuild]::DirectoryExists('{prefix}virtualDirectory'))</MSBuildDirectoryExists>
+                        <Text>$([System.IO.File]::ReadAllText('{prefix}virtual.file'))</Text>
+                        <ByteCount>$([System.IO.File]::ReadAllBytes('{prefix}virtual.file').Length)</ByteCount>
+                      </PropertyGroup>
+                    </Project>
+                    """,
+                    new VirtualFileSystem(Path.Combine(directory, "virtual.file"), Path.Combine(directory, "virtualDirectory")));
+
+                project.GetPropertyValue("FileExists").ShouldBe("True");
+                project.GetPropertyValue("MSBuildFileExists").ShouldBe("True");
+                project.GetPropertyValue("DirectoryExists").ShouldBe("True");
+                project.GetPropertyValue("MSBuildDirectoryExists").ShouldBe("True");
+                project.GetPropertyValue("Text").ShouldBe(VirtualFileSystem.Content);
+                project.GetPropertyValue("ByteCount").ShouldBe(VirtualFileSystem.Content.Length.ToString());
+            }
+            finally
+            {
+                FileUtilities.CurrentThreadWorkingDirectory = originalThreadWorkingDirectory;
+            }
+        }
+
+        [Fact]
+        public void FilePropertyFunctionsBypassPassedInFileSystemWhenChangeWaveIsDisabled()
+        {
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            string virtualFile = Path.Combine(_env.DefaultTestDirectory.Path, "virtual.file");
+            string virtualDirectory = Path.Combine(_env.DefaultTestDirectory.Path, "virtualDirectory");
+
+            Project project = EvaluateWithFileSystem(
+                $"""
+                <Project>
+                  <PropertyGroup>
+                    <FileExists>$([System.IO.File]::Exists('{virtualFile}'))</FileExists>
+                    <MSBuildDirectoryExists>$([MSBuild]::DirectoryExists('{virtualDirectory}'))</MSBuildDirectoryExists>
+                  </PropertyGroup>
+                </Project>
+                """,
+                new VirtualFileSystem(virtualFile, virtualDirectory));
+
+            project.GetPropertyValue("FileExists").ShouldBe("False");
+            project.GetPropertyValue("MSBuildDirectoryExists").ShouldBe("False");
+        }
+
+        [Fact]
+        public void DirectoryCacheShouldSeeFilePropertyFunctions()
+        {
+            string file = Path.Combine(_env.DefaultTestDirectory.Path, "some.file");
+            string directory = Path.Combine(_env.DefaultTestDirectory.Path, "someDirectory");
+            var directoryCacheFactory = new Helpers.LoggingDirectoryCacheFactory();
+
+            Project.FromFile(
+                _env.CreateFile(
+                    "1.proj",
+                    $"""
+                    <Project>
+                      <PropertyGroup>
+                        <FileExists>$([System.IO.File]::Exists('{file}'))</FileExists>
+                        <DirectoryExists>$([MSBuild]::DirectoryExists('{directory}'))</DirectoryExists>
+                      </PropertyGroup>
+                    </Project>
+                    """).Path,
+                new ProjectOptions
+                {
+                    ProjectCollection = _env.CreateProjectCollection().Collection,
+                    DirectoryCacheFactory = directoryCacheFactory,
+                });
+
+            directoryCacheFactory.DirectoryCaches.ShouldHaveSingleItem().ExistenceChecks.Keys.ShouldBe([file, directory], ignoreOrder: true);
+        }
+
+        private Project EvaluateWithFileSystem(string projectContents, MSBuildFileSystemBase fileSystem)
+            => Project.FromFile(
+                _env.CreateFile("1.proj", projectContents).Path,
+                new ProjectOptions
+                {
+                    ProjectCollection = _env.CreateProjectCollection().Collection,
+                    EvaluationContext = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared, fileSystem),
+                });
+
+        /// <summary>
+        /// A file system in which one file and one directory exist that are not on disk.
+        /// </summary>
+        private sealed class VirtualFileSystem(string file, string directory) : MSBuildFileSystemBase
+        {
+            internal const string Content = "virtual content";
+
+            public override bool FileExists(string path) => IsFile(path) || base.FileExists(path);
+
+            public override bool DirectoryExists(string path) => PathEquals(path, directory) || base.DirectoryExists(path);
+
+            public override string ReadFileAllText(string path) => IsFile(path) ? Content : base.ReadFileAllText(path);
+
+            public override byte[] ReadFileAllBytes(string path) => IsFile(path) ? System.Text.Encoding.UTF8.GetBytes(Content) : base.ReadFileAllBytes(path);
+
+            private bool IsFile(string path) => PathEquals(path, file);
+
+            private static bool PathEquals(string path, string other) => string.Equals(path, other, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PassedInFileSystemShouldBeUsedByExistsItemFunction(bool disableChangeWave)
+        {
+            if (disableChangeWave)
+            {
+                _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+                ChangeWaves.ResetStateForTests();
+            }
+
+            _env.CreateFile("existing.file", string.Empty);
+            string projectFile = _env.CreateFile(
+                "1.proj",
+                """
+                <Project>
+                  <ItemGroup>
+                    <I Include="existing.file;missing.file" />
+                    <E Include="@(I->Exists())" />
+                  </ItemGroup>
+                </Project>
+                """).Path;
+
+            var fileSystem = new Helpers.LoggingFileSystem();
+            Project project = Project.FromFile(
+                projectFile,
+                new ProjectOptions
+                {
+                    ProjectCollection = _env.CreateProjectCollection().Collection,
+                    EvaluationContext = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared, fileSystem),
+                });
+
+            project.GetItems("E").Select(i => i.EvaluatedInclude).ShouldBe(["existing.file"]);
+
+            string[] expectedChecks = disableChangeWave
+                ? []
+                : [Path.Combine(_env.DefaultTestDirectory.Path, "existing.file"), Path.Combine(_env.DefaultTestDirectory.Path, "missing.file")];
+            fileSystem.ExistenceChecks.Keys.ShouldBe(expectedChecks, ignoreOrder: true);
         }
 
         [Theory]

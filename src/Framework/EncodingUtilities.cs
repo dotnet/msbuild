@@ -27,7 +27,7 @@ namespace Microsoft.Build.Shared
     {
         internal static readonly Encoding Utf8WithoutBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
-        private static Encoding s_currentOemEncoding;
+        private static volatile Encoding s_currentOemEncoding;
 
         internal const string UseUtf8Always = "ALWAYS";
         internal const string UseUtf8Never = "NEVER";
@@ -39,51 +39,47 @@ namespace Microsoft.Build.Shared
         /// Get the current system locale code page, OEM version. OEM code pages are used for console-based input/output
         /// for historical reasons.
         /// </summary>
-        internal static Encoding CurrentSystemOemEncoding
+        /// <remarks>
+        /// Published with a single assignment so concurrent callers never observe the fallback encoding.
+        /// </remarks>
+        internal static Encoding CurrentSystemOemEncoding => s_currentOemEncoding ??= GetCurrentSystemOemEncoding();
+
+        private static Encoding GetCurrentSystemOemEncoding()
         {
-            get
-            {
-                // if we already have it, no need to do it again
-                if (s_currentOemEncoding != null)
-                {
-                    return s_currentOemEncoding;
-                }
-
-                // fall back to default ANSI encoding if we have problems
+            // fall back to default ANSI encoding if we have problems
 #if FEATURE_ENCODING_DEFAULT
-                s_currentOemEncoding = Encoding.Default;
+            Encoding encoding = Encoding.Default;
 #else
-                s_currentOemEncoding = Encoding.UTF8;
+            Encoding encoding = Encoding.UTF8;
 #endif
 
-                try
-                {
+            try
+            {
 #if FEATURE_WINDOWSINTEROP
-                    if (NativeMethods.IsWindows)
-                    {
+                if (NativeMethods.IsWindows)
+                {
 #if RUNTIME_TYPE_NETCORE
-                        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                    Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 #endif
-                        // get the current OEM code page
-                        s_currentOemEncoding = Encoding.GetEncoding((int)PInvoke.GetOEMCP());
-                    }
+                    // get the current OEM code page
+                    encoding = Encoding.GetEncoding((int)PInvoke.GetOEMCP());
+                }
 #endif
-                }
-                // theoretically, GetEncoding may throw an ArgumentException or a NotSupportedException. This should never
-                // really happen, since the code page we pass in has just been returned from the "underlying platform",
-                // so it really should support it. If it ever happens, we'll just fall back to the default encoding.
-                // No point in showing any errors to the users, since they most likely wouldn't be actionable.
-                catch (ArgumentException ex)
-                {
-                    Debug.Assert(false, "GetEncoding(default OEM encoding) threw an ArgumentException in EncodingUtilities.CurrentSystemOemEncoding! Please log a bug against MSBuild.", ex.Message);
-                }
-                catch (NotSupportedException ex)
-                {
-                    Debug.Assert(false, "GetEncoding(default OEM encoding) threw a NotSupportedException in EncodingUtilities.CurrentSystemOemEncoding! Please log a bug against MSBuild.", ex.Message);
-                }
-
-                return s_currentOemEncoding;
             }
+            // theoretically, GetEncoding may throw an ArgumentException or a NotSupportedException. This should never
+            // really happen, since the code page we pass in has just been returned from the "underlying platform",
+            // so it really should support it. If it ever happens, we'll just fall back to the default encoding.
+            // No point in showing any errors to the users, since they most likely wouldn't be actionable.
+            catch (ArgumentException ex)
+            {
+                Debug.Assert(false, "GetEncoding(default OEM encoding) threw an ArgumentException in EncodingUtilities.CurrentSystemOemEncoding! Please log a bug against MSBuild.", ex.Message);
+            }
+            catch (NotSupportedException ex)
+            {
+                Debug.Assert(false, "GetEncoding(default OEM encoding) threw a NotSupportedException in EncodingUtilities.CurrentSystemOemEncoding! Please log a bug against MSBuild.", ex.Message);
+            }
+
+            return encoding;
         }
 
         /// <summary>
@@ -260,6 +256,53 @@ namespace Microsoft.Build.Shared
         }
 #nullable enable
         /// <summary>
+        /// Switches console output and input encodings to UTF-8 (code page 65001) when supported by the host console.
+        /// </summary>
+        internal static void TrySetConsoleUtf8Encoding()
+        {
+            try
+            {
+                // Setting both encodings causes a change in the CHCP, making it so we don't need to P-Invoke CHCP ourselves.
+                Console.OutputEncoding = Encoding.UTF8;
+                // If the InputEncoding is not set, the encoding will work in CMD but not in PowerShell, as the raw CHCP page won't be changed.
+#if NETFRAMEWORK
+                // Avoid writing a BOM to redirected child stdin when .NET Framework starts a process.
+                Console.InputEncoding = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)
+                    ? Utf8WithoutBom
+                    : Encoding.UTF8;
+#else
+                Console.InputEncoding = Encoding.UTF8;
+#endif
+            }
+            catch (Exception ex) when (ex is IOException or SecurityException)
+            {
+                // The encoding is unavailable. Do nothing.
+            }
+        }
+
+#if NETFRAMEWORK
+        /// <summary>
+        /// Replaces a BOM-emitting UTF-8 console input encoding (such as <see cref="Encoding.GetEncoding(int)"/> for code page 65001
+        /// on .NET Framework) with <see cref="Utf8WithoutBom"/> without changing the console code page.
+        /// </summary>
+        internal static void TryNormalizeUtf8ConsoleInputEncoding()
+        {
+            try
+            {
+                if (Console.InputEncoding.CodePage == Encoding.UTF8.CodePage
+                    && Console.InputEncoding.GetPreamble().Length > 0)
+                {
+                    Console.InputEncoding = Utf8WithoutBom;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or SecurityException or NotSupportedException)
+            {
+                // The encoding is unavailable. Do nothing.
+            }
+        }
+#endif
+
+        /// <summary>
         /// The .NET SDK and Visual Studio both have environment variables that set a custom language. MSBuild should respect the SDK variable.
         /// To use the corresponding UI culture, in certain cases the console encoding must be changed. This function will change the encoding in these cases.
         /// This code introduces a breaking change in .NET 8 due to the encoding of the console being changed.
@@ -276,17 +319,7 @@ namespace Microsoft.Build.Shared
             {
                 if (CurrentPlatformIsWindowsAndOfficiallySupportsUTF8Encoding())
                 {
-                    try
-                    {
-                        // Setting both encodings causes a change in the CHCP, making it so we don't need to P-Invoke CHCP ourselves.
-                        Console.OutputEncoding = Encoding.UTF8;
-                        // If the InputEncoding is not set, the encoding will work in CMD but not in PowerShell, as the raw CHCP page won't be changed.
-                        Console.InputEncoding = Encoding.UTF8;
-                    }
-                    catch (Exception ex) when (ex is IOException || ex is SecurityException)
-                    {
-                        // The encoding is unavailable. Do nothing.
-                    }
+                    TrySetConsoleUtf8Encoding();
                     return externalLanguageSetting;
                 }
                 else if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))

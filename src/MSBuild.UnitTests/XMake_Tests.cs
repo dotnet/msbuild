@@ -17,6 +17,7 @@ using Microsoft.Build.CommandLine;
 using Microsoft.Build.CommandLine.Experimental;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Framework;
+using Microsoft.Build.Framework.Telemetry;
 using Microsoft.Build.Logging;
 using Microsoft.Build.Shared;
 using Microsoft.Build.Tasks;
@@ -85,6 +86,29 @@ namespace Microsoft.Build.UnitTests
         private static string TestAssetsRootPath { get; } = Path.Combine(Path.Combine(Path.GetDirectoryName(typeof(XMakeAppTests).Assembly.Location) ?? AppContext.BaseDirectory), "TestAssets");
 
         private const string AutoResponseFileName = "MSBuild.rsp";
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void BuildTelemetryTracksResponseFileUsage(bool useResponseFile)
+        {
+            string responseFile = _env.CreateFile("telemetry.rsp", "/help").Path;
+            string[] commandLine = useResponseFile
+                ? [BuildEnvironmentHelper.Instance.CurrentMSBuildExePath, "-noAutoResponse", $"@\"{responseFile}\""]
+                : [BuildEnvironmentHelper.Instance.CurrentMSBuildExePath, "-noAutoResponse", "/help"];
+
+            KnownTelemetry.PartialBuildTelemetry = new BuildTelemetry();
+            try
+            {
+                MSBuildApp.Execute(commandLine).ShouldBe(MSBuildApp.ExitType.Success);
+                KnownTelemetry.PartialBuildTelemetry.ShouldNotBeNull();
+                KnownTelemetry.PartialBuildTelemetry!.ResponseFileUsed.ShouldBe(useResponseFile);
+            }
+            finally
+            {
+                KnownTelemetry.PartialBuildTelemetry = null;
+            }
+        }
 
         [Fact]
         public void GatherCommandLineSwitchesTwoProperties()
@@ -592,6 +616,21 @@ namespace Microsoft.Build.UnitTests
             Environment.SetEnvironmentVariable("MSBuildLoadMicrosoftTargetsReadOnly", oldValueForMSBuildLoadMicrosoftTargetsReadOnly);
         }
 
+        [Theory]
+        [InlineData("-p:Configuration", "MSB1086: No value was given for property \"Configuration\" defined on the command line.")]
+        [InlineData("-rp:Configuration", "MSB1086: No value was given for property \"Configuration\" defined on the command line.")]
+        [InlineData("-p:=Debug", "MSB1006: Property is not valid.")]
+        public void PropertySwitchReportsInvalidAssignment(string propertySwitch, string expectedError)
+        {
+            _env.SetEnvironmentVariable("DOTNET_CLI_UI_LANGUAGE", "en-US");
+            string project = _env.CreateTestProjectWithFiles("project.proj", "<Project />").ProjectFile;
+
+            string output = RunnerUtilities.ExecMSBuild($"\"{project}\" {propertySwitch}", out bool successfulExit, _output);
+
+            successfulExit.ShouldBeFalse();
+            output.ShouldContain(expectedError);
+        }
+
         [Fact]
         public void ValidVerbosities()
         {
@@ -714,6 +753,22 @@ namespace Microsoft.Build.UnitTests
             {
                 MSBuildApp.ParseNodeMode("");
             });
+        }
+
+        [Fact]
+        public void TheEntryProcessAndTheServerNodeOwnTheTelemetrySession()
+        {
+            // A process that wasn't started with a node mode is the entry process.
+            MSBuildApp.OwnsProcessTelemetrySession(null).ShouldBeTrue();
+            MSBuildApp.OwnsProcessTelemetrySession(NodeMode.OutOfProcServerNode).ShouldBeTrue();
+        }
+
+        [Fact]
+        public void NodesThatDoNotReportBuildsDoNotOwnTheTelemetrySession()
+        {
+            MSBuildApp.OwnsProcessTelemetrySession(NodeMode.OutOfProcNode).ShouldBeFalse();
+            MSBuildApp.OwnsProcessTelemetrySession(NodeMode.OutOfProcTaskHostNode).ShouldBeFalse();
+            MSBuildApp.OwnsProcessTelemetrySession(NodeMode.OutOfProcRarNode).ShouldBeFalse();
         }
 
         [Fact]
@@ -1030,6 +1085,138 @@ namespace Microsoft.Build.UnitTests
                 BuildEnvironmentHelper.ResetInstance_ForUnitTestsOnly();
             }
         }
+
+#if NETFRAMEWORK
+        // Unlike MSBuild.exe, the .NET Framework test host has no Windows 10 manifest, so its OSVersion can report Windows 8.
+        public static bool SupportsUtf8ConsoleEncoding
+        {
+            get
+            {
+                if (!NativeMethodsShared.IsWindows)
+                {
+                    return false;
+                }
+
+                try
+                {
+                    string buildNumber = Microsoft.Win32.Registry.GetValue(
+                        @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber", null) as string;
+                    if (int.TryParse(buildNumber, out int parsedBuildNumber) && parsedBuildNumber >= 18363)
+                    {
+                        return true;
+                    }
+                }
+                catch (System.Security.SecurityException)
+                {
+                }
+
+                return string.Equals(Environment.GetEnvironmentVariable("DOTNET_CLI_FORCE_UTF8_ENCODING"), "true", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        private const string ReadStdinPowerShellScript = """
+            param([string]$Scenario)
+            $bytes = [System.IO.MemoryStream]::new()
+            try
+            {
+                [Console]::OpenStandardInput().CopyTo($bytes)
+                Write-Output "$Scenario stdin bytes: [$([BitConverter]::ToString($bytes.ToArray()))]"
+            }
+            finally
+            {
+                $bytes.Dispose()
+            }
+            """;
+
+        [Theory(Skip = "Requires Windows with UTF-8 console support.", SkipUnless = nameof(SupportsUtf8ConsoleEncoding))]
+        [InlineData("en-US", false)]
+        [InlineData("ja", false)]
+        [InlineData("en-US", true)]
+        public void Exec_Utf8ConsoleEncoding_AvoidsBomInStandardInput(string language, bool disableWave)
+        {
+            _env.SetEnvironmentVariable("DOTNET_CLI_UI_LANGUAGE", language);
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disableWave ? ChangeWaves.Wave18_15.ToString() : null);
+            _env.SetEnvironmentVariable("MSBUILD_CONSOLE_USE_DEFAULT_ENCODING", null);
+            _env.SetEnvironmentVariable("DOTNET_CLI_CONSOLE_USE_DEFAULT_ENCODING", null);
+            _env.SetEnvironmentVariable("MSBUILDUSESERVER", "0");
+
+            _env.CreateFile("Read-Stdin.ps1", ReadStdinPowerShellScript);
+            TransientTestFile project = _env.CreateFile("StdinBom.proj", """
+                <Project>
+                  <Target Name="Build">
+                    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)Read-Stdin.ps1&quot; default" />
+                  </Target>
+                </Project>
+                """);
+
+            string output = RunnerUtilities.ExecMSBuild($"\"{project.Path}\" -nologo -v:minimal -nr:false", out bool success, _output);
+
+            success.ShouldBeTrue(output);
+            string expectedDefaultInput = disableWave ? "EF-BB-BF" : string.Empty;
+            output.ShouldContain($"default stdin bytes: [{expectedDefaultInput}]");
+        }
+
+        [Fact(Skip = "Requires Windows with UTF-8 console support.", SkipUnless = nameof(SupportsUtf8ConsoleEncoding))]
+        public void Exec_Utf8ConsoleEncoding_PreservesExplicitInputRedirection()
+        {
+            _env.SetEnvironmentVariable("DOTNET_CLI_UI_LANGUAGE", "en-US");
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            _env.SetEnvironmentVariable("MSBUILD_CONSOLE_USE_DEFAULT_ENCODING", null);
+            _env.SetEnvironmentVariable("DOTNET_CLI_CONSOLE_USE_DEFAULT_ENCODING", null);
+            _env.SetEnvironmentVariable("MSBUILDUSESERVER", "0");
+
+            _env.CreateFile("Read-Stdin.ps1", ReadStdinPowerShellScript);
+            _env.CreateFile("input.txt", "input");
+            TransientTestFile project = _env.CreateFile("StdinRedirection.proj", """
+                <Project>
+                  <PropertyGroup>
+                    <ReadStdin>powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(MSBuildThisFileDirectory)Read-Stdin.ps1"</ReadStdin>
+                  </PropertyGroup>
+                  <Target Name="Build">
+                    <Exec Command="$(ReadStdin) nul &lt;NUL" />
+                    <Exec Command="$(ReadStdin) file &lt;&quot;$(MSBuildThisFileDirectory)input.txt&quot;" />
+                    <Exec Command="echo input|$(ReadStdin) pipeline" />
+                  </Target>
+                </Project>
+                """);
+
+            string output = RunnerUtilities.ExecMSBuild($"\"{project.Path}\" -nologo -v:minimal -nr:false", out bool success, _output);
+
+            success.ShouldBeTrue(output);
+            output.ShouldContain("nul stdin bytes: []");
+            output.ShouldContain("file stdin bytes: [69-6E-70-75-74]");
+            output.ShouldContain("pipeline stdin bytes: [69-6E-70-75-74-0D-0A]");
+        }
+
+        [Theory(Skip = "Requires Windows with UTF-8 console support.", SkipUnless = nameof(SupportsUtf8ConsoleEncoding))]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Exec_PreExistingUtf8Console_AvoidsBomInStandardInput(bool disableWave)
+        {
+            _env.SetEnvironmentVariable("DOTNET_CLI_UI_LANGUAGE", null);
+            _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disableWave ? ChangeWaves.Wave18_15.ToString() : null);
+            _env.SetEnvironmentVariable("MSBUILD_CONSOLE_USE_DEFAULT_ENCODING", "1");
+            _env.SetEnvironmentVariable("DOTNET_CLI_CONSOLE_USE_DEFAULT_ENCODING", null);
+            _env.SetEnvironmentVariable("MSBUILDUSESERVER", "0");
+
+            _env.CreateFile("Read-Stdin.ps1", ReadStdinPowerShellScript);
+            TransientTestFile project = _env.CreateFile("StdinPreExistingUtf8.proj", """
+                <Project>
+                  <Target Name="Build">
+                    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)Read-Stdin.ps1&quot; default" />
+                  </Target>
+                </Project>
+                """);
+
+            string comSpec = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe";
+            string command = $"/D /C \"chcp 65001 >nul && \"{RunnerUtilities.PathToCurrentlyRunningMsBuildExe}\" \"{project.Path}\" -nologo -v:minimal -nr:false\"";
+            string output = RunnerUtilities.RunProcessAndGetOutput(comSpec, command, out bool success, outputHelper: _output);
+
+            success.ShouldBeTrue(output);
+            string expectedDefaultInput = disableWave ? "EF-BB-BF" : string.Empty;
+            output.ShouldContain($"default stdin bytes: [{expectedDefaultInput}]");
+        }
+#endif
 
         /// <summary>
         /// We shouldn't change the UI culture if the current UI culture is invariant.
@@ -3430,6 +3617,67 @@ EndGlobal
             CommandLineSwitchException exception = Should.Throw<CommandLineSwitchException>(
                 () => MSBuildApp.IsMultiThreadedEnabled(switches));
             exception.Message.ShouldContain("MSB1072");
+        }
+
+        [Fact]
+        public void PrecomputeIsDisabledByDefault()
+        {
+            MSBuildApp.IsPrecomputeEnabled(new CommandLineSwitches()).ShouldBeFalse();
+        }
+
+        [Theory]
+        [InlineData("/precompute", null, true)]
+        [InlineData("/precompute:true", null, true)]
+        [InlineData("/precompute:false", null, false)]
+        [InlineData("/precompute:false", "/precompute", true)]
+        [InlineData("/precompute", "/precompute:false", false)]
+        [InlineData("/precompute:false", "/precompute:true", true)]
+        [InlineData("/precompute:true", "/precompute:false", false)]
+        public void PrecomputeSwitchUsesLatestValue(string firstArgument, string secondArgument, bool expected)
+        {
+            CommandLineSwitches switches = new CommandLineSwitches();
+            CommandLineParser parser = new CommandLineParser();
+            parser.GatherCommandLineSwitches(
+                secondArgument is null ? [firstArgument] : [firstArgument, secondArgument],
+                switches);
+
+            switches.HaveErrors().ShouldBeFalse();
+            MSBuildApp.IsPrecomputeEnabled(switches).ShouldBe(expected);
+        }
+
+        [Theory]
+        [InlineData("/precompute", "/precompute:false", false)]
+        [InlineData("/precompute:true", "/precompute:false", false)]
+        [InlineData("/precompute:false", "/precompute", true)]
+        [InlineData("/precompute:false", "/precompute:true", true)]
+        public void PrecomputeSwitchFromCommandLineWinsOverResponseFile(string responseFileArgument, string commandLineArgument, bool expected)
+        {
+            CommandLineParser parser = new CommandLineParser();
+
+            CommandLineSwitches switchesFromAutoResponseFile = new CommandLineSwitches();
+            parser.GatherCommandLineSwitches([responseFileArgument], switchesFromAutoResponseFile);
+
+            CommandLineSwitches switchesNotFromAutoResponseFile = new CommandLineSwitches();
+            parser.GatherCommandLineSwitches([commandLineArgument], switchesNotFromAutoResponseFile);
+
+            CommandLineSwitches combined = MSBuildApp.CombineSwitchesRespectingPriority(
+                switchesFromAutoResponseFile,
+                switchesNotFromAutoResponseFile,
+                string.Empty);
+
+            MSBuildApp.IsPrecomputeEnabled(combined).ShouldBe(expected);
+        }
+
+        [Fact]
+        public void PrecomputeSwitchRejectsInvalidBooleanValue()
+        {
+            CommandLineSwitches switches = new CommandLineSwitches();
+            CommandLineParser parser = new CommandLineParser();
+            parser.GatherCommandLineSwitches(["/precompute:invalid"], switches);
+
+            CommandLineSwitchException exception = Should.Throw<CommandLineSwitchException>(
+                () => MSBuildApp.IsPrecomputeEnabled(switches));
+            exception.Message.ShouldContain("MSB1074");
         }
 
 #if FEATURE_REPORTFILEACCESSES

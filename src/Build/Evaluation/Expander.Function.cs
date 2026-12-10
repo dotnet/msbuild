@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 #if !FEATURE_MSIOREDIST
@@ -13,6 +14,7 @@ using System.Reflection;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Evaluation.Expander;
 using Microsoft.Build.Framework;
+using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.FileSystem;
 using Microsoft.NET.StringTools;
@@ -283,7 +285,7 @@ internal partial class Expander<P, I>
 
                 var methodStartIndex = indexerEndIndex + 1;
 
-                functionBuilder.SetReceiverType(propertyValue.GetType());
+                functionBuilder.SetReceiverType(GetReceiverBindingType(propertyValue.GetType()));
 
                 ConstructIndexerFunction(expressionFunction, elementLocation, propertyValue, methodStartIndex, indexerEndIndex, ref functionBuilder);
             }
@@ -314,7 +316,7 @@ internal partial class Expander<P, I>
 
                 // If we are recursively acting on a type that has been already produced then pass that type inwards (e.g. we are interpreting a function call chain)
                 // Otherwise, the receiver of the function is a string
-                var receiverType = propertyValue?.GetType() ?? typeof(string);
+                var receiverType = propertyValue is null ? typeof(string) : GetReceiverBindingType(propertyValue.GetType());
 
                 functionBuilder.Receiver = functionReceiver;
                 functionBuilder.SetReceiverType(receiverType);
@@ -327,7 +329,7 @@ internal partial class Expander<P, I>
 
         /// <summary>
         /// Determines whether the argument at <paramref name="argIndex"/> for a System.IO.File
-        /// or System.IO.Directory method is a file/directory path that should be resolved
+        /// or System.IO.Directory method, or a FileInfo/DirectoryInfo constructor, is a file/directory path that should be resolved
         /// against the thread-local working directory.
         /// </summary>
         private static bool IsFileOrDirectoryPathArgument(string methodName, int argIndex)
@@ -358,6 +360,23 @@ internal partial class Expander<P, I>
         }
 
         /// <summary>
+        /// Determines whether the argument at <paramref name="argIndex"/> for <see cref="System.IO.Path"/> method 
+        /// is a file/directory path that should be resolved against the thread-local working directory.
+        /// </summary>
+        /// <remarks>
+        /// Most Path methods only manipulate strings, so their arguments should not be
+        /// made absolute. GetFullPath(string) is handled separately by the fast path; its two-argument
+        /// overload uses the supplied base path, so only these are listed.
+        /// </remarks>
+        private static bool IsSystemIOPathPathArgument(string methodName, int argIndex) => argIndex switch
+        {
+            0 => string.Equals(methodName, "Exists", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(methodName, "GetRelativePath", StringComparison.OrdinalIgnoreCase),
+            1 => string.Equals(methodName, "GetRelativePath", StringComparison.OrdinalIgnoreCase),
+            _ => false,
+        };
+
+        /// <summary>
         /// Execute the function on the given instance.
         /// </summary>
         [UnconditionalSuppressMessage("Trimming", "IL2074:UnrecognizedReflectionPattern",
@@ -366,6 +385,8 @@ internal partial class Expander<P, I>
             Justification = "_bindingFlags is masked to AllowedBindingFlags at construction, so it never carries BindingFlags.NonPublic; GetMethods(_bindingFlags) therefore binds only public methods of the property-function allowlist receiver, whose public members are preserved for trimming.")]
         internal object Execute(object objectInstance, IPropertyProvider<P> properties, ExpanderOptions options, IElementLocation elementLocation)
         {
+            Debug.Assert((options & ExpanderOptions.ExpandProperties) != 0, $"{ExpanderOptions.ExpandProperties} must be set.");
+
             object functionResult = String.Empty;
             object[] args = null;
 
@@ -401,13 +422,15 @@ internal partial class Expander<P, I>
                     }
                 }
 
+                bool isFileSystemInfoConstructor = objectInstance is null && IsFileSystemInfoConstructor(_receiverType, _methodMethodName);
+
                 // We have a methodinfo match, need to plug in the arguments
                 args = new object[_arguments.Length];
 
                 // Assemble our arguments ready for passing to our method
                 for (int n = 0; n < _arguments.Length; n++)
                 {
-                    object argument = PropertyExpander.ExpandPropertiesLeaveTypedAndEscaped(
+                    object argument = PropertyExpander.ExpandFunctionArgumentProperties(
                         _arguments[n],
                         properties,
                         options,
@@ -423,22 +446,27 @@ internal partial class Expander<P, I>
                         // Directory and Path to Microsoft.IO.* in this file, but _receiverType
                         // from AvailableStaticMethods is always System.IO.*.
                         if (_receiverType == typeof(System.IO.File) || _receiverType == typeof(System.IO.Directory)
-                            || _receiverType == typeof(System.IO.Path))
+                            || _receiverType == typeof(System.IO.Path) || isFileSystemInfoConstructor)
                         {
                             argumentValue = FileUtilities.FixFilePath(argumentValue);
                         }
 
                         args[n] = EscapingUtilities.UnescapeAll(argumentValue);
 
-                        // In -mt mode, resolve relative path arguments for File/Directory methods
+                        // In -mt mode, resolve relative path arguments for File/Directory methods,
+                        // FileInfo/DirectoryInfo constructors, and current-directory-dependent Path methods
                         // against the thread-local working directory instead of the process-global
                         // Environment.CurrentDirectory which may point to a different project's directory.
                         // In multiprocess mode, CurrentThreadWorkingDirectory is null and
                         // MakeFullPathFromThreadWorkingDirectory returns null — this is a no-op.
                         // This must happen AFTER UnescapeAll so that the working directory path
                         // (a real filesystem path) is not corrupted by MSBuild unescape processing.
-                        if ((_receiverType == typeof(System.IO.File) || _receiverType == typeof(System.IO.Directory))
-                            && IsFileOrDirectoryPathArgument(_methodMethodName, n))
+                        if (((_receiverType == typeof(System.IO.File) || _receiverType == typeof(System.IO.Directory)
+                                || isFileSystemInfoConstructor)
+                                && IsFileOrDirectoryPathArgument(_methodMethodName, n))
+                            || (_receiverType == typeof(System.IO.Path)
+                                && IsSystemIOPathPathArgument(_methodMethodName, n)
+                                && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)))
                         {
                             AbsolutePath? resolved = FileUtilities.MakeFullPathFromThreadWorkingDirectory((string)args[n]);
                             if (resolved.HasValue)
@@ -1072,17 +1100,13 @@ internal partial class Expander<P, I>
                     {
                         parameters += "null";
                     }
+                    else if (arg is string argString)
+                    {
+                        parameters += argString.Length == 0 ? "''" : argString;
+                    }
                     else
                     {
-                        string argString = arg.ToString();
-                        if (arg is string && argString.Length == 0)
-                        {
-                            parameters += "''";
-                        }
-                        else
-                        {
-                            parameters += arg.ToString();
-                        }
+                        parameters += Convert.ToString(arg, CultureInfo.InvariantCulture);
                     }
 
                     parameters += ", ";
@@ -1151,8 +1175,26 @@ internal partial class Expander<P, I>
             return AvailableStaticMethods.GetTypeInformationFromTypeCache(receiverType.FullName, methodName) != null;
         }
 
+        /// <summary>
+        /// Returns <see langword="true"/> for <c>[System.IO.FileInfo]::new(...)</c> and
+        /// <c>[System.IO.DirectoryInfo]::new(...)</c>, whose path argument is resolved like
+        /// <c>System.IO.File</c> and <c>System.IO.Directory</c> path arguments.
+        /// </summary>
+        private static bool IsFileSystemInfoConstructor(Type receiverType, string methodName)
+            => (receiverType == typeof(System.IO.FileInfo) || receiverType == typeof(System.IO.DirectoryInfo))
+                && string.Equals("new", methodName, StringComparison.OrdinalIgnoreCase);
+
         private static bool IsInstanceMethodAvailable(Type receiverType, string methodName)
         {
+            bool alwaysExcluded = PropertyFunctionReceiver.IsAlwaysExcluded(methodName);
+
+            // Members permitted by the restricted policy are also permitted in the unrestricted mode.
+            if (!alwaysExcluded
+                && (receiverType == typeof(string) || PropertyFunctionReceiver.IsAllowed(receiverType, methodName)))
+            {
+                return true;
+            }
+
             // The escape hatch opens everything (this preserves the historical behavior, including
             // allowing GetType). The feature switch also preserves the legacy
             // MSBUILDENABLEALLPROPERTYFUNCTIONS environment-variable behavior in untrimmed builds; under
@@ -1164,23 +1206,28 @@ internal partial class Expander<P, I>
 
             // GetType is excluded outside the escape hatch: it returns an open-ended Type that would
             // make the reachable member surface unpredictable.
-            if (string.Equals("GetType", methodName, StringComparison.OrdinalIgnoreCase))
+            if (alwaysExcluded)
             {
                 return false;
             }
 
-            // When restriction is on - the default under trimming, opt-in otherwise - instance
-            // "dotting in" is limited to a curated set of receiver types so the members reachable by
-            // reflection are predictable and statically known. Under trimming
-            // RestrictPropertyFunctionReceivers is substituted true, so the unrestricted 'return true'
-            // below is removed, keeping the property-function path trim compatible.
-            if (FeatureSwitches.RestrictPropertyFunctionReceivers)
-            {
-                return PropertyFunctionReceiver.IsAllowed(receiverType, methodName);
-            }
-
-            return true;
+            // The wave provides a temporary compatibility opt-out for untrimmed hosts. The feature
+            // switch remains independently sufficient: trimming substitutes true and removes the
+            // unrestricted branch even when the wave is disabled at runtime.
+            return !FeatureSwitches.RestrictPropertyFunctionReceivers
+                && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15);
         }
+
+        /// <summary>
+        /// Returns the type to bind a chained receiver against. A non-public receiver type is mapped
+        /// only while the receiver restriction is active, so unrestricted modes keep the runtime type.
+        /// </summary>
+        private static Type GetReceiverBindingType(Type runtimeType)
+            => runtimeType.IsVisible
+                || FeatureSwitches.EnableAllPropertyFunctions
+                || (!FeatureSwitches.RestrictPropertyFunctionReceivers && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+                    ? runtimeType
+                    : PropertyFunctionReceiver.GetBindingType(runtimeType);
 
         /// <summary>
         /// Finds a public method on the receiver type by name (case-insensitive) and exact
