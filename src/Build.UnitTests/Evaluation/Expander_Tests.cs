@@ -5262,6 +5262,125 @@ $(
         }
 
         [Fact]
+        public void ExpandItemVectorFunctions_CombineThenExists()
+        {
+            // Combine produces entries with no item behind them. A transform that
+            // reads the item afterwards, such as Exists, must fall back to the
+            // project/current directory instead of dereferencing null.
+            using (var env = TestEnvironment.Create())
+            {
+                var root = env.CreateFolder();
+                var bin = root.CreateDirectory("bin");
+                bin.CreateDirectory("tool");
+
+                // Outside a target there is no thread working directory, so the
+                // process current directory is what a relative path resolves against.
+                env.SetCurrentDirectory(root.Path);
+
+                var projectFile = env.CreateFile(root, ".proj",
+                    @"<Project>
+  <ItemGroup>
+    <Folder Include=""bin"" />
+    <Folder Include=""missing"" />
+  </ItemGroup>
+  <ItemGroup>
+    <Found Include=""@(Folder->Combine('tool')->Exists())"" />
+  </ItemGroup>
+</Project>");
+
+                ProjectInstance projectInstance = new ProjectInstance(projectFile.Path);
+                ICollection<ProjectItemInstance> found = projectInstance.GetItems("Found");
+
+                found.Select(i => i.EvaluatedInclude).ShouldBe(
+                    new[] { Path.Combine("bin", "tool") }, Case.Insensitive);
+            }
+        }
+
+        [Fact]
+        public void ExpandItemVectorFunctions_CombineThenDirectoryName()
+        {
+            using (var env = TestEnvironment.Create())
+            {
+                var root = env.CreateFolder();
+
+                var projectFile = env.CreateFile(root, ".proj",
+                    @"<Project>
+  <ItemGroup>
+    <Folder Include=""Alpha;Beta"" />
+  </ItemGroup>
+  <ItemGroup>
+    <Directory Include=""@(Folder->Combine('squiggle')->DirectoryName())"" />
+  </ItemGroup>
+</Project>");
+
+                ProjectInstance projectInstance = new ProjectInstance(projectFile.Path);
+                ICollection<ProjectItemInstance> directories = projectInstance.GetItems("Directory");
+
+                directories.Select(i => i.EvaluatedInclude).ShouldBe(
+                    new[] { "Alpha", "Beta" }, Case.Insensitive);
+            }
+        }
+
+        [Fact]
+        public void ExpandItemVectorFunctions_CombineThenItemSpecModifier()
+        {
+            using (var env = TestEnvironment.Create())
+            {
+                var root = env.CreateFolder();
+
+                var projectFile = env.CreateFile(root, ".proj",
+                    @"<Project>
+  <ItemGroup>
+    <Folder Include=""Alpha;Beta"" />
+  </ItemGroup>
+  <ItemGroup>
+    <FileName Include=""@(Folder->Combine('squiggle.txt')->Filename())"" />
+  </ItemGroup>
+</Project>");
+
+                ProjectInstance projectInstance = new ProjectInstance(projectFile.Path);
+                ICollection<ProjectItemInstance> fileNames = projectInstance.GetItems("FileName");
+
+                fileNames.Select(i => i.EvaluatedInclude).ShouldBe(
+                    new[] { "squiggle", "squiggle" }, Case.Insensitive);
+            }
+        }
+
+        [Fact]
+        public void ExpandItemVectorFunctions_CombineThenHasMetadata()
+        {
+            // HasMetadata, WithMetadataValue and WithoutMetadataValue read metadata
+            // from the item, which Combine leaves null.
+            using (var env = TestEnvironment.Create())
+            {
+                var root = env.CreateFolder();
+
+                var projectFile = env.CreateFile(root, ".proj",
+                    @"<Project>
+  <ItemGroup>
+    <Folder Include=""Alpha;Beta"" />
+  </ItemGroup>
+  <ItemGroup>
+    <HasMeta Include=""@(Folder->Combine('squiggle')->HasMetadata('Kind'))"" />
+    <HasValue Include=""@(Folder->Combine('squiggle')->WithMetadataValue('Kind','a'))"" />
+    <LacksValue Include=""@(Folder->Combine('squiggle')->WithoutMetadataValue('Kind','a'))"" />
+  </ItemGroup>
+</Project>");
+
+                ProjectInstance projectInstance = new ProjectInstance(projectFile.Path);
+
+                projectInstance.GetItems("HasMeta").ShouldBeEmpty();
+                projectInstance.GetItems("HasValue").ShouldBeEmpty();
+
+                // Entries with no metadata never match the requested value, so they
+                // are all kept by WithoutMetadataValue.
+                projectInstance.GetItems("LacksValue").Select(i => i.EvaluatedInclude)
+                    .ShouldBe(new[] { Path.Combine("Alpha", "squiggle"), Path.Combine("Beta", "squiggle") },
+                        Case.Insensitive);
+            }
+        }
+
+        [Fact]
         public void ExpandItemVectorFunctions_Exists_Files()
         {
             // Directory structure:
