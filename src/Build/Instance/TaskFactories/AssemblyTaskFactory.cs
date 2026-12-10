@@ -247,7 +247,8 @@ namespace Microsoft.Build.BackEnd
             bool taskHostExplicitlyRequested,
             LoggingContext targetLoggingContext,
             ElementLocation elementLocation,
-            string taskProjectFile)
+            string taskProjectFile,
+            bool isMultiThreadedBuild = false)
         {
             ArgumentNullException.ThrowIfNull(loadInfo);
             VerifyThrowIdentityParametersValid(taskFactoryIdentityParameters, elementLocation, taskName, "Runtime", "Architecture");
@@ -270,13 +271,9 @@ namespace Microsoft.Build.BackEnd
                 _loadedType = _typeLoader.Load(taskName, loadInfo, targetLoggingContext.LogWarning, taskHostExplicitlyRequested, taskHostParamsMatchCurrentProc);
                 ProjectErrorUtilities.VerifyThrowInvalidProject(_loadedType != null, elementLocation, "TaskLoadFailure", taskName, loadInfo.AssemblyLocation, String.Empty);
 
-                try
+                if (isMultiThreadedBuild && !_loadedType.LoadedViaMetadataLoadContext && loadInfo.AssemblyFile is not null)
                 {
-                    _multiThreadableStatus = TaskRoutingMetadata.ReadMultiThreadableStatus(loadInfo.AssemblyFile, _loadedType.Type.FullName);
-                }
-                catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or BadImageFormatException)
-                {
-                    _multiThreadableStatus = TaskRoutingMetadata.MultiThreadableStatus.Unknown;
+                    _multiThreadableStatus = TaskRoutingMetadata.ReadMultiThreadableStatusForLoadedType(loadInfo.AssemblyFile, _loadedType.Type);
                 }
             }
             catch (TargetInvocationException e)
@@ -391,8 +388,7 @@ namespace Microsoft.Build.BackEnd
                     taskLocation,
                     taskLoggingContext,
                     buildComponentHost,
-                    mergedParameters,
-                    _loadedType,
+                    LegacyExternalTaskPlan.FromTaskType(mergedParameters, _loadedType.Type, _loadedType.Assembly.AssemblyLocation),
                     allowNodeReuse: allowNodeReuse,
                     forwardConsoleOutput: useTaskHostForMultiThreadedCompatibility,
                     projectFile,

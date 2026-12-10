@@ -24,57 +24,93 @@ internal static class TaskRoutingMetadata
 
     // This probe only handles an unambiguous, fully qualified type in the specified assembly. It does
     // not resolve task aliases, forwarded types, or dependencies. Unknown must not be treated as a local opt-in.
-    internal static MultiThreadableStatus ReadMultiThreadableStatus(string assemblyPath, string taskTypeName)
+    internal static MultiThreadableStatus ReadMultiThreadableStatus(string? assemblyPath, string? taskTypeName, Guid? expectedModuleVersionId = null)
     {
-        if (string.IsNullOrEmpty(assemblyPath) || string.IsNullOrEmpty(taskTypeName))
+        if (assemblyPath is null || assemblyPath.Length == 0
+            || taskTypeName is null || taskTypeName.Length == 0
+            || taskTypeName.IndexOf('\\') >= 0)
         {
             return MultiThreadableStatus.Unknown;
         }
 
-        using FileStream stream = File.OpenRead(assemblyPath);
-        using var peReader = new PEReader(stream);
-        MetadataReader reader = peReader.GetMetadataReader();
-        TypeDefinitionHandle match = default;
-        foreach (TypeDefinitionHandle handle in reader.TypeDefinitions)
+        try
         {
-            if (string.Equals(GetTypeFullName(reader, handle), taskTypeName, StringComparison.OrdinalIgnoreCase))
+            using FileStream stream = File.OpenRead(assemblyPath);
+            using var peReader = new PEReader(stream);
+            MetadataReader reader = peReader.GetMetadataReader();
+
+            if (expectedModuleVersionId is { } moduleVersionId
+                && reader.GetGuid(reader.GetModuleDefinition().Mvid) != moduleVersionId)
             {
-                if (!match.IsNil)
+                return MultiThreadableStatus.Unknown;
+            }
+
+            string[] nameParts = taskTypeName.Split('+');
+            int namespaceEnd = nameParts[0].LastIndexOf('.');
+            string typeNamespace = namespaceEnd < 0 ? string.Empty : nameParts[0].Substring(0, namespaceEnd);
+            nameParts[0] = nameParts[0].Substring(namespaceEnd + 1);
+
+            TypeDefinitionHandle match = default;
+            foreach (TypeDefinitionHandle handle in reader.TypeDefinitions)
+            {
+                if (MatchesTypeName(reader, handle, typeNamespace, nameParts))
                 {
-                    return MultiThreadableStatus.Unknown;
+                    if (!match.IsNil)
+                    {
+                        return MultiThreadableStatus.Unknown;
+                    }
+
+                    match = handle;
                 }
-
-                match = handle;
             }
-        }
 
-        if (match.IsNil)
+            if (match.IsNil)
+            {
+                return MultiThreadableStatus.Unknown;
+            }
+
+            foreach (CustomAttributeHandle handle in reader.GetTypeDefinition(match).GetCustomAttributes())
+            {
+                if (TaskAssemblyMetadata.AttributeHasTypeName(reader, reader.GetCustomAttribute(handle).Constructor, AttributeNamespace, AttributeName))
+                {
+                    return MultiThreadableStatus.Marked;
+                }
+            }
+
+            return MultiThreadableStatus.Unmarked;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or BadImageFormatException)
         {
             return MultiThreadableStatus.Unknown;
         }
-
-        foreach (CustomAttributeHandle handle in reader.GetTypeDefinition(match).GetCustomAttributes())
-        {
-            if (TaskAssemblyMetadata.AttributeHasTypeName(reader, reader.GetCustomAttribute(handle).Constructor, AttributeNamespace, AttributeName))
-            {
-                return MultiThreadableStatus.Marked;
-            }
-        }
-
-        return MultiThreadableStatus.Unmarked;
     }
 
-    private static string GetTypeFullName(MetadataReader reader, TypeDefinitionHandle handle)
+    internal static MultiThreadableStatus ReadMultiThreadableStatusForLoadedType(string? assemblyPath, Type taskType)
     {
-        TypeDefinition type = reader.GetTypeDefinition(handle);
-        TypeDefinitionHandle declaringType = type.GetDeclaringType();
-        string name = reader.GetString(type.Name);
-        if (!declaringType.IsNil)
-        {
-            return GetTypeFullName(reader, declaringType) + "+" + name;
-        }
+        ArgumentNullException.ThrowIfNull(taskType);
+        return ReadMultiThreadableStatus(assemblyPath, taskType.FullName, taskType.Module.ModuleVersionId);
+    }
 
-        string typeNamespace = reader.GetString(type.Namespace);
-        return typeNamespace.Length == 0 ? name : typeNamespace + "." + name;
+    private static bool MatchesTypeName(MetadataReader reader, TypeDefinitionHandle handle, string typeNamespace, string[] nameParts)
+    {
+        for (int part = nameParts.Length - 1; ; part--)
+        {
+            TypeDefinition type = reader.GetTypeDefinition(handle);
+            if (!reader.StringComparer.Equals(type.Name, nameParts[part], ignoreCase: true))
+            {
+                return false;
+            }
+
+            if (part == 0)
+            {
+                return !type.IsNested && reader.StringComparer.Equals(type.Namespace, typeNamespace, ignoreCase: true);
+            }
+
+            handle = type.GetDeclaringType();
+            if (handle.IsNil)
+            {
+                return false;
+            }
+        }
     }
 }

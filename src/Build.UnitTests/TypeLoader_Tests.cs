@@ -65,6 +65,7 @@ namespace Microsoft.Build.UnitTests
             Assert.True(TypeLoader.IsPartialTypeNameMatch("Csc", "Microsoft.Build.Tasks.Csc"));
         }
 
+#nullable enable
         [Theory]
         [InlineData(".NETCoreApp,Version=v11.0", "mscorlib", Machine.I386, CorFlags.ILOnly, MSBuildRuntimeValues.net, MSBuildArchitectureValues.any)]
         [InlineData(".NETFramework,Version=v3.5", "System.Runtime", Machine.I386, CorFlags.ILOnly | CorFlags.Requires32Bit, MSBuildRuntimeValues.clr4, MSBuildArchitectureValues.x86)]
@@ -72,7 +73,7 @@ namespace Microsoft.Build.UnitTests
         [InlineData(null, "mscorlib", Machine.I386, CorFlags.ILOnly | CorFlags.Requires32Bit | CorFlags.Prefers32Bit, null, MSBuildArchitectureValues.x86)]
         [InlineData(null, "mscorlib", Machine.Arm64, CorFlags.ILOnly, null, MSBuildArchitectureValues.arm64)]
         public void ReadTaskAssemblyMetadata_InfersLegacyHostRequirementsWithoutBindingDependencies(
-            string targetFramework, string referencedAssembly, Machine machine, CorFlags flags, string runtime, string architecture)
+            string? targetFramework, string referencedAssembly, Machine machine, CorFlags flags, string? runtime, string architecture)
         {
             MetadataBuilder metadata = new();
             metadata.AddModule(0, metadata.GetOrAddString("Task.dll"), metadata.GetOrAddGuid(Guid.NewGuid()), default, default);
@@ -111,6 +112,7 @@ namespace Microsoft.Build.UnitTests
             requirements.Runtime.ShouldBe(runtime);
             requirements.Architecture.ShouldBe(architecture);
         }
+#nullable disable
 
         [Theory]
         // Instance property (0x28) with no index parameters (0x00) and Int32 (0x08) nested in

@@ -2519,12 +2519,12 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 architecture: null,
                 dotnetHostPath: null,
                 msBuildAssemblyPath: null);
+            LoadedType loadedType = _host._UNITTESTONLY_TaskFactoryWrapper.TaskFactoryLoadedType;
             var task = new TaskHostTask(
                 ElementLocation.Create("foo.proj"),
                 taskLoggingContext: null,
                 buildComponentHost: null,
-                taskHostParameters: taskHostParameters,
-                taskType: _host._UNITTESTONLY_TaskFactoryWrapper.TaskFactoryLoadedType,
+                plan: LegacyExternalTaskPlan.FromTaskType(taskHostParameters, loadedType.Type, loadedType.Assembly.AssemblyLocation),
                 allowNodeReuse: false,
                 forwardConsoleOutput: false,
                 projectFile: "proj.proj",

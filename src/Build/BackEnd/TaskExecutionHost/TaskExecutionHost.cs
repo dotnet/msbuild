@@ -2238,7 +2238,6 @@ namespace Microsoft.Build.BackEnd
                 return null;
             }
 
-            // Create a LoadedType for the actual task type so we can wrap it in TaskHostTask
             Type taskType = innerTask.GetType();
 
             // For out-of-process inline tasks, get the assembly path from the factory
@@ -2247,12 +2246,6 @@ namespace Microsoft.Build.BackEnd
 
             // This should never happen - if the factory can create a task, it should know where the assembly is
             Assumed.NotNullOrEmpty(resolvedAssemblyLocation, $"IOutOfProcTaskFactory {_taskFactoryWrapper.TaskFactory.FactoryName} created a task but returned null/empty assembly path");
-
-            LoadedType taskLoadedType = new LoadedType(
-                taskType,
-                AssemblyLoadInfo.Create(null, resolvedAssemblyLocation),
-                taskType.Assembly,
-                typeof(ITaskItem));
 
             // Default task host parameters for out-of-process execution for inline tasks
             TaskHostParameters taskHostParameters = new(XMakeAttributes.GetCurrentMSBuildRuntime(), XMakeAttributes.GetCurrentMSBuildArchitecture());
@@ -2270,8 +2263,7 @@ namespace Microsoft.Build.BackEnd
                 _taskLocation,
                 _taskLoggingContext,
                 _buildComponentHost,
-                taskHostParameters,
-                taskLoadedType,
+                LegacyExternalTaskPlan.FromTaskType(taskHostParameters, taskType, resolvedAssemblyLocation),
                 allowNodeReuse: true,
                 forwardConsoleOutput:
                     taskFactoryEngineContext.IsMultiThreadedBuild &&

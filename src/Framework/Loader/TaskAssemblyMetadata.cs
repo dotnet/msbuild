@@ -1,6 +1,8 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+#nullable enable
+
 using System;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
@@ -22,6 +24,7 @@ internal sealed class TaskAssemblyMetadata
 
     internal static TaskAssemblyMetadata Read(PEReader peReader)
     {
+        ArgumentNullException.ThrowIfNull(peReader);
         MetadataReader reader = peReader.GetMetadataReader();
         return new TaskAssemblyMetadata(ReadRuntime(reader), ReadArchitecture(peReader.PEHeaders));
     }
@@ -79,7 +82,7 @@ internal sealed class TaskAssemblyMetadata
 
     private static string ReadArchitecture(PEHeaders headers)
     {
-        CorFlags flags = headers.CorHeader!.Flags;
+        CorFlags flags = headers.CorHeader?.Flags ?? 0;
         if ((flags & (CorFlags.Requires32Bit | CorFlags.Prefers32Bit)) != 0)
         {
             return MSBuildArchitectureValues.x86;

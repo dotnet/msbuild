@@ -49,6 +49,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             ChangeWaves.ResetStateForTests();
         }
 
+#nullable enable
         [Theory]
         [InlineData(typeof(AttributeTestTask), true)]
         [InlineData(typeof(NestedAttributeTestTask), true)]
@@ -68,16 +69,27 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
                 .ShouldBe(TaskRoutingMetadata.MultiThreadableStatus.Unknown);
         }
 
+        [Fact]
+        public void ReadMultiThreadableStatus_DoesNotUseMetadataFromADifferentModule()
+        {
+            Type taskType = typeof(AttributeTestTask);
+            TaskRoutingMetadata.ReadMultiThreadableStatus(taskType.Assembly.Location, taskType.FullName, taskType.Module.ModuleVersionId)
+                .ShouldBe(TaskRoutingMetadata.MultiThreadableStatus.Marked);
+            TaskRoutingMetadata.ReadMultiThreadableStatus(taskType.Assembly.Location, taskType.FullName, Guid.NewGuid())
+                .ShouldBe(TaskRoutingMetadata.MultiThreadableStatus.Unknown);
+        }
+
         [Theory]
         [InlineData(null, "Example.Task")]
         [InlineData("", "Example.Task")]
         [InlineData("assembly.dll", null)]
         [InlineData("assembly.dll", "")]
-        public void ReadMultiThreadableStatus_ReturnsUnknownForMissingIdentity(string assemblyPath, string taskTypeName)
+        public void ReadMultiThreadableStatus_ReturnsUnknownForMissingIdentity(string? assemblyPath, string? taskTypeName)
         {
             TaskRoutingMetadata.ReadMultiThreadableStatus(assemblyPath, taskTypeName)
                 .ShouldBe(TaskRoutingMetadata.MultiThreadableStatus.Unknown);
         }
+#nullable disable
 
         /// <summary>
         /// Verifies that a NonEnlightened task (no interface, no attribute) runs in TaskHost
