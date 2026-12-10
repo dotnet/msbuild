@@ -73,6 +73,18 @@ namespace Microsoft.Build.Tasks
         public string? Compression { get; set; }
 
         /// <summary>
+        /// Gets or sets the compression level to use with <see cref="Compression"/>. Supported values are <c>Optimal</c> (the
+        /// default), <c>Fastest</c>, <c>SmallestSize</c> and <c>NoCompression</c>, matched case-insensitively, like the
+        /// <c>CompressionLevel</c> parameter of the <see cref="ZipDirectory"/> task.
+        /// This parameter is optional, and it's ignored when no compression is applied.
+        /// </summary>
+        /// <remarks>
+        /// <c>Optimal</c> balances speed and size. With <c>GZip</c>, .NET's zlib-ng implementation then creates archives that are a
+        /// few percent larger than <c>tar -z</c> does; <c>SmallestSize</c> creates smaller archives but takes longer.
+        /// </remarks>
+        public string? CompressionLevel { get; set; }
+
+        /// <summary>
         /// Gets or sets the tar entry format to use for the archive. Supported values are <c>Pax</c> (the default),
         /// <c>Ustar</c>, <c>V7</c> and <c>Gnu</c>, matched case-insensitively.
         /// This parameter is optional; when empty, <see cref="TarEntryFormat.Pax"/> is used. <c>Pax</c> archives aren't
@@ -155,6 +167,25 @@ namespace Microsoft.Build.Tasks
         /// </remarks>
         public bool FollowSymbolicLinks { get; set; }
 
+        /// <summary>
+        /// Gets or sets a prefix for the name of every entry in the archive, for example <c>./</c> or <c>dotnet-sdk/</c>.
+        /// This parameter is optional; by default, entry names have no prefix.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The prefix is a relative directory path in the archive: both <c>/</c> and <c>\</c> separate its segments on every platform,
+        /// empty segments are removed, and a trailing <c>/</c> is added. Unlike in <c>ArchivePath</c> metadata, <c>.</c> segments are
+        /// kept, so that <c>./</c> creates the entry names of <c>tar -C directory .</c>. Tools such as tar extract specific entries by
+        /// these exact names, for example <c>tar -x ./sdk</c>. A rooted prefix, a drive prefix such as <c>C:</c>, and <c>..</c>
+        /// segments are rejected.
+        /// </para>
+        /// <para>
+        /// <see cref="TarDirectory"/> also adds its source directory, as a directory entry named by the prefix, like tar adds the
+        /// directory that it archives. <see cref="TarFiles"/> only adds the items of <see cref="TarFiles.SourceFiles"/>.
+        /// </para>
+        /// </remarks>
+        public string? EntryNamePrefix { get; set; }
+
         /// <inheritdoc />
         public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
 
@@ -162,6 +193,16 @@ namespace Microsoft.Build.Tasks
         /// Gets the <see cref="DestinationFile"/> item resolved against the task's working directory.
         /// </summary>
         private protected FileInfo DestinationFileInfo { get; private set; } = null!;
+
+        /// <summary>
+        /// Gets the normalized <see cref="EntryNamePrefix"/>, which ends with '/', or an empty string if no prefix was specified.
+        /// </summary>
+        private protected string ResolvedEntryNamePrefix { get; private set; } = string.Empty;
+
+        /// <summary>
+        /// Gets the <see cref="CompressionLevel"/> to compress the archive with.
+        /// </summary>
+        private System.IO.Compression.CompressionLevel ResolvedCompressionLevel { get; set; } = System.IO.Compression.CompressionLevel.Optimal;
 
         /// <inheritdoc cref="ICancelableTask.Cancel"/>
         public void Cancel()
@@ -595,10 +636,28 @@ namespace Microsoft.Build.Tasks
                 return false;
             }
 
+            if (!TryGetCompressionLevel(out System.IO.Compression.CompressionLevel compressionLevel))
+            {
+                Log.LogErrorWithCodeFromResources("TarTask.InvalidCompressionLevel", CompressionLevel);
+
+                return false;
+            }
+
+            ResolvedCompressionLevel = compressionLevel;
+
             if (!TryResolveOwnership(OwnerId, GroupId, OwnerName, GroupName, format, sourcePath: null, out ownership))
             {
                 return false;
             }
+
+            if (!TryGetEntryNamePrefix(out string entryNamePrefix))
+            {
+                Log.LogErrorWithCodeFromResources("TarTask.InvalidEntryNamePrefix", EntryNamePrefix);
+
+                return false;
+            }
+
+            ResolvedEntryNamePrefix = entryNamePrefix;
 
             return true;
         }
@@ -633,8 +692,8 @@ namespace Microsoft.Build.Tasks
                     // TarEntryFormat so every entry is emitted in that format.
                     using Stream? compressionStream = compression switch
                     {
-                        TarDirectory.TarCompression.GZip => new GZipStream(destinationStream, CompressionLevel.Optimal),
-                        TarDirectory.TarCompression.ZStandard => new ZstandardStream(destinationStream, CompressionLevel.Optimal),
+                        TarDirectory.TarCompression.GZip => new GZipStream(destinationStream, ResolvedCompressionLevel),
+                        TarDirectory.TarCompression.ZStandard => new ZstandardStream(destinationStream, ResolvedCompressionLevel),
                         _ => null,
                     };
 
@@ -645,6 +704,7 @@ namespace Microsoft.Build.Tasks
                     using TarWriter writer = new TarWriter(compressionStream ?? destinationStream, format, leaveOpen: true);
 
                     CancellationToken cancellationToken = _cancellationTokenSource.Token;
+                    string entryNamePrefix = ResolvedEntryNamePrefix;
 
                     foreach (ArchiveEntry entry in entries)
                     {
@@ -655,6 +715,8 @@ namespace Microsoft.Build.Tasks
                             break;
                         }
 
+                        string entryName = entryNamePrefix + entry.EntryName;
+
                         if (deterministicTimestamp is not null || entry.Ownership is not null || entry.Mode is not null)
                         {
                             DateTimeOffset modificationTime = deterministicTimestamp ?? new DateTimeOffset(entry.Info.LastWriteTimeUtc);
@@ -662,13 +724,13 @@ namespace Microsoft.Build.Tasks
                             // Overriding only the ownership or mode shouldn't change anything else, so use the Windows mode that
                             // WriteEntry records. DeterministicTimestamp has always kept the default mode for each entry type.
                             bool useDefaultWindowsMode = deterministicTimestamp is null;
-                            await WriteConstructedEntryAsync(writer, format, entry.Info, entry.EntryName, modificationTime, entry.Ownership, entry.Mode, useDefaultWindowsMode, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                            await WriteConstructedEntryAsync(writer, format, entry.Info, entryName, modificationTime, entry.Ownership, entry.Mode, useDefaultWindowsMode, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                         }
                         else
                         {
                             // Flow the cancellation token into the runtime's write so a large entry's stream copy
                             // can be interrupted mid-entry rather than only between entries.
-                            await writer.WriteEntryAsync(entry.Info.FullName, entry.EntryName, cancellationToken)
+                            await writer.WriteEntryAsync(entry.Info.FullName, entryName, cancellationToken)
                                 .ConfigureAwait(continueOnCapturedContext: false);
                         }
                     }
@@ -829,6 +891,76 @@ namespace Microsoft.Build.Tasks
         }
 
         /// <summary>
+        /// Resolves <see cref="CompressionLevel"/>. An empty value selects <see cref="System.IO.Compression.CompressionLevel.Optimal"/>.
+        /// </summary>
+        /// <returns><see langword="true"/> when the value was empty or named a supported compression level.</returns>
+        private bool TryGetCompressionLevel(out System.IO.Compression.CompressionLevel compressionLevel)
+        {
+            compressionLevel = System.IO.Compression.CompressionLevel.Optimal;
+
+            if (string.IsNullOrWhiteSpace(CompressionLevel))
+            {
+                return true;
+            }
+
+            // Enum.TryParse also accepts numbers and comma-separated names, so accept only a single name.
+            return char.IsLetter(CompressionLevel[0]) && CompressionLevel.IndexOf(',') < 0
+                && Enum.TryParse(CompressionLevel, ignoreCase: true, out compressionLevel);
+        }
+
+        /// <summary>
+        /// Resolves <see cref="EntryNamePrefix"/> to a relative directory path in the archive that ends with '/'. Like
+        /// <c>ArchivePath</c> metadata, '/' and '\' are separators on every platform and empty segments are removed, but '.'
+        /// segments are kept, so that "./" produces the entry names of <c>tar -C directory .</c>.
+        /// </summary>
+        /// <param name="prefix">On success, the prefix, or an empty string when no prefix was specified.</param>
+        /// <returns>
+        /// <see langword="true"/> when the value was empty or is a valid prefix; <see langword="false"/> when it's rooted, has '..'
+        /// segments, or starts with a Windows drive such as "C:", also after '.' segments, so that a project creates the same
+        /// archive everywhere.
+        /// </returns>
+        private bool TryGetEntryNamePrefix(out string prefix)
+        {
+            prefix = string.Empty;
+
+            if (string.IsNullOrEmpty(EntryNamePrefix))
+            {
+                return true;
+            }
+
+            ReadOnlySpan<char> value = EntryNamePrefix.AsSpan();
+            if (value[0] is '/' or '\\')
+            {
+                return false;
+            }
+
+            StringBuilder builder = new(value.Length + 1);
+            bool hasNamedSegment = false;
+
+            foreach (Range range in value.SplitAny('/', '\\'))
+            {
+                ReadOnlySpan<char> segment = value[range];
+
+                if (segment.IsEmpty)
+                {
+                    continue;
+                }
+
+                if (segment is ".." || (!hasNamedSegment && segment.Length >= 2 && segment[1] == ':' && char.IsAsciiLetter(segment[0])))
+                {
+                    return false;
+                }
+
+                hasNamedSegment |= segment is not ".";
+                builder.Append(segment).Append('/');
+            }
+
+            prefix = builder.ToString();
+
+            return true;
+        }
+
+        /// <summary>
         /// Writes a single filesystem entry to the archive with the specified modification time, ownership and mode. The entry is
         /// constructed manually (rather than via <see cref="TarWriter.WriteEntry(string, string)"/>) so that this metadata can be
         /// overridden. Without <paramref name="mode"/>, the source file's Unix mode is preserved; on Windows, the entry gets
@@ -869,10 +1001,10 @@ namespace Microsoft.Build.Tasks
             // Windows, where the entry gets either the mode WriteEntry records or the default mode for its type.
             if (!OperatingSystem.IsWindows())
             {
-                if (!isSymbolicLink)
-                {
-                    entry.Mode = info.UnixFileMode;
-                }
+                // FileSystemInfo.UnixFileMode returns a symbolic link's target permissions, and .NET has no API for the link's own
+                // mode. Record 0777 like WriteEntry and GNU tar do on Linux, where every link has that mode, rather than the 0644
+                // default of a new entry.
+                entry.Mode = isSymbolicLink ? SymbolicLinkMode : info.UnixFileMode;
             }
             else if (useDefaultWindowsMode)
             {
@@ -947,6 +1079,13 @@ namespace Microsoft.Build.Tasks
             | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
 
         /// <summary>
+        /// The mode recorded for symbolic links on Unix, which is what Linux reports for every link.
+        /// </summary>
+        private const UnixFileMode SymbolicLinkMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+            | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
+            | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+
+        /// <summary>
         /// The RFC 3339 date-time formats accepted for <see cref="DeterministicTimestamp"/>, mirroring NuGet's
         /// deterministic-timestamp parsing.
         /// </summary>
@@ -966,7 +1105,10 @@ namespace Microsoft.Build.Tasks
         /// An entry to write to the archive.
         /// </summary>
         /// <param name="Info">The file, directory or link to write; for a link that is followed, its target.</param>
-        /// <param name="EntryName">The name of the entry in the archive; directory names end with '/'.</param>
+        /// <param name="EntryName">
+        /// The name of the entry in the archive, without <see cref="EntryNamePrefix"/>; directory names end with '/'. An empty name
+        /// is the entry named by the prefix.
+        /// </param>
         /// <param name="SourcePath">The full path that the entry was found at, for messages.</param>
         /// <param name="Ownership">The ownership to record, or <see langword="null"/> to record the owner of the source.</param>
         /// <param name="Mode">The mode to record, or <see langword="null"/> for the default.</param>

@@ -519,6 +519,11 @@
         <target state="translated">"{0}" 命令以返回碼 {1} 結束。</target>
         <note />
       </trans-unit>
+      <trans-unit id="Exec.InvalidProcessPriority">
+        <source>MSB3078: The process priority "{0}" is invalid. Specify one of Idle, BelowNormal, Normal, AboveNormal, High or RealTime.</source>
+        <target state="new">MSB3078: The process priority "{0}" is invalid. Specify one of Idle, BelowNormal, Normal, AboveNormal, High or RealTime.</target>
+        <note>{StrBegin="MSB3078: "}LOCALIZATION: "Idle", "BelowNormal", "Normal", "AboveNormal", "High" and "RealTime" should not be localized.</note>
+      </trans-unit>
       <trans-unit id="Exec.InvalidRegex">
         <source>MSB3076: The regular expression "{0}" that was supplied is invalid. {1}</source>
         <target state="translated">MSB3076: 提供的規則運算式 "{0}" 無效。{1}</target>
@@ -2705,6 +2710,16 @@
         <source>MSB4341: Failed to add "{0}" to the tar archive. {1}</source>
         <target state="new">MSB4341: Failed to add "{0}" to the tar archive. {1}</target>
         <note>{StrBegin="MSB4341: "}{0} is the path of the file, directory or link. {1} is the reason, which is already localized.</note>
+      </trans-unit>
+      <trans-unit id="TarTask.InvalidCompressionLevel">
+        <source>MSB4349: The CompressionLevel value "{0}" is not valid. Specify one of "Optimal", "Fastest", "SmallestSize" or "NoCompression".</source>
+        <target state="new">MSB4349: The CompressionLevel value "{0}" is not valid. Specify one of "Optimal", "Fastest", "SmallestSize" or "NoCompression".</target>
+        <note>{StrBegin="MSB4349: "}{0} is the specified value. "CompressionLevel" is a parameter name, and "Optimal", "Fastest", "SmallestSize" and "NoCompression" are its values; none should be translated.</note>
+      </trans-unit>
+      <trans-unit id="TarTask.InvalidEntryNamePrefix">
+        <source>MSB4348: The EntryNamePrefix value "{0}" is not valid. Specify a relative directory path in the archive, for example "./" or "archive/", without ".." segments or a drive.</source>
+        <target state="new">MSB4348: The EntryNamePrefix value "{0}" is not valid. Specify a relative directory path in the archive, for example "./" or "archive/", without ".." segments or a drive.</target>
+        <note>{StrBegin="MSB4348: "}{0} is the specified value. "EntryNamePrefix" is a parameter name and should not be translated.</note>
       </trans-unit>
       <trans-unit id="TarTask.ReasonOwnershipNameNotSupportedByFormat">
         <source>Its {0} metadata is not supported when Format is "V7" because V7 tar archives don't store user or group names.</source>

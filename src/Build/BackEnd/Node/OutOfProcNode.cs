@@ -554,6 +554,7 @@ namespace Microsoft.Build.Execution
 
                 _nodeEndpoint.Disconnect();
                 CleanupCaches();
+                _componentFactories.ShutdownComponent(BuildComponentType.BuildCheckManagerProvider);
             }
 
             CommunicationsUtilities.Trace("Shut down complete.");

@@ -56,10 +56,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Ensure that Net35WinFormsApp is not included in the build. -->
+    <!-- Ensure that the .NET Framework 3.5 test assets are not included in the build. -->
     <Compile Remove=".\TestAssets\Net35WinFormsApp\**\*.*" />
     <EmbeddedResource Remove=".\TestAssets\Net35WinFormsApp\**\*.*" />
     <Content Remove=".\TestAssets\Net35WinFormsApp\**\*.*" />
+    <Compile Remove=".\TestAssets\Net35BuildEngineCallbackTask\**\*.*" />
   </ItemGroup>
 
   <ItemGroup>
