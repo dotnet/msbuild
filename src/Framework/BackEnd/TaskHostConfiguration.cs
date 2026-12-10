@@ -542,10 +542,5 @@ internal class TaskHostConfiguration : INodePacket
     /// Factory for deserialization.
     /// </summary>
     internal static INodePacket FactoryForDeserialization(ITranslator translator)
-    {
-        TaskHostConfiguration configuration = new();
-        configuration.Translate(translator);
-
-        return configuration;
-    }
+        => TranslatableFactory.FactoryForDeserialization<TaskHostConfiguration>(translator, static () => new TaskHostConfiguration());
 }

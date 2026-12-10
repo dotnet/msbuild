@@ -201,11 +201,7 @@ internal sealed class RemoteTaskDescriptor : ITranslatable
     }
 
     internal static RemoteTaskDescriptor FactoryForDeserialization(ITranslator translator)
-    {
-        RemoteTaskDescriptor descriptor = new();
-        descriptor.Translate(translator);
-        return descriptor;
-    }
+        => TranslatableFactory.FactoryForDeserialization<RemoteTaskDescriptor>(translator);
 
     private void Validate()
     {
