@@ -1261,21 +1261,88 @@ namespace Microsoft.Build.UnitTests.BackEnd
             Assert.Equal(DependencyAnalysisResult.SkipNoOutputs, tester.Analyze().Result);
         }
 
+        [Fact]
+        public void CaptureDependenciesReturnsExpandedNormalizedPathsWithoutReadingTimestamps()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .AddItem("Compile", "source.cs")
+                .Create(
+                    mockHost: _mockHost,
+                    throwOnFileAccess: true,
+                    inputs: "@(Compile);@(Compile->'%(Filename).stamp')",
+                    outputs: "@(Compile->'%(Filename).dll')");
+
+            var (result, inputs, outputs) = tester.CalculateDependencies();
+
+            Assert.Equal(DependencyAnalysisResult.FullBuild, result);
+            Assert.True(inputs.SetEquals(
+                [
+                    new AbsolutePath("source.cs", tester.ProjectDirectory),
+                    new AbsolutePath("source.stamp", tester.ProjectDirectory),
+                ]));
+            Assert.True(outputs.SetEquals([new AbsolutePath("source.dll", tester.ProjectDirectory)]));
+        }
+
+        [Fact]
+        public void CaptureDependenciesPreservesSkipNoInputs()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .Create(
+                    mockHost: _mockHost,
+                    throwOnFileAccess: true,
+                    inputs: "@(Input)",
+                    outputs: "output.dll");
+
+            var (result, inputs, outputs) = tester.CalculateDependencies();
+
+            Assert.Equal(DependencyAnalysisResult.SkipNoInputs, result);
+            Assert.Empty(inputs);
+            Assert.Empty(outputs);
+        }
+
+        [Fact]
+        public void CaptureDependenciesPreservesSkipNoOutputs()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .Create(
+                    mockHost: _mockHost,
+                    throwOnFileAccess: true,
+                    inputs: "input.cs",
+                    outputs: "@(Output)");
+
+            var (result, inputs, outputs) = tester.CalculateDependencies();
+
+            Assert.Equal(DependencyAnalysisResult.SkipNoOutputs, result);
+            Assert.Empty(inputs);
+            Assert.Empty(outputs);
+        }
+
         private sealed class DependencyAnalysisTester
         {
             private readonly ItemBucket _bucket;
             private readonly TargetUpToDateChecker _checker;
 
-            private DependencyAnalysisTester(ItemBucket bucket, TargetUpToDateChecker checker)
+            private DependencyAnalysisTester(ItemBucket bucket, TargetUpToDateChecker checker, AbsolutePath projectDirectory)
             {
                 _bucket = bucket;
                 _checker = checker;
+                ProjectDirectory = projectDirectory;
             }
+
+            internal AbsolutePath ProjectDirectory { get; }
 
             internal (DependencyAnalysisResult Result, ItemDictionary<ProjectItemInstance> ChangedInputs, ItemDictionary<ProjectItemInstance> UpToDateInputs) Analyze()
             {
                 var result = _checker.PerformDependencyAnalysis(_bucket, question: false, out var changedInputs, out var upToDateInputs);
                 return (result, changedInputs, upToDateInputs);
+            }
+
+            internal (DependencyAnalysisResult Result, HashSet<AbsolutePath> Inputs, HashSet<AbsolutePath> Outputs) CalculateDependencies()
+            {
+                var inputs = new HashSet<AbsolutePath>();
+                var outputs = new HashSet<AbsolutePath>();
+                DependencyAnalysisResult result = _checker.CalculateDependencies(_bucket, inputs, outputs);
+                return (result, inputs, outputs);
             }
 
             internal sealed class Builder
@@ -1295,7 +1362,11 @@ namespace Microsoft.Build.UnitTests.BackEnd
                     return this;
                 }
 
-                internal DependencyAnalysisTester Create(MockHost mockHost, string inputs = "", string outputs = "")
+                internal DependencyAnalysisTester Create(
+                    MockHost mockHost,
+                    bool throwOnFileAccess = false,
+                    string inputs = "",
+                    string outputs = "")
                 {
                     ProjectRootElement projectXml = ProjectRootElement.Create();
                     projectXml.FullPath = Path.Combine(Directory.GetCurrentDirectory(), "mock", "test.proj");
@@ -1323,9 +1394,11 @@ namespace Microsoft.Build.UnitTests.BackEnd
                         project.Targets["Build"],
                         mockHost,
                         BuildEventContext.Invalid,
-                        path => fullPathWriteTimes.TryGetValue(path, out DateTime timestamp) ? timestamp : DateTime.MinValue);
+                        path => throwOnFileAccess
+                            ? throw new InvalidOperationException($"Unexpected timestamp read for '{path}'.")
+                            : fullPathWriteTimes.TryGetValue(path, out DateTime timestamp) ? timestamp : DateTime.MinValue);
 
-                    return new DependencyAnalysisTester(bucket, checker);
+                    return new DependencyAnalysisTester(bucket, checker, new AbsolutePath(project.Directory));
                 }
             }
         }
