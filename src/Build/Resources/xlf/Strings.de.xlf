@@ -684,6 +684,11 @@
         <target state="translated">Das Metaprojekt "{0}" wurde generiert.</target>
         <note />
       </trans-unit>
+      <trans-unit id="MultiThreadedIncompatibleWithDisableInProcNode">
+        <source>Multi-threaded mode cannot be used when the in-proc node is disabled. Multi-threaded mode builds every project on in-proc nodes, but DisableInProcNode or the MSBUILDNOINPROCNODE environment variable requires every project to be built on an out-of-proc node. Disable MultiThreaded, or disable DisableInProcNode and unset MSBUILDNOINPROCNODE.</source>
+        <target state="new">Multi-threaded mode cannot be used when the in-proc node is disabled. Multi-threaded mode builds every project on in-proc nodes, but DisableInProcNode or the MSBUILDNOINPROCNODE environment variable requires every project to be built on an out-of-proc node. Disable MultiThreaded, or disable DisableInProcNode and unset MSBUILDNOINPROCNODE.</target>
+        <note>LOCALIZATION: "MultiThreaded" and "DisableInProcNode" are API property names, and "MSBUILDNOINPROCNODE" is an environment variable. They should not be localized.</note>
+      </trans-unit>
       <trans-unit id="MultiThreadedStrictModeAlreadyActive">
         <source>MSB4289: Another multi-threaded strict build is already active in this process. Finish it before starting another build, use a separate process, or set MSBUILDDISABLEFEATURESFROMVERSION=18.12 before starting the process to disable strict checks.</source>
         <target state="translated">MSB4289: In diesem Prozess ist bereits ein anderer strenger Multithreadbuild aktiv. Beenden Sie den Prozess, bevor Sie einen anderen Build starten, verwenden Sie einen separaten Prozess, oder legen Sie MSBUILDDISABLEFEATURESFROMVERSION=18.12 fest, bevor Sie den Prozess starten, um strenge Überprüfungen zu deaktivieren.</target>

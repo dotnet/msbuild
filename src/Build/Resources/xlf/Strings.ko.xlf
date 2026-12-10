@@ -684,6 +684,11 @@
         <target state="translated">메타프로젝트 "{0}"이(가) 생성되었습니다.</target>
         <note />
       </trans-unit>
+      <trans-unit id="MultiThreadedIncompatibleWithDisableInProcNode">
+        <source>Multi-threaded mode cannot be used when the in-proc node is disabled. Multi-threaded mode builds every project on in-proc nodes, but DisableInProcNode or the MSBUILDNOINPROCNODE environment variable requires every project to be built on an out-of-proc node. Disable MultiThreaded, or disable DisableInProcNode and unset MSBUILDNOINPROCNODE.</source>
+        <target state="new">Multi-threaded mode cannot be used when the in-proc node is disabled. Multi-threaded mode builds every project on in-proc nodes, but DisableInProcNode or the MSBUILDNOINPROCNODE environment variable requires every project to be built on an out-of-proc node. Disable MultiThreaded, or disable DisableInProcNode and unset MSBUILDNOINPROCNODE.</target>
+        <note>LOCALIZATION: "MultiThreaded" and "DisableInProcNode" are API property names, and "MSBUILDNOINPROCNODE" is an environment variable. They should not be localized.</note>
+      </trans-unit>
       <trans-unit id="MultiThreadedStrictModeAlreadyActive">
         <source>MSB4289: Another multi-threaded strict build is already active in this process. Finish it before starting another build, use a separate process, or set MSBUILDDISABLEFEATURESFROMVERSION=18.12 before starting the process to disable strict checks.</source>
         <target state="translated">MSB4289: 다른 다중 스레드 엄격한 빌드가 이 프로세스에서 이미 활성화되어 있습니다. 다른 빌드를 시작하기 전에 완료하거나, 별도의 프로세스를 사용하거나, 프로세스를 시작하기 전에 MSBUILDDISABLEFEATURESFROMVERSION=18.12를 설정하여 엄격한 검사를 사용하지 않도록 설정합니다.</target>
