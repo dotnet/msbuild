@@ -2,117 +2,87 @@
 
 <#
 .SYNOPSIS
-Runs the deterministic PerfStar MT regression query and writes the initial evidence contract.
+Fetches deterministic PerfStar MT regression evidence from the read-only PerfStar API and writes
+all six bounded PerfStar evidence files.
 
 .DESCRIPTION
-This trusted-job entry point owns orchestration only. Kusto transport, candidate identity, and
-report formatting live in purpose-specific modules under ../components.
+This trusted-job entry point owns orchestration only. HTTP transport, retry/backoff, schema
+validation, sanitization, scenario identity, and report formatting live in purpose-specific modules
+under ../components. No Entra, Kusto, or Azure DevOps credentials are used.
 #>
 
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$ClusterUri,
-    [Parameter(Mandatory)][string]$Database,
-    [Parameter(Mandatory)][string]$QueryPath,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [string]$OrganizationUri = 'https://dev.azure.com/devdiv',
-    [string]$Project = 'DevDiv'
+    [string]$ApiUrl = '',
+    [string[]]$AllowedApiHosts = @(),
+    [ValidateRange(1, 52428800)][long]$MaximumResponseBytes = 10MB,
+    [ValidateRange(5, 300)][int]$TimeoutSeconds = 60,
+    [ValidateRange(1, 5)][int]$MaximumAttempts = 4,
+    [scriptblock]$SleepSecondsAction = { param([int]$Seconds) Start-Sleep -Seconds $Seconds },
+    $HttpMessageHandler = $null
 )
 
 $ErrorActionPreference = 'Stop'
 
-Import-Module (Join-Path $PSScriptRoot '..\components\clients\AzureDevOpsClient.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot '..\components\clients\KustoClient.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot '..\components\evidence\RunSelection.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot '..\components\clients\PerfStarApiClient.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot '..\components\evidence\RegressionDetection.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot '..\components\reporting\RegressionReportWriter.psm1') -Force
 
-# Validate the trusted-job inputs before making a Kusto request.
-$accessToken = $env:KUSTO_ACCESS_TOKEN
-if ([string]::IsNullOrWhiteSpace($accessToken))
+$resolvedApiUrl = if (-not [string]::IsNullOrWhiteSpace($ApiUrl))
 {
-    throw 'KUSTO_ACCESS_TOKEN is required.'
+    $ApiUrl
+}
+elseif (-not [string]::IsNullOrWhiteSpace($env:PERFSTAR_REGRESSIONS_API_URL))
+{
+    $env:PERFSTAR_REGRESSIONS_API_URL
+}
+else
+{
+    Get-DefaultPerfStarApiUrl
 }
 
-$azdoAccessToken = $env:AZDO_ACCESS_TOKEN
-if ([string]::IsNullOrWhiteSpace($azdoAccessToken))
+$clientParams = @{
+    ApiUrl = $resolvedApiUrl
+    MaximumResponseBytes = $MaximumResponseBytes
+    TimeoutSeconds = $TimeoutSeconds
+    MaximumAttempts = $MaximumAttempts
+}
+if ($AllowedApiHosts.Count -gt 0)
 {
-    throw 'AZDO_ACCESS_TOKEN is required.'
+    $clientParams['AllowedHosts'] = $AllowedApiHosts
 }
 
-if (-not (Test-Path -LiteralPath $QueryPath))
-{
-    throw "Kusto query file not found: $QueryPath"
-}
+$client = New-PerfStarApiClient @clientParams
+$apiResponse = Get-PerfStarMtRegressions `
+    -Client $client `
+    -SleepSecondsAction $SleepSecondsAction `
+    -HttpMessageHandler $HttpMessageHandler
 
-# Discover all GOLD production runs before selecting the latest pair or calculating any baselines.
-$client = New-KustoClient -ClusterUri $ClusterUri -Database $Database -AccessToken $accessToken
-$query = Get-Content -LiteralPath $QueryPath -Raw
-$runs = @(Invoke-KustoQuery -Client $client -Query "$query`nproductionRows() | distinct BuildId" -MaximumAttempts 4 -RequirePrimaryTable $true)
+$bundle = New-RegressionEvidenceBundle -ApiResponse $apiResponse
 
-# Raw data can include running or canceled builds. Resolve the entire input set, not just
-# candidates: otherwise a newer unusable run can hide a regression or pollute its baseline.
-# Lookup failures propagate rather than silently suppressing candidates.
-$azureDevOpsClient = New-AzureDevOpsClient `
-    -OrganizationUri $OrganizationUri `
-    -Project $Project `
-    -AccessToken $azdoAccessToken
-$runCache = New-PerfStarRunCache
-$excluded = [System.Collections.Generic.List[object]]::new()
+Write-RegressionDetectionReport -Report $bundle.DetectionReport -OutputDirectory $OutputDirectory
+Write-ActualRunEvidenceReport -Report $bundle.EvidenceReport -OutputDirectory $OutputDirectory
+Write-DiagnosticEvidenceReport -Report $bundle.DiagnosticReport -OutputDirectory $OutputDirectory
 
-$eligibleBuildIds = @(
-    foreach ($run in $runs)
-    {
-        $metadata = Get-PerfStarRunMetadata `
-            -AzureDevOpsClient $azureDevOpsClient `
-            -RunCache $runCache `
-            -BuildId ([string]$run.BuildId) `
-            -Backend 'Gold'
-
-        if (-not (Test-PerfStarRunUsable -Run $metadata))
-        {
-            $excluded.Add([pscustomobject][ordered]@{
-                backend = 'Gold'
-                os = 'all'
-                scenarioPair = 'all'
-                run = 'input'
-                perfStarBuildNumber = $metadata.perfStarBuildNumber
-                perfStarBuildState = $metadata.perfStarBuildState
-                perfStarBuildResult = $metadata.perfStarBuildResult
-            })
-            continue
-        }
-
-        [string]$run.BuildId
-    })
-
-$eligibleJson = ConvertTo-Json -InputObject $eligibleBuildIds -Compress
-$candidates = @(Invoke-KustoQuery -Client $client -Query "$query`ndetectRegressions(dynamic($eligibleJson))" -MaximumAttempts 4 -RequirePrimaryTable $true)
-$report = New-RegressionDetectionReport -Candidates $candidates -GeneratedAtUtc ([DateTimeOffset]::UtcNow)
-$report.excludedRuns = $excluded.ToArray()
-
-# Write the machine-readable and human-readable views of the same detection result.
-Write-RegressionDetectionReport -Report $report -OutputDirectory $OutputDirectory
-
-# Gate the later evidence and agent jobs without treating an empty result as an error.
+$candidateCount = [int]$bundle.DetectionReport.candidateCount
 if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_OUTPUT))
 {
-    "has_regressions=$($candidates.Count -gt 0 ? 'true' : 'false')" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
-    "regression_count=$($candidates.Count)" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+    "has_regressions=$($candidateCount -gt 0 ? 'true' : 'false')" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+    "regression_count=$candidateCount" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
 }
 
-# A scheduled run is read after the fact, so record how the detector reached this candidate set.
-Write-Host "Detector returned $($candidates.Count) GOLD pair(s) from $Database on $ClusterUri."
-Write-Host "Resolved $($runCache.Count) PerfStar GOLD run(s) through $OrganizationUri/$Project."
-Write-Host "Excluded $($excluded.Count) of $($runs.Count) GOLD production run(s) before detection; $($eligibleBuildIds.Count) run(s) were eligible."
-foreach ($entry in $excluded)
+$excludedRuns = @($bundle.DetectionReport.excludedRuns)
+Write-Host "Fetched schema v$($apiResponse.schemaVersion) PerfStar MT regression payload from $resolvedApiUrl."
+Write-Host "Detector returned $candidateCount GOLD candidate(s) across $(@($bundle.DetectionReport.scenarios).Count) scenario(s) (eligible runs: $($apiResponse.summary.eligibleRunCount), excluded runs: $($apiResponse.summary.excludedRunCount))."
+foreach ($entry in $excludedRuns)
 {
-    Write-Host "  excluded $($entry.run) run $($entry.perfStarBuildNumber) for $($entry.os) '$($entry.scenarioPair)' (state '$($entry.perfStarBuildState)', result '$($entry.perfStarBuildResult)')."
+    Write-Host "  excluded $($entry.backend) build $($entry.buildId) ($($entry.buildNumber)): $($entry.reason)"
 }
 
-foreach ($candidate in @($report.candidates))
+foreach ($candidate in @($bundle.DetectionReport.candidates))
 {
     Write-Host "  candidate $($candidate.Severity) $($candidate.Os) '$($candidate.ScenarioPair)' [key $($candidate.ScenarioKey)] current build $($candidate.CurrentBuildNumber), $($candidate.CurrentMtSamples) MT sample(s)."
 }
 
-Write-Host "Wrote $($candidates.Count) candidate(s) across $(@($report.scenarios).Count) scenario(s) to $OutputDirectory."
+Write-Host "Wrote 6 PerfStar evidence files to $OutputDirectory."
