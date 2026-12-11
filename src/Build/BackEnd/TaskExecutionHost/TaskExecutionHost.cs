@@ -562,6 +562,15 @@ namespace Microsoft.Build.BackEnd
                 taskHostTask.PrepareRemoteTask();
                 if (taskHostTask.TaskPreparationWasUnsupported)
                 {
+                    if (!FeatureSwitches.EnableReflectiveTaskExecution)
+                    {
+                        ProjectErrorUtilities.ThrowInvalidProject(
+                            _taskLocation,
+                            "ReflectiveTaskExecutionNotSupported",
+                            _taskName);
+                        return false;
+                    }
+
                     AssemblyTaskFactory assemblyTaskFactory = (AssemblyTaskFactory)_taskFactoryWrapper.TaskFactory;
                     LoadedType fallbackLoadedType = assemblyTaskFactory.LoadTaskTypeForLegacyTaskHostFallback(
                         taskHostTask.HostParameters,
@@ -573,7 +582,8 @@ namespace Microsoft.Build.BackEnd
                         fallbackLoadedType,
                         _taskName,
                         _taskFactoryWrapper.FactoryIdentityParameters,
-                        _taskFactoryWrapper.Statistics);
+                        _taskFactoryWrapper.Statistics,
+                        taskTypeForParameterBinding: fallbackLoadedType);
                 }
                 else
                 {

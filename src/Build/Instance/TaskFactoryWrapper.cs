@@ -73,6 +73,8 @@ namespace Microsoft.Build.Execution
         /// </summary>
         private TaskHostParameters _factoryIdentityParameters;
 
+        private readonly LoadedType? _taskTypeForParameterBinding;
+
         /// <summary>
         /// An execution statistics holder.
         /// </summary>
@@ -90,7 +92,8 @@ namespace Microsoft.Build.Execution
             LoadedType? taskFactoryLoadInfo,
             string taskName,
             TaskHostParameters factoryIdentityParameters,
-            TaskRegistry.RegisteredTaskRecord.Stats? statistics = null)
+            TaskRegistry.RegisteredTaskRecord.Stats? statistics = null,
+            LoadedType? taskTypeForParameterBinding = null)
         {
             ArgumentNullException.ThrowIfNull(taskFactory);
             ArgumentException.ThrowIfNullOrEmpty(taskName);
@@ -98,6 +101,7 @@ namespace Microsoft.Build.Execution
             _taskName = taskName;
             TaskFactoryLoadedType = taskFactoryLoadInfo;
             _factoryIdentityParameters = factoryIdentityParameters;
+            _taskTypeForParameterBinding = taskTypeForParameterBinding;
             _propertyData = new Lazy<PropertyData>(PopulatePropertyInfo);
             Statistics = statistics;
         }
@@ -261,11 +265,9 @@ namespace Microsoft.Build.Execution
             Dictionary<string, string>? namesOfPropertiesWithOutputAttribute = null;
             Dictionary<string, string>? namesOfPropertiesWithAmbiguousMatches = null;
 
-            Type taskType = TaskFactoryLoadedType?.Type ?? _taskFactory.TaskType;
+            Type taskType = _taskTypeForParameterBinding?.Type ?? _taskFactory.TaskType;
             bool taskTypeImplementsIGeneratedTask = typeof(IGeneratedTask).IsAssignableFrom(taskType);
-            TaskPropertyInfo[] propertyInfos = _taskFactory is AssemblyTaskFactory && TaskFactoryLoadedType is not null
-                ? TaskFactoryLoadedType.Properties
-                : _taskFactory.GetTaskParameters();
+            TaskPropertyInfo[] propertyInfos = _taskTypeForParameterBinding?.Properties ?? _taskFactory.GetTaskParameters();
 
             for (int i = 0; i < propertyInfos.Length; i++)
             {
