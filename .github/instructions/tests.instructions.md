@@ -14,7 +14,7 @@ Inject xUnit's `ITestOutputHelper` via the test class constructor and store it a
 
 Use `TestEnvironment` (`Microsoft.Build.UnitTests.TestEnvironment`) to manage test state. Create with `using TestEnvironment env = TestEnvironment.Create(output);` — prefer a `using` declaration (no braces/indentation). `TestEnvironment` automatically reverts all registered state on dispose. Don't write manual `try`/`finally` blocks to restore state.
 
-`TestEnvironment` can manage environment variables, temporary files and folders, the working directory, the system temp path, `ProjectCollection` lifetimes, test project scaffolding (`TransientTestProjectWithFiles`), process lifetimes, and test invariants.
+`TestEnvironment` can manage environment variables, AppContext switches, registry keys, temporary files and folders, the working directory, the system temp path, `ProjectCollection` lifetimes, test project scaffolding (`TransientTestProjectWithFiles`), process lifetimes, and test invariants.
 
 Create test files and folders through `TestEnvironment`, not raw `System.IO` calls. Use `env.CreateFolder(createFolder: true)` for folders and `folder.CreateFile("name.txt", "contents")` or `env.CreateFile(folder, "name.txt", "contents")` for files; use the returned `.Path`. Don't write `File.WriteAllText(Path.Combine(folder.Path, ...))`, `Directory.CreateDirectory`, or `Path.GetTempPath()` for new test files. Many existing tests still use those patterns; don't copy them into new tests.
 
@@ -23,6 +23,28 @@ using TestEnvironment env = TestEnvironment.Create(_output);
 TransientTestFolder folder = env.CreateFolder(createFolder: true);
 TransientTestFile file = folder.CreateFile("data.txt", "content");
 ```
+
+### AppContext Switches
+
+Use `env.SetAppContextSwitch(name, value)` to turn an AppContext switch on or off for a test, and `env.ClearAppContextSwitch(name)` to test behavior when the switch isn't set at all. `TestEnvironment` restores the switch's original state on dispose, including removing it if it wasn't set before. Don't call `AppContext.SetSwitch` directly in tests; it can't be undone, so the value leaks into later tests in the same process.
+
+```csharp
+using TestEnvironment env = TestEnvironment.Create(_output);
+env.SetAppContextSwitch("Microsoft.Build.EnableAllPropertyFunctions", true);
+```
+
+### Registry Keys
+
+Use `env.CreateRegistryKey()` for tests that need to read or write the Windows registry. It creates a key with a unique name under `HKEY_CURRENT_USER` and deletes it, with all subkeys and values, on dispose. Write values through the returned `TransientTestRegistryKey.Key`, and use `Name` (full path starting with `HKEY_CURRENT_USER`) or `SubKeyPath` (path relative to `HKEY_CURRENT_USER`) to point the code under test at it. Don't create keys at fixed paths such as `Software\Microsoft\MSBuild_test`; the .NET and .NET Framework test runs execute at the same time and will create and delete each other's keys. Mark these tests `[WindowsOnlyFact]` and `[SupportedOSPlatform("windows")]`.
+
+```csharp
+using TestEnvironment env = TestEnvironment.Create(_output);
+TransientTestRegistryKey registryKey = env.CreateRegistryKey();
+registryKey.Key.SetValue("Value", "String", RegistryValueKind.String);
+string result = expander.ExpandIntoStringLeaveEscaped($"$(Registry:{registryKey.Name}@Value)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+```
+
+Exception: `ResolveAssemblyReference` tests that use `AssemblyFoldersEx` search paths can't use `CreateRegistryKey`, because the RAR test fixture mocks registry lookups only for fixed key paths.
 
 ## Writing Project XML in Tests
 
