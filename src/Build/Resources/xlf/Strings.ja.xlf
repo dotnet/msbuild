@@ -613,9 +613,9 @@
         <note>{StrBegin="MSB4291: "}{0} is the condition expression; {1} is the error position.</note>
       </trans-unit>
       <trans-unit id="IllFormedItemMetadataOpenParenthesisInCondition">
-        <source>MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the opening parenthesis after the '%'? To use a literal '%', use '%25' instead.</source>
-        <target state="new">MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the opening parenthesis after the '%'? To use a literal '%', use '%25' instead.</target>
-        <note>{StrBegin="MSB4292: "}{0} is the condition expression; {1} is the error position. Do not localize '%' or '%25'.</note>
+        <source>MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the opening parenthesis after the '%'? To use a literal '%', put the value in single quotes. If the '%' is followed by '(', escape it as '%25'.</source>
+        <target state="new">MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the opening parenthesis after the '%'? To use a literal '%', put the value in single quotes. If the '%' is followed by '(', escape it as '%25'.</target>
+        <note>{StrBegin="MSB4292: "}{0} is the condition expression; {1} is the error position. Do not localize '%', '(', or '%25'.</note>
       </trans-unit>
       <trans-unit id="IllFormedItemMetadataSpaceInCondition">
         <source>MSB4293: Unexpected space in an item metadata reference at position "{1}" of condition "{0}". Did you forget to remove a space?</source>
@@ -1312,6 +1312,11 @@ Errors: {3}</source>
         <target state="translated">ログの種類 {0} は {1} では認識されません。</target>
         <note />
       </trans-unit>
+      <trans-unit id="UnquotedEscapeSequenceInCondition">
+        <source>MSB4294: An escape sequence at position {1} in condition "{0}" is not allowed outside a quoted string. Enclose the value in single quotes.</source>
+        <target state="new">MSB4294: An escape sequence at position {1} in condition "{0}" is not allowed outside a quoted string. Enclose the value in single quotes.</target>
+        <note>{StrBegin="MSB4294: "}{0} is the condition expression; {1} is the position of the escape sequence.</note>
+      </trans-unit>
       <trans-unit id="UsingInputCaches">
         <source>Using input build results caches: {0}</source>
         <target state="translated">次の入力ビルド結果キャッシュを使用しています: {0}</target>
@@ -1710,9 +1715,9 @@ Errors: {3}</source>
         <note>{StrBegin="MSB4106: "}</note>
       </trans-unit>
       <trans-unit id="IllFormedItemListOpenParenthesisInCondition">
-        <source>MSB4107: Expected an item list at position {1} in condition "{0}". Did you forget the opening parenthesis after the '@'? To use a literal '@', use '%40' instead.</source>
-        <target state="translated">MSB4107: 条件 "{0}" の場所 {1} に項目一覧が必要です。始めかっこが '@' の後に入力されていることを確認してください。リテラル '@' を使用するには、'%40' を代わりに使用してください。</target>
-        <note>{StrBegin="MSB4107: "}</note>
+        <source>MSB4107: Expected an item list at position {1} in condition "{0}". Did you forget the opening parenthesis after the '@'? To use a literal '@', put the value in single quotes. If the '@' is followed by '(', escape it as '%40'.</source>
+        <target state="needs-review-translation">MSB4107: 条件 "{0}" の場所 {1} に項目一覧が必要です。始めかっこが '@' の後に入力されていることを確認してください。リテラル '@' を使用するには、'%40' を代わりに使用してください。</target>
+        <note>{StrBegin="MSB4107: "}{0} is the condition expression; {1} is the error position. Do not localize '@', '(', or '%40'.</note>
       </trans-unit>
       <trans-unit id="IllFormedItemListQuoteInCondition">
         <source>MSB4108: Expected an item list at position {1} in condition "{0}". Did you forget to close a quote inside the item list expression?</source>
@@ -1725,9 +1730,9 @@ Errors: {3}</source>
         <note>{StrBegin="MSB4109: "}</note>
       </trans-unit>
       <trans-unit id="IllFormedPropertyOpenParenthesisInCondition">
-        <source>MSB4110: Expected a property at position {1} in condition "{0}". Did you forget the opening parenthesis after the '$'? To use a literal '$', use '%24' instead.</source>
-        <target state="translated">MSB4110: 条件 "{0}" の場所 {1} にプロパティが必要です。始めかっこが '$' の後に入力されていることを確認してください。リテラル '$' を使用するには、'%24' を代わりに使用してください。</target>
-        <note>{StrBegin="MSB4110: "}</note>
+        <source>MSB4110: Expected a property at position {1} in condition "{0}". Did you forget the opening parenthesis after the '$'? To use a literal '$', put the value in single quotes. If the '$' is followed by '(', escape it as '%24'.</source>
+        <target state="needs-review-translation">MSB4110: 条件 "{0}" の場所 {1} にプロパティが必要です。始めかっこが '$' の後に入力されていることを確認してください。リテラル '$' を使用するには、'%24' を代わりに使用してください。</target>
+        <note>{StrBegin="MSB4110: "}{0} is the condition expression; {1} is the error position. Do not localize '$', '(', or '%24'.</note>
       </trans-unit>
       <trans-unit id="IllFormedQuotedStringInCondition">
         <source>MSB4101: Expected a closing quote after position {1} in condition "{0}".</source>

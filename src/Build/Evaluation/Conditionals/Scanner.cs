@@ -1,6 +1,9 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+#if !NET
+using System;
+#endif
 using System.Diagnostics;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
@@ -341,7 +344,7 @@ internal sealed class Scanner
         if (index >= length)
         {
             _position = length;
-            return PropertyOrItemMetadataScanResult.MissingCloseParenthesis;
+            return PropertyOrItemMetadataScanResult.MissingOpenParenthesis;
         }
 
         if (_text[index] != '(')
@@ -453,7 +456,8 @@ internal sealed class Scanner
                 break;
 
             case PropertyOrItemMetadataScanResult.MissingOpenParenthesis:
-                SetError(ResourceNames.IllFormedPropertyOpenParenthesisInCondition, start, _text[_position].ToString());
+                string detail = _position < _text.Length ? _text[_position].ToString() : EndOfInputText;
+                SetError(ResourceNames.IllFormedPropertyOpenParenthesisInCondition, start, detail);
                 return false;
 
             case PropertyOrItemMetadataScanResult.InvalidWhitespace:
@@ -491,7 +495,18 @@ internal sealed class Scanner
                 break;
 
             case PropertyOrItemMetadataScanResult.MissingOpenParenthesis:
-                SetError(ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, start, _text[_position].ToString());
+                // Match EscapingUtilities, which only decodes ASCII hex digits.
+                // CharacterUtilities.IsHexDigit also accepts non-ASCII decimal digits for numeric tokens.
+                if (start + 2 < _text.Length
+                    && char.IsAsciiHexDigit(_text[start + 1])
+                    && char.IsAsciiHexDigit(_text[start + 2]))
+                {
+                    SetError(ResourceNames.UnquotedEscapeSequenceInCondition, start);
+                    return false;
+                }
+
+                string detail = _position < _text.Length ? _text[_position].ToString() : EndOfInputText;
+                SetError(ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, start, detail);
                 return false;
 
             case PropertyOrItemMetadataScanResult.InvalidWhitespace:
@@ -615,11 +630,11 @@ internal sealed class Scanner
         int length = _text.Length;
         int index = _position + 1;
 
-        // "@" at the end of the text
+        // "@" at the end of the text has no opening parenthesis.
         if (index >= length)
         {
             _position = length;
-            return ItemListScanResult.MissingCloseParenthesis;
+            return ItemListScanResult.MissingOpenParenthesis;
         }
 
         if (_text[index] != '(')

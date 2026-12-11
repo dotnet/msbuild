@@ -38,8 +38,9 @@ internal static class ResourceNames
     public const string IllFormedItemListCloseParenthesisInCondition = nameof(IllFormedItemListCloseParenthesisInCondition);
 
     /// <summary>
-    ///  MSB4107: Expected an item list at position {1} in condition "{0}". Did you forget the
-    ///  opening parenthesis after the '@'? To use a literal '@', use '%40' instead.
+    ///  MSB4107: Expected an item list at position {1} in condition "{0}". Did you forget the opening parenthesis
+    ///  after the '@'? To use a literal '@', put the value in single quotes. If the '@' is followed by '(',
+    ///  escape it as '%40'.
     /// </summary>
     public const string IllFormedItemListOpenParenthesisInCondition = nameof(IllFormedItemListOpenParenthesisInCondition);
 
@@ -54,8 +55,9 @@ internal static class ResourceNames
     public const string IllFormedItemMetadataCloseParenthesisInCondition = nameof(IllFormedItemMetadataCloseParenthesisInCondition);
 
     /// <summary>
-    ///  MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you
-    ///  forget the opening parenthesis after the '%'? To use a literal '%', use '%25' instead.
+    ///  MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the opening
+    ///  parenthesis after the '%'? To use a literal '%', put the value in single quotes. If the '%' is followed by '(',
+    ///  escape it as '%25'.
     /// </summary>
     public const string IllFormedItemMetadataOpenParenthesisInCondition = nameof(IllFormedItemMetadataOpenParenthesisInCondition);
 
@@ -70,8 +72,9 @@ internal static class ResourceNames
     public const string IllFormedPropertyCloseParenthesisInCondition = nameof(IllFormedPropertyCloseParenthesisInCondition);
 
     /// <summary>
-    ///  MSB4110: Expected a property at position {1} in condition "{0}". Did you forget the
-    ///  opening parenthesis after the '$'? To use a literal '$', use '%24' instead.
+    ///  MSB4110: Expected a property at position {1} in condition "{0}". Did you forget the opening parenthesis
+    ///  after the '$'? To use a literal '$', put the value in single quotes. If the '$' is followed by '(',
+    ///  escape it as '%24'.
     /// </summary>
     public const string IllFormedPropertyOpenParenthesisInCondition = nameof(IllFormedPropertyOpenParenthesisInCondition);
 
@@ -94,6 +97,12 @@ internal static class ResourceNames
     ///  MSB4090: Found an unexpected character '{2}' at position {1} in condition "{0}".
     /// </summary>
     public const string UnexpectedCharacterInCondition = nameof(UnexpectedCharacterInCondition);
+
+    /// <summary>
+    ///  MSB4294: An escape sequence at position {1} in condition "{0}" is not allowed outside a quoted string.
+    ///  Enclose the value in single quotes.
+    /// </summary>
+    public const string UnquotedEscapeSequenceInCondition = nameof(UnquotedEscapeSequenceInCondition);
 
     /// <summary>
     ///  MSB4092: An unexpected token "{1}" was found at character position {2} in condition "{0}".

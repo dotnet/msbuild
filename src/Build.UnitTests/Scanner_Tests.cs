@@ -90,16 +90,27 @@ namespace Microsoft.Build.UnitTests
         /// <summary>
         /// Tests the special errors for "$(" and "$x" and similar cases
         /// </summary>
-        [Fact]
-        public void IllFormedProperty()
+        [Theory]
+        [InlineData("$", ResourceNames.IllFormedPropertyOpenParenthesisInCondition, "MSB4110", 1, null)]
+        [InlineData("$(", ResourceNames.IllFormedPropertyCloseParenthesisInCondition, "MSB4109", 1, null)]
+        [InlineData(" $(Foo", ResourceNames.IllFormedPropertyCloseParenthesisInCondition, "MSB4109", 2, null)]
+        [InlineData("$x", ResourceNames.IllFormedPropertyOpenParenthesisInCondition, "MSB4110", 1, "x")]
+        [InlineData(" $x", ResourceNames.IllFormedPropertyOpenParenthesisInCondition, "MSB4110", 2, "x")]
+        public void IllFormedProperty(string expression, string resourceName, string errorCode, int errorPosition, string errorDetail)
         {
-            Scanner scanner = new Scanner("$(", ParserOptions.AllowProperties);
+            Scanner scanner = new(expression, ParserOptions.AllowProperties);
             AdvanceToScannerError(scanner);
-            scanner.ErrorResource.ShouldBe(ResourceNames.IllFormedPropertyCloseParenthesisInCondition);
 
-            scanner = new Scanner("$x", ParserOptions.AllowProperties);
-            AdvanceToScannerError(scanner);
-            scanner.ErrorResource.ShouldBe(ResourceNames.IllFormedPropertyOpenParenthesisInCondition);
+            scanner.HasError.ShouldBeTrue();
+            scanner.ErrorResource.ShouldBe(resourceName);
+            scanner.ErrorPosition.ShouldBe(errorPosition);
+            scanner.ErrorDetail.ShouldBe(errorDetail ?? Scanner.EndOfInputText);
+
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
+                () => new Parser().Parse(expression, ParserOptions.AllowProperties, _elementLocation));
+            exception.ErrorCode.ShouldBe(errorCode);
+            exception.Message.ShouldContain(ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                resourceName, expression, errorPosition, scanner.ErrorDetail));
         }
 
         /// <summary>
@@ -119,14 +130,14 @@ namespace Microsoft.Build.UnitTests
         }
 
         [Theory]
-        [InlineData("%", ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, "MSB4291", 1, null)]
+        [InlineData("%", ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, "MSB4292", 1, null)]
         [InlineData("%(", ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, "MSB4291", 1, null)]
         [InlineData(" %(Identity", ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, "MSB4291", 2, null)]
         [InlineData(" %x", ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, "MSB4292", 2, "x")]
         [InlineData("%(x )", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 4, " ")]
         [InlineData("%( x)", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 3, " ")]
         [InlineData("%(x\t)", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 4, "\t")]
-        public void IllFormedItemMetadata(string expression, string resourceName, string errorCode, int errorPosition, string unexpectedlyFound)
+        public void IllFormedItemMetadata(string expression, string resourceName, string errorCode, int errorPosition, string errorDetail)
         {
             Scanner scanner = new(expression, ParserOptions.AllowAll);
             AdvanceToScannerError(scanner);
@@ -134,13 +145,86 @@ namespace Microsoft.Build.UnitTests
             scanner.HasError.ShouldBeTrue();
             scanner.ErrorResource.ShouldBe(resourceName);
             scanner.ErrorPosition.ShouldBe(errorPosition);
-            scanner.ErrorDetail.ShouldBe(unexpectedlyFound ?? Scanner.EndOfInputText);
+            scanner.ErrorDetail.ShouldBe(errorDetail ?? Scanner.EndOfInputText);
 
             InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
                 () => new Parser().Parse(expression, ParserOptions.AllowAll, _elementLocation));
             exception.ErrorCode.ShouldBe(errorCode);
             exception.Message.ShouldContain(ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
                 resourceName, expression, errorPosition, scanner.ErrorDetail));
+        }
+
+        /// <summary>
+        ///  Verifies that an unquoted '$', '@', or '%' without a following '(' reports a missing opening
+        ///  parenthesis, including when it's the last character in the condition.
+        /// </summary>
+        [Theory]
+        [InlineData("$(x) == 50$", ResourceNames.IllFormedPropertyOpenParenthesisInCondition, "MSB4110", 11)]
+        [InlineData("$(x) == 50@", ResourceNames.IllFormedItemListOpenParenthesisInCondition, "MSB4107", 11)]
+        [InlineData("$(x) == 50%", ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, "MSB4292", 11)]
+        [InlineData("$(x) == 50$x", ResourceNames.IllFormedPropertyOpenParenthesisInCondition, "MSB4110", 11)]
+        [InlineData("$(x) == 50@x", ResourceNames.IllFormedItemListOpenParenthesisInCondition, "MSB4107", 11)]
+        [InlineData("$(x) == 50%2", ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, "MSB4292", 11)]
+        [InlineData("$(x) == %Name", ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, "MSB4292", 9)]
+        public void UnquotedSigilWithoutOpenParenthesis(string expression, string resourceName, string errorCode, int errorPosition)
+        {
+            Scanner scanner = new(expression, ParserOptions.AllowAll);
+            AdvanceToScannerError(scanner);
+
+            scanner.HasError.ShouldBeTrue();
+            scanner.ErrorResource.ShouldBe(resourceName);
+            scanner.ErrorPosition.ShouldBe(errorPosition);
+
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
+                () => new Parser().Parse(expression, ParserOptions.AllowAll, _elementLocation));
+            exception.ErrorCode.ShouldBe(errorCode);
+        }
+
+        /// <summary>
+        ///  Verifies that a complete escape sequence outside single quotes reports that escape sequences must be
+        ///  quoted, rather than reporting a malformed item metadata reference.
+        /// </summary>
+        [Theory]
+        [InlineData("$(x) == 50%25", 11)]
+        [InlineData("$(x) == 50%24x", 11)]
+        [InlineData("$(x) == 50%40x", 11)]
+        [InlineData("$(x) == 50%3b", 11)]
+        public void UnquotedEscapeSequence(string expression, int errorPosition)
+        {
+            Scanner scanner = new(expression, ParserOptions.AllowAll);
+            AdvanceToScannerError(scanner);
+
+            scanner.HasError.ShouldBeTrue();
+            scanner.ErrorResource.ShouldBe(ResourceNames.UnquotedEscapeSequenceInCondition);
+            scanner.ErrorPosition.ShouldBe(errorPosition);
+
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
+                () => new Parser().Parse(expression, ParserOptions.AllowAll, _elementLocation));
+            exception.ErrorCode.ShouldBe("MSB4294");
+            exception.Message.ShouldContain(ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                ResourceNames.UnquotedEscapeSequenceInCondition, expression, errorPosition));
+        }
+
+        /// <summary>
+        ///  Verifies that '$', '@', and '%' inside single quotes are literal text unless followed by '(', and that
+        ///  escape sequences inside single quotes are accepted, whether or not they're complete.
+        /// </summary>
+        [Theory]
+        [InlineData("$(x) == '50$'")]
+        [InlineData("$(x) == '50@'")]
+        [InlineData("$(x) == '50%'")]
+        [InlineData("$(x) == '50$x'")]
+        [InlineData("$(x) == '50@x'")]
+        [InlineData("$(x) == '50%2'")]
+        [InlineData("$(x) == '50%25'")]
+        [InlineData("$(x) == '50%24x'")]
+        [InlineData("$(x) == '50%40x'")]
+        public void QuotedSigilsAndEscapeSequencesAreAllowed(string expression)
+        {
+            Scanner scanner = new(expression, ParserOptions.AllowAll);
+            AdvanceToScannerError(scanner);
+
+            scanner.HasError.ShouldBeFalse();
         }
 
         /// <summary>
@@ -189,38 +273,31 @@ namespace Microsoft.Build.UnitTests
         /// <summary>
         /// Tests the special errors for "@(" and "@x" and similar cases.
         /// </summary>
-        [Fact]
-        public void IllFormedItemList()
+        [Theory]
+        [InlineData("@", ResourceNames.IllFormedItemListOpenParenthesisInCondition, "MSB4107", 1)]
+        [InlineData("@(", ResourceNames.IllFormedItemListCloseParenthesisInCondition, "MSB4106", 1)]
+        [InlineData("@x", ResourceNames.IllFormedItemListOpenParenthesisInCondition, "MSB4107", 1)]
+        [InlineData(" @x", ResourceNames.IllFormedItemListOpenParenthesisInCondition, "MSB4107", 2)]
+        [InlineData("@(x", ResourceNames.IllFormedItemListCloseParenthesisInCondition, "MSB4106", 1)]
+        [InlineData(" @(x", ResourceNames.IllFormedItemListCloseParenthesisInCondition, "MSB4106", 2)]
+        [InlineData("@(x->'%(y)", ResourceNames.IllFormedItemListQuoteInCondition, "MSB4108", 1)]
+        [InlineData("@(x->'%(y)', 'x", ResourceNames.IllFormedItemListQuoteInCondition, "MSB4108", 1)]
+        [InlineData("@(x->'%(y)', 'x'", ResourceNames.IllFormedItemListCloseParenthesisInCondition, "MSB4106", 1)]
+        public void IllFormedItemList(string expression, string resourceName, string errorCode, int errorPosition)
         {
-            Scanner scanner = new Scanner("@(", ParserOptions.AllowAll);
+            Scanner scanner = new(expression, ParserOptions.AllowAll);
             AdvanceToScannerError(scanner);
-            scanner.ErrorResource.ShouldBe(ResourceNames.IllFormedItemListCloseParenthesisInCondition);
-            Assert.Null(scanner.ErrorDetail);
 
-            scanner = new Scanner("@x", ParserOptions.AllowAll);
-            AdvanceToScannerError(scanner);
-            scanner.ErrorResource.ShouldBe(ResourceNames.IllFormedItemListOpenParenthesisInCondition);
-            Assert.Null(scanner.ErrorDetail);
+            scanner.HasError.ShouldBeTrue();
+            scanner.ErrorResource.ShouldBe(resourceName);
+            scanner.ErrorPosition.ShouldBe(errorPosition);
+            scanner.ErrorDetail.ShouldBeNull();
 
-            scanner = new Scanner("@(x", ParserOptions.AllowAll);
-            AdvanceToScannerError(scanner);
-            scanner.ErrorResource.ShouldBe(ResourceNames.IllFormedItemListCloseParenthesisInCondition);
-            Assert.Null(scanner.ErrorDetail);
-
-            scanner = new Scanner("@(x->'%(y)", ParserOptions.AllowAll);
-            AdvanceToScannerError(scanner);
-            scanner.ErrorResource.ShouldBe(ResourceNames.IllFormedItemListQuoteInCondition);
-            Assert.Null(scanner.ErrorDetail);
-
-            scanner = new Scanner("@(x->'%(y)', 'x", ParserOptions.AllowAll);
-            AdvanceToScannerError(scanner);
-            scanner.ErrorResource.ShouldBe(ResourceNames.IllFormedItemListQuoteInCondition);
-            Assert.Null(scanner.ErrorDetail);
-
-            scanner = new Scanner("@(x->'%(y)', 'x'", ParserOptions.AllowAll);
-            AdvanceToScannerError(scanner);
-            scanner.ErrorResource.ShouldBe(ResourceNames.IllFormedItemListCloseParenthesisInCondition);
-            Assert.Null(scanner.ErrorDetail);
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
+                () => new Parser().Parse(expression, ParserOptions.AllowAll, _elementLocation));
+            exception.ErrorCode.ShouldBe(errorCode);
+            exception.Message.ShouldContain(ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                resourceName, expression, errorPosition));
         }
 
         /// <summary>
