@@ -373,6 +373,7 @@ namespace Microsoft.Build.BackEnd
             return _registration;
         }
 
+        [RequiresUnreferencedCode("Loads the task type by reflecting over an assembly discovered at runtime, which is incompatible with trimming.")]
         internal LoadedType LoadTaskTypeForLegacyTaskHostFallback(
             in TaskHostParameters hostParameters,
             TargetLoggingContext targetLoggingContext,
