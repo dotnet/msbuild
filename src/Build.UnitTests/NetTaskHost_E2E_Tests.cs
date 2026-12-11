@@ -232,6 +232,80 @@ namespace Microsoft.Build.Engine.UnitTests
         }
 
         [WindowsFullFrameworkOnlyFact]
+        public void NetTaskHost_InvocationRuntimeAndArchitectureUseHostOwnedTaskBinding()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            string coreDirectory = Path.Combine(RunnerUtilities.BootstrapRootPath, "core");
+            string sdkDirectory = Path.Combine(coreDirectory, "sdk", RunnerUtilities.BootstrapSdkVersion);
+            string taskAssembly = Path.GetFullPath(Path.Combine(
+                AssemblyLocation,
+                "..",
+                RunnerUtilities.LatestDotNetCoreForMSBuild,
+                "ExampleTask.dll"));
+            string project = env.CreateFile("invocation-selected-task-host.proj", $"""
+                <Project>
+                  <PropertyGroup>
+                    <DOTNET_HOST_PATH>{Path.Combine(coreDirectory, "dotnet.exe")}</DOTNET_HOST_PATH>
+                    <NetCoreSdkRoot>{sdkDirectory}</NetCoreSdkRoot>
+                  </PropertyGroup>
+                  <UsingTask TaskName="NetTask.ExampleTask" AssemblyFile="{taskAssembly}" />
+                  <Target Name="Run">
+                    <NetTask.ExampleTask MSBuildRuntime="NET" MSBuildArchitecture="x64" />
+                  </Target>
+                </Project>
+                """).Path;
+
+            string output = RunnerUtilities.ExecBootstrapedMSBuild(
+                $"\"{project}\" -t:Run -v:n -nodeReuse:false -p:LatestDotNetCoreForMSBuild={RunnerUtilities.LatestDotNetCoreForMSBuild}",
+                out bool success,
+                outputHelper: _output);
+
+            success.ShouldBeTrue(customMessage: output);
+            output.ShouldContain("PARAMETER_BINDING_OK", customMessage: output);
+            output.ShouldContain(Path.Combine(sdkDirectory, Constants.MSBuildExecutableName), customMessage: output);
+            output.ShouldNotContain(
+                ResourceUtilities.FormatResourceStringStripCodeAndKeyword("AssemblyLoad_Warning", "ExampleTask"),
+                customMessage: output);
+        }
+
+        [WindowsFullFrameworkOnlyFact]
+        public void NetTaskHost_InferredRuntimeUsesHostOwnedTaskBinding()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            string coreDirectory = Path.Combine(RunnerUtilities.BootstrapRootPath, "core");
+            string sdkDirectory = Path.Combine(coreDirectory, "sdk", RunnerUtilities.BootstrapSdkVersion);
+            string taskAssembly = Path.GetFullPath(Path.Combine(
+                AssemblyLocation,
+                "..",
+                RunnerUtilities.LatestDotNetCoreForMSBuild,
+                "ExampleTask.dll"));
+            string project = env.CreateFile("metadata-selected-task-host.proj", $"""
+                <Project>
+                  <PropertyGroup>
+                    <DOTNET_HOST_PATH>{Path.Combine(coreDirectory, "dotnet.exe")}</DOTNET_HOST_PATH>
+                    <NetCoreSdkRoot>{sdkDirectory}</NetCoreSdkRoot>
+                  </PropertyGroup>
+                  <UsingTask TaskName="NetTask.ExampleTask" AssemblyFile="{taskAssembly}" />
+                  <Target Name="Run">
+                    <NetTask.ExampleTask MSBuildArchitecture="x64" />
+                  </Target>
+                </Project>
+                """).Path;
+
+            string output = RunnerUtilities.ExecBootstrapedMSBuild(
+                $"\"{project}\" -t:Run -v:n -nodeReuse:false -p:LatestDotNetCoreForMSBuild={RunnerUtilities.LatestDotNetCoreForMSBuild}",
+                out bool success,
+                outputHelper: _output);
+
+            success.ShouldBeTrue(customMessage: output);
+            output.ShouldContain("PARAMETER_BINDING_OK", customMessage: output);
+            output.ShouldContain(Path.Combine(sdkDirectory, Constants.MSBuildExecutableName), customMessage: output);
+            output.ShouldNotContain(
+                ResourceUtilities.FormatResourceStringStripCodeAndKeyword("AssemblyLoad_Warning", "ExampleTask"),
+                customMessage: output);
+        }
+
+        [WindowsFullFrameworkOnlyFact]
         public void NetTaskHost_BindsTaskItemFileInfoParameter()
         {
             using TestEnvironment env = TestEnvironment.Create(_output);

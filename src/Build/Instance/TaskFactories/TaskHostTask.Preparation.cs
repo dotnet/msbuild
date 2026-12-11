@@ -86,6 +86,10 @@ internal partial class TaskHostTask
 
     internal RemoteTaskDescriptor GetPreparedTaskDescriptor() => GetRequiredPreparedTask().Descriptor;
 
+    // Matches Type.Name, which the legacy path logs for task-host diagnostics.
+    private static string GetSimpleTypeName(string typeName)
+        => typeName.Substring(typeName.LastIndexOfAny(['.', '+']) + 1);
+
     private PreparedRemoteTask GetRequiredPreparedTask()
     {
         if (_preparationOutcome is { } outcome

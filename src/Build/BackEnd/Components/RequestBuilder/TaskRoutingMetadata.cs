@@ -19,14 +19,36 @@ internal static class TaskRoutingMetadata
     private const string RunInSTAAttributeName = "RunInSTAAttribute";
     private const string LoadInSeparateAppDomainAttributeName = "LoadInSeparateAppDomainAttribute";
 
-    internal enum MultiThreadableStatus
+    internal union MultiThreadableStatus(
+        MultiThreadableStatus.Unknown,
+        MultiThreadableStatus.Unmarked,
+        MultiThreadableStatus.Marked)
     {
-        Unknown,
-        Unmarked,
-        Marked,
+        internal sealed record Unknown;
+        internal sealed record Unmarked;
+        internal sealed record Marked;
     }
 
     internal readonly record struct TaskRequirements(bool RequiresSTAThread, bool RequiresSeparateAppDomain);
+
+    internal static TaskAssemblyMetadata? ReadTaskAssemblyMetadata(string? assemblyPath)
+    {
+        if (assemblyPath is null || assemblyPath.Length == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            using FileStream stream = File.OpenRead(assemblyPath);
+            using var peReader = new PEReader(stream);
+            return TaskAssemblyMetadata.Read(peReader);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or BadImageFormatException)
+        {
+            return null;
+        }
+    }
 
     // LoadInSeparateAppDomainAttribute is inherited. Return null if its base-type chain cannot be
     // followed entirely from this module; callers must not interpret incomplete metadata as "no requirements".
@@ -108,7 +130,7 @@ internal static class TaskRoutingMetadata
             || taskTypeName is null || taskTypeName.Length == 0
             || taskTypeName.IndexOf('\\') >= 0)
         {
-            return MultiThreadableStatus.Unknown;
+            return new MultiThreadableStatus.Unknown();
         }
 
         try
@@ -120,27 +142,27 @@ internal static class TaskRoutingMetadata
             if (expectedModuleVersionId is { } moduleVersionId
                 && reader.GetGuid(reader.GetModuleDefinition().Mvid) != moduleVersionId)
             {
-                return MultiThreadableStatus.Unknown;
+                return new MultiThreadableStatus.Unknown();
             }
 
             if (!TryFindTypeDefinition(reader, taskTypeName, out TypeDefinitionHandle match))
             {
-                return MultiThreadableStatus.Unknown;
+                return new MultiThreadableStatus.Unknown();
             }
 
             foreach (CustomAttributeHandle handle in reader.GetTypeDefinition(match).GetCustomAttributes())
             {
                 if (TaskAssemblyMetadata.AttributeHasTypeName(reader, reader.GetCustomAttribute(handle).Constructor, AttributeNamespace, AttributeName))
                 {
-                    return MultiThreadableStatus.Marked;
+                    return new MultiThreadableStatus.Marked();
                 }
             }
 
-            return MultiThreadableStatus.Unmarked;
+            return new MultiThreadableStatus.Unmarked();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or BadImageFormatException)
         {
-            return MultiThreadableStatus.Unknown;
+            return new MultiThreadableStatus.Unknown();
         }
     }
 
@@ -174,15 +196,10 @@ internal static class TaskRoutingMetadata
 
     private static bool TryFindTypeDefinition(MetadataReader reader, string taskTypeName, out TypeDefinitionHandle match)
     {
-        string[] nameParts = taskTypeName.Split('+');
-        int namespaceEnd = nameParts[0].LastIndexOf('.');
-        string typeNamespace = namespaceEnd < 0 ? string.Empty : nameParts[0].Substring(0, namespaceEnd);
-        nameParts[0] = nameParts[0].Substring(namespaceEnd + 1);
-
         match = default;
         foreach (TypeDefinitionHandle handle in reader.TypeDefinitions)
         {
-            if (!MatchesTypeName(reader, handle, typeNamespace, nameParts))
+            if (!TypeLoader.IsPartialTypeNameMatch(GetTypeFullName(reader, handle), taskTypeName))
             {
                 continue;
             }
@@ -199,26 +216,19 @@ internal static class TaskRoutingMetadata
         return !match.IsNil;
     }
 
-    private static bool MatchesTypeName(MetadataReader reader, TypeDefinitionHandle handle, string typeNamespace, string[] nameParts)
+    private static string GetTypeFullName(MetadataReader reader, TypeDefinitionHandle handle)
     {
-        for (int part = nameParts.Length - 1; ; part--)
+        TypeDefinition type = reader.GetTypeDefinition(handle);
+        string typeName = reader.GetString(type.Name);
+        TypeDefinitionHandle declaringType = type.GetDeclaringType();
+        if (!declaringType.IsNil)
         {
-            TypeDefinition type = reader.GetTypeDefinition(handle);
-            if (!reader.StringComparer.Equals(type.Name, nameParts[part], ignoreCase: true))
-            {
-                return false;
-            }
-
-            if (part == 0)
-            {
-                return !type.IsNested && reader.StringComparer.Equals(type.Namespace, typeNamespace, ignoreCase: true);
-            }
-
-            handle = type.GetDeclaringType();
-            if (handle.IsNil)
-            {
-                return false;
-            }
+            return string.Concat(GetTypeFullName(reader, declaringType), "+", typeName);
         }
+
+        string typeNamespace = reader.GetString(type.Namespace);
+        return typeNamespace.Length == 0
+            ? typeName
+            : string.Concat(typeNamespace, ".", typeName);
     }
 }

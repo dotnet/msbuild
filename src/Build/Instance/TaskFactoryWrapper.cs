@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using Microsoft.Build.BackEnd;
 using Microsoft.Build.Collections;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
@@ -113,6 +114,10 @@ namespace Microsoft.Build.Execution
             get;
             private set;
         }
+
+        internal string? TaskAssemblyLocation =>
+            TaskFactoryLoadedType?.Path
+            ?? (_taskFactory is AssemblyTaskFactory assemblyTaskFactory ? assemblyTaskFactory.TaskAssemblyLocation : null);
 
         /// <summary>
         /// The task factory wrapped by the wrapper

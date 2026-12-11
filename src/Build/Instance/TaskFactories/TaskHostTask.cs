@@ -362,6 +362,7 @@ namespace Microsoft.Build.BackEnd
                 {
                     NodeProviderOutOfProcTaskHost.HostAcquisition acquisition;
                     bool effectiveNodeReuse;
+                    string loggedTaskTypeName = _plan.TaskName;
 
                     lock (_taskHostLock)
                     {
@@ -376,6 +377,7 @@ namespace Microsoft.Build.BackEnd
                         if (_plan is PreparedExternalTaskPlan)
                         {
                             PreparedRemoteTask prepared = GetRequiredPreparedTask();
+                            loggedTaskTypeName = GetSimpleTypeName(prepared.Descriptor.TaskTypeName);
                             if (_connectedToTaskHost)
                             {
                                 Assumed.True(ReferenceEquals(prepared.Host.Connection, _taskHostConnection));
@@ -417,7 +419,7 @@ namespace Microsoft.Build.BackEnd
                         _taskLoggingContext.LogComment(
                             MessageImportance.Low,
                             "TaskHostDetails",
-                            _plan.TaskName,
+                            loggedTaskTypeName,
                             host.ProcessId,
                             Process.GetCurrentProcess().Id,
                             host.WasNewlyCreated,

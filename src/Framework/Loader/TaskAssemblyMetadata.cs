@@ -12,11 +12,14 @@ namespace Microsoft.Build.Shared;
 
 internal sealed class TaskAssemblyMetadata
 {
-    private TaskAssemblyMetadata(string? runtime, string architecture)
+    private TaskAssemblyMetadata(string? name, string? runtime, string architecture)
     {
+        Name = name;
         Runtime = runtime;
         Architecture = architecture;
     }
+
+    internal string? Name { get; }
 
     internal string? Runtime { get; }
 
@@ -26,7 +29,8 @@ internal sealed class TaskAssemblyMetadata
     {
         ArgumentNullException.ThrowIfNull(peReader);
         MetadataReader reader = peReader.GetMetadataReader();
-        return new TaskAssemblyMetadata(ReadRuntime(reader), ReadArchitecture(peReader.PEHeaders));
+        string? name = reader.IsAssembly ? reader.GetString(reader.GetAssemblyDefinition().Name) : null;
+        return new TaskAssemblyMetadata(name, ReadRuntime(reader), ReadArchitecture(peReader.PEHeaders));
     }
 
     private static string? ReadRuntime(MetadataReader reader)
