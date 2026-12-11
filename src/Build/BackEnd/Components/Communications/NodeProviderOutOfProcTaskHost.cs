@@ -165,7 +165,7 @@ namespace Microsoft.Build.BackEnd
         /// <summary>
         /// Constructor.
         /// </summary>
-        private NodeProviderOutOfProcTaskHost(bool processWide = false)
+        protected NodeProviderOutOfProcTaskHost(bool processWide = false)
         {
             _processWide = processWide;
         }
@@ -915,12 +915,14 @@ namespace Microsoft.Build.BackEnd
             out bool parameterConversionUnsupported,
             out int hostProcessId,
             out bool wasNewlyCreated,
-            out NodeContext connection)
+            out NodeContext connection,
+            out string connectionFailure)
         {
             parameterConversionUnsupported = false;
             hostProcessId = -1;
             wasNewlyCreated = false;
             connection = null;
+            connectionFailure = null;
             TaskHostNodeKey nodeKey = default;
 
             if (taskHostParameters.MSBuildAssemblyPath is null && taskHostParameters.DotnetHostPath is null)
@@ -984,7 +986,7 @@ namespace Microsoft.Build.BackEnd
                 }
 
                 wasNewlyCreated = true;
-                if (!CreateNode(nodeKey, factory, nodeLaunchData))
+                if (!CreateNode(nodeKey, factory, nodeLaunchData, out connectionFailure))
                 {
                     return false;
                 }
@@ -1132,8 +1134,9 @@ namespace Microsoft.Build.BackEnd
 
         /// <summary>
         /// Instantiates a new MSBuild or MSBuildTaskHost process acting as a child node.
+        /// Returns the last connection failure when no node connects.
         /// </summary>
-        internal bool CreateNode(TaskHostNodeKey nodeKey, INodePacketFactory factory, NodeLaunchData nodeLaunchData)
+        internal bool CreateNode(TaskHostNodeKey nodeKey, INodePacketFactory factory, NodeLaunchData nodeLaunchData, out string connectionFailure)
         {
             ArgumentNullException.ThrowIfNull(factory);
             Assumed.False(_nodeContexts.ContainsKey(nodeKey), "We should not already have a node for this context!  Did we forget to call DisconnectFromHost somewhere?");
@@ -1155,7 +1158,7 @@ namespace Microsoft.Build.BackEnd
                 OnNodeContextCreated,
                 NodeContextTerminated,
                 1,
-                out _);
+                out connectionFailure);
 
             return nodeContexts.Count == 1;
         }

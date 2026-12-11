@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Linq;
 using Microsoft.Build.Construction;
 using Microsoft.Build.Exceptions;
+using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
@@ -75,6 +76,16 @@ namespace Microsoft.Build.BackEnd
         }
 
         /// <summary>
+        /// Whether the build continues on the nodes that already exist when worker nodes cannot be connected,
+        /// instead of failing with MSB4218. The in-proc node must be available to take the work.
+        /// </summary>
+        internal static bool IsInProcNodeFallbackEnabled(BuildParameters buildParameters)
+            => buildParameters.AllowInProcNodeFallback
+                && !buildParameters.DisableInProcNode
+                && !Traits.Instance.InProcNodeDisabled
+                && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15);
+
+        /// <summary>
         /// Instantiates a new MSBuild processes acting as a child nodes or connect to existing ones.
         /// </summary>
         public IList<NodeInfo> CreateNodes(int nextNodeId, INodePacketFactory factory, Func<NodeInfo, NodeConfiguration> configurationFactory, int numberOfNodesToCreate)
@@ -107,12 +118,31 @@ namespace Microsoft.Build.BackEnd
 
             if (nodeContexts.Count < numberOfNodesToCreate)
             {
+                BuildEventContext buildEventContext = new(0, Scheduler.VirtualNode, BuildEventContext.InvalidProjectInstanceId, BuildEventContext.InvalidProjectContextId, BuildEventContext.InvalidTargetId, BuildEventContext.InvalidTaskId);
+                lastConnectionFailure ??= string.Empty;
+
+                if (IsInProcNodeFallbackEnabled(ComponentHost.BuildParameters))
+                {
+                    // Not a warning: a new warning breaks builds that use -warnAsError.
+                    // The caller stops creating worker nodes for the rest of the build.
+                    ComponentHost.LoggingService.LogComment(
+                        buildEventContext,
+                        MessageImportance.High,
+                        "ContinuingWithoutWorkerNodes",
+                        numberOfNodesToCreate - nodeContexts.Count,
+                        numberOfNodesToCreate,
+                        lastConnectionFailure);
+
+                    return nodeContexts
+                        .Select(nc => new NodeInfo(nc.NodeId, ProviderType))
+                        .ToList();
+                }
+
                 // Log the reason here: the callers do not know it. If no node connected, stop the build.
                 // If only some nodes connected, the caller also stops the build, with a more general error.
                 string nodeExeLocation = ComponentHost.BuildParameters.NodeExeLocation;
-                lastConnectionFailure ??= string.Empty;
                 ComponentHost.LoggingService.LogError(
-                    new BuildEventContext(0, Scheduler.VirtualNode, BuildEventContext.InvalidProjectInstanceId, BuildEventContext.InvalidProjectContextId, BuildEventContext.InvalidTargetId, BuildEventContext.InvalidTaskId),
+                    buildEventContext,
                     ElementLocation.Empty,
                     "CouldNotConnectToMSBuildExe",
                     nodeExeLocation,

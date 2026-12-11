@@ -11,6 +11,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Build.Construction;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Framework.Utilities;
@@ -115,6 +116,12 @@ namespace Microsoft.Build.BackEnd
         /// node limit.
         /// </summary>
         private int _currentOutOfProcNodeCount = 0;
+
+        /// <summary>
+        /// True when out-of-proc nodes could not be connected. No more out-of-proc nodes are created
+        /// in this build, and the requests run on the nodes that already exist.
+        /// </summary>
+        private bool _outOfProcNodeCreationDisabled;
 
         /// <summary>
         /// The collection of all requests currently known to the system.
@@ -573,6 +580,15 @@ namespace Microsoft.Build.BackEnd
         }
 
         /// <summary>
+        /// Stops the creation of out-of-proc nodes for the rest of the build.
+        /// </summary>
+        public void DisableOutOfProcNodeCreation()
+        {
+            TraceScheduler("Out-of-proc nodes could not be connected; no more out-of-proc nodes will be created.");
+            _outOfProcNodeCreationDisabled = true;
+        }
+
+        /// <summary>
         /// Signals that the build has been aborted by the specified node.
         /// </summary>
         /// <param name="nodeId">The node which reported the failure.</param>
@@ -603,6 +619,7 @@ namespace Microsoft.Build.BackEnd
             _requestBufferPool = BufferPool<SchedulableRequest>.Create();
             _currentInProcNodeCount = 0;
             _currentOutOfProcNodeCount = 0;
+            _outOfProcNodeCreationDisabled = false;
 
             _nextGlobalRequestId = 0;
             _customRequestSchedulingAlgorithm = null;
@@ -1545,7 +1562,9 @@ namespace Microsoft.Build.BackEnd
             int maxInProcNodeCount = _componentHost.BuildParameters.MultiThreaded ? _componentHost.BuildParameters.MaxNodeCount : 1;
             int availableNodesWithInProcAffinity = maxInProcNodeCount - _currentInProcNodeCount;
 
-            int availableNodesWithOutOfProcAffinity = _componentHost.BuildParameters.MultiThreaded ? 0 : _componentHost.BuildParameters.MaxNodeCount - _currentOutOfProcNodeCount;
+            int availableNodesWithOutOfProcAffinity = _componentHost.BuildParameters.MultiThreaded || _outOfProcNodeCreationDisabled
+                ? 0
+                : _componentHost.BuildParameters.MaxNodeCount - _currentOutOfProcNodeCount;
 
             int requestsWithOutOfProcAffinity = 0;
             int requestsWithAnyAffinityOnInProcNodes = 0;
@@ -1583,6 +1602,17 @@ namespace Microsoft.Build.BackEnd
 
                         break;
                     case NodeAffinity.OutOfProc:
+                        if (_outOfProcNodeCreationDisabled && _currentOutOfProcNodeCount == 0)
+                        {
+                            // Fallback must not override a host's explicit process isolation requirement.
+                            _componentHost.LoggingService.LogError(
+                                request.BuildRequest.BuildEventContext,
+                                ElementLocation.Empty,
+                                "UnableToCreateNode",
+                                NodeAffinity.OutOfProc.ToString("G"));
+                            throw new BuildAbortedException(ResourceUtilities.FormatResourceStringStripCodeAndKeyword("UnableToCreateNode", NodeAffinity.OutOfProc.ToString("G")));
+                        }
+
                         outOfProcNodesToCreate++;
                         requestsWithOutOfProcAffinity++;
                         break;
@@ -1665,11 +1695,10 @@ namespace Microsoft.Build.BackEnd
                 {
                     TraceScheduler($"Requesting creation of {outOfProcNodesToCreate} new node(s) satisfying affinity {NodeAffinity.OutOfProc}");
                     responses.Add(ScheduleResponse.CreateNewNodeResponse(NodeAffinity.OutOfProc, outOfProcNodesToCreate));
-                }
 
-                // We only want to submit one node creation request at a time -- as part of node creation we recursively re-request the scheduler
-                // to do more scheduling, so the other request will be dealt with soon enough.
-                return true;
+                    // Node creation recursively requests more scheduling, so issue only one request at a time.
+                    return true;
+                }
             }
 
             // If we haven't returned before now, we haven't asked that any new nodes be created.

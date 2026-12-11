@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Build.BackEnd;
@@ -78,6 +79,220 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 new TimeoutException().Message.TrimEnd(),
                 ExitingNodeLauncher.ExitCode);
             error.Message.ShouldContain(reason);
+        }
+
+        /// <summary>
+        /// When no worker node connects, the command line continues the build on the in-proc node.
+        /// It logs a message instead of an error, and does not try to create worker nodes again.
+        /// With the change wave disabled, the build fails with MSB4218 as before.
+        /// </summary>
+        [Theory(Timeout = 30_000)]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Build_WhenNoWorkerNodeConnects_ContinuesOnInProcNode(bool changeWaveEnabled)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            if (!changeWaveEnabled)
+            {
+                env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            }
+
+            ChangeWaves.ResetStateForTests();
+
+            string[] children = new string[3];
+            for (int i = 0; i < children.Length; i++)
+            {
+                children[i] = env.CreateFile($"child{i}.proj", """
+                    <Project>
+                        <Target Name="Build" />
+                    </Project>
+                    """).Path;
+            }
+
+            string projectFile = env.CreateFile("root.proj", $"""
+                <Project>
+                    <Target Name="Build">
+                        <MSBuild Projects="{string.Join(";", children)}" BuildInParallel="true" />
+                    </Target>
+                </Project>
+                """).Path;
+
+            ExitingNodeLauncher launcher = new();
+            using BuildManager buildManager = new();
+            IBuildComponentHost host = buildManager;
+            host.RegisterFactory(BuildComponentType.NodeLauncher, _ => launcher);
+            host.RegisterFactory(BuildComponentType.OutOfProcNodeProvider, _ => new QuickNodeProviderOutOfProc());
+            MockLogger logger = new(_output);
+
+            BuildParameters parameters = new()
+            {
+                AllowInProcNodeFallback = true,
+                MaxNodeCount = 4,
+                EnableNodeReuse = false,
+                Loggers = [logger],
+            };
+            BuildRequestData request = new(projectFile, new Dictionary<string, string>(), null, ["Build"], null);
+            using CancellationTokenRegistration cancellation = TestContext.Current.CancellationToken.Register(buildManager.CancelAllSubmissions);
+
+            if (changeWaveEnabled)
+            {
+                BuildResult result = await Task.Run(() => buildManager.Build(parameters, request), TestContext.Current.CancellationToken);
+                result.OverallResult.ShouldBe(BuildResultCode.Success);
+                logger.Errors.ShouldBeEmpty();
+                logger.Warnings.ShouldBeEmpty();
+
+                // A single failed attempt to create the worker nodes, then the build continues without them.
+                launcher.LaunchCount.ShouldBeGreaterThan(0);
+                launcher.LaunchCount.ShouldBeLessThanOrEqualTo(QuickNodeProviderOutOfProc.Retries * (parameters.MaxNodeCount - 1));
+                BuildMessageEventArgs message = logger.BuildMessageEvents.Where(m => m.Message.Contains("-maxCpuCount:1")).ShouldHaveSingleItem();
+                message.Importance.ShouldBe(MessageImportance.High);
+            }
+            else
+            {
+                await Should.ThrowAsync<BuildAbortedException>(() => Task.Run(() => buildManager.Build(parameters, request), TestContext.Current.CancellationToken));
+                logger.Errors.ShouldContain(e => e.Code == "MSB4218");
+            }
+        }
+
+        [Fact(Timeout = 30_000)]
+        public async Task Build_WhenOutOfProcAffinityIsRequiredAfterFallback_FailsWithoutRunningInProc()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            string[] children = new string[3];
+            for (int i = 0; i < children.Length; i++)
+            {
+                children[i] = env.CreateFile($"child{i}.proj", """
+                    <Project>
+                        <Target Name="Build" />
+                    </Project>
+                    """).Path;
+            }
+
+            string isolatedProject = env.CreateFile("isolated.proj", """
+                <Project>
+                    <Target Name="Build">
+                        <Message Text="Isolation requirement ignored" Importance="High" />
+                    </Target>
+                </Project>
+                """).Path;
+            string projectFile = env.CreateFile("root.proj", $"""
+                <Project>
+                    <Target Name="Build">
+                        <MSBuild Projects="{string.Join(";", children)}" BuildInParallel="true" />
+                        <MSBuild Projects="{isolatedProject}" />
+                    </Target>
+                </Project>
+                """).Path;
+
+            ExitingNodeLauncher launcher = new();
+            using BuildManager buildManager = new();
+            IBuildComponentHost host = buildManager;
+            host.RegisterFactory(BuildComponentType.NodeLauncher, _ => launcher);
+            host.RegisterFactory(BuildComponentType.OutOfProcNodeProvider, _ => new QuickNodeProviderOutOfProc());
+            MockLogger logger = new(_output);
+            HostServices hostServices = new();
+            hostServices.SetNodeAffinity(isolatedProject, NodeAffinity.OutOfProc);
+            BuildParameters parameters = new()
+            {
+                AllowInProcNodeFallback = true,
+                MaxNodeCount = 4,
+                EnableNodeReuse = false,
+                HostServices = hostServices,
+                Loggers = [logger],
+            };
+            using CancellationTokenRegistration cancellation = TestContext.Current.CancellationToken.Register(buildManager.CancelAllSubmissions);
+
+            await Should.ThrowAsync<BuildAbortedException>(() => Task.Run(
+                () => buildManager.Build(parameters, new BuildRequestData(projectFile, new Dictionary<string, string>(), null, ["Build"], null)),
+                TestContext.Current.CancellationToken));
+
+            logger.Errors.ShouldHaveSingleItem().Code.ShouldBe("MSB4223");
+            logger.AssertLogDoesntContain("Isolation requirement ignored");
+            logger.BuildMessageEvents.Where(m => m.Message.Contains("-maxCpuCount:1")).ShouldHaveSingleItem();
+            launcher.LaunchCount.ShouldBeLessThanOrEqualTo(QuickNodeProviderOutOfProc.Retries * (parameters.MaxNodeCount - 1));
+        }
+
+        [Fact]
+        public void CreateNodes_WhenSomeConnectionsFailAndFallbackIsEnabled_ReturnsConnectedNodeAndLogsMessage()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            LimitListenerConnectionWait(env);
+            using PartlyWorkingNodeLauncher launcher = new(workingNodeId: 2);
+            MockLogger logger = new(_output);
+            ILoggingService loggingService = LoggingService.CreateLoggingService(LoggerMode.Synchronous, 1);
+            loggingService.RegisterLogger(logger);
+            TestComponentHost host = new(
+                new BuildParameters { AllowInProcNodeFallback = true, MaxNodeCount = 2, EnableNodeReuse = false },
+                loggingService,
+                launcher);
+            QuickNodeProviderOutOfProc provider = new(retries: 1, timeout: 3000);
+            provider.InitializeComponent(host);
+
+            IList<NodeInfo> nodes = provider.CreateNodes(nextNodeId: 2, launcher, CreateNodeConfiguration, numberOfNodesToCreate: 2);
+
+            nodes.ShouldHaveSingleItem().NodeId.ShouldBe(2);
+            logger.Errors.ShouldBeEmpty();
+            logger.Warnings.ShouldBeEmpty();
+            BuildMessageEventArgs message = logger.BuildMessageEvents.ShouldHaveSingleItem();
+            message.Importance.ShouldBe(MessageImportance.High);
+            message.Message.ShouldBe(ResourceUtilities.FormatResourceStringIgnoreCodeAndKeyword(
+                "ContinuingWithoutWorkerNodes",
+                1,
+                2,
+                ResourceUtilities.FormatResourceStringIgnoreCodeAndKeyword(
+                    "NodeConnectionFailedProcessExited",
+                    launcher.FailedProcessId,
+                    NamedPipeUtil.GetPlatformSpecificPipeName(launcher.FailedProcessId),
+                    new TimeoutException().Message.TrimEnd(),
+                    1)));
+            provider.ShutdownComponent();
+            loggingService.ShutdownComponent();
+        }
+
+        [Fact(Timeout = 30_000)]
+        public async Task Build_WhenTaskHostConnectionFails_LogsMSB4216WithReason()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            string projectFile = env.CreateFile("taskhost.proj", $"""
+                <Project>
+                    <UsingTask TaskName="{nameof(FallbackTestTask)}"
+                               AssemblyFile="{typeof(FallbackTestTask).Assembly.Location}"
+                               TaskFactory="TaskHostFactory" />
+                    <Target Name="Build">
+                        <{nameof(FallbackTestTask)} />
+                    </Target>
+                </Project>
+                """).Path;
+            ExitingNodeLauncher launcher = new();
+            using BuildManager buildManager = new();
+            IBuildComponentHost host = buildManager;
+            host.RegisterFactory(BuildComponentType.NodeLauncher, _ => launcher);
+            host.RegisterFactory(BuildComponentType.OutOfProcTaskHostNodeProvider, _ => new QuickNodeProviderOutOfProcTaskHost());
+            MockLogger logger = new(_output);
+            using CancellationTokenRegistration cancellation = TestContext.Current.CancellationToken.Register(buildManager.CancelAllSubmissions);
+
+            BuildResult result = await Task.Run(
+                () => buildManager.Build(
+                    new BuildParameters { AllowInProcNodeFallback = true, EnableNodeReuse = false, Loggers = [logger] },
+                    new BuildRequestData(projectFile, new Dictionary<string, string>(), null, ["Build"], null)),
+                TestContext.Current.CancellationToken);
+
+            result.OverallResult.ShouldBe(BuildResultCode.Failure);
+            BuildErrorEventArgs error = logger.Errors.Single(e => e.Code == "MSB4216");
+            error.Message.ShouldContain(ResourceUtilities.FormatResourceStringIgnoreCodeAndKeyword(
+                "NodeConnectionFailedProcessExited",
+                launcher.LastProcessId,
+                NamedPipeUtil.GetPlatformSpecificPipeName(launcher.LastProcessId),
+                new TimeoutException().Message.TrimEnd(),
+                ExitingNodeLauncher.ExitCode));
+            logger.BuildMessageEvents.ShouldNotContain(m => m.Message.Contains("-maxCpuCount:1"));
+        }
+
+        public sealed class FallbackTestTask : ITask
+        {
+            public IBuildEngine BuildEngine { get; set; }
+            public ITaskHost HostObject { get; set; }
+            public bool Execute() => throw new InvalidOperationException("The unreachable task host must not execute this task.");
         }
 
         /// <summary>
@@ -158,6 +373,15 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 NodeCreationRetries = retries;
                 TimeoutForNewNodeCreation = timeout;
                 NodeCreationParallelOptions = new ParallelOptions { MaxDegreeOfParallelism = maxParallelism };
+            }
+        }
+
+        private sealed class QuickNodeProviderOutOfProcTaskHost : NodeProviderOutOfProcTaskHost
+        {
+            public QuickNodeProviderOutOfProcTaskHost()
+            {
+                NodeCreationRetries = 1;
+                TimeoutForNewNodeCreation = 100;
             }
         }
 
@@ -290,7 +514,8 @@ namespace Microsoft.Build.UnitTests.BackEnd
         {
             public const int ExitCode = 42;
 
-            public int LaunchCount { get; private set; }
+            private int _launchCount;
+            public int LaunchCount => Volatile.Read(ref _launchCount);
 
             public int LastProcessId { get; private set; }
 
@@ -312,7 +537,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
 
                 Process process = Process.Start(startInfo);
                 process.WaitForExit();
-                LaunchCount++;
+                Interlocked.Increment(ref _launchCount);
                 LastProcessId = process.Id;
                 return process;
             }

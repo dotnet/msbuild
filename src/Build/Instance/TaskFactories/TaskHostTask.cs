@@ -384,6 +384,7 @@ namespace Microsoft.Build.BackEnd
                     bool wasNewlyCreated;
                     bool effectiveNodeReuse;
                     bool parameterConversionUnsupported;
+                    string connectionFailure;
 
                     lock (_taskHostLock)
                     {
@@ -405,7 +406,8 @@ namespace Microsoft.Build.BackEnd
                             out parameterConversionUnsupported,
                             out hostProcessId,
                             out wasNewlyCreated,
-                            out _taskHostConnection);
+                            out _taskHostConnection,
+                            out connectionFailure);
                     }
 
                     if (parameterConversionUnsupported)
@@ -448,16 +450,16 @@ namespace Microsoft.Build.BackEnd
                     }
                     else
                     {
-                        LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, null);
+                        LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, null, connectionFailure);
                     }
                 }
                 catch (BuildAbortedException ex)
                 {
-                    LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, ex);
+                    LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, ex, connectionFailure: null);
                 }
                 catch (NodeFailedToLaunchException e)
                 {
-                    LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, e);
+                    LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, e, connectionFailure: null);
                 }
             }
             finally
@@ -916,7 +918,7 @@ namespace Microsoft.Build.BackEnd
         /// Since we log that we weren't able to connect to the task host in a couple of different places,
         /// extract it out into a separate method.
         /// </summary>
-        private void LogErrorUnableToCreateTaskHost(HandshakeOptions requiredContext, string runtime, string architecture, Exception e)
+        private void LogErrorUnableToCreateTaskHost(HandshakeOptions requiredContext, string runtime, string architecture, Exception e, string connectionFailure)
         {
             string taskHostLocation = null;
 
@@ -942,7 +944,7 @@ namespace Microsoft.Build.BackEnd
 
             if (e == null)
             {
-                _taskLoggingContext.LogError(_taskLocation, "TaskHostAcquireFailed", _taskType.Type.Name, runtime, architecture, msbuildLocation);
+                _taskLoggingContext.LogError(_taskLocation, "TaskHostAcquireFailed", _taskType.Type.Name, runtime, architecture, msbuildLocation, connectionFailure ?? string.Empty);
             }
             else
             {
