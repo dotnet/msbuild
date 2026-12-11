@@ -55,6 +55,8 @@ namespace Microsoft.Build.BackEnd
 
         private TaskRegistration _registration;
 
+        private union TaskExecutionPlan(LoadedType, ExternalTaskPlan);
+
         private LoadedType? WorkerResolvedType => _registration is LoadedType loadedType ? loadedType : null;
 #nullable disable
 
@@ -386,7 +388,7 @@ namespace Microsoft.Build.BackEnd
             TaskEnvironment taskEnvironment)
         {
             // If the type was loaded via MetadataLoadContext, we MUST use TaskFactory since it didn't load any task assemblies in memory.
-            LoadedType loadedType = WorkerResolvedType;
+            LoadedType workerResolvedType = WorkerResolvedType;
             bool useTaskFactory = _registration switch
             {
                 LoadedType resolved => resolved.LoadedViaMetadataLoadContext,
@@ -412,14 +414,14 @@ namespace Microsoft.Build.BackEnd
 
             // Multi-threaded mode routing: Determine if non-thread-safe tasks need TaskHost isolation.
             if (!useTaskFactory
-                && loadedType?.Type is not null
+                && workerResolvedType?.Type is not null
                 && buildComponentHost?.BuildParameters?.MultiThreaded == true)
             {
                 bool needsTaskHost = _multiThreadableStatus switch
                 {
                     TaskRoutingMetadata.MultiThreadableStatus.Marked => false,
                     TaskRoutingMetadata.MultiThreadableStatus.Unmarked => true,
-                    _ => TaskRouter.NeedsTaskHostInMultiThreadedMode(loadedType.Type),
+                    _ => TaskRouter.NeedsTaskHostInMultiThreadedMode(workerResolvedType.Type),
                 };
 
                 if (needsTaskHost)
@@ -429,22 +431,13 @@ namespace Microsoft.Build.BackEnd
                 }
             }
 
-            taskLoggingContext?.TargetLoggingContext?.ProjectLoggingContext?.ProjectTelemetry?.AddTaskExecution(GetType().FullName, isTaskHost: useTaskFactory);
-
+            TaskExecutionPlan executionPlan;
             if (useTaskFactory)
             {
-                Assumed.NotNull(buildComponentHost);
-
                 mergedParameters = UpdateTaskHostParameters(mergedParameters);
                 mergedParameters = AddNetHostParamsIfNeeded(mergedParameters, getProperty);
 
-                // Launching with /nodeReuse:true keeps the task host alive after the task finishes,
-                // which improves performance for tasks that run multiple times in a build. An
-                // explicitly requested task host factory is deliberately excluded: customers use it
-                // for short lived tasks precisely so the process exits and releases its locks.
-                bool allowNodeReuse = !(_factoryIdentityParameters.TaskHostFactoryExplicitlyRequested ?? false);
-
-                ExternalTaskPlan taskPlan = _registration switch
+                ExternalTaskPlan externalPlan = _registration switch
                 {
                     TaskRegistration.Deferred deferred => PreparedExternalTaskPlan.FromRegistration(
                         mergedParameters,
@@ -455,8 +448,34 @@ namespace Microsoft.Build.BackEnd
                         resolved.Type,
                         resolved.Assembly.AssemblyLocation),
                 };
+                executionPlan = externalPlan;
+            }
+            else
+            {
+                Assumed.NotNull(workerResolvedType);
+                executionPlan = workerResolvedType;
+            }
 
-                TaskHostTask task = new(
+            taskLoggingContext?.TargetLoggingContext?.ProjectLoggingContext?.ProjectTelemetry?.AddTaskExecution(
+                GetType().FullName, isTaskHost: executionPlan is ExternalTaskPlan);
+
+            return executionPlan switch
+            {
+                ExternalTaskPlan external => CreateExternalTask(external),
+                LoadedType local => CreateLocalTask(local),
+            };
+
+            ITask CreateExternalTask(ExternalTaskPlan taskPlan)
+            {
+                Assumed.NotNull(buildComponentHost);
+
+                // Launching with /nodeReuse:true keeps the task host alive after the task finishes,
+                // which improves performance for tasks that run multiple times in a build. An
+                // explicitly requested task host factory is deliberately excluded: customers use it
+                // for short lived tasks precisely so the process exits and releases its locks.
+                bool allowNodeReuse = !(_factoryIdentityParameters.TaskHostFactoryExplicitlyRequested ?? false);
+
+                return new TaskHostTask(
                     taskLocation,
                     taskLoggingContext,
                     buildComponentHost,
@@ -470,11 +489,10 @@ namespace Microsoft.Build.BackEnd
                     hostServices,
                     scheduledNodeId,
                     taskEnvironment: taskEnvironment);
-                return task;
             }
-            else
+
+            ITask CreateLocalTask(LoadedType loadedType)
             {
-                Assumed.NotNull(loadedType);
 #if FEATURE_APPDOMAIN
                 AppDomain taskAppDomain = null;
 #endif

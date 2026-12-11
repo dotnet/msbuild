@@ -1725,12 +1725,7 @@ namespace Microsoft.Build.CommandLine
                 TaskHostExecutionSource executionSource;
                 if (taskConfiguration.ExecutionReference is TaskHostExecutionReference.Prepared preparedReference)
                 {
-                    if (!_preparedRemoteTasks.TryGet(preparedReference.Handle, out HostPreparedTask preparedTask))
-                    {
-                        throw new InvalidOperationException($"Prepared task handle {preparedReference.Handle} is not valid for this TaskHost session.");
-                    }
-
-                    executionSource = preparedTask;
+                    executionSource = _preparedRemoteTasks.GetForExecution(preparedReference.Handle);
                 }
                 else
                 {
