@@ -213,6 +213,12 @@ namespace Microsoft.Build.Tasks
         public bool UsePreserializedResources { get; set; } = false;
 
         /// <summary>
+        /// Gets or sets whether to allow processing resource files that are in the Internet or Restricted zone
+        /// or have the Mark of the Web.
+        /// </summary>
+        public bool AllowProcessOfUntrustedResourceFiles { get; set; } = false;
+
+        /// <summary>
         /// Additional inputs to the dependency checking done by this task. For example,
         /// the project and targets files typically should be inputs, so that if they are updated,
         /// all resources are regenerated.
@@ -937,7 +943,7 @@ namespace Microsoft.Build.Tasks
         }
 
 #if FEATURE_RESXREADER_LIVEDESERIALIZATION
-        private static readonly bool AllowMOTW = !NativeMethodsShared.IsWindows || (Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\.NETFramework\SDK", "AllowProcessOfUntrustedResourceFiles", null) is string allowUntrustedFiles && allowUntrustedFiles.Equals("true", StringComparison.OrdinalIgnoreCase));
+        internal static readonly bool AllowMOTW = !NativeMethodsShared.IsWindows || (Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\.NETFramework\SDK", "AllowProcessOfUntrustedResourceFiles", null) is string allowUntrustedFiles && allowUntrustedFiles.Equals("true", StringComparison.OrdinalIgnoreCase));
 
         private const uint ZoneInternet = 3;
 
@@ -945,6 +951,10 @@ namespace Microsoft.Build.Tasks
         // CLSID of the InternetSecurityManager coclass exported by urlmon.dll.
         // Not in the Win32 metadata, so it is hard-coded here.
         private static readonly Guid CLSID_InternetSecurityManager = new(0x7B8A2D94, 0x0AC9, 0x11D1, 0x89, 0x6C, 0x00, 0xC0, 0x4F, 0xB6, 0xBF, 0xC4);
+
+        // MUTZ_DONTUSECACHE (0x00001000) is not in Win32 metadata; bypasses urlmon's per-process zone cache
+        // so removing Mark of the Web takes effect immediately in long-lived MSBuild/Visual Studio processes.
+        private const uint MUTZ_DONTUSECACHE = 0x00001000;
 
         // Lazily-activated InternetSecurityManager COM object. Stored agile so the same
         // pointer can be reused from any thread within the build; one CoCreate per
@@ -965,7 +975,7 @@ namespace Microsoft.Build.Tasks
         }
 #else
             // If they are opted out, there's no work to do
-            if (AllowMOTW)
+            if (AllowMOTW || AllowProcessOfUntrustedResourceFiles)
             {
                 return false;
             }
@@ -995,7 +1005,7 @@ namespace Microsoft.Build.Tasks
             {
                 fixed (char* pPath = fullPath)
                 {
-                    mgr.Pointer->MapUrlToZone(new PCWSTR(pPath), &zone, 0).ThrowOnFailure();
+                    mgr.Pointer->MapUrlToZone(new PCWSTR(pPath), &zone, MUTZ_DONTUSECACHE).ThrowOnFailure();
                 }
             }
 
@@ -1015,7 +1025,7 @@ namespace Microsoft.Build.Tasks
                 // XML files are only dangerous if there are unrecognized objects in them
                 using FileStream stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.Read);
                 using StreamReader streamReader = new StreamReader(stream);
-                dangerous = ResourceFileContentsAreDangerous(streamReader);
+                dangerous = ResourceFileContentsAreDangerous(streamReader, usePreserializedResources: UsePreserializedResources && !ExecuteAsTool);
             }
 
             return dangerous;
@@ -1061,13 +1071,11 @@ namespace Microsoft.Build.Tasks
         /// separate (and free of the zone/COM machinery) so it can be unit-tested on all target frameworks.
         /// A resource is considered dangerous when a <c>data</c>/<c>metadata</c> element:
         /// <list type="bullet">
-        /// <item>has a <c>mimetype</c> attribute (an arbitrary object will be deserialized), or</item>
-        /// <item>has a <c>type</c> attribute referencing <c>ResXFileRef</c> (an external linked file will be read), or</item>
-        /// <item>has any other <c>type</c> attribute - only when ChangeWave 18.9 is enabled - because resolving the
-        /// type eventually calls <c>Type.GetType</c>, which can probe for assemblies on disk.</item>
+        /// <item>has a <c>mimetype</c> attribute when live deserialization is used (an arbitrary object will be deserialized), or</item>
+        /// <item>has a <c>type</c> attribute referencing <c>ResXFileRef</c> (an external linked file will be read).</item>
         /// </list>
         /// </remarks>
-        internal static bool ResourceFileContentsAreDangerous(TextReader textReader)
+        internal static bool ResourceFileContentsAreDangerous(TextReader textReader, bool usePreserializedResources = false)
         {
             // XML files are only dangerous if there are unrecognized objects in them.
             bool dangerous = false;
@@ -1083,30 +1091,23 @@ namespace Microsoft.Build.Tasks
                     {
                         string localName = reader.LocalName;
 
-                        // We only want to parse data nodes,
-                        // the mimetype attribute gives the serializer
-                        // that's requested.
+                        // We only want to parse data/metadata nodes.
                         if (localName.Equals("data") || localName.Equals("metadata"))
                         {
-                            if (reader["mimetype"] != null)
+                            // Preserialized resources do not deserialize objects at build time,
+                            // so mimetype is only dangerous during live deserialization.
+                            if (!usePreserializedResources && reader["mimetype"] is not null)
                             {
                                 dangerous = true;
                             }
                             else
                             {
-                                // ResXFileRef can reference external files
+                                // ResXFileRef can reference external files in both live and preserialized modes.
                                 string typeAttribute = reader["type"];
-                                if (typeAttribute != null)
+                                if (typeAttribute is not null &&
+                                    typeAttribute.IndexOf("ResXFileRef", StringComparison.OrdinalIgnoreCase) >= 0)
                                 {
-                                    if (typeAttribute.IndexOf("ResXFileRef", StringComparison.Ordinal) >= 0)
-                                    {
-                                        dangerous = true;
-                                    }
-                                    else if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_9))
-                                    {
-                                        // Require any typed entry on a "Mark of the web" to be unblocked by user
-                                        dangerous = true;
-                                    }
+                                    dangerous = true;
                                 }
                             }
                         }

@@ -12,6 +12,12 @@ using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
 using Microsoft.Build.Tasks;
 using Microsoft.Build.Utilities;
+#if FEATURE_RESXREADER_LIVEDESERIALIZATION && FEATURE_WINDOWSINTEROP
+using Microsoft.Win32.SafeHandles;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Storage.FileSystem;
+#endif
 using Shouldly;
 using Xunit;
 
@@ -4622,15 +4628,21 @@ namespace Microsoft.Build.UnitTests.GenerateResource_Tests
     }
 
     /// <summary>
-    /// Tests for the content-only portion of the Mark-of-the-Web trust check
-    /// (<see cref="GenerateResource.ResourceFileContentsAreDangerous(System.IO.TextReader)"/>).
-    /// These exercise the danger classification independently of the platform-specific zone/COM check,
-    /// so they run on all target frameworks.
+    /// Tests for the Mark-of-the-Web trust check in <see cref="GenerateResource"/>.
     /// </summary>
     public sealed class ResourceFileTrustTests
     {
-        private static bool IsDangerous(string resxContents)
-            => GenerateResource.ResourceFileContentsAreDangerous(new StringReader(resxContents));
+#if FEATURE_RESXREADER_LIVEDESERIALIZATION && FEATURE_WINDOWSINTEROP
+        private readonly ITestOutputHelper _output;
+
+        public ResourceFileTrustTests(ITestOutputHelper output)
+        {
+            _output = output;
+        }
+#endif
+
+        private static bool IsDangerous(string resxContents, bool usePreserializedResources = false)
+            => GenerateResource.ResourceFileContentsAreDangerous(new StringReader(resxContents), usePreserializedResources);
 
         [Fact]
         public void PlainStringEntryIsNotDangerous()
@@ -4643,57 +4655,193 @@ namespace Microsoft.Build.UnitTests.GenerateResource_Tests
         }
 
         [Fact]
-        public void MimetypeEntryIsDangerous()
+        public void MimetypeEntryIsDangerousOnlyForLiveDeserialization()
         {
             string resx = @"<root>
   <data name=""Blob"" mimetype=""application/x-microsoft.net.object.bytearray.base64""><value>AAAA</value></data>
 </root>";
 
-            IsDangerous(resx).ShouldBeTrue();
+            IsDangerous(resx, usePreserializedResources: false).ShouldBeTrue();
+            IsDangerous(resx, usePreserializedResources: true).ShouldBeFalse();
         }
 
-        [Fact]
-        public void ResXFileRefEntryIsDangerousEvenWhenWave18_9Disabled()
+        [Theory]
+        [InlineData("System.Resources.ResXFileRef, System.Windows.Forms")]
+        [InlineData("system.resources.resxfileref, System.Windows.Forms")]
+        public void ResXFileRefEntryIsDangerousInBothModes(string typeName)
         {
-            string resx = @"<root>
-  <data name=""Logo"" type=""System.Resources.ResXFileRef, System.Windows.Forms""><value>logo.txt;System.String, mscorlib</value></data>
+            string resx = $@"<root>
+  <data name=""Logo"" type=""{typeName}""><value>logo.txt;System.String, mscorlib</value></data>
 </root>";
 
-            // ResXFileRef detection is intentionally unconditional - it is not gated behind a ChangeWave -
-            // because it can trigger reading of an external linked file. Disable Wave18_9 to prove it still fires.
-            using TestEnvironment env = TestEnvironment.Create();
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_9.ToString());
-            ChangeWaves.ResetStateForTests();
-
-            IsDangerous(resx).ShouldBeTrue();
+            IsDangerous(resx, usePreserializedResources: false).ShouldBeTrue();
+            IsDangerous(resx, usePreserializedResources: true).ShouldBeTrue();
         }
 
         [Fact]
-        public void TypedEntryIsDangerousWhenWave18_9Enabled()
-        {
-            string resx = @"<root>
-  <data name=""Count"" type=""System.Int32, mscorlib""><value>42</value></data>
-</root>";
-
-            using TestEnvironment env = TestEnvironment.Create();
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", string.Empty);
-            ChangeWaves.ResetStateForTests();
-
-            IsDangerous(resx).ShouldBeTrue();
-        }
-
-        [Fact]
-        public void TypedEntryIsNotDangerousWhenWave18_9Disabled()
+        public void TypedNonFileRefEntryIsNotDangerous()
         {
             string resx = @"<root>
   <data name=""Count"" type=""System.Int32, mscorlib""><value>42</value></data>
+  <metadata name=""Form.Location"" type=""System.Drawing.Point, System.Drawing""><value>10, 20</value></metadata>
 </root>";
 
-            using TestEnvironment env = TestEnvironment.Create();
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_9.ToString());
-            ChangeWaves.ResetStateForTests();
-
-            IsDangerous(resx).ShouldBeFalse();
+            IsDangerous(resx, usePreserializedResources: false).ShouldBeFalse();
+            IsDangerous(resx, usePreserializedResources: true).ShouldBeFalse();
         }
+
+        [Fact]
+        public void MalformedXmlIsDangerous()
+        {
+            IsDangerous("<root><data").ShouldBeTrue();
+        }
+
+#if FEATURE_RESXREADER_LIVEDESERIALIZATION && FEATURE_WINDOWSINTEROP
+        private const string ResxHeaderXml = @"  <resheader name=""resmimetype""><value>text/microsoft-resx</value></resheader>
+  <resheader name=""version""><value>2.0</value></resheader>
+  <resheader name=""reader""><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name=""writer""><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>";
+
+        private static unsafe void WriteZoneIdentifier(string filePath, string content)
+        {
+            HANDLE handle = PInvoke.CreateFile(
+                filePath + ":Zone.Identifier",
+                (uint)FILE_ACCESS_RIGHTS.FILE_GENERIC_WRITE,
+                FILE_SHARE_MODE.FILE_SHARE_READ | FILE_SHARE_MODE.FILE_SHARE_WRITE | FILE_SHARE_MODE.FILE_SHARE_DELETE,
+                (Windows.Win32.Security.SECURITY_ATTRIBUTES?)null,
+                FILE_CREATION_DISPOSITION.CREATE_ALWAYS,
+                FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_NORMAL,
+                HANDLE.Null);
+            handle.ShouldNotBe(HANDLE.INVALID_HANDLE_VALUE);
+            using SafeFileHandle safeHandle = new((IntPtr)handle.Value, ownsHandle: true);
+            using FileStream fs = new(safeHandle, FileAccess.Write);
+            using StreamWriter writer = new(fs, Encoding.ASCII);
+            writer.Write(content);
+        }
+
+        private static void DeleteZoneIdentifier(string filePath)
+        {
+            HANDLE handle = PInvoke.CreateFile(
+                filePath + ":Zone.Identifier",
+                (uint)FILE_ACCESS_RIGHTS.DELETE,
+                FILE_SHARE_MODE.FILE_SHARE_READ | FILE_SHARE_MODE.FILE_SHARE_WRITE | FILE_SHARE_MODE.FILE_SHARE_DELETE,
+                (Windows.Win32.Security.SECURITY_ATTRIBUTES?)null,
+                FILE_CREATION_DISPOSITION.OPEN_EXISTING,
+                FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_DELETE_ON_CLOSE,
+                HANDLE.Null);
+            handle.ShouldNotBe(HANDLE.INVALID_HANDLE_VALUE);
+            PInvoke.CloseHandle(handle);
+        }
+
+        [WindowsFullFrameworkOnlyFact]
+        public void UntrustedResxAllowsOptOutAndImmediateUnblock()
+        {
+            if (GenerateResource.AllowMOTW)
+            {
+                return;
+            }
+
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder folder = env.CreateFolder();
+            string resxPath = Path.Combine(folder.Path, "Blocked.resx");
+            File.WriteAllText(Path.Combine(folder.Path, "linked.txt"), "Hello");
+            File.WriteAllText(
+                resxPath,
+                $@"<root>
+{ResxHeaderXml}
+  <data name=""Linked"" type=""System.Resources.ResXFileRef, System.Windows.Forms""><value>linked.txt;System.String, mscorlib</value></data>
+</root>");
+            WriteZoneIdentifier(resxPath, "[ZoneTransfer]\r\nZoneId=3\r\n");
+
+            // 1. Blocked by default with MSB3821 mentioning AllowProcessOfUntrustedResourceFiles.
+            GenerateResource blockedTask = Utilities.CreateTask(_output);
+            blockedTask.Sources = [new TaskItem(resxPath)];
+            blockedTask.OutputResources = [new TaskItem(Path.Combine(folder.Path, "Blocked.resources"))];
+            blockedTask.UseSourcePath = true;
+            blockedTask.Execute().ShouldBeFalse();
+            MockEngine engine = (MockEngine)blockedTask.BuildEngine;
+            engine.AssertLogContains("MSB3821");
+            engine.AssertLogContains("AllowProcessOfUntrustedResourceFiles");
+
+            // 2. Opting in via AllowProcessOfUntrustedResourceFiles succeeds even while ZoneId=3 remains.
+            GenerateResource optInTask = Utilities.CreateTask(_output);
+            optInTask.Sources = [new TaskItem(resxPath)];
+            optInTask.OutputResources = [new TaskItem(Path.Combine(folder.Path, "OptIn.resources"))];
+            optInTask.UseSourcePath = true;
+            optInTask.AllowProcessOfUntrustedResourceFiles = true;
+            optInTask.Execute().ShouldBeTrue();
+
+            // 3. Removing :Zone.Identifier takes effect immediately in the same process (MUTZ_DONTUSECACHE).
+            DeleteZoneIdentifier(resxPath);
+
+            GenerateResource unblockedTask = Utilities.CreateTask(_output);
+            unblockedTask.Sources = [new TaskItem(resxPath)];
+            unblockedTask.OutputResources = [new TaskItem(Path.Combine(folder.Path, "Unblocked.resources"))];
+            unblockedTask.UseSourcePath = true;
+            unblockedTask.Execute().ShouldBeTrue();
+        }
+
+        [WindowsFullFrameworkOnlyFact]
+        public void PrepareResourcesHonorsAllowProcessOfUntrustedResourceFilesProperty()
+        {
+            if (GenerateResource.AllowMOTW)
+            {
+                return;
+            }
+
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder folder = env.CreateFolder();
+            string resxPath = Path.Combine(folder.Path, "Blocked.resx");
+            File.WriteAllText(Path.Combine(folder.Path, "linked.txt"), "Hello");
+            File.WriteAllText(
+                resxPath,
+                $@"<root>
+{ResxHeaderXml}
+  <data name=""Linked"" type=""System.Resources.ResXFileRef, System.Windows.Forms""><value>linked.txt;System.String, mscorlib</value></data>
+</root>");
+            WriteZoneIdentifier(resxPath, "[ZoneTransfer]\r\nZoneId=3\r\n");
+
+            string projPath = Path.Combine(folder.Path, "test.csproj");
+            File.WriteAllText(
+                projPath,
+                $@"<Project DefaultTargets=""PrepareResources"">
+  <PropertyGroup>
+    <Configuration>Debug</Configuration>
+    <Platform>AnyCPU</Platform>
+    <AssemblyName>TestLib</AssemblyName>
+    <OutputType>Library</OutputType>
+    <TargetFrameworkVersion>{MSBuildConstants.StandardTestTargetFrameworkVersion}</TargetFrameworkVersion>
+    <OutputPath>bin\Debug\</OutputPath>
+    <IntermediateOutputPath>obj\Debug\</IntermediateOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include=""Blocked.resx"" />
+  </ItemGroup>
+  <Import Project=""$(MSBuildToolsPath)\Microsoft.CSharp.targets"" />
+</Project>");
+
+            using Microsoft.Build.Evaluation.ProjectCollection collection = new();
+            MockLogger failLogger = new(_output);
+            Microsoft.Build.Evaluation.Project blockedProject = new(
+                projPath,
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+                MSBuildConstants.CurrentToolsVersion,
+                collection);
+            blockedProject.Build("PrepareResources", [failLogger]).ShouldBeFalse();
+            failLogger.AssertLogContains("MSB3821");
+            failLogger.AssertLogContains("AllowProcessOfUntrustedResourceFiles");
+
+            MockLogger passLogger = new(_output);
+            Microsoft.Build.Evaluation.Project allowedProject = new(
+                projPath,
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["AllowProcessOfUntrustedResourceFiles"] = "true",
+                },
+                MSBuildConstants.CurrentToolsVersion,
+                collection);
+            allowedProject.Build("PrepareResources", [passLogger]).ShouldBeTrue();
+        }
+#endif
     }
 }
