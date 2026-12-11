@@ -74,6 +74,8 @@ internal partial class Expander<P, I>
 
     private readonly IFileSystem _fileSystem;
 
+    private readonly Func<string, string> _filePathAdjuster;
+
     private readonly LoggingContext _loggingContext;
 
     /// <summary>
@@ -152,6 +154,12 @@ internal partial class Expander<P, I>
         _metadata = metadata;
     }
 
+    internal Expander(IPropertyProvider<P> properties, IItemProvider<I> items, IMetadataTable metadata, IFileSystem fileSystem, LoggingContext loggingContext, Func<string, string> filePathAdjuster)
+        : this(properties, items, metadata, fileSystem, loggingContext)
+    {
+        _filePathAdjuster = filePathAdjuster;
+    }
+
     /// <summary>
     /// Creates an expander passing it some properties, items, and/or metadata to use.
     /// Any or all may be null.
@@ -173,10 +181,12 @@ internal partial class Expander<P, I>
         IMetadataTable metadata,
         IFileSystem fileSystem,
         EvaluationContext evaluationContext,
-        LoggingContext loggingContext)
+        LoggingContext loggingContext,
+        Func<string, string> filePathAdjuster)
         : this(properties, items, metadata, fileSystem, loggingContext)
     {
         EvaluationContext = evaluationContext;
+        _filePathAdjuster = filePathAdjuster;
     }
 
     /// <summary>
@@ -186,7 +196,7 @@ internal partial class Expander<P, I>
     /// <returns></returns>
     internal Expander<P, I> WithLoggingContext(LoggingContext loggingContext)
     {
-        return new Expander<P, I>(_properties, _items, _metadata, _fileSystem, EvaluationContext, loggingContext);
+        return new Expander<P, I>(_properties, _items, _metadata, _fileSystem, EvaluationContext, loggingContext, _filePathAdjuster);
     }
 
     /// <summary>
@@ -257,7 +267,7 @@ internal partial class Expander<P, I>
         string result = MetadataExpander.ExpandMetadataLeaveEscaped(expression, _metadata, options, elementLocation, _loggingContext);
         result = PropertyExpander.ExpandPropertiesLeaveEscaped(result, _properties, options, elementLocation, _propertiesUseTracker, _fileSystem);
         result = ItemExpander.ExpandItemVectorsIntoString(this, result, _items, options, elementLocation);
-        result = FileUtilities.MaybeAdjustFilePath(result);
+        result = MaybeAdjustFilePath(result);
 
         return result;
     }
@@ -286,6 +296,9 @@ internal partial class Expander<P, I>
         return ExpandIntoItemsLeaveEscaped(expression, (IItemFactory<I, TaskItem>)TaskItemFactory.Instance, options, elementLocation);
     }
 
+    private string MaybeAdjustFilePath(string value) =>
+        _filePathAdjuster == null ? FileUtilities.MaybeAdjustFilePath(value) : _filePathAdjuster(value);
+
     /// <summary>
     /// Expands embedded item metadata, properties, and embedded item lists (in that order) as specified in the provided options
     /// and produces a list of items of the type for which it was specialized.
@@ -308,7 +321,7 @@ internal partial class Expander<P, I>
 
         expression = MetadataExpander.ExpandMetadataLeaveEscaped(expression, _metadata, options, elementLocation);
         expression = PropertyExpander.ExpandPropertiesLeaveEscaped(expression, _properties, options, elementLocation, _propertiesUseTracker, _fileSystem);
-        expression = FileUtilities.MaybeAdjustFilePath(expression);
+        expression = MaybeAdjustFilePath(expression);
 
         List<T> result = new List<T>();
 
