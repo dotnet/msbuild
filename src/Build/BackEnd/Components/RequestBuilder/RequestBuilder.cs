@@ -1182,6 +1182,7 @@ namespace Microsoft.Build.BackEnd
                         new CheckLoggingContext(_nodeLoggingContext.LoggingService, new BuildEventContext(
                             _requestEntry.Request.SubmissionId,
                             _nodeLoggingContext.BuildEventContext.NodeId,
+                            BuildEventContext.InvalidEvaluationId,
                             _requestEntry.RequestConfiguration.ConfigurationId,
                             BuildEventContext.InvalidProjectContextId,
                             BuildEventContext.InvalidTargetId,

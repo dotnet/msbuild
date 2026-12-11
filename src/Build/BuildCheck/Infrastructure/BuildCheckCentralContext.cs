@@ -62,23 +62,28 @@ internal sealed class BuildCheckCentralContext
         }
     }
 
+    private readonly record struct RegisteredCallback<T>(
+        CheckWrapper CheckWrapper,
+        Action<BuildCheckDataContext<T>> Action)
+        where T : CheckData;
+
     private sealed class CallbackCollection<T>
         where T : CheckData
     {
         private readonly object _writeLock = new();
-        private (CheckWrapper, Action<BuildCheckDataContext<T>>)[] _callbacks = [];
+        private RegisteredCallback<T>[] _callbacks = [];
 
         internal bool HasActions => Volatile.Read(ref _callbacks).Length > 0;
 
-        internal (CheckWrapper, Action<BuildCheckDataContext<T>>)[] Snapshot => Volatile.Read(ref _callbacks);
+        internal RegisteredCallback<T>[] Snapshot => Volatile.Read(ref _callbacks);
 
         internal void Register(CheckWrapper check, Action<BuildCheckDataContext<T>> callback)
         {
             lock (_writeLock)
             {
-                (CheckWrapper, Action<BuildCheckDataContext<T>>)[] callbacks = _callbacks;
+                RegisteredCallback<T>[] callbacks = _callbacks;
                 Array.Resize(ref callbacks, callbacks.Length + 1);
-                callbacks[^1] = (check, callback);
+                callbacks[^1] = new RegisteredCallback<T>(check, callback);
                 Volatile.Write(ref _callbacks, callbacks);
             }
         }
@@ -87,10 +92,10 @@ internal sealed class BuildCheckCentralContext
         {
             lock (_writeLock)
             {
-                (CheckWrapper, Action<BuildCheckDataContext<T>>)[] callbacks = _callbacks;
-                if (callbacks.Any(callback => callback.Item1 == check))
+                RegisteredCallback<T>[] callbacks = _callbacks;
+                if (callbacks.Any(callback => callback.CheckWrapper == check))
                 {
-                    Volatile.Write(ref _callbacks, callbacks.Where(callback => callback.Item1 != check).ToArray());
+                    Volatile.Write(ref _callbacks, callbacks.Where(callback => callback.CheckWrapper != check).ToArray());
                 }
             }
         }
@@ -259,14 +264,14 @@ internal sealed class BuildCheckCentralContext
     {
         string projectFullPath = checkData.ProjectFilePath;
         List<CheckWrapper>? checksToRemove = null;
-        (CheckWrapper, Action<BuildCheckDataContext<T>>)[] callbacksSnapshot = registeredCallbacks.Snapshot;
+        RegisteredCallback<T>[] callbacksSnapshot = registeredCallbacks.Snapshot;
 
-        foreach (var checkCallback in callbacksSnapshot)
+        foreach (RegisteredCallback<T> checkCallback in callbacksSnapshot)
         {
             // Tracing - https://github.com/dotnet/msbuild/issues/9629 - we might want to account this entire block
             //  to the relevant check (with BuildCheckConfigurationEffective only the currently accounted part as being the 'core-execution' subspan)
 
-            CheckConfigurationEffective? commonConfig = checkCallback.Item1.CommonConfig;
+            CheckConfigurationEffective? commonConfig = checkCallback.CheckWrapper.CommonConfig;
             CheckConfigurationEffective[] configPerRule;
 
             if (commonConfig != null)
@@ -280,7 +285,7 @@ internal sealed class BuildCheckCentralContext
             }
             else
             {
-                configPerRule = _configurationProvider.GetMergedConfigurations(projectFullPath, checkCallback.Item1.Check);
+                configPerRule = _configurationProvider.GetMergedConfigurations(projectFullPath, checkCallback.CheckWrapper.Check);
                 if (configPerRule.All(c => !c.IsEnabled))
                 {
                     continue;
@@ -291,7 +296,7 @@ internal sealed class BuildCheckCentralContext
             // The decision and implementation depends on the outcome of the investigation tracked in:
             // https://github.com/orgs/dotnet/projects/373/views/1?pane=issue&itemId=57851137
             BuildCheckDataContext<T> context = new BuildCheckDataContext<T>(
-                checkCallback.Item1,
+                checkCallback.CheckWrapper,
                 checkContext,
                 configPerRule,
                 resultHandler,
@@ -299,20 +304,20 @@ internal sealed class BuildCheckCentralContext
 
             try
             {
-                checkCallback.Item2(context);
+                checkCallback.Action(context);
             }
             catch (Exception e)
             {
-                checkCallback.Item1.ReportFailure(EventsCreatorHelper.CreateWarningEventFromText(
+                checkCallback.CheckWrapper.ReportFailure(EventsCreatorHelper.CreateWarningEventFromText(
                     checkContext.BuildEventContext,
                     DiagnosticSubcategory.None,
                     warningCode: null,
                     helpKeyword: null,
                     ElementLocation.Create(projectFullPath),
-                    $"The check '{checkCallback.Item1.Check.FriendlyName}' threw an exception while executing a registered action with message: {e.Message}"), checkContext);
+                    $"The check '{checkCallback.CheckWrapper.Check.FriendlyName}' threw an exception while executing a registered action with message: {e.Message}"), checkContext);
 
                 checksToRemove = checksToRemove ?? new List<CheckWrapper>();
-                checksToRemove.Add(checkCallback.Item1);
+                checksToRemove.Add(checkCallback.CheckWrapper);
             }
         }
 

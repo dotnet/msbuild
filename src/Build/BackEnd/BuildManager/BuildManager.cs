@@ -1374,7 +1374,16 @@ namespace Microsoft.Build.Execution
                             // Some evaluations never execute. Preserve their diagnostics before loggers finish.
                             WaitForAllLoggingServiceEventsToBeProcessed();
                             var buildCheckProvider = _componentFactories.GetComponent<IBuildCheckManagerProvider>(BuildComponentType.BuildCheckManagerProvider);
-                            buildCheckProvider.Instance.FinalizeProcessing(new CheckLoggingContext(loggingService, BuildEventContext.Invalid));
+                            buildCheckProvider.Instance.FinalizeProcessing(new CheckLoggingContext(
+                                loggingService,
+                                new BuildEventContext(
+                                    BuildEventContext.InvalidSubmissionId,
+                                    Scheduler.InProcNodeId,
+                                    BuildEventContext.InvalidEvaluationId,
+                                    BuildEventContext.InvalidProjectInstanceId,
+                                    BuildEventContext.InvalidProjectContextId,
+                                    BuildEventContext.InvalidTargetId,
+                                    BuildEventContext.InvalidTaskId)));
                             WaitForAllLoggingServiceEventsToBeProcessed();
                         }
 

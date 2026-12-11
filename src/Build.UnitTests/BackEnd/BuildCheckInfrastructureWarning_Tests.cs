@@ -64,7 +64,7 @@ public class BuildCheckInfrastructureWarning_Tests(ITestOutputHelper output)
         host.GetComponent<ConfigCache>(BuildComponentType.ConfigCache).AddConfiguration(
             new BuildRequestConfiguration(2, request, request.ExplicitlySpecifiedToolsVersion));
         BuildEventContext started = service.LogProjectStarted(
-            new BuildEventContext(0, 2, 2, -1, -1, -1), 0, 2, BuildEventContext.Invalid,
+            new BuildEventContext(0, 2, BuildEventContext.InvalidEvaluationId, 2, -1, -1, -1), 0, 2, BuildEventContext.Invalid,
             project, "Build", [], [], evaluationId: 3);
         var evaluation = new BuildEventContext(started.SubmissionId, started.NodeId, 3,
             BuildEventContext.InvalidProjectInstanceId, BuildEventContext.InvalidProjectContextId, -1, -1);
