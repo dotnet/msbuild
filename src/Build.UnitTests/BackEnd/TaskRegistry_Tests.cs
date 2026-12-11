@@ -17,6 +17,7 @@ using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.FileSystem;
+using Microsoft.Build.UnitTests.Shared;
 using Microsoft.Build.Utilities;
 using Shouldly;
 using Xunit;
@@ -1312,6 +1313,29 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 exactMatchRequired: false, _targetLoggingContext, _elementLocation, isMultiThreadedBuild: true).ShouldNotBeNull();
 
             factory.TaskFactoryLoadedType.ShouldNotBeNull().Type.FullName.ShouldBe(registeredName);
+        }
+
+        [WindowsFullFrameworkOnlyFact]
+        public void NetTarTaskLookupDoesNotLoadOrLockSdkAssembly()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            const string taskName = "Microsoft.Build.Tasks.Untar";
+            string taskAssembly = env.CreateFile("Microsoft.Build.Tasks.Core.dll", string.Empty).Path;
+            string sdkTasks = Path.Combine(AppContext.BaseDirectory, "..", RunnerUtilities.LatestDotNetCoreForMSBuild, "Microsoft.Build.Tasks.Core.dll");
+            File.Copy(sdkTasks, taskAssembly, overwrite: true);
+
+            ProjectRootElement project = ProjectRootElement.Create();
+            ProjectUsingTaskElement registration = project.AddUsingTask(taskName, taskAssembly, null);
+            registration.Runtime = XMakeAttributes.MSBuildRuntimeValues.net;
+            TaskRegistry registry = CreateTaskRegistryAndRegisterTasks([registration]);
+
+            TaskFactoryWrapper factory = registry.GetRegisteredTask("Untar", _elementLocation.File, TaskHostParameters.Empty,
+                exactMatchRequired: false, _targetLoggingContext, _elementLocation, isMultiThreadedBuild: false).ShouldNotBeNull();
+
+            factory.TaskFactoryLoadedType.ShouldBeNull();
+            AppDomain.CurrentDomain.GetAssemblies().ShouldNotContain(assembly =>
+                !assembly.IsDynamic && string.Equals(assembly.Location, taskAssembly, StringComparison.OrdinalIgnoreCase));
+            using FileStream exclusiveAccess = File.Open(taskAssembly, FileMode.Open, System.IO.FileAccess.ReadWrite, FileShare.None);
         }
         #endregion
 

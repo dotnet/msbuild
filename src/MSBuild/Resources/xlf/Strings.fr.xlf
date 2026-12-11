@@ -1827,6 +1827,11 @@ Remarque : verbosité des enregistreurs d’événements de fichiers
       LOCALIZATION: The response file paths are printed on separate lines after this message.
     </note>
       </trans-unit>
+      <trans-unit id="PreparedTaskAssemblyChanged">
+        <source>The task assembly "{0}" changed after the TaskHost loaded it. Restart MSBuild to run the task with the new assembly.</source>
+        <target state="new">The task assembly "{0}" changed after the TaskHost loaded it. Restart MSBuild to run the task with the new assembly.</target>
+        <note>Detail in a task failure diagnostic. {0} is the path to the task assembly.</note>
+      </trans-unit>
       <trans-unit id="Process">
         <source>Process = "{0}"</source>
         <target state="translated">Processus = "{0}"</target>

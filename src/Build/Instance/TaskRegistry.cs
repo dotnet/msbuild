@@ -1247,7 +1247,7 @@ namespace Microsoft.Build.Execution
                             taskProjectFile,
                             isMultiThreadedBuild,
                             prepareForInvocation || deferTaskTypeLoad,
-                            assemblyMetadata);
+                            prepareForInvocation ? assemblyMetadata : null);
                         loadedType = registration is LoadedType workerResolved ? workerResolved : null;
                         factory = taskFactory;
                     }
