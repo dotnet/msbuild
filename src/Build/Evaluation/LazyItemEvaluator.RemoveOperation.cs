@@ -92,20 +92,23 @@ namespace Microsoft.Build.Evaluation
                 return _metadataSet.Contains(_matchOnMetadata.Select(m => item.GetMetadataValue(m)));
             }
 
-            public ImmutableHashSet<string>.Builder GetRemovedGlobs()
+            public ImmutableHashSet<string> AddRemovedGlobs(ImmutableHashSet<string> existingGlobs)
             {
-                var builder = ImmutableHashSet.CreateBuilder<string>();
-
-                if (!_conditionResult)
+                if (!_conditionResult || !HasGlobFragments)
                 {
-                    return builder;
+                    return existingGlobs;
                 }
 
-                var globs = _itemSpec.Fragments.OfType<GlobFragment>().Select(g => g.TextFragment);
+                ImmutableHashSet<string> result = existingGlobs;
+                for (int i = 0; i < _itemSpec.Fragments.Count; i++)
+                {
+                    if (_itemSpec.Fragments[i] is GlobFragment globFragment)
+                    {
+                        result = result.Add(globFragment.TextFragment);
+                    }
+                }
 
-                builder.UnionWith(globs);
-
-                return builder;
+                return result;
             }
         }
 

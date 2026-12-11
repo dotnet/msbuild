@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.BackEnd.Logging;
@@ -37,7 +36,7 @@ namespace Microsoft.Build.Evaluation
             public ICollection<I> GetItems(string itemType)
             {
                 return _itemsByType.TryGetValue(itemType, out LazyItemList items)
-                    ? items.GetMatchedItems(globsToIgnore: ImmutableHashSet<string>.Empty)
+                    ? items.GetMatchedItems()
                     : Array.Empty<I>();
             }
 
