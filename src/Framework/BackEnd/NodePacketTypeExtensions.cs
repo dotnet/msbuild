@@ -35,7 +35,7 @@ internal static class NodePacketTypeExtensions
     /// 6: Added explicit TaskHost lifetime actions and retained-connection cleanup acknowledgment.
     /// 7: Added console output forwarding from OOP TaskHost.
     /// 8: Added deferred task parameter conversion in .NET task hosts.
-    /// 9: Added TaskHost task preparation packets with tagged assembly references.
+    /// 9: Added host-owned task preparation and its complete configuration payload for .NET and CLR4 TaskHosts.
     /// 
     /// When incrementing this version, ensure compatibility with existing
     /// task hosts and update the corresponding deserialization logic.
@@ -62,7 +62,7 @@ internal static class NodePacketTypeExtensions
     public const byte TaskParameterConversionMinVersion = 8;
 
     /// <summary>
-    /// Minimum packet version that supports host-owned task preparation.
+    /// Minimum packet version that supports host-owned task preparation in external TaskHosts.
     /// </summary>
     public const byte TaskPreparationMinVersion = 9;
 
@@ -97,7 +97,10 @@ internal static class NodePacketTypeExtensions
         if (Handshake.IsHandshakeOptionEnabled(handshakeOptions, HandshakeOptions.TaskHost)
             && (Handshake.IsHandshakeOptionEnabled(handshakeOptions, HandshakeOptions.NET)
                 || (type == NodePacketType.NodeBuildComplete && negotiatedVersion >= TaskHostOwnershipMinVersion)
-                || (type == NodePacketType.TaskHostConsoleConfiguration && negotiatedVersion >= ConsoleOutputForwardingMinVersion)))
+                || (type == NodePacketType.TaskHostConsoleConfiguration && negotiatedVersion >= ConsoleOutputForwardingMinVersion)
+                || (!Handshake.IsHandshakeOptionEnabled(handshakeOptions, HandshakeOptions.CLR2)
+                    && (type == NodePacketType.TaskHostPrepareTaskRequest || type == NodePacketType.TaskHostConfiguration)
+                    && negotiatedVersion >= TaskPreparationMinVersion)))
         {
             extendedheader = (byte)((byte)type | ExtendedHeaderFlag);
             return true;

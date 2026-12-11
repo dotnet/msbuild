@@ -853,7 +853,7 @@ namespace Microsoft.Build.Execution
             /// </summary>
             private TaskFactoryWrapper _taskFactoryWrapperInstance;
 
-            private TaskFactoryWrapper _invocationNetTaskHostFactory;
+            private TaskFactoryWrapper _invocationPreparedTaskHostFactory;
 
             private bool _hasReadTaskAssemblyMetadata;
 
@@ -1193,11 +1193,11 @@ namespace Microsoft.Build.Execution
                     : null;
                 bool prepareForInvocation = (isAssemblyTaskFactory || isTaskHostFactory)
                     && hasTaskAssemblyReference
-                    && BackEnd.AssemblyTaskFactory.InvocationSelectsNetTaskHost(TaskFactoryParameters, taskIdentityParameters, assemblyMetadata)
+                    && BackEnd.AssemblyTaskFactory.InvocationSelectsPreparedTaskHost(TaskFactoryParameters, taskIdentityParameters, assemblyMetadata)
                     && canPrepareTask;
 
                 // One registration can serve both local and external invocations.
-                ref TaskFactoryWrapper cachedFactory = ref (prepareForInvocation ? ref _invocationNetTaskHostFactory : ref _taskFactoryWrapperInstance);
+                ref TaskFactoryWrapper cachedFactory = ref (prepareForInvocation ? ref _invocationPreparedTaskHostFactory : ref _taskFactoryWrapperInstance);
                 if (cachedFactory is null)
                 {
                     ITaskFactory factory = null;
@@ -1224,16 +1224,16 @@ namespace Microsoft.Build.Execution
                         AssemblyTaskFactory taskFactory = new AssemblyTaskFactory();
                         // Only the .NET TaskHost supports host-owned task preparation. On .NET Framework, an
                         // explicit Runtime="NET" selects that external host even with the default task factory.
-                        bool hasExplicitNetRuntime =
+                        bool hasExplicitPreparedRuntime =
                             TaskFactoryParameters.Runtime is not null
-                            && TaskFactoryParameters.Runtime.Equals(XMakeAttributes.MSBuildRuntimeValues.net, StringComparison.OrdinalIgnoreCase);
+                            && BackEnd.AssemblyTaskFactory.IsTaskHostPreparationEnabledForRuntime(TaskFactoryParameters.Runtime);
 #if NET
                         bool deferTaskTypeLoad =
                             hasTaskAssemblyReference
                             && isTaskHostFactory
-                            && (hasExplicitNetRuntime || TaskFactoryParameters.Runtime is null);
+                            && (hasExplicitPreparedRuntime || TaskFactoryParameters.Runtime is null);
 #else
-                        bool deferTaskTypeLoad = hasTaskAssemblyReference && hasExplicitNetRuntime;
+                        bool deferTaskTypeLoad = hasTaskAssemblyReference && hasExplicitPreparedRuntime;
 #endif
                         AssemblyTaskFactory.TaskRegistration registration = taskFactory.InitializeFactory(
                             taskFactoryLoadInfo,

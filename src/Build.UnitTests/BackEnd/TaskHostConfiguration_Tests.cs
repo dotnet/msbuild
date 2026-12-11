@@ -397,6 +397,49 @@ public class TaskHostConfiguration_Tests
             deserializedConfig.AppDomainSetup.GetConfigurationBytes().SequenceEqual(configBytes).ShouldBeTrue();
         }
     }
+
+    [Fact]
+    public void PreparedTaskConfigurationPreservesAppDomainSetup()
+    {
+        byte[] expectedConfigBytes = [1, 2, 3];
+        AppDomainSetup setup = new();
+        setup.SetConfigurationBytes(expectedConfigBytes);
+        TaskHostConfiguration config = new(
+            nodeId: 1,
+            startupDirectory: Directory.GetCurrentDirectory(),
+            buildProcessEnvironment: null,
+            culture: Thread.CurrentThread.CurrentCulture,
+            uiCulture: Thread.CurrentThread.CurrentUICulture,
+            hostServices: null,
+            appDomainSetup: setup,
+            lineNumberOfTask: 1,
+            columnNumberOfTask: 1,
+            projectFileOfTask: @"c:\my project\myproj.proj",
+            targetName: "TargetName",
+            projectFile: "proj.proj",
+            continueOnError: _continueOnErrorDefault,
+            taskName: "TaskName",
+            taskLocation: @"c:\MyTasks\MyTask.dll",
+            isTaskInputLoggingEnabled: false,
+            taskParameters: new Dictionary<string, object>(),
+            globalParameters: [],
+            warningsAsErrors: null,
+            warningsNotAsErrors: null,
+            warningsAsMessages: null,
+            executionReference: new TaskHostExecutionReference.Prepared(42));
+
+        ITranslator writeTranslator = TranslationHelpers.GetWriteTranslator();
+        writeTranslator.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion;
+        config.Translate(writeTranslator);
+
+        ITranslator readTranslator = TranslationHelpers.GetReadTranslator();
+        readTranslator.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion;
+        TaskHostConfiguration deserializedConfig =
+            (TaskHostConfiguration)TaskHostConfiguration.FactoryForDeserialization(readTranslator);
+
+        deserializedConfig.ExecutionReference.ShouldBe(new TaskHostExecutionReference.Prepared(42));
+        deserializedConfig.AppDomainSetup.GetConfigurationBytes().SequenceEqual(expectedConfigBytes).ShouldBeTrue();
+    }
 #endif
 
     /// <summary>
@@ -742,6 +785,10 @@ public class TaskHostConfiguration_Tests
         TaskHostConfiguration deserializedConfig =
             (TaskHostConfiguration)TaskHostConfiguration.FactoryForDeserialization(readTranslator);
         deserializedConfig.ExecutionReference.ShouldBe(new TaskHostExecutionReference.Prepared(42));
+#if FEATURE_APPDOMAIN
+        deserializedConfig.AppDomainSetup.ShouldNotBeNull();
+        deserializedConfig.AppDomainSetup.GetConfigurationBytes().ShouldBeNull();
+#endif
 
         TaskHostConfiguration legacyAtVersion9 = CreateConfigurationWithGlobalProperties(
             new Dictionary<string, string>(),

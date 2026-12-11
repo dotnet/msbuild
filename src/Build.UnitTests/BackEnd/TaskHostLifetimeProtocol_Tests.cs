@@ -95,6 +95,33 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
             HandshakeOptions.TaskHost, NodePacketType.TaskHostConfiguration, out _, version).ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(8, false)]
+    [InlineData(9, true)]
+    public void Clr4TaskPreparationUsesVersionedHeaders(byte version, bool extended)
+    {
+        NodePacketTypeExtensions.TaskPreparationMinVersion.ShouldBe((byte)9);
+        NodePacketTypeExtensions.TryCreateExtendedHeaderType(
+            HandshakeOptions.TaskHost, NodePacketType.TaskHostPrepareTaskRequest, out byte requestType, version).ShouldBe(extended);
+        NodePacketTypeExtensions.HasExtendedHeader(requestType).ShouldBe(extended);
+
+        NodePacketTypeExtensions.TryCreateExtendedHeaderType(
+            HandshakeOptions.TaskHost, NodePacketType.TaskHostConfiguration, out byte configurationType, version).ShouldBe(extended);
+        NodePacketTypeExtensions.HasExtendedHeader(configurationType).ShouldBe(extended);
+    }
+
+    [Fact]
+    public void Clr2TaskHostDoesNotUseTaskPreparationHeaders()
+    {
+        HandshakeOptions clr2TaskHost = HandshakeOptions.TaskHost | HandshakeOptions.CLR2;
+
+        NodePacketTypeExtensions.TryCreateExtendedHeaderType(
+            clr2TaskHost, NodePacketType.TaskHostPrepareTaskRequest, out _, NodePacketTypeExtensions.TaskPreparationMinVersion).ShouldBeFalse();
+        NodePacketTypeExtensions.TryCreateExtendedHeaderType(
+            clr2TaskHost, NodePacketType.TaskHostConfiguration, out _, NodePacketTypeExtensions.TaskPreparationMinVersion).ShouldBeFalse();
+    }
+
     [Fact]
     public void ClosingAnIdleConnectionStopsItsSender()
     {
@@ -235,24 +262,31 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(7)]
-    [InlineData(8)]
-    public void UnsupportedTaskPreparationDoesNotAttachOrSend(byte negotiatedPacketVersion)
+    [InlineData(true, 0)]
+    [InlineData(true, 7)]
+    [InlineData(true, 8)]
+    [InlineData(false, 0)]
+    [InlineData(false, 8)]
+    public void UnsupportedTaskPreparationDoesNotAttachOrSend(bool isNetHost, byte negotiatedPacketVersion)
     {
         using Process process = Process.GetCurrentProcess();
         using ControlledReadStream pipe = new();
         using ManualResetEventSlim terminated = new();
+        HandshakeOptions hostContext = HandshakeOptions.TaskHost;
+        if (isNetHost)
+        {
+            hostContext |= HandshakeOptions.NET;
+        }
+
         NodeProviderOutOfProcTaskHost provider = (NodeProviderOutOfProcTaskHost)NodeProviderOutOfProcTaskHost.CreateComponent(BuildComponentType.OutOfProcTaskHostNodeProvider);
         provider.InitializeComponent(new MockHost());
-        HandshakeOptions hostContext = HandshakeOptions.TaskHost | HandshakeOptions.NET;
         TaskHostNodeKey key = new(
             hostContext,
             1,
             LaunchIdentity: new TaskHostLaunchIdentity("host", string.Empty, string.Empty));
         NodeProviderOutOfProcBase.NodeContext context = new(
             1, process, pipe, provider, id => { provider.NodeContextTerminated(id); terminated.Set(); },
-            negotiatedPacketVersion, connectionPersistsAcrossBuilds: true);
+            negotiatedPacketVersion, hostContext, connectionPersistsAcrossBuilds: true);
         provider.NodeContextCreated(context, key);
         provider.TryAttachTaskHandler(context, new RecordingHandler()).ShouldBeTrue();
 

@@ -560,7 +560,25 @@ namespace Microsoft.Build.BackEnd
             if (TaskInstance is TaskHostTask { RequiresTaskPreparation: true } taskHostTask)
             {
                 taskHostTask.PrepareRemoteTask();
-                _ = taskHostTask.GetPreparedTaskDescriptor();
+                if (taskHostTask.TaskPreparationWasUnsupported)
+                {
+                    AssemblyTaskFactory assemblyTaskFactory = (AssemblyTaskFactory)_taskFactoryWrapper.TaskFactory;
+                    LoadedType fallbackLoadedType = assemblyTaskFactory.LoadTaskTypeForLegacyTaskHostFallback(
+                        taskHostTask.HostParameters,
+                        _taskLoggingContext.TargetLoggingContext,
+                        _taskLocation,
+                        _taskLocation.File);
+                    _taskFactoryWrapper = new TaskFactoryWrapper(
+                        assemblyTaskFactory,
+                        fallbackLoadedType,
+                        _taskName,
+                        _taskFactoryWrapper.FactoryIdentityParameters,
+                        _taskFactoryWrapper.Statistics);
+                }
+                else
+                {
+                    _ = taskHostTask.GetPreparedTaskDescriptor();
+                }
             }
 
             return true;
