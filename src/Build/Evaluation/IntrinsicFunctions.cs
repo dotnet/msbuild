@@ -508,8 +508,19 @@ namespace Microsoft.Build.Evaluation
             }
 #endif
 
-            return taskHostLocation != null && FileUtilities.FileExistsNoThrow(taskHostLocation);
+#if NET && FEATURE_NET35_TASKHOST
+            return IsTaskHostAvailable(taskHostLocation, desiredContext, FrameworkLocationHelper.IsDotNetFrameworkV35AvailableForTaskHost);
+#else
+            return taskHostLocation is not null && FileUtilities.FileExistsNoThrow(taskHostLocation);
+#endif
         }
+
+#if NET && FEATURE_NET35_TASKHOST
+        internal static bool IsTaskHostAvailable(string taskHostLocation, HandshakeOptions desiredContext, Func<bool> isClr2Available)
+            => taskHostLocation is not null
+                && FileUtilities.FileExistsNoThrow(taskHostLocation)
+                && (!Handshake.IsHandshakeOptionEnabled(desiredContext, HandshakeOptions.CLR2) || isClr2Available());
+#endif
 
         /// <summary>
         /// If the given path doesn't have a trailing slash then add one.
