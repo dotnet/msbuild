@@ -34,14 +34,14 @@ internal static class PropertyFunctionReceiver
     /// <remarks>
     /// <para>
     /// These are the value-like and text-processing types that common function chains flow through
-    /// (string and decimal operations, date math, globalization, regex results).
+    /// (string and decimal operations, date math, globalization, regex results, string comparison).
     /// </para>
     /// </remarks>
     // OSPlatform and the regex collections preserve existing ToString and match-indexing chains.
     // The collections expose no public methods to modify them; CopyTo writes to its destination array.
     private static readonly FrozenSet<Type> s_allowedReceivers = new[]
     {
-        typeof(string), typeof(decimal),
+        typeof(string), typeof(decimal), typeof(StringComparer),
         typeof(DateTime), typeof(DateTimeOffset), typeof(TimeSpan),
         typeof(Guid), typeof(Version), typeof(CultureInfo),
         typeof(Uri), typeof(OSPlatform),
@@ -96,23 +96,37 @@ internal static class PropertyFunctionReceiver
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <c>Regex.Match</c> returns the internal <c>MatchSparse</c> type for a pattern with sparse group numbers.
-    /// This method maps only that type to <see cref="Match"/>, so the policy and the binder use the public contract.
-    /// Virtual dispatch still runs the <c>MatchSparse</c> implementation.
+    /// Keep a directly supported receiver type. Otherwise, bind through the nearest public base type
+    /// with its own receiver policy, without crossing an assembly boundary. This covers framework
+    /// implementations such as sparse regex matches and string comparers without exposing members
+    /// specific to their runtime types.
     /// </para>
     /// <para>
-    /// All other types keep their runtime type. A new non-public subtype appears as rejected in the
-    /// receiver surface snapshots, so a reviewer can decide whether to bind it.
+    /// The public contract still determines which members are permitted. Subtyping alone grants
+    /// no access, and reflection roots are not a receiver policy.
     /// </para>
     /// </remarks>
     internal static Type GetBindingType(Type runtimeType)
-        => !runtimeType.IsVisible
-            && runtimeType.Assembly == typeof(Match).Assembly
-            && string.Equals(runtimeType.FullName, MatchSparseTypeName, StringComparison.Ordinal)
-                ? typeof(Match)
-                : runtimeType;
+    {
+        if (runtimeType == typeof(string) || runtimeType.IsValueType || runtimeType.IsArray
+            || IsFrameworkContract(runtimeType))
+        {
+            return runtimeType;
+        }
 
-    private const string MatchSparseTypeName = "System.Text.RegularExpressions.MatchSparse";
+        for (Type? baseType = runtimeType.BaseType; baseType is not null && baseType.Assembly == runtimeType.Assembly; baseType = baseType.BaseType)
+        {
+            if (baseType.IsVisible && IsFrameworkContract(baseType))
+            {
+                return baseType;
+            }
+        }
+
+        return runtimeType;
+    }
+
+    // FileSystemInfo uses its own restricted member policy on the concrete FileInfo/DirectoryInfo types.
+    private static bool IsFrameworkContract(Type type) => s_allowedReceivers.Contains(type);
 
     /// <summary>
     /// Returns <see langword="true"/> if an instance member named <paramref name="methodName"/> may
