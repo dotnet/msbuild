@@ -55,7 +55,7 @@ namespace Microsoft.Build.ProjectCache
 
         private bool _isVsScenario;
 
-        private bool _isDisposed;
+        private volatile bool _isDisposed;
 
         private record struct ProjectCachePlugin(
             string Name,
@@ -108,20 +108,40 @@ namespace Microsoft.Build.ProjectCache
         {
             EnsureNotDisposed();
 
+            // Register the plugins before returning, so that the graph is what initializes them.
+            // Otherwise the cache query of one of the graph's nodes can register a plugin first. That query has no graph:
+            // the plugin would be initialized with entry points and targets derived from that single build request.
+            HashSet<Lazy<Task<ProjectCachePlugin>>> plugins = [];
+            foreach (ProjectGraphNode node in projectGraph.ProjectNodes)
+            {
+                foreach (ProjectCacheDescriptor projectCacheDescriptor in GetProjectCacheDescriptors(node.ProjectInstance))
+                {
+                    plugins.Add(GetOrAddProjectCachePlugin(projectCacheDescriptor, projectGraph, buildRequestConfiguration: null, requestedTargets, cancellationToken));
+                }
+            }
+
+            if (plugins.Count == 0)
+            {
+                return;
+            }
+
             // Performing this in a Task.Run to break away from the main thread and prevent hangs
             Task.Run(
                 () =>
                 {
                     Parallel.ForEach(
-                        projectGraph.ProjectNodes,
+                        plugins,
                         s_parallelOptions,
-                        node =>
+                        plugin =>
                         {
-                            foreach (ProjectCacheDescriptor projectCacheDescriptor in GetProjectCacheDescriptors(node.ProjectInstance))
+                            // Once the build is cancelled, a plugin no one has started yet stays unstarted.
+                            if (cancellationToken.IsCancellationRequested)
                             {
-                                // Intentionally fire-and-forget to asynchronously initialize the plugin. Any exceptions will bubble up later when querying.
-                                _ = GetProjectCachePluginAsync(projectCacheDescriptor, projectGraph, buildRequestConfiguration: null, requestedTargets, cancellationToken);
+                                return;
                             }
+
+                            // Intentionally fire-and-forget to asynchronously initialize the plugin. Any exceptions will bubble up later when querying.
+                            _ = plugin.Value;
                         });
                 },
                 cancellationToken);
@@ -167,12 +187,51 @@ namespace Microsoft.Build.ProjectCache
             BuildRequestConfiguration? buildRequestConfiguration,
             ICollection<string> requestedTargets,
             CancellationToken cancellationToken)
+            => GetOrAddProjectCachePlugin(projectCacheDescriptor, projectGraph, buildRequestConfiguration, requestedTargets, cancellationToken).Value;
+
+        /// <summary>
+        /// Registers the plugin without initializing it. Whoever registers a plugin first decides what it is initialized with.
+        /// </summary>
+        [RequiresUnreferencedCode("Loads a project cache plugin assembly from disk and reflects over its types, which is incompatible with trimming.")]
+        private Lazy<Task<ProjectCachePlugin>> GetOrAddProjectCachePlugin(
+            ProjectCacheDescriptor projectCacheDescriptor,
+            ProjectGraph? projectGraph,
+            BuildRequestConfiguration? buildRequestConfiguration,
+            ICollection<string> requestedTargets,
+            CancellationToken cancellationToken)
             => _projectCachePlugins.GetOrAdd(
                 projectCacheDescriptor,
                 // The use of Lazy is because ConcurrentDictionary doesn't guarantee the value factory executes only once if there are multiple simultaneous callers,
                 // so this ensures that CreateAndInitializePluginAsync is only called exactly once.
-                descriptor => new Lazy<Task<ProjectCachePlugin>>(() => CreateAndInitializePluginAsync(descriptor, projectGraph, buildRequestConfiguration, requestedTargets, cancellationToken)))
-               .Value;
+                descriptor => new Lazy<Task<ProjectCachePlugin>>(() => StartPluginUnlessDisposed(descriptor, projectGraph, buildRequestConfiguration, requestedTargets, cancellationToken)));
+
+        /// <summary>
+        /// DisposeAsync forces the Lazy of every registered plugin, to end it. When DisposeAsync is the first to force it, the plugin
+        /// was never started: it is not started then. A plugin whose start already began is awaited and ended instead, since the
+        /// Lazy runs this only once.
+        /// </summary>
+        [RequiresUnreferencedCode("Loads a project cache plugin assembly from disk and reflects over its types, which is incompatible with trimming.")]
+        private Task<ProjectCachePlugin> StartPluginUnlessDisposed(
+            ProjectCacheDescriptor projectCacheDescriptor,
+            ProjectGraph? projectGraph,
+            BuildRequestConfiguration? buildRequestConfiguration,
+            ICollection<string> requestedTargets,
+            CancellationToken cancellationToken)
+        {
+            if (!_isDisposed)
+            {
+                return CreateAndInitializePluginAsync(projectCacheDescriptor, projectGraph, buildRequestConfiguration, requestedTargets, cancellationToken);
+            }
+
+            // No instance: DisposeAsync skips it, and a late query gets this exception.
+            string name = projectCacheDescriptor.PluginInstance?.GetType().Name ?? projectCacheDescriptor.PluginAssemblyPath ?? string.Empty;
+            var notStarted = ExceptionDispatchInfo.Capture(new ObjectDisposedException(nameof(ProjectCacheService)));
+#if FEATURE_REPORTFILEACCESSES
+            return Task.FromResult(new ProjectCachePlugin(name, PluginInstance: null, HandlerRegistration: null, notStarted));
+#else
+            return Task.FromResult(new ProjectCachePlugin(name, PluginInstance: null, notStarted));
+#endif
+        }
 
         private IEnumerable<ProjectCacheDescriptor> GetProjectCacheDescriptors(ProjectInstance projectInstance)
         {
