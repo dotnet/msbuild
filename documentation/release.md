@@ -23,6 +23,12 @@ Update this list when cutting or retiring a branch.
 
 Check Stable promotions and the published [LTSC baseline](https://learn.microsoft.com/visualstudio/releases/2026/servicing-vs) at each audit; confirm planned SDK deadlines at GA.
 
+## Servicing approval
+
+PRs targeting `vs*` branches need servicing approval before merging. The [add-servicing-consider-label](../.github/workflows/add-servicing-consider-label.yml) workflow labels new PRs `Servicing-consider`, except codeflow PRs from `dotnet-maestro` or `github-actions` and PRs that only change test projects. Backport PRs carry the `backport` label and are labeled.
+
+The `allowed-labels` check in [pr-analysis](../.github/workflows/pr-analysis.yml) fails while a PR has `Servicing-consider`, `Servicing-more-info`, `Servicing-rejected`, or `do-not-merge`. Once approved, replace `Servicing-consider` with `Servicing-approved`.
+
 ## How MSBuild releases flow into VS
 
 MSBuild is a **component** inserted into Visual Studio. VS ships monthly; MSBuild must branch and prepare its bits **before** VS is ready to take them.

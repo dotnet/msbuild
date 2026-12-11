@@ -1,0 +1,72 @@
+# Adapted from dotnet/sdk .github/workflows/add-servicing-consider-label.yml at
+# 3572593e44eb27035e2faa9a46a9d6c850de6b69:
+# https://github.com/dotnet/sdk/blob/3572593e44eb27035e2faa9a46a9d6c850de6b69/.github/workflows/add-servicing-consider-label.yml
+name: Add Servicing-consider Label to PRs
+
+on:
+  # Uses the trusted base-branch workflow; it does not check out or execute PR code,
+  # and its only write is adding a label through the GitHub API.
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+    branches:
+      - 'vs[0-9]*'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  add-servicing-label:
+    runs-on: ubuntu-latest
+    # Only run in the dotnet/msbuild repository
+    if: github.repository == 'dotnet/msbuild'
+
+    steps:
+      - name: Add Servicing-consider label if needed
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const prNumber = pr.number;
+
+            // Skip if the PR already has the Servicing-consider or Servicing-approved label
+            const labels = pr.labels.map(l => l.name);
+            if (labels.includes('Servicing-consider') || labels.includes('Servicing-approved')) {
+              console.log('PR already has a servicing label, skipping.');
+              return;
+            }
+
+            // Skip codeflow PRs (darc dependency and source-code updates). Backport PRs are
+            // also authored by a bot but carry the 'backport' label and still need approval.
+            const author = pr.user.login;
+            const codeflowBots = ['dotnet-maestro[bot]', 'github-actions[bot]', 'dotnet-maestro'];
+            const isBackport = labels.includes('backport');
+            if (codeflowBots.includes(author) && !isBackport) {
+              console.log(`Skipping codeflow PR authored by bot: ${author}`);
+              return;
+            }
+
+            // Fetch all changed files in the PR (paginated to handle large PRs)
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber,
+              per_page: 100
+            });
+
+            // Skip test-only PRs: all changed files are in test projects
+            const testPath = /^src\/([^\/]+\.(UnitTests|Tests)|UnitTests\.Shared)\//;
+            const isTestOnly = files.length > 0 && files.every(file => testPath.test(file.filename));
+
+            if (isTestOnly) {
+              console.log('PR only contains test changes, skipping.');
+              return;
+            }
+
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: prNumber,
+              labels: ['Servicing-consider']
+            });
+            console.log(`Added Servicing-consider label to PR #${prNumber}.`);
