@@ -11,6 +11,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Build.Construction;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Framework.Utilities;
@@ -1601,6 +1602,17 @@ namespace Microsoft.Build.BackEnd
 
                         break;
                     case NodeAffinity.OutOfProc:
+                        if (_outOfProcNodeCreationDisabled && _currentOutOfProcNodeCount == 0)
+                        {
+                            // Fallback must not override a host's explicit process isolation requirement.
+                            _componentHost.LoggingService.LogError(
+                                request.BuildRequest.BuildEventContext,
+                                ElementLocation.Empty,
+                                "UnableToCreateNode",
+                                NodeAffinity.OutOfProc.ToString("G"));
+                            throw new BuildAbortedException(ResourceUtilities.FormatResourceStringStripCodeAndKeyword("UnableToCreateNode", NodeAffinity.OutOfProc.ToString("G")));
+                        }
+
                         outOfProcNodesToCreate++;
                         requestsWithOutOfProcAffinity++;
                         break;
@@ -1683,11 +1695,10 @@ namespace Microsoft.Build.BackEnd
                 {
                     TraceScheduler($"Requesting creation of {outOfProcNodesToCreate} new node(s) satisfying affinity {NodeAffinity.OutOfProc}");
                     responses.Add(ScheduleResponse.CreateNewNodeResponse(NodeAffinity.OutOfProc, outOfProcNodesToCreate));
-                }
 
-                // We only want to submit one node creation request at a time -- as part of node creation we recursively re-request the scheduler
-                // to do more scheduling, so the other request will be dealt with soon enough.
-                return true;
+                    // Node creation recursively requests more scheduling, so issue only one request at a time.
+                    return true;
+                }
             }
 
             // If we haven't returned before now, we haven't asked that any new nodes be created.

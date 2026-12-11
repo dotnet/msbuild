@@ -165,7 +165,7 @@ namespace Microsoft.Build.BackEnd
         /// <summary>
         /// Constructor.
         /// </summary>
-        private NodeProviderOutOfProcTaskHost(bool processWide = false)
+        protected NodeProviderOutOfProcTaskHost(bool processWide = false)
         {
             _processWide = processWide;
         }
@@ -1134,8 +1134,8 @@ namespace Microsoft.Build.BackEnd
 
         /// <summary>
         /// Instantiates a new MSBuild or MSBuildTaskHost process acting as a child node.
+        /// Returns the last connection failure when no node connects.
         /// </summary>
-        /// <param name="connectionFailure">When the node could not be connected, a description of the last failed attempt, or null.</param>
         internal bool CreateNode(TaskHostNodeKey nodeKey, INodePacketFactory factory, NodeLaunchData nodeLaunchData, out string connectionFailure)
         {
             ArgumentNullException.ThrowIfNull(factory);
