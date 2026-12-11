@@ -18,6 +18,10 @@ using Microsoft.Build.Utilities;
 
 #nullable disable
 
+// The XAML rule's CommandLineTemplate, switch values, and AdditionalOptions are command-line text written by
+// the rule author or user, so this generator must emit raw text. XamlDataDrivenToolTask passes it on as one string.
+#pragma warning disable MSBuildTask0016
+
 namespace Microsoft.Build.Tasks.Xaml
 {
     /// <summary>

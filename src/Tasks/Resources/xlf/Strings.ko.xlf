@@ -499,6 +499,11 @@
         <target state="translated">MSB3071: A:에서 Z:까지 모든 드라이브 문자가 현재 사용 중입니다. 작업 디렉터리 "{0}"(UNC 경로 "{1}"로 확인됨)에 UNC 매핑이 필요하므로, "Exec" 작업에는 UNC 경로를 매핑할 수 있는 사용 가능한 드라이브 문자가 필요합니다. 하나 이상의 공유 리소스에서 연결을 끊어 사용 가능한 드라이브 문자를 만들거나 로컬 작업 디렉터리를 지정한 다음 이 명령을 다시 실행하세요.</target>
         <note>{StrBegin="MSB3071: "}LOCALIZATION: "Exec", "A:", and "Z:" should not be localized.</note>
       </trans-unit>
+      <trans-unit id="Exec.ArgumentListWithCommandProcessor">
+        <source>MSB3079: The "Exec" task cannot use "UseArgumentList" when "UseCommandProcessor" is true. Set "UseCommandProcessor" to false to run "Command" directly with "ArgumentList", or set "UseArgumentList" to false to run "Command" in a shell.</source>
+        <target state="new">MSB3079: The "Exec" task cannot use "UseArgumentList" when "UseCommandProcessor" is true. Set "UseCommandProcessor" to false to run "Command" directly with "ArgumentList", or set "UseArgumentList" to false to run "Command" in a shell.</target>
+        <note>{StrBegin="MSB3079: "}LOCALIZATION: "Exec", "UseArgumentList", "UseCommandProcessor", "Command", and "ArgumentList" should not be localized.</note>
+      </trans-unit>
       <trans-unit id="Exec.CommandExitedZeroWithErrors">
         <source>MSB3077: The command "{0}" exited with return value 0, but errors were detected during execution. ExitCode was set to -1.</source>
         <target state="translated">MSB3077: 명령 "{0}"이(가) 반환 값 0으로 종료되었지만 실행 중 오류가 감지되었습니다. ExitCode가 -1로 설정되었습니다.</target>

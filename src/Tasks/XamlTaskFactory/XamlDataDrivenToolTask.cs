@@ -265,7 +265,9 @@ namespace Microsoft.Build.Tasks.Xaml
         /// 2. Customizing the active switch list (overridden in derived classes)
         /// 3. Iterating through the list and appending switches
         /// </summary>
+#pragma warning disable MSBuildTask0015 // CommandLineGenerator builds the command line from rule templates as raw text, so argument boundaries are not known.
         protected override string GenerateResponseFileCommands()
+#pragma warning restore MSBuildTask0015
         {
             if (_skipResponseFileCommandGeneration)
             {
@@ -455,7 +457,9 @@ namespace Microsoft.Build.Tasks.Xaml
         /// <summary>
         /// Generate the command line if it is less than 32k.
         /// </summary>
+#pragma warning disable MSBuildTask0015 // CommandLineGenerator builds the command line from rule templates as raw text, so argument boundaries are not known.
         protected override string GenerateCommandLineCommands()
+#pragma warning restore MSBuildTask0015
         {
             // If the command is too long, it will most likely fail. The command line
             // arguments passed into any process cannot exceed 32768 characters, but

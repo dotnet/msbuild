@@ -1,0 +1,5 @@
+is_global = true
+global_level = 100
+
+# Used with /p:BuildAnalyzer=true to audit all built-in tasks for multithreaded-execution safety.
+msbuild_task_analyzer.run_mt_analyzers_on_all_tasks = true

@@ -292,11 +292,15 @@
   <!--
         The Utilities message bucket is: MSB6001 - MSB6200
 
-        Next message code should be MSB6013
+        Next message code should be MSB6014
 
         Some unused codes which can also be reused (because their messages were deleted, and UE hasn't indexed the codes yet):
             <none>
 
         Don't forget to update this comment after using a new code.
   -->
+  <data name="ToolTask.CommandProcessorArgumentLineBreak" xml:space="preserve">
+    <value>MSB6013: A ToolTask argument contains a line break, which cannot be passed through cmd.exe when UseCommandProcessor is true. Remove the line break or set UseCommandProcessor to false.</value>
+    <comment>{StrBegin="MSB6013: "} ToolTask, cmd.exe, and UseCommandProcessor are API or program names and must not be translated.</comment>
+  </data>
 </root>

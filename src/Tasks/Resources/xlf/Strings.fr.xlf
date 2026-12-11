@@ -499,6 +499,11 @@
         <target state="translated">MSB3071: Toutes les lettres de lecteur de A: à Z: sont actuellement utilisées. Étant donné que le répertoire de travail « {0} » (résolu en chemin UNC « {1} ») nécessite un mappage UNC, la tâche « Exec » requiert une lettre de lecteur libre pour y mapper le chemin UNC. Déconnectez-vous d'une ou de plusieurs ressources partagées pour libérer des lettres de lecteur ou spécifiez un répertoire de travail local avant de réexécuter cette commande.</target>
         <note>{StrBegin="MSB3071: "}LOCALIZATION: "Exec", "A:", and "Z:" should not be localized.</note>
       </trans-unit>
+      <trans-unit id="Exec.ArgumentListWithCommandProcessor">
+        <source>MSB3079: The "Exec" task cannot use "UseArgumentList" when "UseCommandProcessor" is true. Set "UseCommandProcessor" to false to run "Command" directly with "ArgumentList", or set "UseArgumentList" to false to run "Command" in a shell.</source>
+        <target state="new">MSB3079: The "Exec" task cannot use "UseArgumentList" when "UseCommandProcessor" is true. Set "UseCommandProcessor" to false to run "Command" directly with "ArgumentList", or set "UseArgumentList" to false to run "Command" in a shell.</target>
+        <note>{StrBegin="MSB3079: "}LOCALIZATION: "Exec", "UseArgumentList", "UseCommandProcessor", "Command", and "ArgumentList" should not be localized.</note>
+      </trans-unit>
       <trans-unit id="Exec.CommandExitedZeroWithErrors">
         <source>MSB3077: The command "{0}" exited with return value 0, but errors were detected during execution. ExitCode was set to -1.</source>
         <target state="translated">MSB3077: la commande « {0} » s’est terminée avec une valeur de retour 0, mais des erreurs ont été détectées lors de l’exécution. ExitCode a été défini sur -1.</target>

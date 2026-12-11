@@ -32,6 +32,11 @@
         <target state="translated">Il file è bloccato da: "{0}"</target>
         <note />
       </trans-unit>
+      <trans-unit id="ToolTask.CommandProcessorArgumentLineBreak">
+        <source>MSB6013: A ToolTask argument contains a line break, which cannot be passed through cmd.exe when UseCommandProcessor is true. Remove the line break or set UseCommandProcessor to false.</source>
+        <target state="new">MSB6013: A ToolTask argument contains a line break, which cannot be passed through cmd.exe when UseCommandProcessor is true. Remove the line break or set UseCommandProcessor to false.</target>
+        <note>{StrBegin="MSB6013: "} ToolTask, cmd.exe, and UseCommandProcessor are API or program names and must not be translated.</note>
+      </trans-unit>
       <trans-unit id="ToolTask.CommandTooLong">
         <source>MSB6002: The command-line for the "{0}" task is too long. Command-lines longer than 32000 characters are likely to fail. Try reducing the length of the command-line by breaking down the call to "{0}" into multiple calls with fewer parameters per call.</source>
         <target state="translated">MSB6002: la riga di comando per l'attività "{0}" è troppo lunga. Le righe di comando superiori a 32.000 caratteri possono generare errori. Provare a ridurre la lunghezza della riga di comando suddividendo la chiamata a "{0}" in più chiamate contenenti un numero inferiore di parametri.</target>

@@ -1,0 +1,19 @@
+is_global = true
+global_level = 100
+
+# Default builds enforce only the ToolTask command-line rules. The multithreaded-task rules have known
+# findings in built-in tasks; pass /p:BuildAnalyzer=true to report them.
+dotnet_diagnostic.MSBuildTask0001.severity = none
+dotnet_diagnostic.MSBuildTask0002.severity = none
+dotnet_diagnostic.MSBuildTask0003.severity = none
+dotnet_diagnostic.MSBuildTask0004.severity = none
+dotnet_diagnostic.MSBuildTask0005.severity = none
+dotnet_diagnostic.MSBuildTask0006.severity = none
+dotnet_diagnostic.MSBuildTask0007.severity = none
+dotnet_diagnostic.MSBuildTask0008.severity = none
+dotnet_diagnostic.MSBuildTask0009.severity = none
+dotnet_diagnostic.MSBuildTask0010.severity = none
+dotnet_diagnostic.MSBuildTask0011.severity = none
+dotnet_diagnostic.MSBuildTask0012.severity = none
+dotnet_diagnostic.MSBuildTask0013.severity = none
+dotnet_diagnostic.MSBuildTask0014.severity = none

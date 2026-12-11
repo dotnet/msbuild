@@ -473,6 +473,108 @@ namespace Microsoft.Build.UnitTests
             }
         }
 
+        [Fact]
+        public void TryGetArgumentsReturnsEachValueAsOneArgument()
+        {
+            CommandLineBuilder c = new CommandLineBuilder();
+            c.AppendSwitch("/nologo");
+            c.AppendSwitchIfNotNull("/out:", @"C:\a b\out.dll");
+            c.AppendSwitchIfNotNull("/dir:", @"C:\a b\");
+            c.AppendSwitchIfNotNull("/define:", "x\u00e9y");
+            c.AppendFileNameIfNotNull(@"C:\src files\a.cs");
+            c.AppendFileNameIfNotNull("-x");
+
+            c.TryGetArguments(out string[] arguments).ShouldBeTrue();
+            arguments.ShouldBe(
+            [
+                "/nologo",
+                @"/out:C:\a b\out.dll",
+                @"/dir:C:\a b\",
+                "/define:x\u00e9y",
+                FileUtilities.FixFilePath(@"C:\src files\a.cs"),
+                "." + Path.DirectorySeparatorChar + "-x"
+            ]);
+        }
+
+        [Fact]
+        public void TryGetArgumentsSplitsOnWhitespaceDelimiter()
+        {
+            CommandLineBuilder c = new CommandLineBuilder();
+            c.AppendSwitchIfNotNull("/r:", ["a b.dll", "c.dll"], ",");
+            c.AppendFileNamesIfNotNull(["d e.cs", "f.cs"], " ");
+
+            c.TryGetArguments(out string[] arguments).ShouldBeTrue();
+            arguments.ShouldBe(["/r:a b.dll,c.dll", "d e.cs", "f.cs"]);
+        }
+
+        [Fact]
+        public void TryGetArgumentsAcceptsSafeUnquotedText()
+        {
+            CommandLineBuilder c = new CommandLineBuilder();
+            c.AppendTextUnquoted("/a");
+            c.AppendTextUnquoted(" ");
+            c.AppendTextUnquoted("/b");
+
+            c.TryGetArguments(out string[] arguments).ShouldBeTrue();
+            arguments.ShouldBe(["/a", "/b"]);
+        }
+
+        [Theory]
+        [InlineData("/a /b")]
+        [InlineData("\"quoted\"")]
+        public void TryGetArgumentsFailsForUnquotedTextWithBoundaries(string text)
+        {
+            CommandLineBuilder c = new CommandLineBuilder();
+            c.AppendSwitch("/x");
+            c.AppendTextUnquoted(text);
+
+            c.TryGetArguments(out string[] arguments).ShouldBeFalse();
+            arguments.ShouldBeNull();
+        }
+
+        [Fact]
+        public void TryGetArgumentsFailsWhenCommandLineIsChangedDirectly()
+        {
+            DirectCommandLineBuilder c = new DirectCommandLineBuilder();
+            c.AppendSwitch("/x");
+            c.AppendDirectly("y z");
+
+            c.TryGetArguments(out string[] _).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void TryGetArgumentsFailsWhenCommandLineIsModifiedWithoutChangingItsLength()
+        {
+            DirectCommandLineBuilder c = new DirectCommandLineBuilder();
+            c.AppendSwitch("/x");
+            c.ModifyDirectlyWithoutChangingLength();
+
+            c.TryGetArguments(out string[] _).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void TryGetArgumentsFailsForNewLineSeparator()
+        {
+            CommandLineBuilder c = new CommandLineBuilder(quoteHyphensOnCommandLine: false, useNewLineSeparator: true);
+            c.AppendSwitch("/x");
+
+            c.TryGetArguments(out string[] _).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void TryGetArgumentsReturnsEmptyArrayForEmptyBuilder()
+        {
+            new CommandLineBuilder().TryGetArguments(out string[] arguments).ShouldBeTrue();
+            arguments.ShouldBeEmpty();
+        }
+
+        private sealed class DirectCommandLineBuilder : CommandLineBuilder
+        {
+            internal void AppendDirectly(string text) => CommandLine.Append(text);
+
+            internal void ModifyDirectlyWithoutChangingLength() => CommandLine[1] = 'y';
+        }
+
         /// <summary>
         /// Test the else of VerifyThrowNOEmbeddedDouble quotes where the switch name is not empty or null
         /// </summary>

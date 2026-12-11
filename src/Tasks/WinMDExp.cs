@@ -205,6 +205,9 @@ namespace Microsoft.Build.Tasks
 
         protected internal override void AddResponseFileCommands(CommandLineBuilderExtension commandLine)
         {
+            // UseNewLineSeparatorInResponseFile puts each argument on its own line, and winmdexp.exe reads
+            // each line as one argument, so values with spaces don't need quotes.
+#pragma warning disable MSBuildTask0016 // Line-delimited response file.
             commandLine.AppendSwitchUnquotedIfNotNull("/d:", OutputDocumentationFile);
             commandLine.AppendSwitchUnquotedIfNotNull("/md:", InputDocumentationFile);
             commandLine.AppendSwitchUnquotedIfNotNull("/mp:", InputPDBFile);
@@ -233,6 +236,7 @@ namespace Microsoft.Build.Tasks
             // There is no public method to add unquoted text that includes a separator.  Calling this method with String.Empty adds a separator
             // and the unquoted text and no parameter.
             commandLine.AppendSwitchUnquotedIfNotNull(WinMDModule, String.Empty);
+#pragma warning restore MSBuildTask0016
             base.AddResponseFileCommands(commandLine);
         }
 
