@@ -1315,8 +1315,10 @@ namespace Microsoft.Build.UnitTests.BackEnd
             factory.TaskFactoryLoadedType.ShouldNotBeNull().Type.FullName.ShouldBe(registeredName);
         }
 
-        [WindowsFullFrameworkOnlyFact]
-        public void NetTarTaskLookupDoesNotLoadOrLockSdkAssembly()
+        [WindowsFullFrameworkOnlyTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void NetTarTaskLookupDoesNotLoadOrLockSdkAssembly(bool useTaskHostFactory)
         {
             using TestEnvironment env = TestEnvironment.Create(_output);
             const string taskName = "Microsoft.Build.Tasks.Untar";
@@ -1324,9 +1326,40 @@ namespace Microsoft.Build.UnitTests.BackEnd
             string sdkTasks = Path.Combine(AppContext.BaseDirectory, "..", RunnerUtilities.LatestDotNetCoreForMSBuild, "Microsoft.Build.Tasks.Core.dll");
             File.Copy(sdkTasks, taskAssembly, overwrite: true);
 
+            string legacyWorkerContract = Path.Combine(AppContext.BaseDirectory, "LegacyWorkerContract");
+            string legacyFramework = Path.Combine(legacyWorkerContract, "Microsoft.Build.Framework.dll");
+            string legacyUtilities = Path.Combine(legacyWorkerContract, "Microsoft.Build.Utilities.Core.dll");
+            Dictionary<string, string> resolverPaths = new(StringComparer.OrdinalIgnoreCase);
+            // Reproduce #15824: the old worker contracts win while MetadataLoadContext inspects new SDK tasks.
+            foreach (string path in Directory.GetFiles(Path.GetDirectoryName(sdkTasks), "*.dll")
+                .Concat(Directory.GetFiles(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(), "*.dll")))
+            {
+                resolverPaths[Path.GetFileName(path)] = path;
+            }
+
+            resolverPaths[Path.GetFileName(legacyFramework)] = legacyFramework;
+            resolverPaths[Path.GetFileName(legacyUtilities)] = legacyUtilities;
+            using (MetadataLoadContext metadataContext = new(
+                new PathAssemblyResolver(resolverPaths.Values),
+                typeof(object).Assembly.GetName().Name))
+            {
+                Assembly oldFramework = metadataContext.LoadFromAssemblyPath(legacyFramework);
+                oldFramework.GetType("Microsoft.Build.Utilities.TaskLoggingHelper", throwOnError: false).ShouldBeNull();
+
+                Type taskType = metadataContext.LoadFromAssemblyPath(sdkTasks)
+                    .GetType(taskName, throwOnError: true)
+                    .ShouldNotBeNull();
+                Should.Throw<TypeLoadException>(() => taskType.GetProperties(BindingFlags.Instance | BindingFlags.Public));
+            }
+
             ProjectRootElement project = ProjectRootElement.Create();
             ProjectUsingTaskElement registration = project.AddUsingTask(taskName, taskAssembly, null);
             registration.Runtime = XMakeAttributes.MSBuildRuntimeValues.net;
+            if (useTaskHostFactory)
+            {
+                registration.TaskFactory = "TaskHostFactory";
+            }
+
             TaskRegistry registry = CreateTaskRegistryAndRegisterTasks([registration]);
 
             TaskFactoryWrapper factory = registry.GetRegisteredTask("Untar", _elementLocation.File, TaskHostParameters.Empty,

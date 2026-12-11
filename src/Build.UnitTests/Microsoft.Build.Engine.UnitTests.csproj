@@ -118,6 +118,13 @@
   <ItemGroup Label="TestAssests" Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'">
     <ProjectReference Include=".\TestAssets\ExampleFrameworkTask\ExampleTaskX64\ExampleTaskX64.csproj" />
     <ProjectReference Include=".\TestAssets\ExampleFrameworkTask\ExampleTaskX86\ExampleTaskX86.csproj" />
+    <!-- Preserve pre-18.14 contracts to reproduce the MetadataLoadContext failure from #15824. -->
+    <None Include="$(NuGetPackageRoot)microsoft.build.framework\17.14.28\lib\net472\Microsoft.Build.Framework.dll"
+          Link="LegacyWorkerContract\Microsoft.Build.Framework.dll"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)microsoft.build.utilities.core\17.14.28\lib\net472\Microsoft.Build.Utilities.Core.dll"
+          Link="LegacyWorkerContract\Microsoft.Build.Utilities.Core.dll"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

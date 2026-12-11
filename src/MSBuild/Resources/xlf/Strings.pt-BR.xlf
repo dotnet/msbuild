@@ -1997,6 +1997,11 @@ arquivo de resposta.
         <target state="translated">O parâmetro de saída "{0}" continha {1} elemento(s) nulo(s) que foram filtrados.</target>
         <note>LOCALIZATION: {0} is the name of the task output parameter, {1} is the count of null elements filtered.</note>
       </trans-unit>
+      <trans-unit id="TaskHostPreparationFailureDetails">
+        <source>The TaskHost with runtime "{0}" could not prepare the task. {1}</source>
+        <target state="new">The TaskHost with runtime "{0}" could not prepare the task. {1}</target>
+        <note>{0} is an MSBuild runtime identifier and should not be translated. {1} is the original error message reported by the TaskHost.</note>
+      </trans-unit>
       <trans-unit id="TerminalLoggerNotUsedAutomated">
         <source>Terminal Logger was not used because it was detected that the build is running in an automated environment.</source>
         <target state="translated">O Agente de Terminal não foi usado porque foi detectado que a compilação está em execução em um ambiente automatizado.</target>

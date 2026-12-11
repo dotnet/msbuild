@@ -1995,6 +1995,11 @@
         <target state="translated">Выходной параметр задачи "{0}" содержал элементы null ({1}), которые были отфильтрованы.</target>
         <note>LOCALIZATION: {0} is the name of the task output parameter, {1} is the count of null elements filtered.</note>
       </trans-unit>
+      <trans-unit id="TaskHostPreparationFailureDetails">
+        <source>The TaskHost with runtime "{0}" could not prepare the task. {1}</source>
+        <target state="new">The TaskHost with runtime "{0}" could not prepare the task. {1}</target>
+        <note>{0} is an MSBuild runtime identifier and should not be translated. {1} is the original error message reported by the TaskHost.</note>
+      </trans-unit>
       <trans-unit id="TerminalLoggerNotUsedAutomated">
         <source>Terminal Logger was not used because it was detected that the build is running in an automated environment.</source>
         <target state="translated">Средство ведения журнала терминалов не использовалось, так как было обнаружено, что сборка выполняется в автоматизированной среде.</target>

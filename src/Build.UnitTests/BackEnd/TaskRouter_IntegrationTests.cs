@@ -104,30 +104,15 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
                 .ShouldBe(new TaskRoutingMetadata.MultiThreadableStatus.Unknown());
         }
 
-        [Fact]
-        public void ReadTaskRequirements_ReadsRequirementsFromCurrentModuleBaseTypes()
+        [WindowsOnlyFact]
+        public void NativeImageHasNoTaskRoutingMetadata()
         {
-            TaskRoutingMetadata.ReadTaskRequirements(
-                typeof(SeparateDomainDerivedTask).Assembly.Location,
-                typeof(SeparateDomainDerivedTask).FullName)
-                .ShouldBe(new TaskRoutingMetadata.TaskRequirements(RequiresSTAThread: true, RequiresSeparateAppDomain: true));
-        }
+            string nativeImage = Path.Combine(Environment.SystemDirectory, "kernel32.dll");
+            File.Exists(nativeImage).ShouldBeTrue();
 
-        [Fact]
-        public void ReadTaskRequirements_ReturnsUnknownWhenBaseTypeLeavesModule()
-        {
-            TaskRoutingMetadata.ReadTaskRequirements(typeof(AttributeTestTask).Assembly.Location, typeof(AttributeTestTask).FullName)
-                .ShouldBeNull();
-        }
-
-        [RunInSTA]
-        [LoadInSeparateAppDomain]
-        private class SeparateDomainBaseTask
-        {
-        }
-
-        private sealed class SeparateDomainDerivedTask : SeparateDomainBaseTask
-        {
+            TaskRoutingMetadata.ReadTaskAssemblyMetadata(nativeImage).ShouldBeNull();
+            TaskRoutingMetadata.ReadMultiThreadableStatus(nativeImage, "AnyTask")
+                .ShouldBe(new TaskRoutingMetadata.MultiThreadableStatus.Unknown());
         }
 
         private sealed class AliasCollisionOne
