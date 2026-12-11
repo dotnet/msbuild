@@ -123,13 +123,15 @@ namespace Microsoft.Build.Engine.UnitTests.TestData
                 $"ce{stringCounter}",
                 $"msbr{stringCounter}",
                 $"msba{stringCounter}",
+                $"msbuildPhase{stringCounter}",
                 readonlyParameters,
                 outputs,
                 new MockElementLocation($"location{stringCounter}"),
                 new MockElementLocation($"conditionLocation{stringCounter}"),
                 new MockElementLocation($"coeLocation{stringCounter}"),
                 new MockElementLocation($"msbrLocation{stringCounter}"),
-                new MockElementLocation($"msbaLocation{stringCounter}"));
+                new MockElementLocation($"msbaLocation{stringCounter}"),
+                new MockElementLocation($"msbuildPhaseLocation{stringCounter}"));
         }
 
         public static ProjectTaskOutputPropertyInstance CreateTaskPropertyOutput(int? counter = null)

@@ -18,7 +18,7 @@ namespace Microsoft.Build.Execution
     /// <remarks>
     /// This is an immutable class
     /// </remarks>
-    [DebuggerDisplay("Name={_name} Condition={_condition} ContinueOnError={_continueOnError} MSBuildRuntime={MSBuildRuntime} MSBuildArchitecture={MSBuildArchitecture} #Parameters={_parameters.Count} #Outputs={_outputs.Count}")]
+    [DebuggerDisplay("Name={_name} Condition={_condition} ContinueOnError={_continueOnError} MSBuildPhase={MSBuildPhase} MSBuildRuntime={MSBuildRuntime} MSBuildArchitecture={MSBuildArchitecture} #Parameters={_parameters.Count} #Outputs={_outputs.Count}")]
     public sealed class ProjectTaskInstance : ProjectTargetInstanceChild, ITranslatable
     {
         /// <summary>
@@ -37,6 +37,12 @@ namespace Microsoft.Build.Execution
         /// May be empty string
         /// </summary>
         private string _continueOnError;
+
+        /// <summary>
+        /// MSBuild phase on the task, if any.
+        /// May be empty string.
+        /// </summary>
+        private string _msbuildPhase;
 
         /// <summary>
         /// Runtime on the task, if any
@@ -79,6 +85,11 @@ namespace Microsoft.Build.Execution
         private ElementLocation _continueOnErrorLocation;
 
         /// <summary>
+        /// Location of the MSBuildPhase attribute, if any.
+        /// </summary>
+        private ElementLocation _msbuildPhaseLocation;
+
+        /// <summary>
         /// Location of the MSBuildRuntime attribute, if any
         /// </summary>
         private ElementLocation _msbuildRuntimeLocation;
@@ -104,11 +115,13 @@ namespace Microsoft.Build.Execution
             _name = element.Name;
             _condition = element.Condition;
             _continueOnError = element.ContinueOnError;
+            _msbuildPhase = element.MSBuildPhase;
             _msbuildArchitecture = element.MSBuildArchitecture;
             _msbuildRuntime = element.MSBuildRuntime;
             _location = element.Location;
             _conditionLocation = element.ConditionLocation;
             _continueOnErrorLocation = element.ContinueOnErrorLocation;
+            _msbuildPhaseLocation = element.MSBuildPhaseLocation;
             _msbuildRuntimeLocation = element.MSBuildRuntimeLocation;
             _msbuildArchitectureLocation = element.MSBuildArchitectureLocation;
             _parameters = element.ParametersForEvaluation;
@@ -136,13 +149,15 @@ namespace Microsoft.Build.Execution
             continueOnError,
             msbuildRuntime,
             msbuildArchitecture,
+            string.Empty,
             new CopyOnWriteDictionary<(string, ElementLocation)>(StringComparer.OrdinalIgnoreCase),
             new List<ProjectTaskInstanceChild>(),
             location,
             condition == string.Empty ? null : ElementLocation.Empty,
             continueOnError == string.Empty ? null : ElementLocation.Empty,
             msbuildRuntime == string.Empty ? null : ElementLocation.Empty,
-            msbuildArchitecture == string.Empty ? null : ElementLocation.Empty)
+            msbuildArchitecture == string.Empty ? null : ElementLocation.Empty,
+            null)
         {
         }
 
@@ -152,13 +167,15 @@ namespace Microsoft.Build.Execution
             string continueOnError,
             string msbuildRuntime,
             string msbuildArchitecture,
+            string msbuildPhase,
             CopyOnWriteDictionary<(string, ElementLocation)> parameters,
             List<ProjectTaskInstanceChild> outputs,
             ElementLocation location,
             ElementLocation conditionLocation,
             ElementLocation continueOnErrorElementLocation,
             ElementLocation msbuildRuntimeLocation,
-            ElementLocation msbuildArchitectureLocation)
+            ElementLocation msbuildArchitectureLocation,
+            ElementLocation msbuildPhaseLocation)
         {
             ArgumentException.ThrowIfNullOrEmpty(name);
             ArgumentNullException.ThrowIfNull(condition);
@@ -167,11 +184,13 @@ namespace Microsoft.Build.Execution
             _name = name;
             _condition = condition;
             _continueOnError = continueOnError;
+            _msbuildPhase = msbuildPhase;
             _msbuildRuntime = msbuildRuntime;
             _msbuildArchitecture = msbuildArchitecture;
             _location = location;
             _conditionLocation = conditionLocation;
             _continueOnErrorLocation = continueOnErrorElementLocation;
+            _msbuildPhaseLocation = msbuildPhaseLocation;
             _msbuildArchitectureLocation = msbuildArchitectureLocation;
             _msbuildRuntimeLocation = msbuildRuntimeLocation;
             _parameters = parameters;
@@ -206,6 +225,15 @@ namespace Microsoft.Build.Execution
         public string ContinueOnError
         {
             get { return _continueOnError; }
+        }
+
+        /// <summary>
+        /// Unevaluated phase on the task.
+        /// May be empty string.
+        /// </summary>
+        public string MSBuildPhase
+        {
+            get { return _msbuildPhase; }
         }
 
         /// <summary>
@@ -261,6 +289,14 @@ namespace Microsoft.Build.Execution
         public ElementLocation ContinueOnErrorLocation
         {
             get { return _continueOnErrorLocation; }
+        }
+
+        /// <summary>
+        /// Location of the MSBuildPhase attribute, if any.
+        /// </summary>
+        public ElementLocation MSBuildPhaseLocation
+        {
+            get { return _msbuildPhaseLocation; }
         }
 
         /// <summary>
@@ -365,12 +401,14 @@ namespace Microsoft.Build.Execution
             translator.Translate(ref _name);
             translator.Translate(ref _condition);
             translator.Translate(ref _continueOnError);
+            translator.Translate(ref _msbuildPhase);
             translator.Translate(ref _msbuildRuntime);
             translator.Translate(ref _msbuildArchitecture);
             translator.Translate(ref _outputs, ProjectTaskInstanceChild.FactoryForDeserialization);
             translator.Translate(ref _location, ElementLocation.FactoryForDeserialization);
             translator.Translate(ref _conditionLocation, ElementLocation.FactoryForDeserialization);
             translator.Translate(ref _continueOnErrorLocation, ElementLocation.FactoryForDeserialization);
+            translator.Translate(ref _msbuildPhaseLocation, ElementLocation.FactoryForDeserialization);
             translator.Translate(ref _msbuildRuntimeLocation, ElementLocation.FactoryForDeserialization);
             translator.Translate(ref _msbuildArchitectureLocation, ElementLocation.FactoryForDeserialization);
 

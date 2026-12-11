@@ -320,11 +320,13 @@ namespace Microsoft.Build.Engine.UnitTests.TestComparers
             Assert.Equal(x.ContinueOnError, y.ContinueOnError);
             Assert.Equal(x.MSBuildRuntime, y.MSBuildRuntime);
             Assert.Equal(x.MSBuildArchitecture, y.MSBuildArchitecture);
+            Assert.Equal(x.MSBuildPhase, y.MSBuildPhase);
             Assert.Equal(x.Location, y.Location, new Helpers.ElementLocationComparerIgnoringType());
             Assert.Equal(x.ConditionLocation, y.ConditionLocation, new Helpers.ElementLocationComparerIgnoringType());
             Assert.Equal(x.ContinueOnErrorLocation, y.ContinueOnErrorLocation, new Helpers.ElementLocationComparerIgnoringType());
             Assert.Equal(x.MSBuildRuntimeLocation, y.MSBuildRuntimeLocation, new Helpers.ElementLocationComparerIgnoringType());
             Assert.Equal(x.MSBuildRuntimeLocation, y.MSBuildRuntimeLocation, new Helpers.ElementLocationComparerIgnoringType());
+            Assert.Equal(x.MSBuildPhaseLocation, y.MSBuildPhaseLocation, new Helpers.ElementLocationComparerIgnoringType());
 
             Assert.Equal(x.Outputs, y.Outputs, new ProjectTaskInstanceChildComparer());
 

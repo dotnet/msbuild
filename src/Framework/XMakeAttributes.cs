@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using Microsoft.Build.Framework;
 
 #nullable disable
 
@@ -41,6 +42,8 @@ namespace Microsoft.Build.Shared
         internal const string assemblyName = "AssemblyName";
         internal const string assemblyFile = "AssemblyFile";
         internal const string taskName = "TaskName";
+        internal const string defaultPhase = "DefaultPhase";
+        internal const string msbuildPhase = "MSBuildPhase";
         internal const string continueOnError = "ContinueOnError";
         internal const string project = "Project";
         internal const string taskParameter = "TaskParameter";
@@ -117,11 +120,33 @@ namespace Microsoft.Build.Shared
         /// <returns>true, if given attribute is a reserved task attribute</returns>
         internal static bool IsSpecialTaskAttribute(string attribute)
         {
+            // Escape hatch for new MSBuildPhase attribute
+            if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14) && string.Equals(attribute, msbuildPhase, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
             // Currently the known "special" attributes for a task are:
             //  Condition, ContinueOnError
             //
             // We want to match case-sensitively on all of them
             return KnownSpecialTaskAttributes.Contains(attribute);
+        }
+
+        /// <summary>
+        /// Same as <see cref="IsSpecialTaskAttribute"/> but is case-insensitive for use in <see cref="IsBadlyCasedSpecialTaskAttribute"/>
+        /// </summary>
+        /// <param name="attribute"></param>
+        /// <returns>true, if given attribute is a case-insensitive match for a reserved task attribute</returns>
+        private static bool IsSpecialTaskAttributeIgnoreCase(string attribute)
+        {
+            // Escape hatch for new MSBuildPhase attribute
+            if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_14) && string.Equals(attribute, msbuildPhase, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return KnownSpecialTaskAttributesIgnoreCase.Contains(attribute);
         }
 
         /// <summary>
@@ -131,7 +156,8 @@ namespace Microsoft.Build.Shared
         /// <returns>true, if the given attribute is reserved and badly cased</returns>
         internal static bool IsBadlyCasedSpecialTaskAttribute(string attribute)
         {
-            return !IsSpecialTaskAttribute(attribute) && KnownSpecialTaskAttributesIgnoreCase.Contains(attribute);
+
+            return !IsSpecialTaskAttribute(attribute) && IsSpecialTaskAttributeIgnoreCase(attribute);
         }
 
         /// <summary>
