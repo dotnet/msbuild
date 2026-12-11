@@ -59,14 +59,28 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         public void ReadMultiThreadableStatus_UsesOnlyDirectTaskMarker(Type taskType, bool marked)
         {
             TaskRoutingMetadata.ReadMultiThreadableStatus(taskType.Assembly.Location, taskType.FullName)
-                .ShouldBe(marked ? TaskRoutingMetadata.MultiThreadableStatus.Marked : TaskRoutingMetadata.MultiThreadableStatus.Unmarked);
+                .ShouldBe(marked
+                    ? new TaskRoutingMetadata.MultiThreadableStatus.Marked()
+                    : new TaskRoutingMetadata.MultiThreadableStatus.Unmarked());
+        }
+
+        [Theory]
+        [InlineData(typeof(AttributeTestTask))]
+        [InlineData(typeof(NestedAttributeTestTask))]
+        [InlineData(typeof(NonEnlightenedTestTask))]
+        public void ReadMultiThreadableStatus_ResolvesUnambiguousAliases(Type taskType)
+        {
+            TaskRoutingMetadata.ReadMultiThreadableStatus(taskType.Assembly.Location, taskType.Name)
+                .ShouldBe(taskType.GetCustomAttributes(typeof(MSBuildMultiThreadableTaskAttribute), inherit: false).Length > 0
+                    ? new TaskRoutingMetadata.MultiThreadableStatus.Marked()
+                    : new TaskRoutingMetadata.MultiThreadableStatus.Unmarked());
         }
 
         [Fact]
-        public void ReadMultiThreadableStatus_DoesNotResolveShortNames()
+        public void ReadMultiThreadableStatus_ReturnsUnknownForAmbiguousAliases()
         {
-            TaskRoutingMetadata.ReadMultiThreadableStatus(typeof(AttributeTestTask).Assembly.Location, nameof(AttributeTestTask))
-                .ShouldBe(TaskRoutingMetadata.MultiThreadableStatus.Unknown);
+            TaskRoutingMetadata.ReadMultiThreadableStatus(typeof(AliasCollisionOne.AliasCollisionTask).Assembly.Location, nameof(AliasCollisionOne.AliasCollisionTask))
+                .ShouldBe(new TaskRoutingMetadata.MultiThreadableStatus.Unknown());
         }
 
         [Fact]
@@ -74,9 +88,9 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         {
             Type taskType = typeof(AttributeTestTask);
             TaskRoutingMetadata.ReadMultiThreadableStatus(taskType.Assembly.Location, taskType.FullName, taskType.Module.ModuleVersionId)
-                .ShouldBe(TaskRoutingMetadata.MultiThreadableStatus.Marked);
+                .ShouldBe(new TaskRoutingMetadata.MultiThreadableStatus.Marked());
             TaskRoutingMetadata.ReadMultiThreadableStatus(taskType.Assembly.Location, taskType.FullName, Guid.NewGuid())
-                .ShouldBe(TaskRoutingMetadata.MultiThreadableStatus.Unknown);
+                .ShouldBe(new TaskRoutingMetadata.MultiThreadableStatus.Unknown());
         }
 
         [Theory]
@@ -87,7 +101,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         public void ReadMultiThreadableStatus_ReturnsUnknownForMissingIdentity(string? assemblyPath, string? taskTypeName)
         {
             TaskRoutingMetadata.ReadMultiThreadableStatus(assemblyPath, taskTypeName)
-                .ShouldBe(TaskRoutingMetadata.MultiThreadableStatus.Unknown);
+                .ShouldBe(new TaskRoutingMetadata.MultiThreadableStatus.Unknown());
         }
 
         [Fact]
@@ -114,6 +128,20 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
 
         private sealed class SeparateDomainDerivedTask : SeparateDomainBaseTask
         {
+        }
+
+        private sealed class AliasCollisionOne
+        {
+            internal sealed class AliasCollisionTask
+            {
+            }
+        }
+
+        private sealed class AliasCollisionTwo
+        {
+            internal sealed class AliasCollisionTask
+            {
+            }
         }
 #nullable disable
 

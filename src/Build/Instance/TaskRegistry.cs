@@ -853,6 +853,12 @@ namespace Microsoft.Build.Execution
             /// </summary>
             private TaskFactoryWrapper _taskFactoryWrapperInstance;
 
+            private TaskFactoryWrapper _invocationNetTaskHostFactory;
+
+            private bool _hasReadTaskAssemblyMetadata;
+
+            private TaskAssemblyMetadata _taskAssemblyMetadata;
+
             /// <summary>
             /// Cache of task names which can be created by the factory.
             /// When ever a taskName is checked against the factory we cache the result so we do not have to
@@ -860,7 +866,7 @@ namespace Microsoft.Build.Execution
             /// for performance reasons, since a concurrent dictionary is much larger than a regular dictionary. The usage
             /// scope is limited, so we can just lock on a regular dictionary.
             /// </summary>
-            private Dictionary<RegisteredTaskIdentity, object> _taskNamesCreatableByFactory;
+            private Dictionary<RegisteredTaskIdentity, TaskFactoryWrapper> _taskNamesCreatableByFactory;
 
             /// <summary>
             /// Parameters that can be used by the task factory specifically.
@@ -1072,6 +1078,10 @@ namespace Microsoft.Build.Execution
             /// <returns>true if the task can be created by the factory, false if it cannot be created</returns>
             [RequiresUnreferencedCode("Creates and loads a task factory by reflecting over an assembly discovered at runtime, which is incompatible with trimming.")]
             internal bool CanTaskBeCreatedByFactory(string taskName, string taskProjectFile, TaskHostParameters taskIdentityParameters, TargetLoggingContext targetLoggingContext, ElementLocation elementLocation, bool isMultiThreadedBuild)
+                => GetTaskFactoryFromRegistrationRecord(taskName, taskProjectFile, taskIdentityParameters, targetLoggingContext, elementLocation, isMultiThreadedBuild) is not null;
+
+            [RequiresUnreferencedCode("Creates and loads a task factory by reflecting over an assembly discovered at runtime, which is incompatible with trimming.")]
+            internal TaskFactoryWrapper GetTaskFactoryFromRegistrationRecord(string taskName, string taskProjectFile, in TaskHostParameters taskIdentityParameters, TargetLoggingContext targetLoggingContext, ElementLocation elementLocation, bool isMultiThreadedBuild)
             {
                 // First check (fast path - no locking)
                 if (_taskNamesCreatableByFactory == null)
@@ -1083,7 +1093,7 @@ namespace Microsoft.Build.Execution
                         // Initialize the cache dictionary only when first needed.
                         // This approach ensures the dictionary is available regardless of how the RegisteredTaskRecord
                         // instance was created (constructor, deserialization, factory methods, etc.).
-                        _taskNamesCreatableByFactory ??= new Dictionary<RegisteredTaskIdentity, object>(
+                        _taskNamesCreatableByFactory ??= new Dictionary<RegisteredTaskIdentity, TaskFactoryWrapper>(
                                 RegisteredTaskIdentity.RegisteredTaskIdentityComparer.Exact);
                     }
                 }
@@ -1091,22 +1101,21 @@ namespace Microsoft.Build.Execution
                 RegisteredTaskIdentity taskIdentity = new RegisteredTaskIdentity(taskName, taskIdentityParameters);
 
                 // See if the task name as already been checked against the factory, return the value if it has
-                object creatableByFactory = null;
+                TaskFactoryWrapper creatableByFactory = null;
                 lock (_lockObject)
                 {
                     // If we already have a value for this task identity, return it
                     if (_taskNamesCreatableByFactory.TryGetValue(taskIdentity, out creatableByFactory))
                     {
-                        return creatableByFactory != null;
+                        return creatableByFactory;
                     }
                 }
 
                 try
                 {
-                    bool haveTaskFactory = GetTaskFactory(targetLoggingContext, elementLocation, taskProjectFile, isMultiThreadedBuild);
+                    TaskFactoryWrapper taskFactory = GetTaskFactory(taskIdentityParameters, targetLoggingContext, elementLocation, taskProjectFile, isMultiThreadedBuild);
 
-                    // Create task Factory will only actually create a factory once.
-                    if (haveTaskFactory)
+                    if (taskFactory is not null)
                     {
                         // If we are an AssemblyTaskFactory we can use the fact we are internal to the engine assembly to do some logging / exception throwing that regular factories cannot do,
                         // this is requried to remain compatible with orcas in terms of exceptions thrown / messages logged when a task cannot be found in an assembly.
@@ -1118,20 +1127,14 @@ namespace Microsoft.Build.Execution
                             // therefore the fact that we have a factory means the Registered type and parameters can be created by the factory.
                             if (RegisteredTaskIdentity.RegisteredTaskIdentityComparer.Fuzzy.Equals(this.TaskIdentity, taskIdentity))
                             {
-                                creatableByFactory = this;
+                                creatableByFactory = taskFactory;
                             }
                             else
                             {
                                 // The method will handle exceptions related to asking if a task can be created and will throw an Invalid project file exception if there is a problem
-                                bool createable = ((AssemblyTaskFactory)_taskFactoryWrapperInstance.TaskFactory).TaskNameCreatableByFactory(taskName, taskIdentityParameters, taskProjectFile, targetLoggingContext, elementLocation);
-
-                                if (createable)
+                                if (((AssemblyTaskFactory)taskFactory.TaskFactory).TaskNameCreatableByFactory(taskName, taskIdentityParameters, taskProjectFile, targetLoggingContext, elementLocation))
                                 {
-                                    creatableByFactory = this;
-                                }
-                                else
-                                {
-                                    creatableByFactory = null;
+                                    creatableByFactory = taskFactory;
                                 }
                             }
                         }
@@ -1140,15 +1143,9 @@ namespace Microsoft.Build.Execution
                             // Wrap arbitrary task factory calls because we do not know what kind of error handling they are doing.
                             try
                             {
-                                bool createable = _taskFactoryWrapperInstance.IsCreatableByFactory(taskName);
-
-                                if (createable)
+                                if (taskFactory.IsCreatableByFactory(taskName))
                                 {
-                                    creatableByFactory = this;
-                                }
-                                else
-                                {
-                                    creatableByFactory = null;
+                                    creatableByFactory = taskFactory;
                                 }
                             }
                             catch (Exception e) when (!ExceptionHandling.IsCriticalException(e))
@@ -1159,7 +1156,7 @@ namespace Microsoft.Build.Execution
                                 UnhandledFactoryError +
 #endif
                                 e.ToString();
-                                ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, _taskFactoryWrapperInstance.Name, message);
+                                ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, taskFactory.Name, message);
                             }
                         }
                     }
@@ -1172,22 +1169,7 @@ namespace Microsoft.Build.Execution
                     }
                 }
 
-                return creatableByFactory != null;
-            }
-
-            /// <summary>
-            /// Given a Registered task record and a task name. Check create an instance of the task factory using the record.
-            /// If the factory is a assembly task factory see if the assemblyFile has the correct task inside of it.
-            /// </summary>
-            [RequiresUnreferencedCode("Creates and loads a task factory by reflecting over an assembly discovered at runtime, which is incompatible with trimming.")]
-            internal TaskFactoryWrapper GetTaskFactoryFromRegistrationRecord(string taskName, string taskProjectFile, in TaskHostParameters taskIdentityParameters, TargetLoggingContext targetLoggingContext, ElementLocation elementLocation, bool isMultiThreadedBuild)
-            {
-                if (CanTaskBeCreatedByFactory(taskName, taskProjectFile, taskIdentityParameters, targetLoggingContext, elementLocation, isMultiThreadedBuild))
-                {
-                    return _taskFactoryWrapperInstance;
-                }
-
-                return null;
+                return creatableByFactory;
             }
 
             /// <summary>
@@ -1195,18 +1177,31 @@ namespace Microsoft.Build.Execution
             /// </summary>
             /// <exception cref="InvalidProjectFileException">If the task factory could not be properly created an InvalidProjectFileException will be thrown</exception>
             [RequiresUnreferencedCode("Creates and loads a task factory by reflecting over an assembly discovered at runtime, which is incompatible with trimming.")]
-            private bool GetTaskFactory(TargetLoggingContext targetLoggingContext, ElementLocation elementLocation, string taskProjectFile, bool isMultiThreadedBuild)
+            private TaskFactoryWrapper GetTaskFactory(in TaskHostParameters taskIdentityParameters, TargetLoggingContext targetLoggingContext, ElementLocation elementLocation, string taskProjectFile, bool isMultiThreadedBuild)
             {
-                // see if we have already created the factory before, only create it once
-                if (_taskFactoryWrapperInstance == null)
+                bool isAssemblyTaskFactory = String.Equals(TaskFactoryAttributeName, AssemblyTaskFactory, StringComparison.OrdinalIgnoreCase);
+                bool isTaskHostFactory = String.Equals(TaskFactoryAttributeName, TaskHostFactory, StringComparison.OrdinalIgnoreCase);
+                AssemblyLoadInfo taskFactoryLoadInfo = TaskFactoryAssemblyLoadInfo;
+                Assumed.NotNull(taskFactoryLoadInfo, "TaskFactoryLoadInfo should never be null");
+                bool hasTaskAssemblyReference = !taskFactoryLoadInfo.IsInlineTask
+                    && (taskFactoryLoadInfo.AssemblyFile is not null || taskFactoryLoadInfo.AssemblyName is not null);
+                bool canPrepareTask = (isAssemblyTaskFactory || isTaskHostFactory)
+                    && hasTaskAssemblyReference
+                    && BackEnd.AssemblyTaskFactory.CanPrepareTask(RegisteredName);
+                TaskAssemblyMetadata assemblyMetadata = canPrepareTask && taskFactoryLoadInfo.AssemblyFile is not null
+                    ? GetTaskAssemblyMetadata()
+                    : null;
+                bool prepareForInvocation = (isAssemblyTaskFactory || isTaskHostFactory)
+                    && hasTaskAssemblyReference
+                    && BackEnd.AssemblyTaskFactory.InvocationSelectsNetTaskHost(TaskFactoryParameters, taskIdentityParameters, assemblyMetadata)
+                    && canPrepareTask;
+
+                // One registration can serve both local and external invocations.
+                ref TaskFactoryWrapper cachedFactory = ref (prepareForInvocation ? ref _invocationNetTaskHostFactory : ref _taskFactoryWrapperInstance);
+                if (cachedFactory is null)
                 {
-                    AssemblyLoadInfo taskFactoryLoadInfo = TaskFactoryAssemblyLoadInfo;
-                    Assumed.NotNull(taskFactoryLoadInfo, "TaskFactoryLoadInfo should never be null");
                     ITaskFactory factory = null;
                     LoadedType loadedType = null;
-
-                    bool isAssemblyTaskFactory = String.Equals(TaskFactoryAttributeName, AssemblyTaskFactory, StringComparison.OrdinalIgnoreCase);
-                    bool isTaskHostFactory = String.Equals(TaskFactoryAttributeName, TaskHostFactory, StringComparison.OrdinalIgnoreCase);
 
                     if (isTaskHostFactory)
                     {
@@ -1232,9 +1227,6 @@ namespace Microsoft.Build.Execution
                         bool hasExplicitNetRuntime =
                             TaskFactoryParameters.Runtime is not null
                             && TaskFactoryParameters.Runtime.Equals(XMakeAttributes.MSBuildRuntimeValues.net, StringComparison.OrdinalIgnoreCase);
-                        bool hasTaskAssemblyReference =
-                            (taskFactoryLoadInfo.AssemblyFile is not null || taskFactoryLoadInfo.AssemblyName is not null)
-                            && !taskFactoryLoadInfo.IsInlineTask;
 #if NET
                         bool deferTaskTypeLoad =
                             hasTaskAssemblyReference
@@ -1254,7 +1246,8 @@ namespace Microsoft.Build.Execution
                             elementLocation,
                             taskProjectFile,
                             isMultiThreadedBuild,
-                            deferTaskTypeLoad);
+                            prepareForInvocation || deferTaskTypeLoad,
+                            assemblyMetadata);
                         loadedType = registration is LoadedType workerResolved ? workerResolved : null;
                         factory = taskFactory;
                     }
@@ -1388,8 +1381,7 @@ namespace Microsoft.Build.Execution
 
                                 if (!initialized)
                                 {
-                                    _taskFactoryWrapperInstance = null;
-                                    return false;
+                                    return null;
                                 }
                             }
                             catch (InvalidCastException e)
@@ -1408,7 +1400,7 @@ namespace Microsoft.Build.Execution
                                     taskFactoryLoadInfo.AssemblyLocation,
                                     message);
 
-                                return false;
+                                return null;
                             }
                             catch (Exception e) when (!ExceptionHandling.IsCriticalException(e))
                             {
@@ -1431,10 +1423,30 @@ namespace Microsoft.Build.Execution
                         }
                     }
 
-                    _taskFactoryWrapperInstance = new TaskFactoryWrapper(factory, loadedType, RegisteredName, TaskFactoryParameters, Statistics);
+                    TaskFactoryWrapper wrapper = new(factory, loadedType, RegisteredName, TaskFactoryParameters, Statistics);
+                    return Interlocked.CompareExchange(ref cachedFactory, wrapper, null) ?? wrapper;
                 }
 
-                return true;
+                return cachedFactory;
+            }
+
+            private TaskAssemblyMetadata GetTaskAssemblyMetadata()
+            {
+                if (Volatile.Read(ref _hasReadTaskAssemblyMetadata))
+                {
+                    return _taskAssemblyMetadata;
+                }
+
+                lock (_lockObject)
+                {
+                    if (!_hasReadTaskAssemblyMetadata)
+                    {
+                        _taskAssemblyMetadata = TaskRoutingMetadata.ReadTaskAssemblyMetadata(_taskFactoryAssemblyLoadInfo.AssemblyFile);
+                        Volatile.Write(ref _hasReadTaskAssemblyMetadata, true);
+                    }
+
+                    return _taskAssemblyMetadata;
+                }
             }
 
             /// <summary>

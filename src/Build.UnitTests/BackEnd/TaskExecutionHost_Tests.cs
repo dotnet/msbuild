@@ -825,6 +825,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
         public void PreparedNetTaskHostBindsParametersAndOutputsFromPortableDescriptor()
         {
             TaskHostTask task = UsePreparedNetTaskHost();
+            _host._UNITTESTONLY_TaskFactoryWrapper = null;
             RemoteTaskDescriptor descriptor = new(
                 taskName: "RemoteTask",
                 taskTypeName: "Remote.Tasks.RemoteTask",

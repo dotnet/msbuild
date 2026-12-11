@@ -50,7 +50,7 @@ namespace Microsoft.Build.BackEnd
 #nullable enable
         internal union TaskRegistration(LoadedType, TaskRegistration.Deferred)
         {
-            internal sealed record Deferred(AssemblyLoadInfo Assembly);
+            internal sealed record Deferred(AssemblyLoadInfo Assembly, bool ForwardConsoleOutput, TaskAssemblyMetadata? AssemblyMetadata);
         }
 
         private TaskRegistration _registration;
@@ -58,7 +58,7 @@ namespace Microsoft.Build.BackEnd
         private LoadedType? WorkerResolvedType => _registration is LoadedType loadedType ? loadedType : null;
 #nullable disable
 
-        private TaskRoutingMetadata.MultiThreadableStatus _multiThreadableStatus;
+        private TaskRoutingMetadata.MultiThreadableStatus _multiThreadableStatus = new TaskRoutingMetadata.MultiThreadableStatus.Unknown();
 
 #if FEATURE_APPDOMAIN
         /// <summary>
@@ -91,15 +91,14 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         public string FactoryName
         {
-            get
-            {
-                return _registration switch
-                {
-                    LoadedType loadedType => loadedType.Assembly.AssemblyLocation,
-                    TaskRegistration.Deferred deferred => deferred.Assembly.AssemblyLocation,
-                };
-            }
+            get => TaskAssemblyLocation;
         }
+
+        internal string TaskAssemblyLocation => _registration switch
+        {
+            LoadedType loadedType => loadedType.Assembly.AssemblyLocation,
+            TaskRegistration.Deferred deferred => deferred.Assembly.AssemblyLocation,
+        };
 
         /// <summary>
         /// Gets the type of task this factory creates.
@@ -259,7 +258,8 @@ namespace Microsoft.Build.BackEnd
             ElementLocation elementLocation,
             string taskProjectFile,
             bool isMultiThreadedBuild = false,
-            bool deferTaskTypeLoad = false)
+            bool deferTaskTypeLoad = false,
+            TaskAssemblyMetadata assemblyMetadata = null)
         {
             ArgumentNullException.ThrowIfNull(loadInfo);
             VerifyThrowIdentityParametersValid(taskFactoryIdentityParameters, elementLocation, taskName, "Runtime", "Architecture");
@@ -276,6 +276,8 @@ namespace Microsoft.Build.BackEnd
             {
                 ArgumentException.ThrowIfNullOrEmpty(taskName);
                 _taskName = taskName;
+                bool forwardConsoleOutput = false;
+                bool canPrepareTask = CanPrepareTask(taskName);
 
 #nullable enable
 #if NET
@@ -286,7 +288,8 @@ namespace Microsoft.Build.BackEnd
                     !loadInfo.IsInlineTask
                     && (loadInfo.AssemblyFile is not null || loadInfo.AssemblyName is not null);
 
-                if (!deferTaskTypeLoad
+                if (canPrepareTask
+                    && !deferTaskTypeLoad
                     && targetsNetTaskHost
                     && hasTaskAssemblyReference
                     && (taskHostExplicitlyRequested || !taskHostParamsMatchCurrentProc))
@@ -294,20 +297,25 @@ namespace Microsoft.Build.BackEnd
                     deferTaskTypeLoad = true;
                 }
 
-                if (!deferTaskTypeLoad
+                if (canPrepareTask
+                    && !deferTaskTypeLoad
+                    && targetsNetTaskHost
                     && isMultiThreadedBuild
-                    && loadInfo.AssemblyFile is string multiThreadedAssemblyFile)
+                    && hasTaskAssemblyReference)
                 {
-                    _multiThreadableStatus = TaskRoutingMetadata.ReadMultiThreadableStatus(multiThreadedAssemblyFile, taskName);
-                    deferTaskTypeLoad = _multiThreadableStatus == TaskRoutingMetadata.MultiThreadableStatus.Unmarked;
+                    _multiThreadableStatus = loadInfo.AssemblyFile is string multiThreadedAssemblyFile
+                        ? TaskRoutingMetadata.ReadMultiThreadableStatus(multiThreadedAssemblyFile, taskName)
+                        : new TaskRoutingMetadata.MultiThreadableStatus.Unknown();
+                    deferTaskTypeLoad = _multiThreadableStatus is not TaskRoutingMetadata.MultiThreadableStatus.Marked;
+                    forwardConsoleOutput = deferTaskTypeLoad && !taskHostExplicitlyRequested;
                 }
 #endif
 #nullable disable
 
-                if (deferTaskTypeLoad)
+                if (canPrepareTask && deferTaskTypeLoad)
                 {
                     Assumed.True(!loadInfo.IsInlineTask && (loadInfo.AssemblyFile is not null || loadInfo.AssemblyName is not null));
-                    _registration = new TaskRegistration.Deferred(loadInfo);
+                    _registration = new TaskRegistration.Deferred(loadInfo, forwardConsoleOutput, assemblyMetadata);
                     return _registration;
                 }
 
@@ -386,18 +394,20 @@ namespace Microsoft.Build.BackEnd
             };
 
             TaskHostParameters mergedParameters = TaskHostParameters.Empty;
-            bool useTaskHostForMultiThreadedCompatibility = false;
+            bool forwardConsoleOutput = _registration is TaskRegistration.Deferred { ForwardConsoleOutput: true };
 
-            // Optimization for the common (vanilla AssemblyTaskFactory) case -- only calculate
-            // the task factory parameters if we have any to calculate; otherwise even if we
-            // still launch the task factory, it will be with parameters corresponding to the
-            // current process.
+            // Avoid normalizing identity parameters for the common local AssemblyTaskFactory case.
+            // Deferred registrations get their host defaults from task assembly metadata below.
             if (!_factoryIdentityParameters.IsEmpty || !taskIdentityParameters.IsEmpty)
             {
                 VerifyThrowIdentityParametersValid(taskIdentityParameters, taskLocation, _taskName, "MSBuildRuntime", "MSBuildArchitecture");
 
-                mergedParameters = MergeTaskFactoryParameterSets(_factoryIdentityParameters, taskIdentityParameters);
-                useTaskFactory |= !TaskHostParametersMatchCurrentProcess(mergedParameters);
+                mergedParameters = _registration is TaskRegistration.Deferred { AssemblyMetadata: { } assemblyMetadata }
+                    ? MergeTaskFactoryParameterSetsWithAssemblyMetadata(_factoryIdentityParameters, taskIdentityParameters, assemblyMetadata)
+                    : MergeTaskFactoryParameterSets(_factoryIdentityParameters, taskIdentityParameters);
+                bool requiresExternalHost = !TaskHostParametersMatchCurrentProcess(mergedParameters);
+                useTaskFactory |= requiresExternalHost;
+                forwardConsoleOutput &= !requiresExternalHost;
             }
 
             // Multi-threaded mode routing: Determine if non-thread-safe tasks need TaskHost isolation.
@@ -415,8 +425,7 @@ namespace Microsoft.Build.BackEnd
                 if (needsTaskHost)
                 {
                     useTaskFactory = true;
-                    useTaskHostForMultiThreadedCompatibility =
-                        !_taskHostExplicitlyRequested;
+                    forwardConsoleOutput = !_taskHostExplicitlyRequested;
                 }
             }
 
@@ -453,7 +462,7 @@ namespace Microsoft.Build.BackEnd
                     buildComponentHost,
                     taskPlan,
                     allowNodeReuse: allowNodeReuse,
-                    forwardConsoleOutput: useTaskHostForMultiThreadedCompatibility,
+                    forwardConsoleOutput: forwardConsoleOutput,
                     projectFile,
 #if FEATURE_APPDOMAIN
                     appDomainSetup,
@@ -518,14 +527,19 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private TaskHostParameters UpdateTaskHostParameters(TaskHostParameters taskHostParameters)
         {
-            // Determine runtime: prefer explicit parameter, fallback to loaded type's runtime or current.
+            TaskAssemblyMetadata assemblyMetadata = _registration is TaskRegistration.Deferred deferred
+                ? deferred.AssemblyMetadata
+                : null;
+
+            // Explicit parameters take precedence over task type metadata, which takes precedence over current process defaults.
             string runtime = taskHostParameters.Runtime
                 ?? WorkerResolvedType?.Runtime
+                ?? assemblyMetadata?.Runtime
                 ?? XMakeAttributes.GetCurrentMSBuildRuntime();
 
-            // Determine architecture: prefer explicit parameter, fallback to loaded type's architecture or current
             string architecture = taskHostParameters.Architecture
                 ?? WorkerResolvedType?.Architecture
+                ?? assemblyMetadata?.Architecture
                 ?? XMakeAttributes.GetCurrentMSBuildArchitecture();
 
             return new TaskHostParameters(
@@ -720,6 +734,115 @@ namespace Microsoft.Build.BackEnd
             return new TaskHostParameters(
                 runtime: mergedRuntime,
                 architecture: mergedArchitecture);
+        }
+
+        private static TaskHostParameters MergeTaskFactoryParameterSetsWithAssemblyMetadata(
+            in TaskHostParameters factoryIdentityParameters,
+            in TaskHostParameters taskIdentityParameters,
+            TaskAssemblyMetadata assemblyMetadata)
+        {
+            TaskHostParameters mergedParameters = MergeTaskFactoryParameterSets(factoryIdentityParameters, taskIdentityParameters);
+            string runtime = ResolveAssemblyTargetParameter(
+                taskIdentityParameters.Runtime,
+                factoryIdentityParameters.Runtime,
+                assemblyMetadata.Runtime,
+                mergedParameters.Runtime,
+                XMakeAttributes.MSBuildRuntimeValues.any);
+            string architecture = ResolveAssemblyTargetParameter(
+                taskIdentityParameters.Architecture,
+                factoryIdentityParameters.Architecture,
+                assemblyMetadata.Architecture,
+                mergedParameters.Architecture,
+                XMakeAttributes.MSBuildArchitectureValues.any);
+            string normalizedRuntime = XMakeAttributes.GetExplicitMSBuildRuntime(runtime);
+            string normalizedArchitecture = XMakeAttributes.GetExplicitMSBuildArchitecture(architecture, normalizedRuntime);
+
+            return new TaskHostParameters(
+                runtime: normalizedRuntime,
+                architecture: normalizedArchitecture,
+                dotnetHostPath: mergedParameters.DotnetHostPath,
+                msBuildAssemblyPath: mergedParameters.MSBuildAssemblyPath,
+                taskHostFactoryExplicitlyRequested: mergedParameters.TaskHostFactoryExplicitlyRequested);
+        }
+
+        private static string ResolveAssemblyTargetParameter(
+            string taskValue,
+            string factoryValue,
+            string metadataValue,
+            string mergedValue,
+            string anyValue)
+        {
+            if (!string.IsNullOrEmpty(taskValue) && !taskValue.Equals(anyValue, StringComparison.OrdinalIgnoreCase))
+            {
+                return taskValue;
+            }
+
+            if (!string.IsNullOrEmpty(factoryValue) && !factoryValue.Equals(anyValue, StringComparison.OrdinalIgnoreCase))
+            {
+                return factoryValue;
+            }
+
+            return metadataValue ?? mergedValue;
+        }
+
+        // The engine replaces these inbox task types with local intrinsic implementations.
+        internal static bool CanPrepareTask(string taskName)
+            => !Traits.Instance.DisableTaskHostPreparation
+                && !string.Equals(taskName, "Microsoft.Build.Tasks.MSBuild", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(taskName, "Microsoft.Build.Tasks.CallTarget", StringComparison.OrdinalIgnoreCase);
+
+        internal static bool InvocationSelectsNetTaskHost(
+            in TaskHostParameters factoryIdentityParameters,
+            in TaskHostParameters taskIdentityParameters)
+            => InvocationSelectsNetTaskHost(factoryIdentityParameters, taskIdentityParameters, null);
+
+        internal static bool InvocationSelectsNetTaskHost(
+            in TaskHostParameters factoryIdentityParameters,
+            in TaskHostParameters taskIdentityParameters,
+            TaskAssemblyMetadata assemblyMetadata)
+        {
+            if (!TaskIdentityParametersMatchFactory(factoryIdentityParameters, taskIdentityParameters))
+            {
+                return false;
+            }
+
+            if (assemblyMetadata is null)
+            {
+                if (taskIdentityParameters.IsEmpty)
+                {
+                    return false;
+                }
+
+                TaskHostParameters mergedParameters = MergeTaskFactoryParameterSets(factoryIdentityParameters, taskIdentityParameters);
+                return XMakeAttributes.MSBuildRuntimeValues.net.Equals(mergedParameters.Runtime, StringComparison.OrdinalIgnoreCase)
+                    && !TaskHostParametersMatchCurrentProcess(mergedParameters);
+            }
+
+            string runtime = ResolveAssemblyTargetParameter(
+                taskIdentityParameters.Runtime,
+                factoryIdentityParameters.Runtime,
+                assemblyMetadata.Runtime,
+                mergedValue: null,
+                anyValue: XMakeAttributes.MSBuildRuntimeValues.any);
+            if (runtime is null
+                || !XMakeAttributes.MSBuildRuntimeValues.net.Equals(
+                    XMakeAttributes.GetExplicitMSBuildRuntime(runtime),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            string architecture = ResolveAssemblyTargetParameter(
+                taskIdentityParameters.Architecture,
+                factoryIdentityParameters.Architecture,
+                assemblyMetadata.Architecture,
+                mergedValue: null,
+                anyValue: XMakeAttributes.MSBuildArchitectureValues.any);
+            TaskHostParameters targetParameters = new(
+                runtime: XMakeAttributes.GetExplicitMSBuildRuntime(runtime),
+                architecture: XMakeAttributes.GetExplicitMSBuildArchitecture(architecture, runtime));
+
+            return !TaskHostParametersMatchCurrentProcess(targetParameters);
         }
 
         /// <summary>

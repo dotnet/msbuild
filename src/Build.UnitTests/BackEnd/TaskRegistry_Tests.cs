@@ -1256,6 +1256,63 @@ namespace Microsoft.Build.UnitTests.BackEnd
 
             exception.Message.ShouldContain("The task factory must return a value for the \"TaskType\" property.");
         }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void InvocationSelectedNetTaskHostDoesNotShareWorkerBinding(bool externalFirst)
+        {
+            ProjectRootElement project = ProjectRootElement.Create();
+            ProjectUsingTaskElement registration = project.AddUsingTask(TestTaskName, _testTaskLocation, null);
+            TaskRegistry registry = CreateTaskRegistryAndRegisterTasks([registration]);
+
+            string currentArchitecture = XMakeAttributes.GetCurrentMSBuildArchitecture();
+            string otherArchitecture = currentArchitecture == XMakeAttributes.MSBuildArchitectureValues.x86
+                ? XMakeAttributes.MSBuildArchitectureValues.x64
+                : XMakeAttributes.MSBuildArchitectureValues.x86;
+            TaskHostParameters externalParameters = new(XMakeAttributes.MSBuildRuntimeValues.net, otherArchitecture);
+
+            TaskFactoryWrapper external;
+            TaskFactoryWrapper local;
+            if (externalFirst)
+            {
+                external = FindFactory(externalParameters);
+                external.TaskFactoryLoadedType.ShouldBeNull();
+                external.TaskAssemblyLocation.ShouldBe(_testTaskLocation);
+                local = FindFactory(TaskHostParameters.Empty);
+            }
+            else
+            {
+                local = FindFactory(TaskHostParameters.Empty);
+                external = FindFactory(externalParameters);
+            }
+
+            external.TaskFactoryLoadedType.ShouldBeNull();
+            external.TaskAssemblyLocation.ShouldBe(_testTaskLocation);
+            local.TaskFactoryLoadedType.ShouldNotBeNull().Type.FullName.ShouldBe(typeof(TestTask).FullName);
+            FindFactory(externalParameters).ShouldBeSameAs(external);
+            FindFactory(TaskHostParameters.Empty).ShouldBeSameAs(local);
+
+            TaskFactoryWrapper FindFactory(TaskHostParameters parameters) =>
+                registry.GetRegisteredTask(TestTaskName, _elementLocation.File, parameters, exactMatchRequired: false,
+                    _targetLoggingContext, _elementLocation, isMultiThreadedBuild: false).ShouldNotBeNull();
+        }
+
+        [Theory]
+        [InlineData("MSBuild")]
+        [InlineData("CallTarget")]
+        public void InboxIntrinsicRegistrationsKeepWorkerBindingInMultiThreadedBuild(string taskName)
+        {
+            string registeredName = $"Microsoft.Build.Tasks.{taskName}";
+            ProjectRootElement project = ProjectRootElement.Create();
+            ProjectUsingTaskElement registration = project.AddUsingTask(registeredName, null, typeof(Microsoft.Build.Tasks.Message).Assembly.FullName);
+            TaskRegistry registry = CreateTaskRegistryAndRegisterTasks([registration]);
+
+            TaskFactoryWrapper factory = registry.GetRegisteredTask(taskName, _elementLocation.File, TaskHostParameters.Empty,
+                exactMatchRequired: false, _targetLoggingContext, _elementLocation, isMultiThreadedBuild: true).ShouldNotBeNull();
+
+            factory.TaskFactoryLoadedType.ShouldNotBeNull().Type.FullName.ShouldBe(registeredName);
+        }
         #endregion
 
         #region ParameterGroupTests

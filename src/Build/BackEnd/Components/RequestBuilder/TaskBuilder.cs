@@ -446,7 +446,7 @@ namespace Microsoft.Build.BackEnd
                     // We need to find the task before logging the task started event so that the using task statement comes before the task started event
                     TaskHostParameters taskIdentityParameters = GatherTaskIdentityParameters(bucket.Expander);
                     (TaskRequirements? requirements, TaskFactoryWrapper taskFactoryWrapper) = _taskExecutionHost.FindTask(taskIdentityParameters);
-                    string taskAssemblyLocation = taskFactoryWrapper?.TaskFactoryLoadedType?.Path;
+                    string taskAssemblyLocation = taskFactoryWrapper?.TaskAssemblyLocation;
                     IntrinsicTaskFactory intrinsicTaskFactory = taskFactoryWrapper?.TaskFactory as IntrinsicTaskFactory;
 
                     if (requirements != null)

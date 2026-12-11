@@ -141,7 +141,9 @@ namespace Microsoft.Build.BackEnd
         private TaskFactoryWrapper _taskFactoryWrapper;
 
 #nullable enable
-        private union TaskParameterBinding(TaskFactoryWrapper, RemoteTaskDescriptor);
+        private readonly record struct WorkerTaskBinding(TaskFactoryWrapper Factory, LoadedType LoadedType);
+
+        private union TaskParameterBinding(WorkerTaskBinding, RemoteTaskDescriptor);
 #nullable disable
 
         /// <summary>
@@ -572,9 +574,9 @@ namespace Microsoft.Build.BackEnd
         public bool SetTaskParameters(IDictionary<string, (string, ElementLocation)> parameters)
         {
             TaskParameterBinding binding = GetTaskParameterBinding();
-            if (binding is TaskFactoryWrapper workerFactory
+            if (binding is WorkerTaskBinding workerBinding
                 && _registeredTaskFactory is null
-                && workerFactory.TaskFactory is not IntrinsicTaskFactory
+                && workerBinding.Factory.TaskFactory is not IntrinsicTaskFactory
                 && !FeatureSwitches.EnableReflectiveTaskExecution)
             {
                 // Binding task parameters reflects over the task type. A registered task's type is trim-rooted
@@ -605,7 +607,7 @@ namespace Microsoft.Build.BackEnd
                     success = binding switch
                     {
                         RemoteTaskDescriptor descriptor => SetRemoteTaskParameter(descriptor, parameter.Key, parameter.Value.Item1, parameter.Value.Item2, out taskParameterSet),
-                        TaskFactoryWrapper factory => SetWorkerTaskParameter(factory, parameter.Key, parameter.Value.Item1, parameter.Value.Item2, requiredParameters.ContainsKey(parameter.Key), out taskParameterSet),
+                        WorkerTaskBinding worker => SetWorkerTaskParameter(worker, parameter.Key, parameter.Value.Item1, parameter.Value.Item2, requiredParameters.ContainsKey(parameter.Key), out taskParameterSet),
                     };
                 }
                 catch (Exception e) when (!ExceptionHandling.NotExpectedReflectionException(e))
@@ -660,8 +662,6 @@ namespace Microsoft.Build.BackEnd
         /// <returns>True of the outputs were gathered successfully, false otherwise.</returns>
         public bool GatherTaskOutputs(string parameterName, ElementLocation parameterLocation, bool outputTargetIsItem, string outputTargetName)
         {
-            Assumed.NotNull(_taskFactoryWrapper, "Need a taskFactoryWrapper to retrieve outputs from.");
-
             bool gatheredGeneratedOutputsSuccessfully = true;
 
             try
@@ -669,7 +669,7 @@ namespace Microsoft.Build.BackEnd
                 (TaskPropertyInfo parameter, bool isMarkedOutput) = GetTaskParameterBinding() switch
                 {
                     RemoteTaskDescriptor descriptor => GetRemoteOutputParameter(descriptor, parameterName, parameterLocation),
-                    TaskFactoryWrapper factory => GetWorkerOutputParameter(factory, parameterName),
+                    WorkerTaskBinding worker => GetWorkerOutputParameter(worker, parameterName),
                 };
 
                 // flag an error if we find a parameter that has no .NET property equivalent
@@ -1139,7 +1139,7 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private ITaskItem[] GetItemOutputs(TaskPropertyInfo parameter)
         {
-            object outputs = _taskFactoryWrapper.GetPropertyValue(TaskInstance, parameter);
+            object outputs = ReadTaskOutput(parameter);
 
             if (outputs is ITaskItem[] taskItemOutputs)
             {
@@ -1172,7 +1172,7 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private string[] GetValueOutputs(TaskPropertyInfo parameter)
         {
-            object outputs = _taskFactoryWrapper.GetPropertyValue(TaskInstance, parameter);
+            object outputs = ReadTaskOutput(parameter);
 
             Array convertibleOutputs = parameter.PropertyType.IsArray ? (Array)outputs : new[] { outputs };
 
@@ -1258,12 +1258,15 @@ namespace Microsoft.Build.BackEnd
                 }
 
                 // Map to an intrinsic task, if necessary.
-                if (String.Equals(returnClass.TaskFactory.TaskType.FullName, "Microsoft.Build.Tasks.MSBuild", StringComparison.OrdinalIgnoreCase))
+                string resolvedTypeName = returnClass.TaskFactory is AssemblyTaskFactory
+                    ? returnClass.TaskFactoryLoadedType?.Type.FullName
+                    : returnClass.TaskFactory.TaskType.FullName;
+                if (String.Equals(resolvedTypeName, "Microsoft.Build.Tasks.MSBuild", StringComparison.OrdinalIgnoreCase))
                 {
                     returnClass = CreateIntrinsicTaskFactoryWrapper(typeof(MSBuild));
                     _intrinsicTasks[_taskName] = returnClass;
                 }
-                else if (String.Equals(returnClass.TaskFactory.TaskType.FullName, "Microsoft.Build.Tasks.CallTarget", StringComparison.OrdinalIgnoreCase))
+                else if (String.Equals(resolvedTypeName, "Microsoft.Build.Tasks.CallTarget", StringComparison.OrdinalIgnoreCase))
                 {
                     returnClass = CreateIntrinsicTaskFactoryWrapper(typeof(CallTarget));
                     _intrinsicTasks[_taskName] = returnClass;
@@ -1397,7 +1400,7 @@ namespace Microsoft.Build.BackEnd
         /// Set the specified parameter based on its type.
         /// </summary>
         private bool SetWorkerTaskParameter(
-            TaskFactoryWrapper factory,
+            WorkerTaskBinding binding,
             string parameterName,
             string parameterValue,
             ElementLocation parameterLocation,
@@ -1410,8 +1413,7 @@ namespace Microsoft.Build.BackEnd
             try
             {
                 // check if the task has a .NET property corresponding to the parameter
-                LoadedType loadedType = factory.TaskFactoryLoadedType;
-                Assumed.NotNull(loadedType);
+                LoadedType loadedType = binding.LoadedType;
                 int indexOfParameter = -1;
                 for (int i = 0; i < loadedType.Properties.Length; i++)
                 {
@@ -1437,7 +1439,7 @@ namespace Microsoft.Build.BackEnd
                 }
                 else
                 {
-                    parameter = factory.GetProperty(parameterName);
+                    parameter = binding.Factory.GetProperty(parameterName);
                     if (parameter != null)
                     {
                         parameterType = ResolveTaskParameterType(loadedType, parameter, indexOfParameter: -1);
@@ -1738,9 +1740,22 @@ namespace Microsoft.Build.BackEnd
         }
 
         private TaskParameterBinding GetTaskParameterBinding()
-            => TaskInstance is TaskHostTask { RequiresTaskPreparation: true } taskHostTask
-                ? taskHostTask.GetPreparedTaskDescriptor()
-                : _taskFactoryWrapper;
+        {
+            if (TaskInstance is TaskHostTask { RequiresTaskPreparation: true } taskHostTask)
+            {
+                return taskHostTask.GetPreparedTaskDescriptor();
+            }
+
+            Assumed.NotNull(_taskFactoryWrapper);
+            LoadedType loadedType = _taskFactoryWrapper.TaskFactoryLoadedType;
+            Assumed.NotNull(loadedType);
+            return new WorkerTaskBinding(_taskFactoryWrapper, loadedType);
+        }
+
+        private object ReadTaskOutput(TaskPropertyInfo parameter)
+            => parameter is RemoteTaskPropertyInfo remoteParameter
+                ? ((TaskHostTask)TaskInstance).GetPropertyValue(remoteParameter)
+                : _taskFactoryWrapper.GetPropertyValue(TaskInstance, parameter);
 
         private (TaskPropertyInfo Parameter, bool IsMarkedOutput) GetRemoteOutputParameter(
             RemoteTaskDescriptor descriptor,
@@ -1763,12 +1778,11 @@ namespace Microsoft.Build.BackEnd
                 : (CreateRemoteTaskPropertyInfo(parameter), (parameter.Flags & RemoteTaskParameterFlags.Output) != 0);
         }
 
-        private static (TaskPropertyInfo Parameter, bool IsMarkedOutput) GetWorkerOutputParameter(TaskFactoryWrapper factory, string parameterName)
+        private static (TaskPropertyInfo Parameter, bool IsMarkedOutput) GetWorkerOutputParameter(WorkerTaskBinding binding, string parameterName)
         {
+            TaskFactoryWrapper factory = binding.Factory;
             TaskPropertyInfo parameter = factory.GetProperty(parameterName);
-            LoadedType taskLoadedType = factory.TaskFactoryLoadedType;
-            Assumed.NotNull(taskLoadedType);
-            foreach (TaskPropertyInfo property in taskLoadedType.Properties)
+            foreach (TaskPropertyInfo property in binding.LoadedType.Properties)
             {
                 if (property.Name.Equals(parameterName, StringComparison.OrdinalIgnoreCase))
                 {
@@ -2165,7 +2179,14 @@ namespace Microsoft.Build.BackEnd
 
             try
             {
-                _taskFactoryWrapper.SetPropertyValue(TaskInstance, parameter, parameterValue);
+                if (parameter is RemoteTaskPropertyInfo remoteParameter)
+                {
+                    ((TaskHostTask)TaskInstance).SetPropertyValue(remoteParameter, parameterValue);
+                }
+                else
+                {
+                    _taskFactoryWrapper.SetPropertyValue(TaskInstance, parameter, parameterValue);
+                }
                 success = true;
             }
             catch (TargetInvocationException e)
@@ -2473,7 +2494,7 @@ namespace Microsoft.Build.BackEnd
             => binding switch
             {
                 RemoteTaskDescriptor descriptor => GetRemoteRequiredParameters(descriptor),
-                TaskFactoryWrapper factory => GetWorkerRequiredParameters(factory),
+                WorkerTaskBinding worker => GetWorkerRequiredParameters(worker.Factory),
             };
 
         private static IReadOnlyDictionary<string, string> GetRemoteRequiredParameters(RemoteTaskDescriptor descriptor)
