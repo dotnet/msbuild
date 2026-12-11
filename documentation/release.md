@@ -53,7 +53,9 @@ In [`azure-pipelines/vs-insertion.yml`](../azure-pipelines/vs-insertion.yml), th
 
 ## OptProf inputs
 
-Official `main` builds use centrally collected VS `main` profiles. Before cutting a release branch, select a compatible `OptProfBaselineDrop` and ensure it remains retained for the release's support and rebuild lifetime. Release branches keep that fixed baseline during servicing. `OptProfDropName` can override either default.
+Official `main` builds use the current centrally collected VS `main` profile and record the drop they consumed in the `VSSetup/Metadata.json` artifact. Before cutting a release branch, pin `OptProfBaselineDrop` to a central VS profile (`OptimizationInputs/DevDiv/VS/...`) consumed by a successful official `main` build; an MSBuild-owned `OptimizationData/...` drop is not required.
+
+Central VS drops default to ~90 days expiration after creation. Official `vs*` builds check the pinned `OptimizationInputs/DevDiv/VS/...` drop before building and automatically extend its retention to `OptProfDropRetentionDays` (default `1095` days / 3 years in `.vsts-dotnet.yml`) whenever remaining lifetime drops below the rolling renewal threshold (default `730` days), without shortening longer expirations or changing `NoExpiration` drops. This covers VS Stable, VS LTSC (2 years), and .NET SDK LTS (3 years), and rolls forward across subsequent servicing builds on longer-lived LTSC branches (which can also raise `OptProfDropRetentionDays` on that branch). Residual edge case: an LTSC branch that goes completely unbuilt for longer than its configured `OptProfDropRetentionDays` — or never runs an official `vs*` build before the initial ~90-day expiry — can still lose its drop unless a build runs or retention is extended beforehand. Release branches keep that fixed baseline during servicing. `OptProfDropName` can override either default (queue-time overrides skip automatic retention extension). See [release checklist step 1.0a](./release-checklist.md).
 
 ## Public API
 
