@@ -246,31 +246,6 @@ namespace Microsoft.Build.Execution
 
             taskRegistry.RegisterTask(in info, loggingContext, projectUsingTaskXml);
         }
-
-        /// <summary>
-        /// Given a task name, this method retrieves the task class. If the task has been requested before, it will be found in
-        /// the class cache; otherwise, &lt;UsingTask&gt; declarations will be used to search the appropriate assemblies.
-        /// </summary>
-        [RequiresUnreferencedCode("Creates and loads a task factory by reflecting over an assembly discovered at runtime, which is incompatible with trimming.")]
-        internal TaskFactoryWrapper GetRegisteredTask(
-            string taskName,
-            string taskProjectFile,
-            in TaskHostParameters taskIdentityParameters,
-            bool exactMatchRequired,
-            TargetLoggingContext targetLoggingContext,
-            ElementLocation elementLocation,
-            bool isMultiThreadedBuild)
-        {
-#if DEBUG
-            Assumed.True(_isInitialized, "Attempt to read from TaskRegistry before its initialization was finished.");
-#endif
-            TaskFactoryWrapper taskFactory = null;
-
-            // If there are no usingtask tags in the project don't bother caching or looking for tasks locally
-            RegisteredTaskRecord record = GetTaskRegistrationRecord(taskName, taskProjectFile, taskIdentityParameters, exactMatchRequired, targetLoggingContext, elementLocation, out bool retrievedFromCache, isMultiThreadedBuild);
-
-            if (record != null)
-            {
                 // if the given task name is longer than the registered task name
                 // we will use the longer name to help disambiguate between multiple matches
                 string mostSpecificTaskName = (taskName.Length > record.RegisteredName.Length) ? taskName : record.RegisteredName;
@@ -292,35 +267,6 @@ namespace Microsoft.Build.Execution
                         targetLoggingContext.LogComment(MessageImportance.Low, "TaskNeedsSTA", taskName);
                     }
                 }
-            }
-
-            return taskFactory;
-        }
-
-        /// <summary>
-        /// Retrieves the task registration record for the specified task.
-        /// </summary>
-        /// <param name="taskName">The name of the task to retrieve.</param>
-        /// <param name="taskProjectFile">The task's project file.</param>
-        /// <param name="taskIdentityParameters">The set of task identity parameters to be used to identify the
-        /// correct task record match.</param>
-        /// <param name="exactMatchRequired">True if an exact name match is required.</param>
-        /// <param name="targetLoggingContext">The logging context.</param>
-        /// <param name="elementLocation">The location of the task element in the project file.</param>
-        /// <param name="retrievedFromCache">True if the record was retrieved from the cache.</param>
-        /// <param name="isMultiThreadedBuild">Whether the build is running in multi-threaded mode.</param>
-        /// <returns>The task registration record, or null if none was found.</returns>
-        [RequiresUnreferencedCode("Creates and loads a task factory by reflecting over an assembly discovered at runtime, which is incompatible with trimming.")]
-        internal RegisteredTaskRecord GetTaskRegistrationRecord(
-            string taskName,
-            string taskProjectFile,
-            in TaskHostParameters taskIdentityParameters,
-            bool exactMatchRequired,
-            TargetLoggingContext targetLoggingContext,
-            ElementLocation elementLocation,
-            out bool retrievedFromCache,
-            bool isMultiThreadedBuild)
-        {
             RegisteredTaskRecord taskRecord = null;
             retrievedFromCache = false;
             RegisteredTaskIdentity taskIdentity = new(taskName, taskIdentityParameters);
@@ -438,6 +384,60 @@ namespace Microsoft.Build.Execution
             }
 
             return taskRecord;
+
+        /// <summary>
+        /// Given a task name, this method retrieves the task class. If the task has been requested before, it will be found in
+        /// the class cache; otherwise, &lt;UsingTask&gt; declarations will be used to search the appropriate assemblies.
+        /// </summary>
+        [RequiresUnreferencedCode("Creates and loads a task factory by reflecting over an assembly discovered at runtime, which is incompatible with trimming.")]
+        internal TaskFactoryWrapper GetRegisteredTask(
+            string taskName,
+            string taskProjectFile,
+            in TaskHostParameters taskIdentityParameters,
+            bool exactMatchRequired,
+            TargetLoggingContext targetLoggingContext,
+            ElementLocation elementLocation,
+            bool isMultiThreadedBuild)
+        {
+#if DEBUG
+            Assumed.True(_isInitialized, "Attempt to read from TaskRegistry before its initialization was finished.");
+#endif
+            TaskFactoryWrapper taskFactory = null;
+
+            // If there are no usingtask tags in the project don't bother caching or looking for tasks locally
+            RegisteredTaskRecord record = GetTaskRegistrationRecord(taskName, taskProjectFile, taskIdentityParameters, exactMatchRequired, targetLoggingContext, elementLocation, out bool retrievedFromCache, isMultiThreadedBuild);
+
+            if (record != null)
+            {
+            }
+
+            return taskFactory;
+        }
+
+        /// <summary>
+        /// Retrieves the task registration record for the specified task.
+        /// </summary>
+        /// <param name="taskName">The name of the task to retrieve.</param>
+        /// <param name="taskProjectFile">The task's project file.</param>
+        /// <param name="taskIdentityParameters">The set of task identity parameters to be used to identify the
+        /// correct task record match.</param>
+        /// <param name="exactMatchRequired">True if an exact name match is required.</param>
+        /// <param name="targetLoggingContext">The logging context.</param>
+        /// <param name="elementLocation">The location of the task element in the project file.</param>
+        /// <param name="retrievedFromCache">True if the record was retrieved from the cache.</param>
+        /// <param name="isMultiThreadedBuild">Whether the build is running in multi-threaded mode.</param>
+        /// <returns>The task registration record, or null if none was found.</returns>
+        [RequiresUnreferencedCode("Creates and loads a task factory by reflecting over an assembly discovered at runtime, which is incompatible with trimming.")]
+        internal RegisteredTaskRecord GetTaskRegistrationRecord(
+            string taskName,
+            string taskProjectFile,
+            in TaskHostParameters taskIdentityParameters,
+            bool exactMatchRequired,
+            TargetLoggingContext targetLoggingContext,
+            ElementLocation elementLocation,
+            out bool retrievedFromCache,
+            bool isMultiThreadedBuild)
+        {
         }
 
         /// <summary>
