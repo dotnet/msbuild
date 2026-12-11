@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Build.BackEnd;
@@ -78,6 +79,78 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 new TimeoutException().Message.TrimEnd(),
                 ExitingNodeLauncher.ExitCode);
             error.Message.ShouldContain(reason);
+        }
+
+        /// <summary>
+        /// When no worker node connects, the command line continues the build on the in-proc node.
+        /// It logs a message instead of an error, and does not try to create worker nodes again.
+        /// With the change wave disabled, the build fails with MSB4218 as before.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Build_WhenNoWorkerNodeConnects_ContinuesOnInProcNode(bool changeWaveEnabled)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            if (!changeWaveEnabled)
+            {
+                env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            }
+
+            ChangeWaves.ResetStateForTests();
+
+            string[] children = new string[3];
+            for (int i = 0; i < children.Length; i++)
+            {
+                children[i] = env.CreateFile($"child{i}.proj", """
+                    <Project>
+                        <Target Name="Build" />
+                    </Project>
+                    """).Path;
+            }
+
+            string projectFile = env.CreateFile("root.proj", $"""
+                <Project>
+                    <Target Name="Build">
+                        <MSBuild Projects="{string.Join(";", children)}" BuildInParallel="true" />
+                    </Target>
+                </Project>
+                """).Path;
+
+            ExitingNodeLauncher launcher = new();
+            using BuildManager buildManager = new();
+            IBuildComponentHost host = buildManager;
+            host.RegisterFactory(BuildComponentType.NodeLauncher, _ => launcher);
+            host.RegisterFactory(BuildComponentType.OutOfProcNodeProvider, _ => new QuickNodeProviderOutOfProc());
+            MockLogger logger = new(_output);
+
+            BuildParameters parameters = new()
+            {
+                AllowInProcNodeFallback = true,
+                MaxNodeCount = 4,
+                EnableNodeReuse = false,
+                Loggers = [logger],
+            };
+            BuildRequestData request = new(projectFile, new Dictionary<string, string>(), null, ["Build"], null);
+
+            if (changeWaveEnabled)
+            {
+                BuildResult result = buildManager.Build(parameters, request);
+                result.OverallResult.ShouldBe(BuildResultCode.Success);
+                logger.Errors.ShouldBeEmpty();
+                logger.Warnings.ShouldBeEmpty();
+
+                // A single failed attempt to create the worker nodes, then the build continues without them.
+                launcher.LaunchCount.ShouldBeGreaterThan(0);
+                launcher.LaunchCount.ShouldBeLessThanOrEqualTo(QuickNodeProviderOutOfProc.Retries * (parameters.MaxNodeCount - 1));
+                BuildMessageEventArgs message = logger.BuildMessageEvents.Where(m => m.Message.Contains("-maxCpuCount:1")).ShouldHaveSingleItem();
+                message.Importance.ShouldBe(MessageImportance.High);
+            }
+            else
+            {
+                Should.Throw<BuildAbortedException>(() => buildManager.Build(parameters, request));
+                logger.Errors.ShouldContain(e => e.Code == "MSB4218");
+            }
         }
 
         /// <summary>

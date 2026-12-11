@@ -117,6 +117,12 @@ namespace Microsoft.Build.BackEnd
         private int _currentOutOfProcNodeCount = 0;
 
         /// <summary>
+        /// True when out-of-proc nodes could not be connected. No more out-of-proc nodes are created
+        /// in this build, and the requests run on the nodes that already exist.
+        /// </summary>
+        private bool _outOfProcNodeCreationDisabled;
+
+        /// <summary>
         /// The collection of all requests currently known to the system.
         /// </summary>
         private SchedulingData _schedulingData;
@@ -573,6 +579,15 @@ namespace Microsoft.Build.BackEnd
         }
 
         /// <summary>
+        /// Stops the creation of out-of-proc nodes for the rest of the build.
+        /// </summary>
+        public void DisableOutOfProcNodeCreation()
+        {
+            TraceScheduler("Out-of-proc nodes could not be connected; no more out-of-proc nodes will be created.");
+            _outOfProcNodeCreationDisabled = true;
+        }
+
+        /// <summary>
         /// Signals that the build has been aborted by the specified node.
         /// </summary>
         /// <param name="nodeId">The node which reported the failure.</param>
@@ -603,6 +618,7 @@ namespace Microsoft.Build.BackEnd
             _requestBufferPool = BufferPool<SchedulableRequest>.Create();
             _currentInProcNodeCount = 0;
             _currentOutOfProcNodeCount = 0;
+            _outOfProcNodeCreationDisabled = false;
 
             _nextGlobalRequestId = 0;
             _customRequestSchedulingAlgorithm = null;
@@ -1545,7 +1561,9 @@ namespace Microsoft.Build.BackEnd
             int maxInProcNodeCount = _componentHost.BuildParameters.MultiThreaded ? _componentHost.BuildParameters.MaxNodeCount : 1;
             int availableNodesWithInProcAffinity = maxInProcNodeCount - _currentInProcNodeCount;
 
-            int availableNodesWithOutOfProcAffinity = _componentHost.BuildParameters.MultiThreaded ? 0 : _componentHost.BuildParameters.MaxNodeCount - _currentOutOfProcNodeCount;
+            int availableNodesWithOutOfProcAffinity = _componentHost.BuildParameters.MultiThreaded || _outOfProcNodeCreationDisabled
+                ? 0
+                : _componentHost.BuildParameters.MaxNodeCount - _currentOutOfProcNodeCount;
 
             int requestsWithOutOfProcAffinity = 0;
             int requestsWithAnyAffinityOnInProcNodes = 0;

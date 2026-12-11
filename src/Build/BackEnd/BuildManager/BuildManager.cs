@@ -3226,7 +3226,17 @@ namespace Microsoft.Build.Execution
                     case ScheduleActionType.CreateNode:
                         IList<NodeInfo> newNodes = _nodeManager!.CreateNodes(GetNodeConfiguration(), response.RequiredNodeType, response.NumberOfNodesToCreate);
 
-                        if (newNodes?.Count != response.NumberOfNodesToCreate || newNodes.Any(n => n == null))
+                        if (response.RequiredNodeType != NodeAffinity.InProc
+                            && newNodes is not null
+                            && newNodes.Count < response.NumberOfNodesToCreate
+                            && !newNodes.Any(n => n == null)
+                            && NodeProviderOutOfProc.IsInProcNodeFallbackEnabled(_buildParameters!))
+                        {
+                            // The out-of-proc node provider has logged why. Continue on the nodes that exist, and do not
+                            // try again: each attempt can take minutes and would most likely fail for the same reason.
+                            _scheduler!.DisableOutOfProcNodeCreation();
+                        }
+                        else if (newNodes?.Count != response.NumberOfNodesToCreate || newNodes.Any(n => n == null))
                         {
                             BuildEventContext buildEventContext = new BuildEventContext(0, Scheduler.VirtualNode, BuildEventContext.InvalidProjectInstanceId, BuildEventContext.InvalidProjectContextId, BuildEventContext.InvalidTargetId, BuildEventContext.InvalidTaskId);
                             ((IBuildComponentHost)this).LoggingService.LogError(

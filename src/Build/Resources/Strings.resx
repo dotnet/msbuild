@@ -243,6 +243,10 @@
     <value>The last attempt to connect to process {0} through "{1}" failed: {2} The process exited with code {3}.</value>
     <comment>{0} is a process ID. {1} is the name of a named pipe or the path of a Unix domain socket. {2} is the error message, which ends with a period. {3} is the exit code of the process.</comment>
   </data>
+  <data name="ContinuingWithoutWorkerNodes" xml:space="preserve">
+    <value>MSBuild could not launch or connect to {0} of {1} child MSBuild.exe processes. {2} The build continues without them and does not start more child processes, so it can be slower. If the build runs in a sandbox or in another environment that restricts communication between processes, use the -maxCpuCount:1 switch to build in a single process. To log the communication with child processes, set the MSBUILDDEBUGCOMM environment variable to 1.</value>
+    <comment>{0} and {1} are numbers of processes. {2} is the reason for the last failed connection attempt (see NodeConnectionFailed), or empty. Do not translate "-maxCpuCount:1" or "MSBUILDDEBUGCOMM".</comment>
+  </data>
   <data name="CannotModifyReservedItem" xml:space="preserve">
     <value>MSB4117: The "{0}" item name is reserved, and cannot be used.</value>
     <comment>{StrBegin="MSB4117: "}UE: This message is shown when the user tries to redefine one of the reserved MSBuild items e.g. @(Choose)</comment>
@@ -1244,8 +1248,8 @@
     <value>"{0}" is an invalid value for the task host parameter "{1}". Valid values are: "{2}", "{3}", "{4}", and "{5}"; not specifying a value is also valid.</value>
   </data>
   <data name="TaskHostAcquireFailed" xml:space="preserve">
-    <value>MSB4216: Could not run the "{0}" task because MSBuild could not create or connect to a task host with runtime "{1}" and architecture "{2}".  Please ensure that (1) the requested runtime and/or architecture are available on the machine, and (2) that the required executable "{3}" exists and can be run.</value>
-    <comment>{StrBegin="MSB4216: "}</comment>
+    <value>MSB4216: Could not run the "{0}" task because MSBuild could not create or connect to a task host with runtime "{1}" and architecture "{2}". {4} Please ensure that (1) the requested runtime and/or architecture are available on the machine, and (2) that the required executable "{3}" exists and can be run.</value>
+    <comment>{StrBegin="MSB4216: "} {4} is the reason for the last failed connection attempt (see NodeConnectionFailed), or empty.</comment>
   </data>
   <data name="TaskHostDetails" xml:space="preserve">
     <value>Task "{0}" ran in TaskHost process {1}, spawned by caller process {2}. New TaskHost spawned for this invocation: {3}. TaskHost is a reusable sidecar: {4}. Node reuse: {5}.</value>
