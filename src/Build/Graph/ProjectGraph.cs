@@ -68,6 +68,8 @@ namespace Microsoft.Build.Graph
 
         internal SolutionFile Solution { get; }
 
+        internal IReadOnlyCollection<ProjectGraphNode> RidAgnosticPredictionRequesters { get; } = [];
+
         public GraphConstructionMetrics ConstructionMetrics { get; private set; }
 
         /// <summary>
@@ -467,6 +469,7 @@ namespace Microsoft.Build.Graph
                 ProjectInterpretation.Instance,
                 options.DegreeOfParallelism,
                 options.Mode,
+                options.PredictRidAgnosticReferences,
                 cancellationToken);
             graphBuilder.BuildGraph();
 
@@ -475,6 +478,7 @@ namespace Microsoft.Build.Graph
             ProjectNodes = graphBuilder.ProjectNodes;
             Edges = graphBuilder.Edges;
             Solution = graphBuilder.Solution;
+            RidAgnosticPredictionRequesters = graphBuilder.RidAgnosticPredictionRequesters;
 
             _projectNodesTopologicallySorted = new Lazy<IReadOnlyCollection<ProjectGraphNode>>(() => TopologicalSort(GraphRoots, ProjectNodes));
 
