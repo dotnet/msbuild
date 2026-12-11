@@ -6131,6 +6131,23 @@ $(
         }
 
         [Fact]
+        public void LogPropertyFunctionsRequiringReflection_WritesToProcessWorkingDirectoryWhenWaveDisabled()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            env.SetEnvironmentVariable("MSBuildLogPropertyFunctionsRequiringReflection", "1");
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            ExpandWithThreadWorkingDirectory(env,
+                "$([System.Convert]::ToString(5))", correctDir.Path, wrongDir.Path);
+
+            File.Exists(Path.Combine(wrongDir.Path, "PropertyFunctionsRequiringReflection")).ShouldBeTrue();
+            File.Exists(Path.Combine(correctDir.Path, "PropertyFunctionsRequiringReflection")).ShouldBeFalse();
+        }
+
+        [Fact]
         public void FileSystemInfoConstructors_RelativePath_ResolveFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);

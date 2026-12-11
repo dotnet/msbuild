@@ -51,9 +51,10 @@ internal static class PropertyFunctionReflectionLog
 
         // In -mt mode, each project thread has its own working directory. Otherwise (null), the bare file
         // name is resolved by File against the process's current directory.
-        string logFile = FileUtilities.MakeFullPathFromThreadWorkingDirectory(FileName) is AbsolutePath path
-            ? (string)path
-            : FileName;
+        string logFile = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)
+            && FileUtilities.MakeFullPathFromThreadWorkingDirectory(FileName) is AbsolutePath path
+                ? (string)path
+                : FileName;
 
         // File.AppendAllText only allows other handles to read the file, so two overlapping writes to the
         // same log file fail with an IOException. The lock prevents that between threads of this process,
