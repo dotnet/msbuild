@@ -1,801 +1,973 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+#if !NET
 using System;
+#endif
 using System.Diagnostics;
-using System.Globalization;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
 
-#nullable disable
+namespace Microsoft.Build.Evaluation;
 
-namespace Microsoft.Build.Evaluation
+/// <summary>
+///  Splits an MSBuild condition into tokens for <see cref="Parser"/>.
+/// </summary>
+/// <remarks>
+///  <para>
+///   Call <see cref="Advance"/> to read each token, then use <see cref="CurrentToken"/> or <see cref="IsNext(TokenKind)"/>
+///   to inspect it. Whitespace between tokens is skipped. The scanner reads these tokens:
+///  </para>
+///  <code>
+///   token          = "," | "(" | ")" | "!" | "!=" | "&lt;" | "&lt;=" | "&gt;" | "&gt;=" | "=="
+///                  | property | item-metadata | item-list | quoted-string | number
+///                  | "and" | "or" | function-name | simple-string
+///
+///   property       = "$(" ... ")"           ; nested "$(...)" is allowed
+///   item-metadata  = "%(" ... ")"           ; "%(name)" or "%(item.name)"
+///   item-list      = "@(" ... ")"           ; parentheses inside quotes don't count
+///   quoted-string  = "'" ... "'"            ; may contain property, item list, and item metadata references,
+///                                           ; and "%XX" escapes
+///   number         = "0" ("x" | "X") hex-digit*
+///                  | ["+" | "-"] (digit | ".")*
+///   simple-string  = (letter | "_") (letter | digit | "_")*
+///   function-name  = simple-string, followed by optional whitespace and "("
+///  </code>
+///  <para>
+///   Keywords are matched without regard to case, and they don't need surrounding whitespace. Numbers aren't validated
+///   here, so malformed numbers such as <c>1.2.3</c> still become number tokens. The <see cref="ParserOptions"/> passed
+///   to the constructor decide whether item lists and item metadata are allowed.
+///  </para>
+///  <para>
+///   When the input is malformed, <see cref="Advance"/> returns <see langword="false"/>, and <see cref="ErrorResource"/>,
+///   <see cref="ErrorPosition"/>, and <see cref="ErrorDetail"/> describe the error.
+///  </para>
+/// </remarks>
+internal sealed class Scanner
 {
     /// <summary>
-    /// Class:       Scanner
-    /// This class does the scanning of the input and returns tokens.
-    /// The usage pattern is:
-    ///    Scanner s = new Scanner(expression, CultureInfo)
-    ///    do {
-    ///      s.Advance();
-    ///    while (s.IsNext(Token.EndOfInput));
-    ///
-    ///  After Advance() is called, you can get the current token (s.CurrentToken),
-    ///  check it's type (s.IsNext()), get the string for it (s.NextString()).
+    ///  Gets the localized "end of input" text used in scanner diagnostics when a condition ends unexpectedly.
     /// </summary>
-    internal sealed class Scanner
+    /// <remarks>
+    ///  The text is loaded and cached on demand so successful scans don't need to look up the resource.
+    /// </remarks>
+    internal static string EndOfInputText => field ??= ResourceUtilities.GetResourceString(ResourceNames.EndOfInputTokenName);
+
+    private readonly string _text;
+    private readonly ParserOptions _options;
+
+    private int _position;
+    private int _tokenPosition = -1;
+    private Token? _currentToken;
+
+    private string? _errorResource;
+    private int _errorPosition = -1;
+    private string? _errorDetail;
+
+    /// <summary>
+    ///  Initializes a new instance of the <see cref="Scanner"/> class.
+    /// </summary>
+    /// <param name="text">The condition to scan.</param>
+    /// <param name="options">The options that decide which kinds of references are allowed in the condition.</param>
+    internal Scanner(string text, ParserOptions options)
     {
-        private string _expression;
-        private int _parsePoint;
-        private Token _lookahead;
-        internal bool _errorState;
-        private int _errorPosition;
-        // What we found instead of what we were looking for
-        private string _unexpectedlyFound = null;
-        private ParserOptions _options;
-        private string _errorResource = null;
-        private static string s_endOfInput = null;
+        // We currently have no support (and no scenarios) for disallowing property references in conditions.
+        Assumed.True((options & ParserOptions.AllowProperties) != 0, "Properties should always be allowed.");
 
-        /// <summary>
-        /// Lazily format resource string to help avoid (in some perf critical cases) even loading
-        /// resources at all.
-        /// </summary>
-        private string EndOfInput
+        _text = text;
+        _options = options;
+    }
+
+    /// <summary>
+    ///  Determines whether <see cref="CurrentToken"/> is of the specified kind.
+    /// </summary>
+    /// <param name="kind">The token kind to check for.</param>
+    /// <returns>
+    ///  <see langword="true"/> if the current token is of kind <paramref name="kind"/>; otherwise, <see langword="false"/>.
+    /// </returns>
+    /// <remarks>
+    ///  Only call this after <see cref="Advance"/> has been called.
+    /// </remarks>
+    internal bool IsNext(TokenKind kind)
+        => _currentToken!.IsKind(kind);
+
+    /// <summary>
+    ///  Gets the token read by the most recent call to <see cref="Advance"/>.
+    /// </summary>
+    /// <remarks>
+    ///  There is no current token until <see cref="Advance"/> has been called, so only read this afterward.
+    /// </remarks>
+    internal Token CurrentToken => _currentToken!;
+
+    /// <summary>
+    ///  Gets the zero-based index in the expression where <see cref="CurrentToken"/> starts, or -1 if
+    ///  <see cref="Advance"/> has not been called.
+    /// </summary>
+    /// <remarks>
+    ///  The parser reports this position when it finds a token it doesn't expect.
+    /// </remarks>
+    internal int TokenPosition => _tokenPosition;
+
+    /// <summary>
+    ///  Gets the name of the resource string for the error that the scanner recorded, or <see langword="null"/>
+    ///  if no error has been recorded.
+    /// </summary>
+    /// <remarks>
+    ///  The scanner knows the most about what went wrong, such as an unexpected character or an ill-formed
+    ///  operator, so the parser uses this resource to report the error.
+    /// </remarks>
+    internal string? ErrorResource => _errorResource;
+
+    /// <summary>
+    ///  Gets the one-based position in the expression to report with the scanner error, or -1 if no error has
+    ///  been recorded.
+    /// </summary>
+    internal int ErrorPosition => _errorPosition;
+
+    /// <summary>
+    ///  Gets optional text to include with the scanner error, such as an unexpected character or metadata name, or
+    ///  <see langword="null"/> if the error has no detail text.
+    /// </summary>
+    internal string? ErrorDetail => _errorDetail;
+
+    /// <summary>
+    ///  Gets a value indicating whether the scanner has recorded an error.
+    /// </summary>
+    internal bool HasError => _errorResource is not null;
+
+    /// <summary>
+    ///  Records a scanner error, optionally updating its detail text.
+    /// </summary>
+    /// <param name="resource">The name of the error message resource.</param>
+    /// <param name="position">The zero-based index in the expression of the character to report.</param>
+    /// <param name="detail">Optional detail text for the error, or <see langword="null"/> to leave the existing value unchanged.</param>
+    /// <remarks>
+    ///  The recorded <see cref="ErrorPosition"/> is one-based, so this method adds 1 to <paramref name="position"/>.
+    /// </remarks>
+    private void SetError(string resource, int position, string? detail = null)
+    {
+        // Error positions are reported to users as one-based.
+        _errorPosition = position + 1;
+        _errorResource = resource;
+
+        if (detail is not null)
         {
-            get
-            {
-                if (s_endOfInput == null)
-                {
-                    s_endOfInput = ResourceUtilities.GetResourceString("EndOfInputTokenName");
-                }
-
-                return s_endOfInput;
-            }
-        }
-
-        //
-        // Constructor takes the string to parse and the culture.
-        //
-        internal Scanner(string expressionToParse, ParserOptions options)
-        {
-            // We currently have no support (and no scenarios) for disallowing property references
-            // in Conditions.
-            Assumed.True((options & ParserOptions.AllowProperties) != 0, "Properties should always be allowed.");
-
-            _expression = expressionToParse;
-            _parsePoint = 0;
-            _errorState = false;
-            _errorPosition = -1; // invalid
-            _options = options;
-        }
-
-        /// <summary>
-        /// If the lexer errors, it has the best knowledge of the error message to show. For example,
-        /// 'unexpected character' or 'illformed operator'. This method returns the name of the resource
-        /// string that the parser should display.
-        /// </summary>
-        /// <remarks>Intentionally not a property getter to avoid the debugger triggering the Assert dialog</remarks>
-        /// <returns></returns>
-        internal string GetErrorResource()
-        {
-            if (_errorResource == null)
-            {
-                // I do not believe this is reachable, but provide a reasonable default.
-                Debug.Assert(false, "What code path did not set an appropriate error resource? Expression: " + _expression);
-                _unexpectedlyFound = EndOfInput;
-                return "UnexpectedCharacterInCondition";
-            }
-            else
-            {
-                return _errorResource;
-            }
-        }
-
-        internal bool IsNext(Token.TokenType type)
-        {
-            return _lookahead.IsToken(type);
-        }
-
-        internal string IsNextString()
-        {
-            return _lookahead.String;
-        }
-
-        internal Token CurrentToken
-        {
-            get { return _lookahead; }
-        }
-
-        internal int GetErrorPosition()
-        {
-            Debug.Assert(-1 != _errorPosition); // We should have set it
-            return _errorPosition;
-        }
-
-        // The string (usually a single character) we found unexpectedly.
-        // We might want to show it in the error message, to help the user spot the error.
-        internal string UnexpectedlyFound
-        {
-            get
-            {
-                return _unexpectedlyFound;
-            }
-        }
-
-        /// <summary>
-        /// Advance
-        /// returns true on successful advance
-        ///     and false on an erroneous token
-        ///
-        /// Doesn't return error until the bogus input is encountered.
-        /// Advance() returns true even after EndOfInput is encountered.
-        /// </summary>
-        internal bool Advance()
-        {
-            if (_errorState)
-            {
-                return false;
-            }
-
-            if (_lookahead?.IsToken(Token.TokenType.EndOfInput) == true)
-            {
-                return true;
-            }
-
-            SkipWhiteSpace();
-
-            // Update error position after skipping whitespace
-            _errorPosition = _parsePoint + 1;
-
-            if (_parsePoint >= _expression.Length)
-            {
-                _lookahead = Token.EndOfInput;
-            }
-            else
-            {
-                switch (_expression[_parsePoint])
-                {
-                    case ',':
-                        _lookahead = Token.Comma;
-                        _parsePoint++;
-                        break;
-                    case '(':
-                        _lookahead = Token.LeftParenthesis;
-                        _parsePoint++;
-                        break;
-                    case ')':
-                        _lookahead = Token.RightParenthesis;
-                        _parsePoint++;
-                        break;
-                    case '$':
-                        if (!ParseProperty())
-                        {
-                            return false;
-                        }
-
-                        break;
-                    case '%':
-                        if (!ParseItemMetadata())
-                        {
-                            return false;
-                        }
-
-                        break;
-                    case '@':
-                        int start = _parsePoint;
-                        // If the caller specified that he DOESN'T want to allow item lists ...
-                        if ((_options & ParserOptions.AllowItemLists) == 0)
-                        {
-                            if ((_parsePoint + 1) < _expression.Length && _expression[_parsePoint + 1] == '(')
-                            {
-                                _errorPosition = start + 1;
-                                _errorState = true;
-                                _errorResource = "ItemListNotAllowedInThisConditional";
-                                return false;
-                            }
-                        }
-                        if (!ParseItemList())
-                        {
-                            return false;
-                        }
-
-                        break;
-                    case '!':
-                        // negation and not-equal
-                        if ((_parsePoint + 1) < _expression.Length && _expression[_parsePoint + 1] == '=')
-                        {
-                            _lookahead = Token.NotEqualTo;
-                            _parsePoint += 2;
-                        }
-                        else
-                        {
-                            _lookahead = Token.Not;
-                            _parsePoint++;
-                        }
-                        break;
-                    case '>':
-                        // gt and gte
-                        if ((_parsePoint + 1) < _expression.Length && _expression[_parsePoint + 1] == '=')
-                        {
-                            _lookahead = Token.GreaterThanOrEqualTo;
-                            _parsePoint += 2;
-                        }
-                        else
-                        {
-                            _lookahead = Token.GreaterThan;
-                            _parsePoint++;
-                        }
-                        break;
-                    case '<':
-                        // lt and lte
-                        if ((_parsePoint + 1) < _expression.Length && _expression[_parsePoint + 1] == '=')
-                        {
-                            _lookahead = Token.LessThanOrEqualTo;
-                            _parsePoint += 2;
-                        }
-                        else
-                        {
-                            _lookahead = Token.LessThan;
-                            _parsePoint++;
-                        }
-                        break;
-                    case '=':
-                        if ((_parsePoint + 1) < _expression.Length && _expression[_parsePoint + 1] == '=')
-                        {
-                            _lookahead = Token.EqualTo;
-                            _parsePoint += 2;
-                        }
-                        else
-                        {
-                            _errorPosition = _parsePoint + 2; // expression[parsePoint + 1], counting from 1
-                            _errorResource = "IllFormedEqualsInCondition";
-                            if ((_parsePoint + 1) < _expression.Length)
-                            {
-                                // store the char we found instead
-                                _unexpectedlyFound = Convert.ToString(_expression[_parsePoint + 1], CultureInfo.InvariantCulture);
-                            }
-                            else
-                            {
-                                _unexpectedlyFound = EndOfInput;
-                            }
-                            _parsePoint++;
-                            _errorState = true;
-                            return false;
-                        }
-                        break;
-                    case '\'':
-                        if (!ParseQuotedString())
-                        {
-                            return false;
-                        }
-
-                        break;
-                    default:
-                        // Simple strings, function calls, decimal numbers, hex numbers
-                        if (!ParseRemaining())
-                        {
-                            return false;
-                        }
-
-                        break;
-                }
-            }
-            return true;
-        }
-
-        /// <summary>
-        /// Parses either the $(propertyname) syntax or the %(metadataname) syntax,
-        /// and returns the parsed string beginning with the '$' or '%', and ending with the
-        /// closing parenthesis.
-        /// </summary>
-        /// <returns></returns>
-        private string ParsePropertyOrItemMetadata()
-        {
-            int start = _parsePoint; // set start so that we include "$(" or "%("
-            _parsePoint++;
-
-            if (_parsePoint < _expression.Length && _expression[_parsePoint] != '(')
-            {
-                _errorState = true;
-                _errorPosition = start + 1;
-                _errorResource = "IllFormedPropertyOpenParenthesisInCondition";
-                _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
-                return null;
-            }
-
-            var result = ScanForPropertyExpressionEnd(_expression, _parsePoint++, out int indexResult);
-            if (!result)
-            {
-                _errorState = true;
-                _errorPosition = indexResult;
-                _errorResource = "IllFormedPropertySpaceInCondition";
-                _unexpectedlyFound = Convert.ToString(_expression[indexResult], CultureInfo.InvariantCulture);
-                return null;
-            }
-
-            _parsePoint = indexResult;
-            // Maybe we need to generate an error for invalid characters in property/metadata name?
-            // For now, just wait and let the property/metadata evaluation handle the error case.
-            if (_parsePoint >= _expression.Length)
-            {
-                _errorState = true;
-                _errorPosition = start + 1;
-                _errorResource = "IllFormedPropertyCloseParenthesisInCondition";
-                _unexpectedlyFound = EndOfInput;
-                return null;
-            }
-
-            _parsePoint++;
-            return _expression.Substring(start, _parsePoint - start);
-        }
-
-        /// <summary>
-        /// Scan for the end of the property expression
-        /// </summary>
-        /// <param name="expression">property expression to parse</param>
-        /// <param name="index">current index to start from</param>
-        /// <param name="indexResult">If successful, the index corresponds to the end of the property expression.
-        /// In case of scan failure, it is the error position index.</param>
-        /// <returns>result indicating whether or not the scan was successful.</returns>
-        private static bool ScanForPropertyExpressionEnd(string expression, int index, out int indexResult)
-        {
-            int nestLevel = 0;
-            bool whitespaceFound = false;
-            bool nonIdentifierCharacterFound = false;
-            indexResult = -1;
-            unsafe
-            {
-                fixed (char* pchar = expression)
-                {
-                    while (index < expression.Length)
-                    {
-                        char character = pchar[index];
-                        if (character == '(')
-                        {
-                            nestLevel++;
-                        }
-                        else if (character == ')')
-                        {
-                            nestLevel--;
-                        }
-                        else if (char.IsWhiteSpace(character))
-                        {
-                            whitespaceFound = true;
-                            indexResult = index;
-                        }
-                        else if (!XmlUtilities.IsValidSubsequentElementNameCharacter(character))
-                        {
-                            nonIdentifierCharacterFound = true;
-                        }
-
-                        if (character == '$' && index < expression.Length - 1 && pchar[index + 1] == '(')
-                        {
-                            if (!ScanForPropertyExpressionEnd(expression, index + 1, out index))
-                            {
-                                indexResult = index;
-                                return false;
-                            }
-                        }
-
-                        // We have reached the end of the parenthesis nesting
-                        // this should be the end of the property expression
-                        // If it is not then the calling code will determine that
-                        if (nestLevel == 0)
-                        {
-                            if (whitespaceFound && !nonIdentifierCharacterFound)
-                            {
-                                return false;
-                            }
-
-                            indexResult = index;
-                            return true;
-                        }
-                        else
-                        {
-                            index++;
-                        }
-                    }
-                }
-            }
-            indexResult = index;
-            return true;
-        }
-
-        /// <summary>
-        /// Parses a string of the form $(propertyname).
-        /// </summary>
-        /// <returns></returns>
-        private bool ParseProperty()
-        {
-            string propertyExpression = this.ParsePropertyOrItemMetadata();
-
-            if (propertyExpression == null)
-            {
-                return false;
-            }
-            else
-            {
-                _lookahead = new Token(Token.TokenType.Property, propertyExpression);
-                return true;
-            }
-        }
-
-        /// <summary>
-        /// Parses a string of the form %(itemmetadataname).
-        /// </summary>
-        /// <returns></returns>
-        private bool ParseItemMetadata()
-        {
-            string itemMetadataExpression = this.ParsePropertyOrItemMetadata();
-
-            if (itemMetadataExpression == null)
-            {
-                // The ParsePropertyOrItemMetadata method returns the correct error resources
-                // for parsing properties such as $(propertyname).  At this stage in the Whidbey
-                // cycle, we're not allowed to add new string resources, so I can't add a new
-                // resource specific to item metadata, so here, we just change the error to
-                // the generic "UnexpectedCharacter".
-                _errorResource = "UnexpectedCharacterInCondition";
-                return false;
-            }
-
-            _lookahead = new Token(Token.TokenType.ItemMetadata, itemMetadataExpression);
-
-            if (!CheckForUnexpectedMetadata(itemMetadataExpression))
-            {
-                return false;
-            }
-
-            return true;
-        }
-
-        /// <summary>
-        /// Helper to verify that any AllowBuiltInMetadata or AllowCustomMetadata
-        /// specifications are not respected.
-        /// Returns true if it is ok, otherwise false.
-        /// </summary>
-        private bool CheckForUnexpectedMetadata(string expression)
-        {
-            if ((_options & ParserOptions.AllowItemMetadata) == ParserOptions.AllowItemMetadata)
-            {
-                return true;
-            }
-
-            // Take off %( and )
-            if (expression.Length > 3 && expression[0] == '%' && expression[1] == '(' && expression[expression.Length - 1] == ')')
-            {
-                expression = expression.Substring(2, expression.Length - 1 - 2);
-            }
-
-            // If it's like %(a.b) find 'b'
-            int period = expression.IndexOf('.');
-            if (period > 0 && period < expression.Length - 1)
-            {
-                expression = expression.Substring(period + 1);
-            }
-
-            bool isItemSpecModifier = ItemSpecModifiers.IsItemSpecModifier(expression);
-
-            if (((_options & ParserOptions.AllowBuiltInMetadata) == 0) &&
-                isItemSpecModifier)
-            {
-                _errorPosition = _parsePoint;
-                _errorState = true;
-                _errorResource = "BuiltInMetadataNotAllowedInThisConditional";
-                _unexpectedlyFound = expression;
-                return false;
-            }
-
-            if (((_options & ParserOptions.AllowCustomMetadata) == 0) &&
-                !isItemSpecModifier)
-            {
-                _errorPosition = _parsePoint;
-                _errorState = true;
-                _errorResource = "CustomMetadataNotAllowedInThisConditional";
-                _unexpectedlyFound = expression;
-                return false;
-            }
-
-            return true;
-        }
-
-        private bool ParseInternalItemList()
-        {
-            int start = _parsePoint;
-            _parsePoint++;
-
-            if (_parsePoint < _expression.Length && _expression[_parsePoint] != '(')
-            {
-                // @ was not followed by (
-                _errorPosition = start + 1;
-                _errorResource = "IllFormedItemListOpenParenthesisInCondition";
-                // Not useful to set unexpectedlyFound here. The message is going to be detailed enough.
-                _errorState = true;
-                return false;
-            }
-            _parsePoint++;
-            // Maybe we need to generate an error for invalid characters in itemgroup name?
-            // For now, just let item evaluation handle the error.
-            bool fInReplacement = false;
-            int parenToClose = 0;
-            while (_parsePoint < _expression.Length)
-            {
-                if (_expression[_parsePoint] == '\'')
-                {
-                    fInReplacement = !fInReplacement;
-                }
-                else if (_expression[_parsePoint] == '(' && !fInReplacement)
-                {
-                    parenToClose++;
-                }
-                else if (_expression[_parsePoint] == ')' && !fInReplacement)
-                {
-                    if (parenToClose == 0)
-                    {
-                        break;
-                    }
-                    else { parenToClose--; }
-                }
-                _parsePoint++;
-            }
-            if (_parsePoint >= _expression.Length)
-            {
-                _errorPosition = start + 1;
-                if (fInReplacement)
-                {
-                    // @( ... ' was never followed by a closing quote before the closing parenthesis
-                    _errorResource = "IllFormedItemListQuoteInCondition";
-                }
-                else
-                {
-                    // @( was never followed by a )
-                    _errorResource = "IllFormedItemListCloseParenthesisInCondition";
-                }
-                // Not useful to set unexpectedlyFound here. The message is going to be detailed enough.
-                _errorState = true;
-                return false;
-            }
-            _parsePoint++;
-            return true;
-        }
-
-        private bool ParseItemList()
-        {
-            int start = _parsePoint;
-            if (!ParseInternalItemList())
-            {
-                return false;
-            }
-            _lookahead = new Token(Token.TokenType.ItemList, _expression.Substring(start, _parsePoint - start));
-            return true;
-        }
-
-        /// <summary>
-        /// Parse any part of the conditional expression that is quoted. It may contain a property, item, or
-        /// metadata element that needs expansion during evaluation.
-        /// </summary>
-        private bool ParseQuotedString()
-        {
-            _parsePoint++;
-            int start = _parsePoint;
-            bool expandable = false;
-            while (_parsePoint < _expression.Length && _expression[_parsePoint] != '\'')
-            {
-                // Standalone percent-sign must be allowed within a condition because it's
-                // needed to escape special characters.  However, percent-sign followed
-                // by open-parenthesis is an indication of an item metadata reference, and
-                // that is only allowed in certain contexts.
-                if ((_expression[_parsePoint] == '%') && ((_parsePoint + 1) < _expression.Length) && (_expression[_parsePoint + 1] == '('))
-                {
-                    expandable = true;
-                    string name = String.Empty;
-
-                    int endOfName = _expression.IndexOf(')', _parsePoint) - 1;
-                    if (endOfName < 0)
-                    {
-                        endOfName = _expression.Length - 1;
-                    }
-
-                    // If it's %(a.b) the name is just 'b'
-                    if (_parsePoint + 3 < _expression.Length)
-                    {
-                        name = _expression.Substring(_parsePoint + 2, endOfName - _parsePoint - 2 + 1);
-                    }
-
-                    if (!CheckForUnexpectedMetadata(name))
-                    {
-                        return false;
-                    }
-                }
-                else if (_expression[_parsePoint] == '@' && ((_parsePoint + 1) < _expression.Length) && (_expression[_parsePoint + 1] == '('))
-                {
-                    expandable = true;
-
-                    // If the caller specified that he DOESN'T want to allow item lists ...
-                    if ((_options & ParserOptions.AllowItemLists) == 0)
-                    {
-                        _errorPosition = start + 1;
-                        _errorState = true;
-                        _errorResource = "ItemListNotAllowedInThisConditional";
-                        return false;
-                    }
-
-                    // Item lists have to be parsed because of the replacement syntax e.g. @(Foo,'_').
-                    // I have to know how to parse those so I can skip over the tic marks.  I don't
-                    // have to do that with other things like propertygroups, hence itemlists are
-                    // treated specially.
-
-                    ParseInternalItemList();
-                    continue;
-                }
-                else if (_expression[_parsePoint] == '$' && ((_parsePoint + 1) < _expression.Length) && (_expression[_parsePoint + 1] == '('))
-                {
-                    expandable = true;
-                }
-                else if (_expression[_parsePoint] == '%')
-                {
-                    // There may be some escaped characters in the expression
-                    expandable = true;
-                }
-                _parsePoint++;
-            }
-
-            if (_parsePoint >= _expression.Length)
-            {
-                // Quoted string wasn't closed
-                _errorState = true;
-                _errorPosition = start; // The message is going to say "expected after position n" so don't add 1 here.
-                _errorResource = "IllFormedQuotedStringInCondition";
-                // Not useful to set unexpectedlyFound here. By definition it got to the end of the string.
-                return false;
-            }
-            string originalTokenString = _expression.Substring(start, _parsePoint - start);
-
-            _lookahead = new Token(Token.TokenType.String, originalTokenString, expandable);
-            _parsePoint++;
-            return true;
-        }
-
-        private bool ParseRemaining()
-        {
-            int start = _parsePoint;
-            if (CharacterUtilities.IsNumberStart(_expression[_parsePoint])) // numeric
-            {
-                if (!ParseNumeric(start))
-                {
-                    return false;
-                }
-            }
-            else if (CharacterUtilities.IsSimpleStringStart(_expression[_parsePoint])) // simple string (handle 'and' and 'or')
-            {
-                if (!ParseSimpleStringOrFunction(start))
-                {
-                    return false;
-                }
-            }
-            else
-            {
-                // Something that wasn't a number or a letter, like a newline (%0a)
-                _errorState = true;
-                _errorPosition = start + 1;
-                _errorResource = "UnexpectedCharacterInCondition";
-                _unexpectedlyFound = Convert.ToString(_expression[_parsePoint], CultureInfo.InvariantCulture);
-                return false;
-            }
-            return true;
-        }
-
-        // There is a bug here that spaces are not required around 'and' and 'or'. For example,
-        // this works perfectly well:
-        // Condition="%(a.Identity)!=''and%(a.m)=='1'"
-        // Since people now depend on this behavior, we must not change it.
-        private bool ParseSimpleStringOrFunction(int start)
-        {
-            SkipSimpleStringChars();
-            if (_expression.AsSpan(start, _parsePoint - start).Equals("and".AsSpan(), StringComparison.OrdinalIgnoreCase))
-            {
-                _lookahead = Token.And;
-            }
-            else if (_expression.AsSpan(start, _parsePoint - start).Equals("or".AsSpan(), StringComparison.OrdinalIgnoreCase))
-            {
-                _lookahead = Token.Or;
-            }
-            else
-            {
-                int end = _parsePoint;
-                SkipWhiteSpace();
-                if (_parsePoint < _expression.Length && _expression[_parsePoint] == '(')
-                {
-                    _lookahead = new Token(Token.TokenType.Function, _expression.Substring(start, end - start));
-                }
-                else
-                {
-                    string tokenValue = _expression.Substring(start, end - start);
-                    _lookahead = new Token(Token.TokenType.String, tokenValue);
-                }
-            }
-            return true;
-        }
-        private bool ParseNumeric(int start)
-        {
-            if ((_expression.Length - _parsePoint) > 2 && _expression[_parsePoint] == '0' && (_expression[_parsePoint + 1] == 'x' || _expression[_parsePoint + 1] == 'X'))
-            {
-                // Hex number
-                _parsePoint += 2;
-                SkipHexDigits();
-                _lookahead = new Token(Token.TokenType.Numeric, _expression.Substring(start, _parsePoint - start));
-            }
-            else if (CharacterUtilities.IsNumberStart(_expression[_parsePoint]))
-            {
-                // Decimal number
-                if (_expression[_parsePoint] == '+')
-                {
-                    _parsePoint++;
-                }
-                else if (_expression[_parsePoint] == '-')
-                {
-                    _parsePoint++;
-                }
-                do
-                {
-                    SkipDigits();
-                    if (_parsePoint < _expression.Length && _expression[_parsePoint] == '.')
-                    {
-                        _parsePoint++;
-                    }
-                    if (_parsePoint < _expression.Length)
-                    {
-                        SkipDigits();
-                    }
-                } while (_parsePoint < _expression.Length && _expression[_parsePoint] == '.');
-                // Do we need to error on malformed input like 0.00.00)? or will the conversion handle it?
-                // For now, let the conversion generate the error.
-                _lookahead = new Token(Token.TokenType.Numeric, _expression.Substring(start, _parsePoint - start));
-            }
-            else
-            {
-                // Unreachable
-                _errorState = true;
-                _errorPosition = start + 1;
-                return false;
-            }
-            return true;
-        }
-        private void SkipWhiteSpace()
-        {
-            while (_parsePoint < _expression.Length && char.IsWhiteSpace(_expression[_parsePoint]))
-            {
-                _parsePoint++;
-            }
-
-            return;
-        }
-        private void SkipDigits()
-        {
-            while (_parsePoint < _expression.Length && char.IsDigit(_expression[_parsePoint]))
-            {
-                _parsePoint++;
-            }
-
-            return;
-        }
-        private void SkipHexDigits()
-        {
-            while (_parsePoint < _expression.Length && CharacterUtilities.IsHexDigit(_expression[_parsePoint]))
-            {
-                _parsePoint++;
-            }
-
-            return;
-        }
-        private void SkipSimpleStringChars()
-        {
-            while (_parsePoint < _expression.Length && CharacterUtilities.IsSimpleStringChar(_expression[_parsePoint]))
-            {
-                _parsePoint++;
-            }
-
-            return;
+            _errorDetail = detail;
         }
     }
+
+    /// <summary>
+    ///  Reads the next token, skipping any whitespace before it.
+    /// </summary>
+    /// <returns>
+    ///  <see langword="true"/> if a token was read; <see langword="false"/> if the input is malformed. On failure,
+    ///  <see cref="ErrorResource"/>, <see cref="ErrorPosition"/>, and <see cref="ErrorDetail"/> describe the error.
+    /// </returns>
+    /// <remarks>
+    ///  The new token is available through <see cref="CurrentToken"/>, and its position through <see cref="TokenPosition"/>.
+    ///  Errors are only reported when the malformed input is reached. Once an error is recorded, every later call returns
+    ///  <see langword="false"/>. Once <see cref="TokenKind.EndOfInput"/> is reached, every later call returns
+    ///  <see langword="true"/> and leaves it as the current token.
+    /// </remarks>
+    internal bool Advance()
+    {
+        if (HasError)
+        {
+            return false;
+        }
+
+        if (_currentToken?.IsKind(TokenKind.EndOfInput) == true)
+        {
+            return true;
+        }
+
+        SkipWhiteSpace();
+
+        // Record where the next token starts, after skipping whitespace
+        _tokenPosition = _position;
+
+        if (_position >= _text.Length)
+        {
+            _currentToken = Token.EndOfInput;
+            return true;
+        }
+
+        switch (_text[_position])
+        {
+            case ',':
+                _position++;
+                _currentToken = Token.Comma;
+                return true;
+
+            case '(':
+                _position++;
+                _currentToken = Token.LeftParenthesis;
+                return true;
+
+            case ')':
+                _position++;
+                _currentToken = Token.RightParenthesis;
+                return true;
+
+            case '$':
+                return TryReadProperty();
+
+            case '%':
+                return TryReadItemMetadata();
+
+            case '@':
+                return TryReadItemList();
+
+            case '!': // ! and !=
+                if (IsNext('='))
+                {
+                    _position += 2;
+                    _currentToken = Token.NotEqualTo;
+                }
+                else
+                {
+                    _position++;
+                    _currentToken = Token.Not;
+                }
+
+                return true;
+
+            case '>': // > and >=
+                if (IsNext('='))
+                {
+                    _position += 2;
+                    _currentToken = Token.GreaterThanOrEqualTo;
+                }
+                else
+                {
+                    _position++;
+                    _currentToken = Token.GreaterThan;
+                }
+
+                return true;
+
+            case '<': // < and <=
+                if (IsNext('='))
+                {
+                    _position += 2;
+                    _currentToken = Token.LessThanOrEqualTo;
+                }
+                else
+                {
+                    _position++;
+                    _currentToken = Token.LessThan;
+                }
+
+                return true;
+
+            case '=': // ==
+                _position++;
+
+                if (_position == _text.Length)
+                {
+                    SetError(ResourceNames.IllFormedEqualsInCondition, _position, EndOfInputText);
+                    return false;
+                }
+
+                if (_text[_position] != '=')
+                {
+                    SetError(ResourceNames.IllFormedEqualsInCondition, _position, _text[_position].ToString());
+                    return false;
+                }
+
+                _position++;
+                _currentToken = Token.EqualTo;
+                return true;
+
+            case '\'':
+                return TryReadQuotedString();
+
+            case char ch when CharacterUtilities.IsNumberStart(ch):
+                // Decimal or hex number
+                _currentToken = ReadNumericToken();
+                return true;
+
+            case char ch when CharacterUtilities.IsSimpleStringStart(ch):
+                // Simple string, function name, or 'and'/'or' keyword
+                _currentToken = ReadSimpleStringOrFunctionToken();
+                return true;
+
+            case char ch:
+                // Something that wasn't a number or a letter, like a newline (%0a)
+                SetError(ResourceNames.UnexpectedCharacterInCondition, _position, ch.ToString());
+                return false;
+        }
+    }
+
+    /// <summary>
+    ///  The result of <see cref="TryScanPropertyOrItemMetadata"/>.
+    /// </summary>
+    private enum PropertyOrItemMetadataScanResult
+    {
+        /// <summary>
+        ///  The reference was scanned up to and including its closing parenthesis.
+        /// </summary>
+        Success,
+
+        /// <summary>
+        ///  The "$" or "%" isn't followed by "(".
+        /// </summary>
+        MissingOpenParenthesis,
+
+        /// <summary>
+        ///  A simple name, such as <c>$(Foo Bar)</c>, contains whitespace.
+        /// </summary>
+        InvalidWhitespace,
+
+        /// <summary>
+        ///  The text ended before the closing parenthesis.
+        /// </summary>
+        MissingCloseParenthesis,
+    }
+
+    /// <summary>
+    ///  Scans past a property or item metadata reference, such as <c>$(Foo)</c> or <c>%(Bar)</c>.
+    /// </summary>
+    /// <returns>
+    ///  The scan result. <see cref="_position"/> is set just past the closing parenthesis on success, to the
+    ///  character where the open parenthesis was expected when it is missing, to the invalid whitespace position
+    ///  when invalid whitespace is found, or to the end of input when the closing parenthesis is missing.
+    /// </returns>
+    /// <remarks>
+    ///  Scanning starts at the "$" or "%" at <see cref="_position"/>.
+    /// </remarks>
+    private PropertyOrItemMetadataScanResult TryScanPropertyOrItemMetadata()
+    {
+        int length = _text.Length;
+        int index = _position + 1;
+
+        if (index >= length)
+        {
+            _position = length;
+            return PropertyOrItemMetadataScanResult.MissingOpenParenthesis;
+        }
+
+        if (_text[index] != '(')
+        {
+            _position = index;
+            return PropertyOrItemMetadataScanResult.MissingOpenParenthesis;
+        }
+
+        // Skip the open parenthesis, which has already been checked.
+        index++;
+
+        // Parenthesis depth at this level. Starts at 1 for the open parenthesis; returns to 0 at the matching ')'.
+        int nestLevel = 1;
+
+        // Index of the *last* whitespace seen at this level, or -1 if none. Whitespace inside a nested
+        // $(...) is skipped by the recursive call and never recorded here.
+        int whitespaceIndex = -1;
+
+        // Set once a character that can't appear in a property or metadata name is found, such as '.',
+        // ',', or '$'. Whitespace is only invalid in a simple name like "$(Foo Bar)"; it's allowed in
+        // expressions such as "$(Foo.Bar(1, 2))". Once set, it stays set, so later checks are skipped.
+        bool nonNameCharacterFound = false;
+
+        unsafe
+        {
+            fixed (char* chars = _text)
+            {
+                while (index < length)
+                {
+                    char ch = chars[index];
+                    if (ch == '(')
+                    {
+                        nestLevel++;
+                    }
+                    else if (ch == ')')
+                    {
+                        nestLevel--;
+
+                        // The matching ')' ends this reference. Whitespace can only be judged here, once the whole
+                        // reference has been seen. If it's a simple name containing whitespace, report the last
+                        // whitespace position; otherwise, stop at this ')'.
+                        if (nestLevel == 0)
+                        {
+                            if (whitespaceIndex >= 0 && !nonNameCharacterFound)
+                            {
+                                _position = whitespaceIndex;
+                                return PropertyOrItemMetadataScanResult.InvalidWhitespace;
+                            }
+
+                            _position = index + 1;
+                            return PropertyOrItemMetadataScanResult.Success;
+                        }
+                    }
+                    else if (ch == '$' && index < length - 1 && chars[index + 1] == '(')
+                    {
+                        // Nested property reference. '$' isn't a name character, so mark it here since this
+                        // branch bypasses the name check below.
+                        nonNameCharacterFound = true;
+
+                        // Scan the nested reference from its '$'. On success, _position is just past the nested ')',
+                        // so skip the index++ below.
+                        _position = index;
+                        PropertyOrItemMetadataScanResult nestedResult = TryScanPropertyOrItemMetadata();
+                        if (nestedResult != PropertyOrItemMetadataScanResult.Success)
+                        {
+                            return nestedResult;
+                        }
+
+                        index = _position;
+                        continue;
+                    }
+                    else if (char.IsWhiteSpace(ch))
+                    {
+                        // Overwritten on each match, so this ends up holding the last whitespace position.
+                        whitespaceIndex = index;
+                    }
+                    else if (!nonNameCharacterFound && !XmlUtilities.IsValidSubsequentElementNameCharacter(ch))
+                    {
+                        nonNameCharacterFound = true;
+                    }
+
+                    index++;
+                }
+            }
+        }
+
+        // Input ended before the matching ')'. The caller reports the error at the opening parenthesis of the
+        // outermost reference.
+        _position = index;
+        return PropertyOrItemMetadataScanResult.MissingCloseParenthesis;
+    }
+
+    /// <summary>
+    ///  Reads a property reference starting at the current position.
+    /// </summary>
+    /// <returns>
+    ///  <see langword="true"/> if the property reference was read successfully; otherwise,
+    ///  <see langword="false"/>.
+    /// </returns>
+    private bool TryReadProperty()
+    {
+        Debug.Assert(_text[_position] == '$', "Expected '$' at the start of a property reference.");
+
+        int start = _position;
+
+        switch (TryScanPropertyOrItemMetadata())
+        {
+            case PropertyOrItemMetadataScanResult.Success:
+                break;
+
+            case PropertyOrItemMetadataScanResult.MissingOpenParenthesis:
+                string detail = _position < _text.Length ? _text[_position].ToString() : EndOfInputText;
+                SetError(ResourceNames.IllFormedPropertyOpenParenthesisInCondition, start, detail);
+                return false;
+
+            case PropertyOrItemMetadataScanResult.InvalidWhitespace:
+                SetError(ResourceNames.IllFormedPropertySpaceInCondition, _position, _text[_position].ToString());
+                return false;
+
+            case PropertyOrItemMetadataScanResult.MissingCloseParenthesis:
+                SetError(ResourceNames.IllFormedPropertyCloseParenthesisInCondition, start, EndOfInputText);
+                return false;
+
+            default:
+                return Assumed.Unreachable<bool>($"Unexpected property or item metadata scan result.");
+        }
+
+        _currentToken = Token.Property(_text.Substring(start, _position - start));
+        return true;
+    }
+
+    /// <summary>
+    ///  Reads an item metadata reference starting at the current position.
+    /// </summary>
+    /// <returns>
+    ///  <see langword="true"/> if the item metadata reference was read successfully; otherwise,
+    ///  <see langword="false"/>.
+    /// </returns>
+    private bool TryReadItemMetadata()
+    {
+        Debug.Assert(_text[_position] == '%', "Expected '%' at the start of an item metadata reference.");
+
+        int start = _position;
+
+        switch (TryScanPropertyOrItemMetadata())
+        {
+            case PropertyOrItemMetadataScanResult.Success:
+                break;
+
+            case PropertyOrItemMetadataScanResult.MissingOpenParenthesis:
+                // Match EscapingUtilities, which only decodes ASCII hex digits.
+                // CharacterUtilities.IsHexDigit also accepts non-ASCII decimal digits for numeric tokens.
+                if (start + 2 < _text.Length
+                    && char.IsAsciiHexDigit(_text[start + 1])
+                    && char.IsAsciiHexDigit(_text[start + 2]))
+                {
+                    SetError(ResourceNames.UnquotedEscapeSequenceInCondition, start);
+                    return false;
+                }
+
+                string detail = _position < _text.Length ? _text[_position].ToString() : EndOfInputText;
+                SetError(ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, start, detail);
+                return false;
+
+            case PropertyOrItemMetadataScanResult.InvalidWhitespace:
+                SetError(ResourceNames.IllFormedItemMetadataSpaceInCondition, _position, _text[_position].ToString());
+                return false;
+
+            case PropertyOrItemMetadataScanResult.MissingCloseParenthesis:
+                SetError(ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, start, EndOfInputText);
+                return false;
+
+            default:
+                return Assumed.Unreachable<bool>($"Unexpected property or item metadata scan result.");
+        }
+
+        if (!CheckForUnexpectedMetadata(start, _position - start))
+        {
+            return false;
+        }
+
+        _currentToken = Token.ItemMetadata(_text.Substring(start, _position - start));
+        return true;
+    }
+
+    /// <summary>
+    ///  Checks whether an item metadata reference is allowed by the current <see cref="ParserOptions"/>.
+    /// </summary>
+    /// <param name="startIndex">The index in <see cref="_text"/> where the reference starts.</param>
+    /// <param name="length">The length of the reference.</param>
+    /// <returns>
+    ///  <see langword="true"/> if the reference is allowed; otherwise, <see langword="false"/>.
+    /// </returns>
+    /// <remarks>
+    ///  The reference may be a full <c>%(name)</c> reference or just the name. For <c>%(item.name)</c>, only
+    ///  <c>name</c> is checked. Built-in names require <see cref="ParserOptions.AllowBuiltInMetadata"/>, and
+    ///  custom names require <see cref="ParserOptions.AllowCustomMetadata"/>. When the reference isn't
+    ///  allowed, an error is set.
+    /// </remarks>
+    private bool CheckForUnexpectedMetadata(int startIndex, int length)
+    {
+        if ((_options & ParserOptions.AllowItemMetadata) == ParserOptions.AllowItemMetadata)
+        {
+            return true;
+        }
+
+        // Take off %( and )
+        if (length > 3 && _text[startIndex] == '%' && _text[startIndex + 1] == '(' && _text[startIndex + length - 1] == ')')
+        {
+            startIndex += 2;
+            length -= 3;
+        }
+
+        // If it's like %(a.b) find 'b'
+        int period = _text.IndexOf('.', startIndex, length);
+        if (period > startIndex && period < startIndex + length - 1)
+        {
+            length -= period + 1 - startIndex;
+            startIndex = period + 1;
+        }
+
+        string name = _text.Substring(startIndex, length);
+
+        if (ItemSpecModifiers.IsItemSpecModifier(name))
+        {
+            if ((_options & ParserOptions.AllowBuiltInMetadata) == 0)
+            {
+                SetError(ResourceNames.BuiltInMetadataNotAllowedInThisConditional, startIndex, name);
+                return false;
+            }
+        }
+        else
+        {
+            if ((_options & ParserOptions.AllowCustomMetadata) == 0)
+            {
+                SetError(ResourceNames.CustomMetadataNotAllowedInThisConditional, startIndex, name);
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    ///  The result of <see cref="TryScanItemList"/>.
+    /// </summary>
+    private enum ItemListScanResult
+    {
+        /// <summary>
+        ///  The item list was scanned up to and including its closing parenthesis.
+        /// </summary>
+        Success,
+
+        /// <summary>
+        ///  The "@" isn't followed by "(".
+        /// </summary>
+        MissingOpenParenthesis,
+
+        /// <summary>
+        ///  The text ended before the closing parenthesis.
+        /// </summary>
+        MissingCloseParenthesis,
+
+        /// <summary>
+        ///  A quote inside the item list, as in <c>@(Foo, ';')</c>, has no closing quote.
+        /// </summary>
+        UnclosedQuote,
+    }
+
+    /// <summary>
+    ///  Scans past an item list expression, such as <c>@(Foo)</c> or <c>@(Foo->'%(Bar)', ';')</c>.
+    /// </summary>
+    /// <returns>
+    ///  The scan result. <see cref="_position"/> is set just past the closing parenthesis on success, to the
+    ///  character where the open parenthesis was expected when it is missing, or to the end of the text otherwise.
+    /// </returns>
+    /// <remarks>
+    ///  Scanning starts at the "@" at <see cref="_position"/>. This method doesn't record errors, so callers
+    ///  decide how to report a failure.
+    /// </remarks>
+    private ItemListScanResult TryScanItemList()
+    {
+        int length = _text.Length;
+        int index = _position + 1;
+
+        // "@" at the end of the text has no opening parenthesis.
+        if (index >= length)
+        {
+            _position = length;
+            return ItemListScanResult.MissingOpenParenthesis;
+        }
+
+        if (_text[index] != '(')
+        {
+            _position = index;
+            return ItemListScanResult.MissingOpenParenthesis;
+        }
+
+        // Skip the open parenthesis, which has already been checked.
+        index++;
+
+        // Maybe we need to generate an error for invalid characters in itemgroup name?
+        // For now, just let item evaluation handle the error.
+
+        // Parenthesis depth. Starts at 1 for the open parenthesis; returns to 0 at the matching ')'.
+        int nestLevel = 1;
+
+        while (index < length)
+        {
+            switch (_text[index])
+            {
+                case '(':
+                    nestLevel++;
+                    break;
+
+                case ')':
+                    nestLevel--;
+
+                    // The matching ')' ends the item list.
+                    if (nestLevel == 0)
+                    {
+                        _position = index + 1;
+                        return ItemListScanResult.Success;
+                    }
+
+                    break;
+
+                case '\'':
+                    // Skip to the closing quote. Parentheses inside quotes don't count.
+                    int closingQuote = _text.IndexOf('\'', index + 1);
+                    if (closingQuote < 0)
+                    {
+                        _position = length;
+                        return ItemListScanResult.UnclosedQuote;
+                    }
+
+                    index = closingQuote;
+                    break;
+            }
+
+            index++;
+        }
+
+        // The loop ended without finding the matching ')'.
+        _position = length;
+        return ItemListScanResult.MissingCloseParenthesis;
+    }
+
+    /// <summary>
+    ///  Reads an item list reference starting at the current position.
+    /// </summary>
+    /// <returns>
+    ///  <see langword="true"/> if the item list reference was read successfully; otherwise,
+    ///  <see langword="false"/>.
+    /// </returns>
+    private bool TryReadItemList()
+    {
+        Debug.Assert(_text[_position] == '@', "Expected '@' at the start of an item list reference.");
+
+        int start = _position;
+
+        // If the caller specified that he DOESN'T want to allow item lists ...
+        if ((_options & ParserOptions.AllowItemLists) == 0 && _position + 1 < _text.Length && _text[_position + 1] == '(')
+        {
+            SetError(ResourceNames.ItemListNotAllowedInThisConditional, start);
+            return false;
+        }
+
+        switch (TryScanItemList())
+        {
+            case ItemListScanResult.Success:
+                break;
+
+            case ItemListScanResult.MissingOpenParenthesis:
+                SetError(ResourceNames.IllFormedItemListOpenParenthesisInCondition, start);
+                return false;
+
+            case ItemListScanResult.MissingCloseParenthesis:
+                SetError(ResourceNames.IllFormedItemListCloseParenthesisInCondition, start);
+                return false;
+
+            case ItemListScanResult.UnclosedQuote:
+                SetError(ResourceNames.IllFormedItemListQuoteInCondition, start);
+                return false;
+
+            default:
+                return Assumed.Unreachable<bool>($"Unexpected item list scan result.");
+        }
+
+        _currentToken = Token.ItemList(_text.Substring(start, _position - start));
+        return true;
+    }
+
+    /// <summary>
+    ///  Reads a quoted string starting at the opening quote at the current position.
+    /// </summary>
+    /// <returns>
+    ///  <see langword="true"/> if the quoted string was read successfully; otherwise, <see langword="false"/>.
+    /// </returns>
+    /// <remarks>
+    ///  The string may contain property, item list, or item metadata references that need expansion during evaluation.
+    ///  Item metadata and item lists are checked against the parser options. Quotes inside an item list don't end the string.
+    /// </remarks>
+    private bool TryReadQuotedString()
+    {
+        int start = _position;
+        _position++;
+
+        bool expandable = false;
+
+        while (_position < _text.Length)
+        {
+            char ch = _text[_position];
+
+            if (ch == '\'')
+            {
+                break;
+            }
+
+            switch (ch)
+            {
+                case '%':
+                    // A '%' may start an escape sequence such as "%3B", so the string needs expanding.
+                    expandable = true;
+
+                    // "%(" starts an item metadata reference, which the parser options may not allow.
+                    if (IsNext('('))
+                    {
+                        // Move past the "%(" to the start of the name.
+                        _position += 2;
+
+                        // Use the first ')' to choose the name to check. This is only a best guess: the ')' might
+                        // be past the closing quote of this string, or there might not be one at all, in which
+                        // case the name runs to the end of the text.
+                        int closeParen = _text.IndexOf(')', _position);
+                        if (closeParen < 0)
+                        {
+                            closeParen = _text.Length;
+                        }
+
+                        // CheckForUnexpectedMetadata only checks whether built-in or custom metadata is allowed.
+                        // It doesn't check that the range is a well-formed reference.
+                        if (!CheckForUnexpectedMetadata(_position, closeParen - _position))
+                        {
+                            return false;
+                        }
+
+                        // Since the reference hasn't been validated, don't jump to closeParen. Keep scanning from
+                        // the start of the name so that the closing quote and any other references are still
+                        // found. _position is already past the "%(", so skip the _position++ at the bottom of the
+                        // loop.
+                        continue;
+                    }
+
+                    break;
+
+                case '@' when IsNext('('):
+                    // "@(" starts an item list reference, which needs expanding.
+                    expandable = true;
+
+                    // The parser options may not allow item lists here.
+                    if ((_options & ParserOptions.AllowItemLists) == 0)
+                    {
+                        SetError(ResourceNames.ItemListNotAllowedInThisConditional, _position);
+                        return false;
+                    }
+
+                    // Unlike property and metadata references, an item list can contain quotes, as in
+                    // @(Foo, ';') or @(Foo->'%(Bar)'). Those quotes must not end this string, so scan past
+                    // the whole item list.
+                    //
+                    // The result is ignored on purpose. On success, _position is just past the ')'. On failure,
+                    // _position is at the end of the text, so the loop ends and the unclosed quote error is
+                    // reported. Either way, _position has already moved, so skip the _position++ at the bottom
+                    // of the loop.
+                    _ = TryScanItemList();
+                    continue;
+
+                case '$' when !expandable && IsNext('('):
+                    expandable = true;
+
+                    // Move past the "$(" and keep scanning.
+                    _position += 2;
+                    continue;
+            }
+
+            _position++;
+        }
+
+        if (_position >= _text.Length)
+        {
+            // Quoted string wasn't closed
+            SetError(ResourceNames.IllFormedQuotedStringInCondition, start);
+            return false;
+        }
+
+        // Create a token for the content of the string, without the surrounding quotes, then move past the closing quote.
+        string text = _text.Substring(start + 1, _position - start - 1);
+        _currentToken = expandable ? Token.ExpandableString(text) : Token.String(text);
+        _position++;
+        return true;
+    }
+
+    /// <summary>
+    ///  Reads a simple string, function name, or <c>and</c>/<c>or</c> keyword starting at the current position.
+    /// </summary>
+    /// <returns>
+    ///  <see cref="Token.And"/> or <see cref="Token.Or"/> for a keyword, a <see cref="TokenKind.Function"/> token
+    ///  when the name is followed by <c>(</c>, or a <see cref="TokenKind.String"/> token otherwise.
+    /// </returns>
+    /// <remarks>
+    ///  Keywords are matched without regard to case. Spaces aren't required around them, so
+    ///  <c>%(a.Identity)!=''and%(a.m)=='1'</c> is read as an <c>and</c> expression. That's arguably a bug, but people
+    ///  depend on it, so it must not change.
+    /// </remarks>
+    private Token ReadSimpleStringOrFunctionToken()
+    {
+        Debug.Assert(CharacterUtilities.IsSimpleStringStart(_text[_position]), "Expected the start of a simple string or function name.");
+
+        int start = _position;
+
+        // Skip letters, digits, and underscores.
+        while (_position < _text.Length && CharacterUtilities.IsSimpleStringChar(_text[_position]))
+        {
+            _position++;
+        }
+
+        int length = _position - start;
+
+        // The whole simple string must be the keyword, so "andx" is a simple string, not "and" followed by "x".
+        if (length == 3
+            && _text[start] is 'a' or 'A'
+            && _text[start + 1] is 'n' or 'N'
+            && _text[start + 2] is 'd' or 'D')
+        {
+            return Token.And;
+        }
+
+        if (length == 2
+            && _text[start] is 'o' or 'O'
+            && _text[start + 1] is 'r' or 'R')
+        {
+            return Token.Or;
+        }
+
+        int end = _position;
+
+        // A name followed by '(' is a function call, even with whitespace in between, as in "Exists ('a')". The '(' is
+        // left for the next token.
+        SkipWhiteSpace();
+
+        return _position < _text.Length && _text[_position] == '('
+            ? Token.Function(_text.Substring(start, end - start))
+            : Token.String(_text.Substring(start, end - start));
+    }
+
+    /// <summary>
+    ///  Reads a hex or decimal number token starting at the current position.
+    /// </summary>
+    /// <returns>
+    ///  A <see cref="TokenKind.Numeric"/> token for the number.
+    /// </returns>
+    /// <remarks>
+    ///  The number isn't validated here. Malformed numbers such as <c>1.2.3</c>, <c>-</c>, or <c>.</c> still become
+    ///  <see cref="TokenKind.Numeric"/> tokens, and fail later if the value is converted. Because <c>==</c> and
+    ///  <c>!=</c> fall back to comparing text, where a token ends can change the result even for malformed numbers.
+    /// </remarks>
+    private Token ReadNumericToken()
+    {
+        Debug.Assert(CharacterUtilities.IsNumberStart(_text[_position]), "Expected the start of a number.");
+
+        int start = _position;
+
+        // A hex number needs at least one character after "0x". Otherwise, the "0" is read as a decimal number below.
+        if ((_text.Length - _position) > 2 && _text[_position] == '0' && (_text[_position + 1] is 'x' or 'X'))
+        {
+            // Hex number. Skip the "0x", then the hex digits.
+            _position += 2;
+
+            // IsHexDigit accepts non-ASCII digits, such as '١', because it uses char.IsDigit. Keep it that way:
+            // switching to char.IsAsciiHexDigit would split a token like "0x١" and change how it's compared.
+            while (_position < _text.Length && CharacterUtilities.IsHexDigit(_text[_position]))
+            {
+                _position++;
+            }
+
+            return Token.Numeric(_text.Substring(start, _position - start));
+        }
+
+        // Decimal number. Skip an optional sign.
+        if (_text[_position] is '+' or '-')
+        {
+            _position++;
+        }
+
+        // Skip digits and periods, including non-ASCII digits. Malformed numbers like "1.2.3" fail when the value is converted.
+        while (_position < _text.Length && (char.IsDigit(_text[_position]) || _text[_position] == '.'))
+        {
+            _position++;
+        }
+
+        return Token.Numeric(_text.Substring(start, _position - start));
+    }
+
+    /// <summary>
+    ///  Moves the current position past any whitespace.
+    /// </summary>
+    private void SkipWhiteSpace()
+    {
+        while (_position < _text.Length && char.IsWhiteSpace(_text[_position]))
+        {
+            _position++;
+        }
+    }
+
+    /// <summary>
+    ///  Determines whether the character after the current position is <paramref name="ch"/>.
+    /// </summary>
+    /// <param name="ch">The character to check for.</param>
+    /// <returns>
+    ///  <see langword="true"/> if there is a next character and it is <paramref name="ch"/>; otherwise,
+    ///  <see langword="false"/>.
+    /// </returns>
+    private bool IsNext(char ch)
+        => _position + 1 < _text.Length && _text[_position + 1] == ch;
 }

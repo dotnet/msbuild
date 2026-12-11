@@ -544,7 +544,7 @@ namespace Microsoft.Build.UnitTests
             int warningCount = 0;
             MockLoggingService loggingService = new(message =>
             {
-                if (message == "ConditionMaybeEvaluatedIncorrectly")
+                if (message == ResourceNames.ConditionMaybeEvaluatedIncorrectly)
                 {
                     warningCount++;
                 }
@@ -556,10 +556,10 @@ namespace Microsoft.Build.UnitTests
             parser.Parse(expression, ParserOptions.AllowAll, _elementLocation, loggingContext);
 
             warningCount.ShouldBe(0);
-            parser.LogWarnings(expression, loggingContext);
+            parser.LogWarnings(loggingContext);
             warningCount.ShouldBe(expectedWarningCount);
             parser.Parse("true", ParserOptions.AllowAll, _elementLocation, loggingContext);
-            parser.LogWarnings("true", loggingContext);
+            parser.LogWarnings(loggingContext);
             warningCount.ShouldBe(expectedWarningCount);
         }
 

@@ -607,6 +607,21 @@
         <target state="translated">La tâche « {0} » n'a pas réussi à acquérir son objet hôte. {1} Contactez l'auteur de la tâche pour signaler ce problème.</target>
         <note>{0} is the task name, {1} is the detailed error message from the HostObjectException. This error occurs when a task that expects a host object (typically from an IDE like Visual Studio) cannot obtain it, often due to COM interop issues, incorrect moniker registration, or platform incompatibility. The user should contact the task author as this is typically a task implementation issue.</note>
       </trans-unit>
+      <trans-unit id="IllFormedItemMetadataCloseParenthesisInCondition">
+        <source>MSB4291: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the closing parenthesis?</source>
+        <target state="new">MSB4291: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the closing parenthesis?</target>
+        <note>{StrBegin="MSB4291: "}{0} is the condition expression; {1} is the error position.</note>
+      </trans-unit>
+      <trans-unit id="IllFormedItemMetadataOpenParenthesisInCondition">
+        <source>MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the opening parenthesis after the '%'? To use a literal '%', put the value in single quotes. If the '%' is followed by '(', escape it as '%25'.</source>
+        <target state="new">MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the opening parenthesis after the '%'? To use a literal '%', put the value in single quotes. If the '%' is followed by '(', escape it as '%25'.</target>
+        <note>{StrBegin="MSB4292: "}{0} is the condition expression; {1} is the error position. Do not localize '%', '(', or '%25'.</note>
+      </trans-unit>
+      <trans-unit id="IllFormedItemMetadataSpaceInCondition">
+        <source>MSB4293: Unexpected space in an item metadata reference at position "{1}" of condition "{0}". Did you forget to remove a space?</source>
+        <target state="new">MSB4293: Unexpected space in an item metadata reference at position "{1}" of condition "{0}". Did you forget to remove a space?</target>
+        <note>{StrBegin="MSB4293: "}{0} is the condition expression; {1} is the error position.</note>
+      </trans-unit>
       <trans-unit id="IllFormedPropertySpaceInCondition">
         <source>MSB4259: Unexpected space at position "{1}" of condition "{0}". Did you forget to remove a space?</source>
         <target state="translated">MSB4259: espace inattendu à la position "{1}" de la condition "{0}". Avez-vous oublié de supprimer un espace ?</target>
@@ -1297,6 +1312,11 @@ Erreurs : {3}</target>
         <target state="translated">Le type de journalisation {0} n’est pas compris par {1}.</target>
         <note />
       </trans-unit>
+      <trans-unit id="UnquotedEscapeSequenceInCondition">
+        <source>MSB4294: An escape sequence at position {1} in condition "{0}" is not allowed outside a quoted string. Enclose the value in single quotes.</source>
+        <target state="new">MSB4294: An escape sequence at position {1} in condition "{0}" is not allowed outside a quoted string. Enclose the value in single quotes.</target>
+        <note>{StrBegin="MSB4294: "}{0} is the condition expression; {1} is the position of the escape sequence.</note>
+      </trans-unit>
       <trans-unit id="UsingInputCaches">
         <source>Using input build results caches: {0}</source>
         <target state="translated">Utilisation des caches de résultats de la build d'entrée : {0}</target>
@@ -1695,9 +1715,9 @@ Erreurs : {3}</target>
         <note>{StrBegin="MSB4106: "}</note>
       </trans-unit>
       <trans-unit id="IllFormedItemListOpenParenthesisInCondition">
-        <source>MSB4107: Expected an item list at position {1} in condition "{0}". Did you forget the opening parenthesis after the '@'? To use a literal '@', use '%40' instead.</source>
-        <target state="translated">MSB4107: Liste d'éléments attendue à la position {1} dans la condition "{0}". Avez-vous oublié la parenthèse ouvrante après '@' ? Pour utiliser un '@' littéral, utilisez plutôt '%40'.</target>
-        <note>{StrBegin="MSB4107: "}</note>
+        <source>MSB4107: Expected an item list at position {1} in condition "{0}". Did you forget the opening parenthesis after the '@'? To use a literal '@', put the value in single quotes. If the '@' is followed by '(', escape it as '%40'.</source>
+        <target state="needs-review-translation">MSB4107: Liste d'éléments attendue à la position {1} dans la condition "{0}". Avez-vous oublié la parenthèse ouvrante après '@' ? Pour utiliser un '@' littéral, utilisez plutôt '%40'.</target>
+        <note>{StrBegin="MSB4107: "}{0} is the condition expression; {1} is the error position. Do not localize '@', '(', or '%40'.</note>
       </trans-unit>
       <trans-unit id="IllFormedItemListQuoteInCondition">
         <source>MSB4108: Expected an item list at position {1} in condition "{0}". Did you forget to close a quote inside the item list expression?</source>
@@ -1710,9 +1730,9 @@ Erreurs : {3}</target>
         <note>{StrBegin="MSB4109: "}</note>
       </trans-unit>
       <trans-unit id="IllFormedPropertyOpenParenthesisInCondition">
-        <source>MSB4110: Expected a property at position {1} in condition "{0}". Did you forget the opening parenthesis after the '$'? To use a literal '$', use '%24' instead.</source>
-        <target state="translated">MSB4110: Propriété attendue à la position {1} dans la condition "{0}". Avez-vous oublié la parenthèse ouvrante après '$' ? Pour utiliser un '$' littéral, utilisez plutôt '%24'.</target>
-        <note>{StrBegin="MSB4110: "}</note>
+        <source>MSB4110: Expected a property at position {1} in condition "{0}". Did you forget the opening parenthesis after the '$'? To use a literal '$', put the value in single quotes. If the '$' is followed by '(', escape it as '%24'.</source>
+        <target state="needs-review-translation">MSB4110: Propriété attendue à la position {1} dans la condition "{0}". Avez-vous oublié la parenthèse ouvrante après '$' ? Pour utiliser un '$' littéral, utilisez plutôt '%24'.</target>
+        <note>{StrBegin="MSB4110: "}{0} is the condition expression; {1} is the error position. Do not localize '$', '(', or '%24'.</note>
       </trans-unit>
       <trans-unit id="IllFormedQuotedStringInCondition">
         <source>MSB4101: Expected a closing quote after position {1} in condition "{0}".</source>
