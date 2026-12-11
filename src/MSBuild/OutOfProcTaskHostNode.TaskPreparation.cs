@@ -52,7 +52,7 @@ internal partial class OutOfProcTaskHostNode
 
             string failureDetails = ResourceUtilities.FormatResourceStringIgnoreCodeAndKeyword(
                 "TaskHostPreparationFailureDetails",
-                XMakeAttributes.MSBuildRuntimeValues.net,
+                XMakeAttributes.GetCurrentMSBuildRuntime(),
                 exceptionToReport.Message);
 
             response = new TaskHostPrepareTaskResponse(

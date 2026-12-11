@@ -735,15 +735,80 @@ namespace Microsoft.Build.UnitTests.BackEnd
         }
 
         [Fact]
-        public void InvocationSelectsNetTaskHost_LeavesCompatibleAssemblyInProcess()
+        public void InvocationSelectsPreparedTaskHost_LeavesCompatibleAssemblyInProcess()
         {
             TaskAssemblyMetadata? assemblyMetadata = TaskRoutingMetadata.ReadTaskAssemblyMetadata(typeof(AssemblyTaskFactory).Assembly.Location);
             assemblyMetadata.ShouldNotBeNull();
 
-            AssemblyTaskFactory.InvocationSelectsNetTaskHost(
+            AssemblyTaskFactory.InvocationSelectsPreparedTaskHost(
                 TaskHostParameters.Empty,
                 TaskHostParameters.Empty,
                 assemblyMetadata).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void InvocationSelectsPreparedTaskHostForClr4ExternalRoute()
+        {
+            string currentArchitecture = XMakeAttributes.GetCurrentMSBuildArchitecture();
+            string otherArchitecture = currentArchitecture == XMakeAttributes.MSBuildArchitectureValues.x86
+                ? XMakeAttributes.MSBuildArchitectureValues.x64
+                : XMakeAttributes.MSBuildArchitectureValues.x86;
+            TaskHostParameters clr4TaskHostParameters = new(
+                XMakeAttributes.MSBuildRuntimeValues.clr4,
+                otherArchitecture);
+
+            AssemblyTaskFactory.InvocationSelectsPreparedTaskHost(
+                TaskHostParameters.Empty,
+                clr4TaskHostParameters).ShouldBeTrue();
+
+            AssemblyTaskFactory.InvocationSelectsPreparedTaskHost(
+                clr4TaskHostParameters,
+                TaskHostParameters.Empty).ShouldBeTrue();
+        }
+
+        [Fact]
+        public void InvocationDoesNotSelectPreparedTaskHostForClr2()
+        {
+            TaskHostParameters clr2TaskHostParameters = new(
+                XMakeAttributes.MSBuildRuntimeValues.clr2,
+                XMakeAttributes.MSBuildArchitectureValues.any);
+
+            AssemblyTaskFactory.InvocationSelectsPreparedTaskHost(
+                TaskHostParameters.Empty,
+                clr2TaskHostParameters).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void Clr4TaskPreparationChangeWaveCanBeDisabled()
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", "18.15");
+            ChangeWaves.ResetStateForTests();
+
+            string currentArchitecture = XMakeAttributes.GetCurrentMSBuildArchitecture();
+            string otherArchitecture = currentArchitecture == XMakeAttributes.MSBuildArchitectureValues.x86
+                ? XMakeAttributes.MSBuildArchitectureValues.x64
+                : XMakeAttributes.MSBuildArchitectureValues.x86;
+            TaskHostParameters clr4TaskHostParameters = new(
+                XMakeAttributes.MSBuildRuntimeValues.clr4,
+                otherArchitecture);
+
+            AssemblyTaskFactory.InvocationSelectsPreparedTaskHost(
+                TaskHostParameters.Empty,
+                clr4TaskHostParameters).ShouldBeFalse();
+
+            AssemblyTaskFactory taskFactory = new();
+            AssemblyTaskFactory.TaskRegistration registration = taskFactory.InitializeFactory(
+                AssemblyLoadInfo.Create(assemblyName: null, typeof(TaskToTestFactories).Assembly.Location),
+                nameof(TaskToTestFactories),
+                new Dictionary<string, TaskPropertyInfo>(),
+                string.Empty,
+                clr4TaskHostParameters,
+                taskHostExplicitlyRequested: false,
+                new TestLoggingContext(null!, new BuildEventContext(1, 2, 3, 4)),
+                ElementLocation.Create("NONE"),
+                string.Empty);
+            (registration is LoadedType).ShouldBeTrue();
         }
 
         [Fact]
@@ -869,7 +934,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 unmarkedTaskType.FullName!,
                 clr4TaskHostParameters,
                 taskHostExplicitlyRequested: false,
-                isMultiThreadedBuild: true).ShouldBeFalse();
+                isMultiThreadedBuild: true).ShouldBeTrue();
 
             InitializeFactoryForTask(
                 unmarkedTaskType,

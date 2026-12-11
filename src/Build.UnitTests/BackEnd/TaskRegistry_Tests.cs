@@ -1259,9 +1259,11 @@ namespace Microsoft.Build.UnitTests.BackEnd
         }
 
         [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void InvocationSelectedNetTaskHostDoesNotShareWorkerBinding(bool externalFirst)
+        [InlineData("NET", false)]
+        [InlineData("NET", true)]
+        [InlineData("CLR4", false)]
+        [InlineData("CLR4", true)]
+        public void InvocationSelectedPreparedTaskHostDoesNotShareWorkerBinding(string runtime, bool externalFirst)
         {
             ProjectRootElement project = ProjectRootElement.Create();
             ProjectUsingTaskElement registration = project.AddUsingTask(TestTaskName, _testTaskLocation, null);
@@ -1271,7 +1273,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
             string otherArchitecture = currentArchitecture == XMakeAttributes.MSBuildArchitectureValues.x86
                 ? XMakeAttributes.MSBuildArchitectureValues.x64
                 : XMakeAttributes.MSBuildArchitectureValues.x86;
-            TaskHostParameters externalParameters = new(XMakeAttributes.MSBuildRuntimeValues.net, otherArchitecture);
+            TaskHostParameters externalParameters = new(runtime, otherArchitecture);
 
             TaskFactoryWrapper external;
             TaskFactoryWrapper local;

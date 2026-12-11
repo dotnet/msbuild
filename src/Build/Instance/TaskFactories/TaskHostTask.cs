@@ -161,6 +161,11 @@ namespace Microsoft.Build.BackEnd
         internal bool IsNetTaskHost =>
             string.Equals(_plan.HostParameters.Runtime, XMakeAttributes.MSBuildRuntimeValues.net, StringComparison.OrdinalIgnoreCase);
 
+        internal TaskHostParameters HostParameters => _plan.HostParameters;
+
+        internal bool SupportsTaskPreparation =>
+            AssemblyTaskFactory.IsTaskHostPreparationEnabledForRuntime(_plan.HostParameters.Runtime);
+
         internal bool RequiresParameterConversion => _parameterConversionRequirement.HasValue;
 
         internal static bool CanConvertTaskParameters(byte negotiatedPacketVersion)
@@ -373,7 +378,7 @@ namespace Microsoft.Build.BackEnd
                             nodeReuse: effectiveNodeReuse,
                             taskHostParameters: _plan.HostParameters);
 
-                        if (_plan is PreparedExternalTaskPlan)
+                        if (_plan is PreparedExternalTaskPlan && !TaskPreparationWasUnsupported)
                         {
                             PreparedRemoteTask prepared = GetRequiredPreparedTask();
                             if (_connectedToTaskHost)

@@ -1441,7 +1441,7 @@ namespace Microsoft.Build.BackEnd
                             }
                             else if (!Handshake.IsHandshakeOptionEnabled(_handshakeOptions, HandshakeOptions.CLR2))
                             {
-                                // CLR4 task hosts: set version to 0 to enable version-dependent fields.
+                                // Legacy CLR4 task hosts: set version to 0 to enable Framework fields.
                                 // CLR2 task hosts: leave as null (default) to skip version-dependent fields.
                                 writeTranslator.NegotiatedPacketVersion = 0;
                             }

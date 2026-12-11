@@ -15,11 +15,12 @@ internal partial class TaskHostTask
     private TaskHostPrepareTaskResponse? _preparationResponse;
     private PreparationOutcome? _preparationOutcome;
 
-    internal bool RequiresTaskPreparation => _plan is PreparedExternalTaskPlan;
+    internal bool RequiresTaskPreparation => _plan is PreparedExternalTaskPlan && !TaskPreparationWasUnsupported;
+    internal bool TaskPreparationWasUnsupported => _preparationOutcome is TaskPreparationUnsupported;
 
     internal void PrepareRemoteTask()
     {
-        if (_plan is not PreparedExternalTaskPlan preparedPlan || !IsNetTaskHost)
+        if (_plan is not PreparedExternalTaskPlan preparedPlan || !SupportsTaskPreparation)
         {
             return;
         }

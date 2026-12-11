@@ -261,8 +261,11 @@ namespace Microsoft.Build.Execution
             Dictionary<string, string>? namesOfPropertiesWithOutputAttribute = null;
             Dictionary<string, string>? namesOfPropertiesWithAmbiguousMatches = null;
 
-            bool taskTypeImplementsIGeneratedTask = typeof(IGeneratedTask).IsAssignableFrom(_taskFactory.TaskType);
-            TaskPropertyInfo[] propertyInfos = _taskFactory.GetTaskParameters();
+            Type taskType = TaskFactoryLoadedType?.Type ?? _taskFactory.TaskType;
+            bool taskTypeImplementsIGeneratedTask = typeof(IGeneratedTask).IsAssignableFrom(taskType);
+            TaskPropertyInfo[] propertyInfos = _taskFactory is AssemblyTaskFactory && TaskFactoryLoadedType is not null
+                ? TaskFactoryLoadedType.Properties
+                : _taskFactory.GetTaskParameters();
 
             for (int i = 0; i < propertyInfos.Length; i++)
             {
@@ -272,7 +275,7 @@ namespace Microsoft.Build.Execution
                 TaskPropertyInfo propertyInfo = propertyInfos[i];
                 if (!taskTypeImplementsIGeneratedTask)
                 {
-                    propertyInfo = new ReflectableTaskPropertyInfo(propertyInfo, _taskFactory.TaskType);
+                    propertyInfo = new ReflectableTaskPropertyInfo(propertyInfo, taskType);
                 }
 
                 try
