@@ -49,11 +49,17 @@ internal partial class OutOfProcTaskHostNode
             {
                 exceptionToReport = innerException;
             }
+
+            string failureDetails = ResourceUtilities.FormatResourceStringIgnoreCodeAndKeyword(
+                "TaskHostPreparationFailureDetails",
+                XMakeAttributes.MSBuildRuntimeValues.net,
+                exceptionToReport.Message);
+
             response = new TaskHostPrepareTaskResponse(
                 request.RequestId,
                 new TaskPreparationResult.Failed(
                     "TaskInstantiationFailureError",
-                    [request.TaskName, assemblyReference.Location, exceptionToReport.Message]));
+                    [request.TaskName, assemblyReference.Location, failureDetails]));
         }
 
         _nodeEndpoint.SendData(response);

@@ -305,8 +305,16 @@ public sealed class NestedCrashCallTask : Microsoft.Build.Utilities.Task
 
 public sealed class ExitTaskHostTask : Microsoft.Build.Utilities.Task
 {
+    public string? ReportFile { get; set; }
+
     public override bool Execute()
     {
+        if (ReportFile is not null)
+        {
+            using Process process = Process.GetCurrentProcess();
+            File.WriteAllText(ReportFile, process.Id.ToString(CultureInfo.InvariantCulture));
+        }
+
         Environment.Exit(23);
         return false;
     }

@@ -2003,6 +2003,11 @@ Esta marca es experimental y puede que no funcione según lo previsto.
         <target state="translated">El parámetro de salida de tarea "{0}" contenía {1} elementos NULL que se han filtrado.</target>
         <note>LOCALIZATION: {0} is the name of the task output parameter, {1} is the count of null elements filtered.</note>
       </trans-unit>
+      <trans-unit id="TaskHostPreparationFailureDetails">
+        <source>The TaskHost with runtime "{0}" could not prepare the task. {1}</source>
+        <target state="new">The TaskHost with runtime "{0}" could not prepare the task. {1}</target>
+        <note>{0} is an MSBuild runtime identifier and should not be translated. {1} is the original error message reported by the TaskHost.</note>
+      </trans-unit>
       <trans-unit id="TerminalLoggerNotUsedAutomated">
         <source>Terminal Logger was not used because it was detected that the build is running in an automated environment.</source>
         <target state="translated">No se usó el registrador de terminal porque se detectó que la compilación se está ejecutando en un entorno automatizado.</target>

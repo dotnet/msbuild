@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Internal;
@@ -232,6 +233,71 @@ namespace Microsoft.Build.Engine.UnitTests
         }
 
         [WindowsFullFrameworkOnlyFact]
+        public void NetTaskHost_PreparesAliasedAssemblyFileRegistrationInSelectedHost()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            string coreDirectory = Path.Combine(RunnerUtilities.BootstrapRootPath, "core");
+            string sdkDirectory = Path.Combine(coreDirectory, "sdk", RunnerUtilities.BootstrapSdkVersion);
+            string taskAssembly = Path.GetFullPath(Path.Combine(
+                AssemblyLocation,
+                "..",
+                RunnerUtilities.LatestDotNetCoreForMSBuild,
+                "ExampleTask.dll"));
+            string project = env.CreateFile("aliased-task.proj", $"""
+                <Project>
+                  <PropertyGroup>
+                    <DOTNET_HOST_PATH>{Path.Combine(coreDirectory, "dotnet.exe")}</DOTNET_HOST_PATH>
+                    <NetCoreSdkRoot>{sdkDirectory}</NetCoreSdkRoot>
+                  </PropertyGroup>
+                  <UsingTask TaskName="ExampleTask" AssemblyFile="{taskAssembly}" Runtime="NET" />
+                  <Target Name="Run"><ExampleTask /></Target>
+                </Project>
+                """).Path;
+
+            string output = RunnerUtilities.ExecBootstrapedMSBuild(
+                $"\"{project}\" -t:Run -v:n -nodeReuse:false -p:LatestDotNetCoreForMSBuild={RunnerUtilities.LatestDotNetCoreForMSBuild}",
+                out bool success,
+                outputHelper: _output);
+
+            success.ShouldBeTrue(customMessage: output);
+            output.ShouldContain("PARAMETER_BINDING_OK", customMessage: output);
+            output.ShouldContain(Path.Combine(sdkDirectory, Constants.MSBuildExecutableName), customMessage: output);
+        }
+
+        [WindowsFullFrameworkOnlyFact]
+        public void NetTaskHost_PreparationFailureIncludesRuntimeContext()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            string coreDirectory = Path.Combine(RunnerUtilities.BootstrapRootPath, "core");
+            string sdkDirectory = Path.Combine(coreDirectory, "sdk", RunnerUtilities.BootstrapSdkVersion);
+            string taskAssembly = Path.GetFullPath(Path.Combine(
+                AssemblyLocation,
+                "..",
+                RunnerUtilities.LatestDotNetCoreForMSBuild,
+                "ExampleTask.dll"));
+            string project = env.CreateFile("task-preparation-failure.proj", $"""
+                <Project>
+                  <PropertyGroup>
+                    <DOTNET_HOST_PATH>{Path.Combine(coreDirectory, "dotnet.exe")}</DOTNET_HOST_PATH>
+                    <NetCoreSdkRoot>{sdkDirectory}</NetCoreSdkRoot>
+                  </PropertyGroup>
+                  <UsingTask TaskName="MissingTask" AssemblyFile="{taskAssembly}" Runtime="NET" />
+                  <Target Name="Run"><MissingTask /></Target>
+                </Project>
+                """).Path;
+
+            string output = RunnerUtilities.ExecBootstrapedMSBuild(
+                $"\"{project}\" -t:Run -v:n -nodeReuse:false -p:LatestDotNetCoreForMSBuild={RunnerUtilities.LatestDotNetCoreForMSBuild}",
+                out bool success,
+                outputHelper: _output);
+
+            success.ShouldBeFalse(customMessage: output);
+            output.ShouldContain("MSB4061", customMessage: output);
+            output.ShouldContain(taskAssembly, customMessage: output);
+            output.ShouldContain($"\"{XMakeAttributes.MSBuildRuntimeValues.net}\"", customMessage: output);
+        }
+
+        [WindowsFullFrameworkOnlyFact]
         public void NetTaskHost_InvocationRuntimeAndArchitectureUseHostOwnedTaskBinding()
         {
             using TestEnvironment env = TestEnvironment.Create(_output);
@@ -303,6 +369,57 @@ namespace Microsoft.Build.Engine.UnitTests
             output.ShouldNotContain(
                 ResourceUtilities.FormatResourceStringStripCodeAndKeyword("AssemblyLoad_Warning", "ExampleTask"),
                 customMessage: output);
+        }
+
+        [WindowsFullFrameworkOnlyFact]
+        public void NetTaskHost_PreparesAgainAfterHostExit()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDUSESERVER", "0");
+            env.SetEnvironmentVariable("MSBUILDDISABLENODEREUSE", null);
+            env.SetEnvironmentVariable("MSBUILDNODEHANDSHAKESALT", Guid.NewGuid().ToString("N"));
+            string coreDirectory = Path.Combine(RunnerUtilities.BootstrapRootPath, "core");
+            string sdkDirectory = Path.Combine(coreDirectory, "sdk", RunnerUtilities.BootstrapSdkVersion);
+            string netTestDirectory = Path.Combine(AssemblyLocation, "..", RunnerUtilities.LatestDotNetCoreForMSBuild);
+            string taskAssembly = Path.GetFullPath(Path.Combine(netTestDirectory, "ExampleTask.dll"));
+            string exitTaskAssembly = Path.GetFullPath(Path.Combine(netTestDirectory, $"{typeof(ExitTaskHostTask).Assembly.GetName().Name}.dll"));
+            TransientTestFile exitPid = env.CreateFile("exiting-host.pid", "");
+            TransientTestFile project = env.CreateFile("replace-prepared-task-host.proj", $"""
+                <Project>
+                  <PropertyGroup>
+                    <DOTNET_HOST_PATH>{Path.Combine(coreDirectory, "dotnet.exe")}</DOTNET_HOST_PATH>
+                    <NetCoreSdkRoot>{sdkDirectory}</NetCoreSdkRoot>
+                  </PropertyGroup>
+                  <UsingTask TaskName="NetTask.ExampleTask" AssemblyFile="{taskAssembly}" Runtime="NET" />
+                  <UsingTask TaskName="{nameof(ExitTaskHostTask)}" AssemblyFile="{exitTaskAssembly}" Runtime="NET" />
+                  <Target Name="Run">
+                    <NetTask.ExampleTask Text="BeforeExit" />
+                    <ExitTaskHostTask ReportFile="{exitPid.Path}" ContinueOnError="ErrorAndContinue" />
+                    <NetTask.ExampleTask Text="AfterExit" />
+                  </Target>
+                </Project>
+                """);
+
+            string log = RunnerUtilities.ExecBootstrapedMSBuild(
+                $"\"{project.Path}\" -t:Run -v:n -m:1 -mt:false -nr:true -p:LatestDotNetCoreForMSBuild={RunnerUtilities.LatestDotNetCoreForMSBuild}",
+                out bool success, outputHelper: _output, timeoutMilliseconds: 60_000);
+
+            MatchCollection hosts = Regex.Matches(log, @"The task is executed in process: .+ with id ([0-9]+)");
+            foreach (Match host in hosts)
+            {
+                if (int.TryParse(host.Groups[1].Value, out int pid))
+                {
+                    env.WithTransientProcess(pid);
+                }
+            }
+
+            success.ShouldBeFalse("the deliberate TaskHost exit fails the build");
+            log.ShouldContain("MSB4217");
+            log.ShouldContain("PARAMETER_BINDING_OK Flag=False Text=BeforeExit");
+            log.ShouldContain("PARAMETER_BINDING_OK Flag=False Text=AfterExit");
+            hosts.Count.ShouldBe(2, log);
+            File.ReadAllText(exitPid.Path).ShouldBe(hosts[0].Groups[1].Value, log);
+            hosts[0].Groups[1].Value.ShouldNotBe(hosts[1].Groups[1].Value, log);
         }
 
         [WindowsFullFrameworkOnlyFact]
