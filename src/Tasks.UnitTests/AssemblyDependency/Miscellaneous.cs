@@ -647,6 +647,37 @@ namespace Microsoft.Build.UnitTests.ResolveAssemblyReference_Tests
         }
 
         /// <summary>
+        /// The image runtime version is only read on Windows, so an empty value carries no information
+        /// and is not logged. Non-default values are still logged.
+        /// </summary>
+        [Fact]
+        public void EmptyImageRuntimeVersionIsNotLogged()
+        {
+            InitializeRARwithMockEngine(_output, out MockEngine mockEngine, out ResolveAssemblyReference rar);
+
+            rar.Assemblies =
+            [
+                new TaskItem("A"),
+                new TaskItem("B"),
+            ];
+
+            // The mock reports no image runtime version for A.metadata_dll and "v2.0.50727" for B.dll.
+            rar.SearchPaths =
+            [
+                @"C:\Regress393931",
+                @"C:\DirectoryTest",
+            ];
+            rar.AllowedAssemblyExtensions = [".metadata_dll", ".dll"];
+
+            Execute(rar).ShouldBeTrue();
+
+            ContainsItem(rar.ResolvedFiles, @"C:\Regress393931\A.metadata_dll").ShouldBeTrue();
+            ContainsItem(rar.ResolvedFiles, @"C:\DirectoryTest\B.dll").ShouldBeTrue();
+            mockEngine.AssertLogDoesntContain(rar.Log.FormatResourceString("ResolveAssemblyReference.ImageRuntimeVersion", string.Empty));
+            mockEngine.AssertLogContains(rar.Log.FormatResourceString("ResolveAssemblyReference.ImageRuntimeVersion", "v2.0.50727"));
+        }
+
+        /// <summary>
         /// When specifying "EmbedInteropTypes" on a project targeting Fx higher than v4.0 -
         /// CopyLocal should be overridden to false
         /// </summary>

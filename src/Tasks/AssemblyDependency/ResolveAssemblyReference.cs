@@ -2256,7 +2256,8 @@ namespace Microsoft.Build.Tasks
             if (!reference.IsUnresolvable && !reference.IsBadImage)
             {
                 // Don't log the overwhelming default as it just pollutes the logs.
-                if (reference.ImageRuntime != DotNetAssemblyRuntimeVersion)
+                // The image runtime version is only read on Windows, so don't log a meaningless empty value elsewhere.
+                if (!string.IsNullOrEmpty(reference.ImageRuntime) && reference.ImageRuntime != DotNetAssemblyRuntimeVersion)
                 {
                     Log.LogMessage(importance, Strings.ImageRuntimeVersion, reference.ImageRuntime);
                 }
