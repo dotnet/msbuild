@@ -401,11 +401,11 @@ These allowlists are not a security sandbox: allowed types retain their existing
 and static functions and MSBuild intrinsics keep their existing permissions.
 
 **Public receiver contracts:** A receiver with a direct policy keeps its runtime type. Otherwise, the restricted
-binder walks the receiver's base types within the same assembly and uses the nearest public type with a contract
+binder walks the receiver's base types within the same assembly and uses the nearest public type with a receiver
 policy. The policy and the binder use that same type, so implementation-specific members are not exposed.
 For example, sparse regex results bind through `Match`, and framework string comparers bind through
-`StringComparer` for `Compare`, `Equals`, and `GetHashCode`. A public or rooted type does not gain access on
-that basis alone. `FileInfo` and `DirectoryInfo` still use their separate filesystem metadata policy.
+`StringComparer`; that contract permits its complete public instance surface. A public or rooted type does not
+gain access on that basis alone. `FileInfo` and `DirectoryInfo` still use their separate filesystem metadata policy.
 When the restriction is not active, the engine binds every receiver through its runtime type, as before.
 The snapshots list bound public and non-public implementations, along with rejected non-public subtypes.
 

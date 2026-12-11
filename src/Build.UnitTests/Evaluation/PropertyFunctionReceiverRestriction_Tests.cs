@@ -244,12 +244,15 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Restricted_StringComparer_RejectsMembersOutsideItsContract()
+    public void Restricted_StringComparer_DoesNotExposeImplementationMembers()
     {
         using IDisposable restriction = SetSwitch(RestrictSwitch, true);
 
-        Should.Throw<InvalidProjectFileException>(() => Evaluate("$([System.StringComparer]::InvariantCulture.GetObjectData(null, null))"))
-            .ErrorCode.ShouldBe("MSB4185");
+        InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
+            () => Evaluate("$([System.StringComparer]::InvariantCulture.GetObjectData(null, null))"));
+
+        exception.ErrorCode.ShouldBe("MSB4184");
+        exception.Message.ShouldContain("GetObjectData");
     }
 
     [Fact]

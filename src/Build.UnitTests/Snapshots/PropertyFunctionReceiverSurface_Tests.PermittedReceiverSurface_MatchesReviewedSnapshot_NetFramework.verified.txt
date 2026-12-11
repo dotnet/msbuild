@@ -455,7 +455,7 @@ bound non-public subtype: System.OrdinalRandomizedComparer
 + method System.Int32 GetHashCode(System.Object)
 + method System.Int32 GetHashCode(System.String)
 - method System.Type GetType()
-- method System.String ToString()
++ method System.String ToString()
 
 ## System.Text.RegularExpressions.Capture
 + method System.Boolean Equals(System.Object)

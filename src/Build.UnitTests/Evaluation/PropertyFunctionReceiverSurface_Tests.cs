@@ -35,7 +35,7 @@ public class PropertyFunctionReceiverSurface_Tests
 {
     private const BindingFlags InstanceMembers = BindingFlags.Public | BindingFlags.Instance;
 
-    private static readonly Type[] s_memberFilteredReceiverTypes = [typeof(DirectoryInfo), typeof(FileInfo), typeof(StringComparer)];
+    private static readonly Type[] s_memberFilteredReceiverTypes = [typeof(DirectoryInfo), typeof(FileInfo)];
 
     public PropertyFunctionReceiverSurface_Tests() => UseProjectRelativeDirectory("Snapshots");
 

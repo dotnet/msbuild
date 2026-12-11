@@ -34,14 +34,14 @@ internal static class PropertyFunctionReceiver
     /// <remarks>
     /// <para>
     /// These are the value-like and text-processing types that common function chains flow through
-    /// (string and decimal operations, date math, globalization, regex results).
+    /// (string and decimal operations, date math, globalization, regex results, string comparison).
     /// </para>
     /// </remarks>
     // OSPlatform and the regex collections preserve existing ToString and match-indexing chains.
     // The collections expose no public methods to modify them; CopyTo writes to its destination array.
     private static readonly FrozenSet<Type> s_allowedReceivers = new[]
     {
-        typeof(string), typeof(decimal),
+        typeof(string), typeof(decimal), typeof(StringComparer),
         typeof(DateTime), typeof(DateTimeOffset), typeof(TimeSpan),
         typeof(Guid), typeof(Version), typeof(CultureInfo),
         typeof(Uri), typeof(OSPlatform),
@@ -126,7 +126,7 @@ internal static class PropertyFunctionReceiver
     }
 
     // FileSystemInfo uses its own restricted member policy on the concrete FileInfo/DirectoryInfo types.
-    private static bool IsFrameworkContract(Type type) => type == typeof(StringComparer) || s_allowedReceivers.Contains(type);
+    private static bool IsFrameworkContract(Type type) => s_allowedReceivers.Contains(type);
 
     /// <summary>
     /// Returns <see langword="true"/> if an instance member named <paramref name="methodName"/> may
@@ -148,13 +148,6 @@ internal static class PropertyFunctionReceiver
         if (s_allowedReceivers.Contains(receiverType))
         {
             return true;
-        }
-
-        if (receiverType == typeof(StringComparer))
-        {
-            return string.Equals(methodName, nameof(StringComparer.Compare), StringComparison.OrdinalIgnoreCase)
-                || string.Equals(methodName, nameof(StringComparer.Equals), StringComparison.OrdinalIgnoreCase)
-                || string.Equals(methodName, nameof(StringComparer.GetHashCode), StringComparison.OrdinalIgnoreCase);
         }
 
         // FileSystemInfo (DirectoryInfo / FileInfo): read-only navigation/metadata members only.
