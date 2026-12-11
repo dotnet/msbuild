@@ -1220,15 +1220,18 @@ internal partial class Expander<P, I>
         }
 
         /// <summary>
-        /// Returns the type to bind a chained receiver against. A non-public receiver type is mapped
-        /// only while the receiver restriction is active, so unrestricted modes keep the runtime type.
+        /// Returns the type to bind a chained receiver against. Only restricted modes bind through
+        /// public receiver contracts; unrestricted modes keep the runtime type.
         /// </summary>
         private static Type GetReceiverBindingType(Type runtimeType)
-            => runtimeType.IsVisible
-                || (!FeatureSwitches.RestrictPropertyFunctionReceivers && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
-                || FeatureSwitches.EnableAllPropertyFunctions
-                    ? runtimeType
-                    : PropertyFunctionReceiver.GetBindingType(runtimeType);
+        {
+            Type bindingType = PropertyFunctionReceiver.GetBindingType(runtimeType);
+            return bindingType == runtimeType
+                || ((!FeatureSwitches.RestrictPropertyFunctionReceivers && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+                    || FeatureSwitches.EnableAllPropertyFunctions)
+                ? runtimeType
+                : bindingType;
+        }
 
         /// <summary>
         /// Finds a public method on the receiver type by name (case-insensitive) and exact

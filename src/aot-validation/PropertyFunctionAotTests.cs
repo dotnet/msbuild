@@ -109,6 +109,13 @@ public sealed class PropertyFunctionAotTests
         Assert.IsTrue(Directory.Exists(directory.Path));
     }
 
+    [TestMethod]
+    public void StringComparerInstances_BindThroughPublicContractUnderAot()
+    {
+        Assert.AreEqual("-1", EvaluateToValue("$([System.StringComparer]::OrdinalIgnoreCase.Compare('a', 'B'))"));
+        Assert.AreEqual("True", EvaluateToValue("$([System.StringComparer]::InvariantCultureIgnoreCase.Equals('a', 'A'))"));
+    }
+
     /// <summary>
     /// Evaluates a single property-function expression as a project property and returns the resolved value.
     /// </summary>

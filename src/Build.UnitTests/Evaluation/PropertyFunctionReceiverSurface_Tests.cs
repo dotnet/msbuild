@@ -35,8 +35,7 @@ public class PropertyFunctionReceiverSurface_Tests
 {
     private const BindingFlags InstanceMembers = BindingFlags.Public | BindingFlags.Instance;
 
-    // FileSystemInfo receivers are permitted member by member. The other policy types are permitted in full.
-    private static readonly Type[] s_memberFilteredReceiverTypes = [typeof(DirectoryInfo), typeof(FileInfo)];
+    private static readonly Type[] s_memberFilteredReceiverTypes = [typeof(DirectoryInfo), typeof(FileInfo), typeof(StringComparer)];
 
     public PropertyFunctionReceiverSurface_Tests() => UseProjectRelativeDirectory("Snapshots");
 
@@ -75,18 +74,20 @@ public class PropertyFunctionReceiverSurface_Tests
         builder.AppendLine("# A property line applies to access by property name. Accessor methods such as set_X are listed separately.");
         builder.AppendLine("# Primitive, enum, and array receivers are permitted by rule and are not listed.");
 
-        Dictionary<Type, List<(Type Subtype, bool Bound)>> nonPublicSubtypes = FindNonPublicSubtypes();
+        Dictionary<Type, List<(Type Subtype, bool Bound)>> subtypesByContract = FindSubtypes();
 
         foreach (Type type in PolicyTypes().OrderBy(type => type.FullName, StringComparer.Ordinal))
         {
             builder.AppendLine();
             builder.Append("## ").AppendLine(FormatType(type));
 
-            if (nonPublicSubtypes.TryGetValue(type, out List<(Type Subtype, bool Bound)>? subtypes))
+            if (subtypesByContract.TryGetValue(type, out List<(Type Subtype, bool Bound)>? subtypes))
             {
                 foreach ((Type subtype, bool bound) in subtypes.OrderBy(entry => entry.Subtype.FullName, StringComparer.Ordinal))
                 {
-                    builder.Append(bound ? "bound" : "rejected").Append(" non-public subtype: ").AppendLine(subtype.FullName);
+                    builder.Append(bound ? "bound" : "rejected")
+                        .Append(subtype.IsVisible ? " public subtype: " : " non-public subtype: ")
+                        .AppendLine(subtype.FullName);
                 }
             }
 
@@ -137,14 +138,13 @@ public class PropertyFunctionReceiverSurface_Tests
     }
 
     /// <summary>
-    /// Finds the non-public framework subtypes of each policy type, and whether the restricted binder maps
-    /// each subtype to the policy type (bound) or keeps the runtime type, which the policy rejects.
+    /// Finds the framework implementations of each policy type that bind through that type, and reports
+    /// any rejected non-public subtypes for review.
     /// </summary>
     /// <remarks>
-    /// Reference assemblies do not contain these types, so the list comes from the runtime implementation.
-    /// A new subtype in a runtime update changes the snapshot, so a reviewer can decide whether to bind it.
+    /// Reference assemblies do not contain every implementation, so the list comes from the runtime.
     /// </remarks>
-    private static Dictionary<Type, List<(Type Subtype, bool Bound)>> FindNonPublicSubtypes()
+    private static Dictionary<Type, List<(Type Subtype, bool Bound)>> FindSubtypes()
     {
         HashSet<Type> policyTypes = [.. PolicyTypes()];
         var result = new Dictionary<Type, List<(Type Subtype, bool Bound)>>();
@@ -152,7 +152,7 @@ public class PropertyFunctionReceiverSurface_Tests
         {
             foreach (Type candidate in GetLoadableTypes(assembly))
             {
-                if (candidate.IsVisible || candidate.IsInterface || candidate.ContainsGenericParameters)
+                if (candidate.IsInterface || candidate.ContainsGenericParameters || policyTypes.Contains(candidate))
                 {
                     continue;
                 }
@@ -168,12 +168,20 @@ public class PropertyFunctionReceiverSurface_Tests
                     continue;
                 }
 
-                if (!result.TryGetValue(policyType, out List<(Type Subtype, bool Bound)>? subtypes))
+                Type bindingType = PropertyFunctionReceiver.GetBindingType(candidate);
+                bool bound = bindingType != candidate;
+                if (!bound && candidate.IsVisible)
                 {
-                    result[policyType] = subtypes = [];
+                    continue;
                 }
 
-                subtypes.Add((candidate, PropertyFunctionReceiver.GetBindingType(candidate) == policyType));
+                Type contract = bound ? bindingType : policyType;
+                if (!result.TryGetValue(contract, out List<(Type Subtype, bool Bound)>? subtypes))
+                {
+                    result[contract] = subtypes = [];
+                }
+
+                subtypes.Add((candidate, bound));
             }
         }
 

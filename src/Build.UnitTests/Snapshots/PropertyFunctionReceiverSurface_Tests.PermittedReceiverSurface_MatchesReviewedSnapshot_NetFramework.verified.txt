@@ -441,6 +441,22 @@
 + method System.Char get_Chars(System.Int32)
 + method System.Int32 get_Length()
 
+## System.StringComparer
+bound non-public subtype: System.CultureAwareComparer
+bound non-public subtype: System.CultureAwareRandomizedComparer
+bound non-public subtype: System.OrdinalComparer
+bound non-public subtype: System.OrdinalRandomizedComparer
++ method System.Int32 Compare(System.Object, System.Object)
++ method System.Int32 Compare(System.String, System.String)
++ method System.Boolean Equals(System.Object)
++ method System.Boolean Equals(System.Object, System.Object)
++ method System.Boolean Equals(System.String, System.String)
++ method System.Int32 GetHashCode()
++ method System.Int32 GetHashCode(System.Object)
++ method System.Int32 GetHashCode(System.String)
+- method System.Type GetType()
+- method System.String ToString()
+
 ## System.Text.RegularExpressions.Capture
 + method System.Boolean Equals(System.Object)
 + method System.Int32 GetHashCode()

@@ -2,7 +2,9 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.Versioning;
 using Microsoft.Build.Collections;
 using Microsoft.Build.Evaluation;
@@ -191,6 +193,63 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
         DisableReceiverRestrictionWave(env);
 
         Evaluate("$([System.Text.RegularExpressions.Regex]::Match('b', '(?<10>b)').Groups[10].Value)").ShouldBe("b");
+    }
+
+    [Theory]
+    [InlineData("$([System.StringComparer]::OrdinalIgnoreCase.Compare('a', 'B'))", "-1")]
+    [InlineData("$([System.StringComparer]::Ordinal.Equals('a', 'A'))", "False")]
+    [InlineData("$([System.StringComparer]::InvariantCultureIgnoreCase.Equals('a', 'A'))", "True")]
+    [InlineData("$([System.StringComparer]::CurrentCultureIgnoreCase.Compare('a', 'A'))", "0")]
+    public void Restricted_StringComparer_BindsThroughPublicContract(string expression, string expected)
+    {
+        using IDisposable restriction = SetSwitch(RestrictSwitch, true);
+
+        Evaluate(expression).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void Restricted_StringComparer_CanHashStrings()
+    {
+        using IDisposable restriction = SetSwitch(RestrictSwitch, true);
+
+        Evaluate("$([System.StringComparer]::OrdinalIgnoreCase.GetHashCode('a'))")
+            .ShouldBe(StringComparer.OrdinalIgnoreCase.GetHashCode("a").ToString(CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void Default_StringComparer_WorksInItemMetadataCondition()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        using ProjectFromString project = new("""
+            <Project>
+              <PropertyGroup>
+                <GroupStart>b</GroupStart>
+                <GroupEnd>d</GroupEnd>
+              </PropertyGroup>
+              <ItemGroup>
+                <TestProject Include="A;B;C;D">
+                  <InGroup>True</InGroup>
+                </TestProject>
+                <TestProject Update="@(TestProject)">
+                  <InGroup Condition="$([System.StringComparer]::OrdinalIgnoreCase.Compare($(GroupStart), %(Identity))) &gt; 0">False</InGroup>
+                  <InGroup Condition="$([System.StringComparer]::OrdinalIgnoreCase.Compare(%(Identity), $(GroupEnd))) &gt;= 0">False</InGroup>
+                </TestProject>
+              </ItemGroup>
+            </Project>
+            """, globalProperties: null, toolsVersion: null, collection: env.CreateProjectCollection().Collection);
+
+        project.Project.GetItems("TestProject")
+            .Select(item => (item.EvaluatedInclude, item.GetMetadataValue("InGroup")))
+            .ShouldBe([("A", "False"), ("B", "True"), ("C", "True"), ("D", "False")]);
+    }
+
+    [Fact]
+    public void Restricted_StringComparer_RejectsMembersOutsideItsContract()
+    {
+        using IDisposable restriction = SetSwitch(RestrictSwitch, true);
+
+        Should.Throw<InvalidProjectFileException>(() => Evaluate("$([System.StringComparer]::InvariantCulture.GetObjectData(null, null))"))
+            .ErrorCode.ShouldBe("MSB4185");
     }
 
     [Fact]
