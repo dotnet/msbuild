@@ -36,6 +36,7 @@ Change wave checks around features will be removed in the release that accompani
 ## Current Rotation of Change Waves
 
 ### 18.15
+- Task invocations, target properties, and target items accept `MSBuildPhase` for precompute phase selection. The attribute is reserved on all items. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to use it as an ordinary task parameter or item metadata. Target properties accept it independently of the wave.
 - [Untar extracts symbolic and hard link entries instead of skipping them.](https://github.com/dotnet/msbuild/pull/15747) Links that resolve outside the destination directory are rejected with MSB4340. The `Include` and `Exclude` filters ignore the leading `./` that archives created from `.` add to every entry name, and a single pattern is normalized like a list of patterns, so patterns that contain `/` also match on Windows. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to skip link entries and keep the previous filter matching.
 - [Unzip normalizes a single `Include` or `Exclude` pattern like a list of patterns, so patterns that contain `/` also match on Windows.](https://github.com/dotnet/msbuild/pull/15804) Previously, such a pattern silently matched no entries. Set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to keep the previous filter matching.
 - [Chained property functions enforce the instance receiver allowlist.](https://github.com/dotnet/msbuild/pull/15628) File and directory metadata remain available, but instance methods such as `Delete`, `OpenWrite`, and `GetFiles` are rejected with MSB4185.

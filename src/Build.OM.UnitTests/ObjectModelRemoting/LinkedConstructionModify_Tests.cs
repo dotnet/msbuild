@@ -10,6 +10,8 @@ namespace Microsoft.Build.UnitTests.OM.ObjectModelRemoting
     using System.Linq;
     using Microsoft.Build.Construction;
     using Microsoft.Build.Evaluation;
+    using Microsoft.Build.Framework;
+    using Shouldly;
     using Xunit;
 
     public class LinkedConstructionModify_Tests : IClassFixture<LinkedConstructionModify_Tests.MyTestCollectionGroup>
@@ -308,6 +310,49 @@ namespace Microsoft.Build.UnitTests.OM.ObjectModelRemoting
             newTask.QueryChildrenWithValidation<ProjectOutputElement>((po) => po.TaskParameter.EndsWith("1", StringComparison.Ordinal), 4);
 
             newTask.Verify();
+        }
+
+        [Fact]
+        public void LinkedPhaseSetterUpdatesLegacyParameterCache()
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            var pair = GetNewInMemoryProject("phase.proj");
+            var xmlPair = new ProjectXmlPair(pair);
+            var target = xmlPair.AddNewChaildWithVerify<ProjectTargetElement>(ObjectType.View, "Build", (p, n) => p.AddTarget(n), (t, n) => string.Equals(t.Name, n));
+            var task = target.AddNewNamedChaildWithVerify<ProjectTaskElement>(ObjectType.View, "MyTask", (t, n) => t.AddTask(n));
+
+            task.Real.SetParameter("MSBuildPhase", "before");
+            task.Real.Parameters["MSBuildPhase"].ShouldBe("before");
+            task.View.MSBuildPhase = "after";
+            task.Real.Parameters["MSBuildPhase"].ShouldBe("after");
+            task.View.MSBuildPhase = null;
+            task.Real.Parameters.ContainsKey("MSBuildPhase").ShouldBeFalse();
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void LinkedItemPhaseCloningFollowsChangeWave(bool disabled)
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
+            ChangeWaves.ResetStateForTests();
+
+            var pair = GetNewInMemoryProject("phase-item.proj");
+            ProjectItemElement source = pair.View.Xml.AddItem("PhaseItem", "x");
+            source.MSBuildPhase = "Compute";
+
+            ProjectRootElement project = ProjectRootElement.Create();
+            ProjectItemElement copy = project.AddItemGroup().AddItem("PhaseItem", "x");
+            copy.DeepCopyFrom(source);
+
+            copy.MSBuildPhase.ShouldBe("Compute");
+            copy.Metadata.Count.ShouldBe(disabled ? 1 : 0);
+            new Project(project).GetItems("PhaseItem").ShouldHaveSingleItem().GetMetadataValue("MSBuildPhase")
+                .ShouldBe(disabled ? "Compute" : string.Empty);
         }
 
         [Fact]

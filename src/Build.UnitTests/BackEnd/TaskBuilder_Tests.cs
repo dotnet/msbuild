@@ -26,6 +26,17 @@ using LegacyThreadingData = Microsoft.Build.Execution.LegacyThreadingData;
 
 namespace Microsoft.Build.UnitTests.BackEnd
 {
+    public sealed class PhaseParameterTask : Microsoft.Build.Utilities.Task
+    {
+        public string MSBuildPhase { get; set; }
+
+        public override bool Execute()
+        {
+            Log.LogMessage(MessageImportance.High, "Phase parameter: {0}", MSBuildPhase ?? "<unset>");
+            return true;
+        }
+    }
+
     /// <summary>
     /// Unit tests for the TaskBuilder component
     /// </summary>
@@ -70,6 +81,37 @@ namespace Microsoft.Build.UnitTests.BackEnd
 
             logger.AssertLogContains("MSB4036");
             logger.AssertLogDoesntContain("Made it");
+        }
+
+        [Theory]
+        [InlineData(false, "MSBuildPhase")]
+        [InlineData(true, "MSBuildPhase")]
+        [InlineData(true, "msbuildphase")]
+        public void PhaseAttributePreservesOrdinaryTaskExecution(bool disabled, string attributeName)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_testOutput);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
+            ChangeWaves.ResetStateForTests();
+
+            string taskName = typeof(PhaseParameterTask).FullName;
+            string invocationPhase = disabled ? "legacy" : "$([System.Int32]::Parse('invalid'))";
+            using ProjectFromString project = new($$"""
+                <Project>
+                  <UsingTask TaskName="{{taskName}}" AssemblyFile="{{typeof(PhaseParameterTask).Assembly.Location}}"
+                             DefaultPhase="$([System.Int32]::Parse('invalid'))" />
+                  <Target Name="Build">
+                    <{{taskName}} {{attributeName}}="{{invocationPhase}}" />
+                  </Target>
+                </Project>
+                """);
+            ProjectInstance instance = project.Project.CreateProjectInstance();
+            ProjectTaskInstance task = (ProjectTaskInstance)instance.Targets["Build"].Children[0];
+            task.Parameters.ContainsKey("MSBuildPhase").ShouldBe(disabled);
+            task.MSBuildPhase.ShouldBe(disabled ? string.Empty : invocationPhase);
+
+            var logger = new MockLogger(_testOutput);
+            instance.Build("Build", [logger]).ShouldBeTrue();
+            logger.FullLog.ShouldContain(disabled ? "Phase parameter: legacy" : "Phase parameter: <unset>");
         }
 
         [Fact]
