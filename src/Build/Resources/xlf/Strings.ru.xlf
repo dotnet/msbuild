@@ -518,10 +518,15 @@
         <target state="translated">Правило настраиваемой проверки "{0}" успешно зарегистрировано.</target>
         <note>The message is emitted on successful loading of the custom check rule in process.</note>
       </trans-unit>
+      <trans-unit id="CustomTaskFactoryMultiThreadedNotSupported">
+        <source>MSB4291: Custom TaskFactory "{0}" for task "{1}" is not supported in multithreaded mode. Add "-mt:false" to a Directory.Build.rsp file to disable multithreaded mode for this build. For more information and other options, see https://github.com/dotnet/msbuild/blob/main/documentation/specs/multithreading/multithreaded-msbuild.md#custom-task-factories</source>
+        <target state="new">MSB4291: Custom TaskFactory "{0}" for task "{1}" is not supported in multithreaded mode. Add "-mt:false" to a Directory.Build.rsp file to disable multithreaded mode for this build. For more information and other options, see https://github.com/dotnet/msbuild/blob/main/documentation/specs/multithreading/multithreaded-msbuild.md#custom-task-factories</target>
+        <note>{StrBegin="MSB4291: "}{0} is the custom TaskFactory name. {1} is the task name. Do not localize "TaskFactory", "-mt:false", "Directory.Build.rsp", or the URL.</note>
+      </trans-unit>
       <trans-unit id="CustomTaskFactoryOutOfProcNotSupported">
-        <source>Custom TaskFactory '{0}' for Task '{1}' does not support out of process TaskHost execution. Turn off the multithreaded build mode or remove the custom TaskFactory from your &lt;UsingTask&gt; definitions in project files.</source>
-        <target state="translated">Настраиваемый TaskFactory '{0}' для задачи '{1}' не поддерживает выполнение TaskHost вне процесса. Отключите многопоточный режим сборки или удалите настраиваемый TaskFactory из &lt;UsingTask&gt; в файлах проекта.</target>
-        <note />
+        <source>Custom TaskFactory '{0}' for Task '{1}' does not support out-of-process TaskHost execution. Unset MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC or remove the custom TaskFactory from your &lt;UsingTask&gt; definitions in project files.</source>
+        <target state="needs-review-translation">Настраиваемый TaskFactory '{0}' для задачи '{1}' не поддерживает выполнение TaskHost вне процесса. Отключите многопоточный режим сборки или удалите настраиваемый TaskFactory из &lt;UsingTask&gt; в файлах проекта.</target>
+        <note>{0} is the custom TaskFactory name. {1} is the task name. Do not localize "TaskFactory", "TaskHost", "MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", or "&lt;UsingTask&gt;".</note>
       </trans-unit>
       <trans-unit id="DefaultSDKResolverError">
         <source>MSB4276: The default SDK resolver failed to resolve SDK "{0}" because directory "{1}" did not exist.</source>

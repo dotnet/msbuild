@@ -1606,8 +1606,19 @@ namespace Microsoft.Build.UnitTests
         }
     }
 #else
+    using System.Collections.Generic;
+    using Microsoft.Build.Execution;
+    using Shouldly;
+
     public sealed class CodeTaskFactoryTests
     {
+        private readonly ITestOutputHelper _output;
+
+        public CodeTaskFactoryTests(ITestOutputHelper output)
+        {
+            _output = output;
+        }
+
         [Fact]
         public void CodeTaskFactoryNotSupported()
         {
@@ -1635,6 +1646,46 @@ namespace Microsoft.Build.UnitTests
             Assert.NotNull(error);
             Assert.Equal("MSB4801", error.Code);
             Assert.Contains("CodeTaskFactory", error.Message);
+        }
+
+        [Fact]
+        public void CodeTaskFactoryNotSupportedInMultiThreadedMode()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            TransientTestFile projectFile = folder.CreateFile("code-task-factory-mt.proj", """
+                <Project>
+                    <UsingTask TaskName="CustomTaskFromCodeFactory_Mt"
+                               TaskFactory="CodeTaskFactory"
+                               AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+                        <Task>
+                            <Code>
+                                Log.LogMessage(MessageImportance.High, "Hello");
+                            </Code>
+                        </Task>
+                    </UsingTask>
+                    <Target Name="Build">
+                        <CustomTaskFromCodeFactory_Mt />
+                    </Target>
+                </Project>
+                """);
+
+            MockLogger logger = new(_output);
+            BuildParameters parameters = new()
+            {
+                MultiThreaded = true,
+                EnableNodeReuse = false,
+                Loggers = [logger],
+            };
+
+            using BuildManager manager = new();
+            BuildResult result = manager.Build(
+                parameters,
+                new BuildRequestData(projectFile.Path, new Dictionary<string, string>(), null, ["Build"], null));
+
+            result.ShouldHaveFailed();
+            logger.Errors.ShouldContain(error => error.Code == "MSB4801");
+            logger.Errors.ShouldNotContain(error => error.Code == "MSB4291");
         }
     }
 #endif
