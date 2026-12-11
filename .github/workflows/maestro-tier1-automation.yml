@@ -1,0 +1,330 @@
+name: "Maestro Stage 1 Mechanical Actions (Version Bump & Flaky Retry)"
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  check_run:
+    types: [completed]
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Optional single Maestro PR number to process (blank = sweep all open Maestro PRs)"
+        required: false
+        type: string
+
+permissions:
+  checks: write
+  contents: read
+  issues: write
+  pull-requests: write
+
+# Single serialized sweep prevents concurrent version-bump collisions and duplicate flaky rerequests.
+concurrency:
+  group: maestro-tier1-actions
+  cancel-in-progress: false
+
+jobs:
+  tier1:
+    if: >-
+      !github.event.repository.fork &&
+      vars.MAESTRO_AUTOMATION_MODE != 'off' &&
+      (
+        github.event_name != 'check_run' ||
+        (github.event.check_run.app.id == 9426 && github.event.check_run.name == 'msbuild-pr')
+      ) &&
+      (
+        github.event_name != 'pull_request_target' ||
+        github.event.pull_request.user.login == 'dotnet-maestro[bot]'
+      )
+    runs-on: ubuntu-latest
+    environment:
+      name: maestro-fixer
+      deployment: false
+    steps:
+      - name: Checkout trusted scripts & branch config from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: .maestro-trusted
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/scripts
+            .github/maestro-branches.json
+          sparse-checkout-cone-mode: false
+
+      - name: Mint Fixer GitHub App token (live pushes only; skipped cleanly if App not yet configured)
+        if: ${{ vars.MAESTRO_AUTOMATION_MODE != 'shadow' && vars.MAESTRO_FIXER_APP_CLIENT_ID != '' }}
+        id: fixer-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.MAESTRO_FIXER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MAESTRO_FIXER_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: read
+          permission-metadata: read
+
+      - name: Run deterministic Tier 1 sweep (version bumps, post-bump reporting & flaky retries)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIXER_TOKEN: ${{ steps.fixer-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          AUTOMATION_MODE: ${{ vars.MAESTRO_AUTOMATION_MODE || 'live' }}
+          FILTER_PR: ${{ inputs.pr_number || '' }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          $fixerLogin = 'msbuild-maestro-fixer[bot]'
+          $branchesCfg = Get-Content ./.maestro-trusted/.github/maestro-branches.json -Raw | ConvertFrom-Json
+
+          function Invoke-GhJson([string]$Endpoint) {
+            $raw = & gh api $Endpoint
+            if ($LASTEXITCODE -ne 0) { throw "gh api '$Endpoint' failed ($LASTEXITCODE)" }
+            if ([string]::IsNullOrWhiteSpace(($raw -join ''))) { return $null }
+            return ($raw -join "`n") | ConvertFrom-Json
+          }
+
+          function Invoke-GhPagedJson([string]$Endpoint, [int]$MaxPages = 20) {
+            $sep = if ($Endpoint.Contains('?')) { '&' } else { '?' }
+            $all = New-Object System.Collections.Generic.List[object]
+            for ($page = 1; $page -le $MaxPages; $page++) {
+              $batch = Invoke-GhJson "${Endpoint}${sep}per_page=100&page=$page"
+              if ($null -eq $batch -or @($batch).Count -eq 0) { break }
+              foreach ($item in @($batch)) { $all.Add($item) }
+              if (@($batch).Count -lt 100) { break }
+            }
+            return $all.ToArray()
+          }
+
+          function Get-Upstream([string]$Title) {
+            if ($Title -match 'Source code updates from ([^\s]+)') { return $Matches[1].ToLowerInvariant() }
+            if ($Title -match 'Update dependencies from ([^\s,]+)') { return $Matches[1].ToLowerInvariant() }
+            return 'unknown'
+          }
+
+          function Get-BranchProvenance([string]$HeadRef, [string]$HeadSha) {
+            if ($HeadRef -notmatch '^darc-[A-Za-z0-9._-]+$') { return [pscustomobject]@{ status = 'human_owned'; last_actor = $null; fixer_shas = @() } }
+            $refParam = [System.Uri]::EscapeDataString("refs/heads/$HeadRef")
+            $events = @(Invoke-GhPagedJson "repos/$($env:REPO)/activity?ref=$refParam" 10)
+            if ($events.Count -eq 0) { return [pscustomobject]@{ status = 'api_lag'; last_actor = $null; fixer_shas = @() } }
+            $chron = @($events); [Array]::Reverse($chron)
+            $startIdx = -1
+            for ($i = $chron.Count - 1; $i -ge 0; $i--) { if ($chron[$i].activity_type -eq 'branch_creation') { $startIdx = $i; break } }
+            if ($startIdx -lt 0) { return [pscustomobject]@{ status = 'truncated'; last_actor = $chron[-1].actor.login; fixer_shas = @() } }
+            $chain = @($chron[$startIdx..($chron.Count - 1)])
+            $prev = $chain[0].after
+            for ($i = 1; $i -lt $chain.Count; $i++) {
+              if ($chain[$i].activity_type -notin @('push', 'force_push', 'branch_creation') -or $chain[$i].before -ne $prev) {
+                return [pscustomobject]@{ status = 'truncated'; last_actor = $chain[-1].actor.login; fixer_shas = @() }
+              }
+              $prev = $chain[$i].after
+            }
+            if ($prev -ne $HeadSha) { return [pscustomobject]@{ status = 'api_lag'; last_actor = $chain[-1].actor.login; fixer_shas = @() } }
+            $actors = @($chain | ForEach-Object { $_.actor.login } | Select-Object -Unique)
+            $fixerShas = @($chain | Where-Object { $_.actor.login -eq $fixerLogin } | ForEach-Object { $_.after })
+            $nonMaestro = @($actors | Where-Object { $_ -ne 'dotnet-maestro[bot]' })
+            if ($nonMaestro.Count -eq 0) { return [pscustomobject]@{ status = 'pure_maestro'; last_actor = $chain[-1].actor.login; fixer_shas = @() } }
+            if (@($nonMaestro | Where-Object { $_ -ne $fixerLogin }).Count -eq 0 -and $fixerShas.Count -gt 0) {
+              return [pscustomobject]@{ status = 'ai_modified'; last_actor = $chain[-1].actor.login; fixer_shas = $fixerShas }
+            }
+            return [pscustomobject]@{ status = 'human_owned'; last_actor = $chain[-1].actor.login; fixer_shas = $fixerShas }
+          }
+
+          $openPrs = @(Invoke-GhPagedJson "repos/$($env:REPO)/pulls?state=open" 5 | Where-Object {
+            -not $_.draft -and
+            $_.user.login -eq 'dotnet-maestro[bot]' -and
+            $null -ne $_.head.repo -and $_.head.repo.full_name -eq $env:REPO -and
+            $_.head.ref -match '^darc-' -and
+            ($env:FILTER_PR -eq '' -or $_.number -eq [int]$env:FILTER_PR)
+          })
+
+          $workDir = Join-Path $env:RUNNER_TEMP 'tier1-git'
+          $gitCloned = $false
+          $fetchedBases = @{}
+
+          foreach ($pr in $openPrs) {
+            $prNum    = [int]$pr.number
+            $headSha  = [string]$pr.head.sha
+            $headRef  = [string]$pr.head.ref
+            $baseRef  = [string]$pr.base.ref
+            $upstream = Get-Upstream ([string]$pr.title)
+            $labels   = @($pr.labels | ForEach-Object { $_.name })
+
+            if (@($labels | Where-Object { $_ -in @('do-not-merge', 'blocked', 'merge-when-branch-open') }).Count -gt 0) {
+              Write-Output "PR #${prNum} ($baseRef): hard-stop label present; skipping."
+              continue
+            }
+
+            # Gate on active CHANGES_REQUESTED reviews (protects #15720/#15442-style holds!).
+            $reviews = @(Invoke-GhPagedJson "repos/$($env:REPO)/pulls/$prNum/reviews" 10)
+            $latestReviews = @{}
+            foreach ($r in $reviews) {
+              if ($r.state -in @('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED')) { $latestReviews[$r.user.login] = $r.state }
+            }
+            if (@($latestReviews.Values | Where-Object { $_ -eq 'CHANGES_REQUESTED' }).Count -gt 0) {
+              Write-Output "PR #${prNum} ($baseRef): active CHANGES_REQUESTED review present; skipping."
+              continue
+            }
+
+            $prov = Get-BranchProvenance $headRef $headSha
+            if ($prov.status -notin @('pure_maestro', 'ai_modified')) {
+              Write-Output "PR #${prNum} ($baseRef): provenance=$($prov.status); skipping."
+              continue
+            }
+
+            # Paginate full comment history so markers on long threads are never missed.
+            $comments = @(Invoke-GhPagedJson "repos/$($env:REPO)/issues/$prNum/comments" 20)
+
+            # Skip bumps/retries if an unresolved Advisor HOLD comment exists for this headSha.
+            $advisorVerdicts = @($comments | Where-Object {
+              $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"verdict"\s*:\s*"(CLEAR|HOLD)"' -and $_.body -match [regex]::Escape($headSha)
+            })
+            $hasActiveHold = ($advisorVerdicts.Count -gt 0 -and $advisorVerdicts[-1].body -match '"verdict"\s*:\s*"HOLD"')
+            if ($hasActiveHold) {
+              Write-Output "PR #${prNum} ($baseRef): active Advisor HOLD comment present for $headSha; skipping."
+              continue
+            }
+
+            $checkRuns = @((Invoke-GhJson "repos/$($env:REPO)/commits/$headSha/check-runs?per_page=100").check_runs)
+            $msPr = $checkRuns | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq 9426) } | Sort-Object completed_at -Descending | Select-Object -First 1
+
+            # 1. Post-Bump Deterministic Reporter: msbuild-pr passed on Fixer-bumped PR -> tag @dotnet/kitten (NEVER approve!).
+            if ($null -ne $msPr -and $msPr.status -eq 'completed' -and $msPr.conclusion -eq 'success' -and $prov.status -eq 'ai_modified') {
+              $alreadyReported = @($comments | Where-Object { $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"tier1_reported_sha"' -and $_.body -match [regex]::Escape($headSha) }).Count -gt 0
+              if ($alreadyReported) { continue }
+              $fixerSha = $prov.fixer_shas[-1]
+              $bid = if ($msPr.details_url -match 'buildId=(\d+)') { $Matches[1] } else { '' }
+              $tier1Data = $null
+              foreach ($c in ($comments | Sort-Object id -Descending)) {
+                if ($c.user.login -ne 'github-actions[bot]') { continue }
+                if ($c.body -match '```json\s*(\{[\s\S]*?"tier"\s*:\s*1[\s\S]*?\})\s*```') {
+                  try {
+                    $d = $Matches[1] | ConvertFrom-Json
+                    $run = Invoke-GhJson "repos/$($env:REPO)/actions/runs/$($d.run_id)"
+                    if ($run.path -eq '.github/workflows/maestro-tier1-automation.yml') { $tier1Data = $d; break }
+                  } catch {}
+                }
+              }
+              if ($null -eq $tier1Data) { continue }
+              $ruleUrl = if ($tier1Data.rule_url -match '^https://github\.com/dotnet/') { $tier1Data.rule_url } else { "https://github.com/$($env:REPO)/blob/$baseRef/.vsts-dotnet-ci.yml" }
+              $commitUrl = "https://github.com/$($env:REPO)/pull/$prNum/commits/$fixerSha"
+              $repMarker = (@{ tier1_reported_sha = $headSha; pushed_sha = $fixerSha; build_id = $bid } | ConvertTo-Json -Compress)
+              $reportBody = @"
+          @dotnet/kitten Applied servicing ``VersionPrefix`` bump (``$($tier1Data.old_version)`` → ``$($tier1Data.new_version)``) per [``.vsts-dotnet-ci.yml``]($ruleUrl) and ``msbuild-pr`` is green. **Human review and approval required.**
+
+          - **Change:** [``eng/Versions.props`` commit ``$($fixerSha.Substring(0,8))``]($commitUrl)
+          - **Verification:** [``msbuild-pr`` build #$bid]($($msPr.details_url)) succeeded on ``$($headSha.Substring(0,8))``.
+
+          <details><summary>Structured data</summary>
+
+          ``````json
+          $repMarker
+          ``````
+
+          </details>
+          "@
+              if ($env:AUTOMATION_MODE -eq 'shadow') {
+                Write-Output "[SHADOW] Would post Tier 1 completion report on PR #${prNum}:`n$reportBody"
+              } else {
+                $rf = Join-Path $env:RUNNER_TEMP "tier1-report-$prNum.md"
+                $reportBody | Set-Content -Path $rf -Encoding utf8
+                gh pr comment $prNum --repo $env:REPO --body-file $rf
+              }
+              continue
+            }
+
+            # 2. Deterministic Tier 1 Servicing VersionPrefix Bump (active servicing branches with allowed upstream only!).
+            $bProp = $branchesCfg.branches.PSObject.Properties[$baseRef]
+            $isAllowedUpstream = ($null -ne $bProp -and $bProp.Value.status -eq 'active' -and $upstream -in @($bProp.Value.allowedAutoDeps))
+            if ($isAllowedUpstream -and $bProp.Value.requiresVersionPrefixBump -eq $true) {
+              if (-not $gitCloned) {
+                if (Test-Path $workDir) { Remove-Item $workDir -Recurse -Force }
+                git clone --filter=blob:none --no-checkout "https://github.com/$($env:REPO).git" $workDir
+                $gitCloned = $true
+              }
+              if (-not $fetchedBases.ContainsKey($baseRef)) {
+                git -C $workDir fetch origin $baseRef --depth=1
+                $baseCiPath = Join-Path $env:RUNNER_TEMP "base-ci-$baseRef.yml"
+                $baseVpPath = Join-Path $env:RUNNER_TEMP "base-vp-$baseRef.props"
+                git -C $workDir show "origin/${baseRef}:.vsts-dotnet-ci.yml" | Set-Content -Path $baseCiPath -Encoding utf8
+                git -C $workDir show "origin/${baseRef}:eng/Versions.props" | Set-Content -Path $baseVpPath -Encoding utf8
+                $fetchedBases[$baseRef] = @{ ci = $baseCiPath; vp = $baseVpPath }
+              }
+
+              git -C $workDir fetch origin $headRef --depth=5
+              $fetchedSha = (git -C $workDir rev-parse "origin/$headRef").Trim()
+              # TOCTOU guard: abort if branch tip moved since Activity API provenance audit!
+              if ($fetchedSha -ne $headSha) {
+                Write-Output "PR #${prNum}: head moved between audit ($headSha) and fetch ($fetchedSha); skipping."
+                continue
+              }
+
+              git -C $workDir checkout -B $headRef "origin/$headRef"
+              $prVpPath = Join-Path $workDir 'eng/Versions.props'
+              $canPush = ($env:AUTOMATION_MODE -ne 'shadow' -and -not [string]::IsNullOrWhiteSpace($env:FIXER_TOKEN))
+              $res = (& ./.maestro-trusted/.github/workflows/scripts/Invoke-MaestroVersionBump.ps1 `
+                -BaseVersionsPropsPath $fetchedBases[$baseRef].vp `
+                -PrVersionsPropsPath $prVpPath `
+                -TargetCiYamlPath $fetchedBases[$baseRef].ci `
+                -WhatIfBump:(-not $canPush)) | ConvertFrom-Json
+
+              if ($res.action -eq 'bumped') {
+                if (-not $canPush) {
+                  Write-Output "[DRY-RUN] Would bump PR #${prNum} ($baseRef) from $($res.old_version) to $($res.new_version) (mode=$($env:AUTOMATION_MODE), tokenPresent=$(-not [string]::IsNullOrWhiteSpace($env:FIXER_TOKEN)))."
+                  continue
+                }
+                git -C $workDir config user.name $fixerLogin
+                git -C $workDir config user.email "$fixerLogin@users.noreply.github.com"
+                git -C $workDir add eng/Versions.props
+                git -C $workDir commit -m "Bump servicing VersionPrefix to $($res.new_version)"
+                $pushedSha = (git -C $workDir rev-parse HEAD).Trim()
+                $basicAuth = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("x-access-token:$($env:FIXER_TOKEN)"))
+                git -C $workDir -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basicAuth" push origin "HEAD:refs/heads/$headRef"
+
+                $stateJson = [ordered]@{
+                  tier        = 1
+                  run_id      = [long]$env:RUN_ID
+                  pushed_sha  = $pushedSha
+                  old_version = $res.old_version
+                  new_version = $res.new_version
+                  base_ref    = $baseRef
+                  rule_url    = "https://github.com/$($env:REPO)/blob/$baseRef/.vsts-dotnet-ci.yml"
+                } | ConvertTo-Json -Compress
+                $silentBody = "Applied servicing ``VersionPrefix`` bump (``$($res.old_version)`` → ``$($res.new_version)``) in ``$($pushedSha.Substring(0,8))``. Waiting for ``msbuild-pr`` before notifying maintainers.`n`n<details><summary>Structured data</summary>`n`n``````json`n$stateJson`n```````n`n</details>"
+                $sf = Join-Path $env:RUNNER_TEMP "tier1-silent-$prNum.md"
+                $silentBody | Set-Content -Path $sf -Encoding utf8
+                gh pr comment $prNum --repo $env:REPO --body-file $sf
+                continue
+              }
+            }
+
+            # 3. Deterministic Flaky-Test / Transient-Infra Single Check-Suite Rerequest (pure-Maestro failing PRs only, max 1/SHA).
+            if ($null -ne $msPr -and $msPr.status -eq 'completed' -and $msPr.conclusion -in @('failure', 'timed_out') -and $prov.status -eq 'pure_maestro') {
+              $alreadyRetried = @($comments | Where-Object { $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"flaky_rerequest_sha"' -and $_.body -match [regex]::Escape($headSha) }).Count -gt 0
+              if ($alreadyRetried) { continue }
+              if ($msPr.details_url -match 'buildId=(\d+)') {
+                $bid = $Matches[1]
+                $flaky = (& ./.maestro-trusted/.github/workflows/scripts/Test-MaestroFlakyFailure.ps1 -Repository $env:REPO -BuildId $bid) | ConvertFrom-Json
+                if ($flaky.is_known_flaky_only) {
+                  $suiteId = $msPr.check_suite.id
+                  $detailLines = if ($flaky.kind -eq 'transient_infra') { "- $($flaky.reason)" } else { ($flaky.matched_tests | ForEach-Object { "- ``$($_.test)`` (#$($_.issue_number))" }) -join "`n" }
+                  if ($env:AUTOMATION_MODE -eq 'shadow') {
+                    Write-Output "[SHADOW] Would rerequest check suite $suiteId for PR #${prNum} ($($flaky.kind)):`n$detailLines"
+                  } else {
+                    gh api -X POST "repos/$($env:REPO)/check-suites/$suiteId/rerequest"
+                    $rData = (@{ flaky_rerequest_sha = $headSha; build_id = [int]$bid; suite_id = [long]$suiteId; kind = $flaky.kind } | ConvertTo-Json -Compress)
+                    $rBody = "Re-requested ``msbuild-pr`` once ($($flaky.kind), zero build errors):`n$detailLines`n`n<details><summary>Structured data</summary>`n`n``````json`n$rData`n```````n`n</details>"
+                    $rf = Join-Path $env:RUNNER_TEMP "flaky-$prNum.md"
+                    $rBody | Set-Content -Path $rf -Encoding utf8
+                    gh pr comment $prNum --repo $env:REPO --body-file $rf
+                  }
+                }
+              }
+            }
+          }
+          exit 0
