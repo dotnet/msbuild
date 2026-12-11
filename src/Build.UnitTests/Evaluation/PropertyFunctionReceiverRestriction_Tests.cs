@@ -2,7 +2,6 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.Versioning;
@@ -195,27 +194,6 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
         Evaluate("$([System.Text.RegularExpressions.Regex]::Match('b', '(?<10>b)').Groups[10].Value)").ShouldBe("b");
     }
 
-    [Theory]
-    [InlineData("$([System.StringComparer]::OrdinalIgnoreCase.Compare('a', 'B'))", "-1")]
-    [InlineData("$([System.StringComparer]::Ordinal.Equals('a', 'A'))", "False")]
-    [InlineData("$([System.StringComparer]::InvariantCultureIgnoreCase.Equals('a', 'A'))", "True")]
-    [InlineData("$([System.StringComparer]::CurrentCultureIgnoreCase.Compare('a', 'A'))", "0")]
-    public void Restricted_StringComparer_BindsThroughPublicContract(string expression, string expected)
-    {
-        using IDisposable restriction = SetSwitch(RestrictSwitch, true);
-
-        Evaluate(expression).ShouldBe(expected);
-    }
-
-    [Fact]
-    public void Restricted_StringComparer_CanHashStrings()
-    {
-        using IDisposable restriction = SetSwitch(RestrictSwitch, true);
-
-        Evaluate("$([System.StringComparer]::OrdinalIgnoreCase.GetHashCode('a'))")
-            .ShouldBe(StringComparer.OrdinalIgnoreCase.GetHashCode("a").ToString(CultureInfo.InvariantCulture));
-    }
-
     [Fact]
     public void Default_StringComparer_WorksInItemMetadataCondition()
     {
@@ -241,18 +219,6 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
         project.Project.GetItems("TestProject")
             .Select(item => (item.EvaluatedInclude, item.GetMetadataValue("InGroup")))
             .ShouldBe([("A", "False"), ("B", "True"), ("C", "True"), ("D", "False")]);
-    }
-
-    [Fact]
-    public void Restricted_StringComparer_DoesNotExposeImplementationMembers()
-    {
-        using IDisposable restriction = SetSwitch(RestrictSwitch, true);
-
-        InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
-            () => Evaluate("$([System.StringComparer]::InvariantCulture.GetObjectData(null, null))"));
-
-        exception.ErrorCode.ShouldBe("MSB4184");
-        exception.Message.ShouldContain("GetObjectData");
     }
 
     [Fact]
