@@ -140,6 +140,28 @@ namespace Microsoft.Build.Engine.UnitTests
             FileUtilitiesRegex.StartsWithDrivePattern(value).ShouldBeTrue();
         }
 
+        [WindowsOnlyTheory]
+        [InlineData("C:", true, "C:")]
+        [InlineData("C:app.trustinfo", true, "C:app.trustinfo")]
+        [InlineData("C:\\app.trustinfo", false, "C:\\app.trustinfo")]
+        [InlineData("C:/app.trustinfo", false, "C:/app.trustinfo")]
+        [InlineData("app.trustinfo", false, "app.trustinfo")]
+        [InlineData("", false, "")]
+#if NETFRAMEWORK
+        [InlineData(" C:app.trustinfo", true, "C:app.trustinfo")]
+        [InlineData("  C:app.trustinfo", true, "C:app.trustinfo")]
+        [InlineData(" C:\\app.trustinfo", false, "C:\\app.trustinfo")]
+#else
+        [InlineData(" C:app.trustinfo", false, " C:app.trustinfo")]
+        [InlineData("  C:app.trustinfo", false, "  C:app.trustinfo")]
+        [InlineData(" C:\\app.trustinfo", false, " C:\\app.trustinfo")]
+#endif
+        public void DetectDriveRelativePaths(string path, bool expected, string expectedPath)
+        {
+            FileUtilitiesRegex.TryGetDriveRelativePath(path, out string driveRelativePath).ShouldBe(expected);
+            driveRelativePath.ShouldBe(expectedPath);
+        }
+
         [Fact]
         public void UncPatternMultiFolderDirectory_LegacyRegex()
         {
