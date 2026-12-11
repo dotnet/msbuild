@@ -61,12 +61,41 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
     [InlineData(7, true)]
     public void Clr4CompletionUsesVersionedLifetimeActions(byte version, bool extended)
     {
+        FrameworkTaskHostHandshake handshake = new();
         NodePacketTypeExtensions.TryCreateExtendedHeaderType(
-            HandshakeOptions.TaskHost, NodePacketType.NodeBuildComplete, out byte rawType, version).ShouldBe(extended);
+            handshake, NodePacketType.NodeBuildComplete, out byte rawType, version).ShouldBe(extended);
         NodePacketTypeExtensions.HasExtendedHeader(rawType).ShouldBe(extended);
         NodePacketTypeExtensions.TryCreateExtendedHeaderType(
-            HandshakeOptions.TaskHost, NodePacketType.TaskHostConfiguration, out _, version).ShouldBeFalse(
+            handshake, NodePacketType.TaskHostConfiguration, out _, version).ShouldBeFalse(
                 "CLR4 task configuration keeps its AppDomain-compatible format");
+    }
+
+    [Fact]
+    public void NetTaskHostAlwaysUsesExtendedPacketHeaders()
+    {
+        NetTaskHostHandshake handshake = new();
+        NodePacketTypeExtensions.TryCreateExtendedHeaderType(
+            handshake, NodePacketType.TaskHostConfiguration, out byte rawType).ShouldBeTrue();
+        NodePacketTypeExtensions.HasExtendedHeader(rawType).ShouldBeTrue();
+        NodePacketTypeExtensions.GetNodePacketType(rawType).ShouldBe(NodePacketType.TaskHostConfiguration);
+    }
+
+    [Fact]
+    public void WorkerHandshakeDoesNotUseExtendedPacketHeaders()
+    {
+        WorkerNodeHandshake handshake = new();
+        NodePacketTypeExtensions.TryCreateExtendedHeaderType(
+            handshake, NodePacketType.NodeBuildComplete, out byte rawType, NodePacketTypeExtensions.PacketVersion).ShouldBeFalse();
+        NodePacketTypeExtensions.HasExtendedHeader(rawType).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Clr2TaskHostKeepsItsNegotiatedVersionForPacketsWithoutExtendedHeaders()
+    {
+        NodePacketTypeExtensions.GetPacketVersionWithoutExtendedHeader(
+            new Clr2TaskHostHandshake(new(), BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot)).ShouldBeNull();
+        NodePacketTypeExtensions.GetPacketVersionWithoutExtendedHeader(new FrameworkTaskHostHandshake()).ShouldBe((byte)0);
+        NodePacketTypeExtensions.GetPacketVersionWithoutExtendedHeader(new WorkerNodeHandshake()).ShouldBe((byte)0);
     }
 
     [Fact]
@@ -87,12 +116,13 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
     [InlineData(7, true)]
     public void Clr4ConsoleConfigurationCarriesItsNegotiatedVersion(byte version, bool extended)
     {
+        FrameworkTaskHostHandshake handshake = new();
         NodePacketTypeExtensions.TryCreateExtendedHeaderType(
-            HandshakeOptions.TaskHost, NodePacketType.TaskHostConsoleConfiguration, out byte rawType, version).ShouldBe(extended);
+            handshake, NodePacketType.TaskHostConsoleConfiguration, out byte rawType, version).ShouldBe(extended);
         NodePacketTypeExtensions.HasExtendedHeader(rawType).ShouldBe(extended);
         NodePacketTypeExtensions.GetNodePacketType(rawType).ShouldBe(NodePacketType.TaskHostConsoleConfiguration);
         NodePacketTypeExtensions.TryCreateExtendedHeaderType(
-            HandshakeOptions.TaskHost, NodePacketType.TaskHostConfiguration, out _, version).ShouldBeFalse();
+            handshake, NodePacketType.TaskHostConfiguration, out _, version).ShouldBeFalse();
     }
 
     [Fact]
@@ -103,9 +133,9 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
         using ManualResetEventSlim terminated = new();
         NodePacketFactory factory = new();
         factory.RegisterPacketHandler(NodePacketType.NodeShutdown, NodeShutdown.FactoryForDeserialization, new ShutdownHandler());
-        NodeProviderOutOfProcBase.NodeContext context = new(
-            1, process, pipe, factory, _ => terminated.Set(), NodePacketTypeExtensions.PacketVersion,
-            HandshakeOptions.TaskHost | HandshakeOptions.NET | HandshakeOptions.NodeReuse, connectionPersistsAcrossBuilds: true);
+        NodeProviderOutOfProcBase.NodeContext<TaskHostHandshake> context = new(
+            1, process, new(pipe, NodePacketTypeExtensions.PacketVersion), factory, _ => terminated.Set(),
+            new NetTaskHostHandshake(new(NodeReuse: true)), connectionPersistsAcrossBuilds: true);
 
         context.BeginAsyncPacketRead();
 
@@ -127,8 +157,8 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
         response.Position = 1;
         writer.Write(checked((int)response.Length - 5));
 
-        NodeProviderOutOfProcBase.NodeContext context = NodeProviderOutOfProcBase.RequestNodeShutdown(
-            process, pipe, _ => terminated.Set(), NodePacketTypeExtensions.PacketVersion);
+        NodeProviderOutOfProcBase.NodeContext<WorkerNodeHandshake> context = NodeProviderOutOfProcBase.RequestNodeShutdown(
+            process, new(pipe, NodePacketTypeExtensions.PacketVersion), _ => terminated.Set(), new());
 
         try
         {
@@ -157,10 +187,12 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
         using ManualResetEventSlim terminated = new();
         NodeProviderOutOfProcTaskHost provider = (NodeProviderOutOfProcTaskHost)NodeProviderOutOfProcTaskHost.CreateComponent(BuildComponentType.OutOfProcTaskHostNodeProvider);
         provider.InitializeComponent(new MockHost());
-        NodeProviderOutOfProcBase.NodeContext context = new(
-            1, process, pipe, provider, id => { provider.NodeContextTerminated(id); terminated.Set(); },
-            NodePacketTypeExtensions.PacketVersion, connectionPersistsAcrossBuilds: true);
-        TaskHostNodeKey key = new(HandshakeOptions.TaskHost | HandshakeOptions.NodeReuse, 1);
+        NodeProviderOutOfProcBase.NodeContext<TaskHostHandshake> context = new(
+            1, process, new(pipe, NodePacketTypeExtensions.PacketVersion), provider,
+            id => { provider.NodeContextTerminated(id); terminated.Set(); },
+            new FrameworkTaskHostHandshake(new(NodeReuse: true)),
+            connectionPersistsAcrossBuilds: true);
+        TaskHostNodeKey key = new(new FrameworkTaskHostRequest(new(NodeReuse: true)), 1);
         RecordingHandler outer = new();
         RecordingHandler nested = new();
         provider.NodeContextCreated(context, key);
@@ -200,30 +232,33 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
         using ManualResetEventSlim terminated = new();
         NodeProviderOutOfProcTaskHost provider = (NodeProviderOutOfProcTaskHost)NodeProviderOutOfProcTaskHost.CreateComponent(BuildComponentType.OutOfProcTaskHostNodeProvider);
         provider.InitializeComponent(new MockHost());
-        HandshakeOptions hostContext = HandshakeOptions.TaskHost | HandshakeOptions.NET;
+        NetTaskHostRequest request = new(TaskHostHandshakeOptions.None);
         TaskHostNodeKey key = new(
-            hostContext,
+            request,
             1,
-            LaunchIdentity: new TaskHostLaunchIdentity("host", string.Empty, string.Empty));
-        NodeProviderOutOfProcBase.NodeContext context = new(
-            1, process, pipe, provider, id => { provider.NodeContextTerminated(id); terminated.Set(); },
-            negotiatedPacketVersion, connectionPersistsAcrossBuilds: true);
+            launchIdentity: new TaskHostLaunchIdentity("host", string.Empty, string.Empty));
+        NodeProviderOutOfProcBase.NodeContext<TaskHostHandshake> context = new(
+            1, process, new(pipe, negotiatedPacketVersion), provider,
+            id => { provider.NodeContextTerminated(id); terminated.Set(); },
+            request.CreateHandshake(),
+            connectionPersistsAcrossBuilds: true);
         provider.NodeContextCreated(context, key);
         provider.TryAttachTaskHandler(context, new RecordingHandler()).ShouldBeTrue();
 
         try
         {
             provider.AcquireAndSetUpHost(
-                new TaskHostNodeKey(hostContext, 1),
+                request,
+                1,
+                false,
                 provider,
                 new RecordingHandler(),
                 configuration: null,
-                TaskHostParameters.Empty,
                 requiresParameterConversion: true,
                 out bool parameterConversionUnsupported,
                 out _,
                 out bool wasNewlyCreated,
-                out NodeProviderOutOfProcBase.NodeContext connection).ShouldBeFalse();
+                out NodeProviderOutOfProcBase.NodeContext<TaskHostHandshake> connection).ShouldBeFalse();
 
             parameterConversionUnsupported.ShouldBeTrue();
             wasNewlyCreated.ShouldBeFalse();
@@ -249,10 +284,12 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
         using ManualResetEventSlim terminated = new();
         NodeProviderOutOfProcTaskHost provider = (NodeProviderOutOfProcTaskHost)NodeProviderOutOfProcTaskHost.CreateComponent(BuildComponentType.OutOfProcTaskHostNodeProvider);
         provider.InitializeComponent(new MockHost());
-        NodeProviderOutOfProcBase.NodeContext context = new(
-            1, process, pipe, provider, id => { provider.NodeContextTerminated(id); terminated.Set(); },
-            NodePacketTypeExtensions.PacketVersion, connectionPersistsAcrossBuilds: true);
-        TaskHostNodeKey key = new(HandshakeOptions.TaskHost | HandshakeOptions.NodeReuse, 1);
+        NodeProviderOutOfProcBase.NodeContext<TaskHostHandshake> context = new(
+            1, process, new(pipe, NodePacketTypeExtensions.PacketVersion), provider,
+            id => { provider.NodeContextTerminated(id); terminated.Set(); },
+            new FrameworkTaskHostHandshake(new(NodeReuse: true)),
+            connectionPersistsAcrossBuilds: true);
+        TaskHostNodeKey key = new(new FrameworkTaskHostRequest(new(NodeReuse: true)), 1);
         provider.NodeContextCreated(context, key);
         Task shutdown = Task.Run(() => provider.ShutdownConnectedNodes(enableReuse: true));
 
@@ -297,14 +334,15 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
         using ManualResetEventSlim replacementTerminated = new();
         NodeProviderOutOfProcTaskHost provider = (NodeProviderOutOfProcTaskHost)NodeProviderOutOfProcTaskHost.CreateComponent(BuildComponentType.OutOfProcTaskHostNodeProvider);
         provider.InitializeComponent(new MockHost());
-        HandshakeOptions options = CommunicationsUtilities.GetHandshakeOptions(taskHost: true, TaskHostParameters.Empty, nodeReuse: previouslyReused);
-        TaskHostNodeKey key = new(options, 1);
-        NodeProviderOutOfProcBase.NodeContext context = new(
-            1, process, pipe, provider, id => { provider.NodeContextTerminated(id); terminated.Set(); },
-            NodePacketTypeExtensions.PacketVersion, options, previouslyReused);
-        NodeProviderOutOfProcBase.NodeContext replacement = new(
-            2, process, replacementPipe, provider, id => { provider.NodeContextTerminated(id); replacementTerminated.Set(); },
-            NodePacketTypeExtensions.PacketVersion, options, previouslyReused);
+        TaskHostRequest request = CommunicationsUtilities.GetTaskHostRequest(TaskHostParameters.Empty, nodeReuse: previouslyReused);
+        TaskHostHandshake handshake = CreateHandshake(request);
+        TaskHostNodeKey key = new(request, 1);
+        NodeProviderOutOfProcBase.NodeContext<TaskHostHandshake> context = new(
+            1, process, new(pipe, NodePacketTypeExtensions.PacketVersion), provider,
+            id => { provider.NodeContextTerminated(id); terminated.Set(); }, handshake, previouslyReused);
+        NodeProviderOutOfProcBase.NodeContext<TaskHostHandshake> replacement = new(
+            2, process, new(replacementPipe, NodePacketTypeExtensions.PacketVersion), provider,
+            id => { provider.NodeContextTerminated(id); replacementTerminated.Set(); }, handshake, previouslyReused);
         provider.NodeContextCreated(context, key);
         RecordingHandler retiringHandler = new();
         RecordingHandler replacementHandler = new();
@@ -360,10 +398,11 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
         var provider = (NodeProviderOutOfProcTaskHost)NodeProviderOutOfProcTaskHost.CreateComponent(
             BuildComponentType.OutOfProcTaskHostNodeProvider);
         provider.InitializeComponent(new MockHost());
-        NodeProviderOutOfProcBase.NodeContext context = new(
-            1, process, pipe, provider, id => { provider.NodeContextTerminated(id); terminated.Set(); },
-            NodePacketTypeExtensions.PacketVersion);
-        provider.NodeContextCreated(context, new TaskHostNodeKey(HandshakeOptions.TaskHost, 1));
+        NodeProviderOutOfProcBase.NodeContext<TaskHostHandshake> context = new(
+            1, process, new(pipe, NodePacketTypeExtensions.PacketVersion), provider,
+            id => { provider.NodeContextTerminated(id); terminated.Set(); },
+            new FrameworkTaskHostHandshake());
+        provider.NodeContextCreated(context, new TaskHostNodeKey(new FrameworkTaskHostRequest(TaskHostHandshakeOptions.None), 1));
         PacketRecordingHandler first = new();
         PacketRecordingHandler middle = new();
         PacketRecordingHandler last = new();
@@ -432,10 +471,10 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
         using ManualResetEventSlim terminated = new();
         NodeProviderOutOfProcTaskHost provider = (NodeProviderOutOfProcTaskHost)NodeProviderOutOfProcTaskHost.CreateComponent(BuildComponentType.OutOfProcTaskHostNodeProvider);
         provider.InitializeComponent(new MockHost());
-        HandshakeOptions options = CommunicationsUtilities.GetHandshakeOptions(taskHost: true, TaskHostParameters.Empty, nodeReuse: false);
-        NodeProviderOutOfProcBase.NodeContext context = new(
-            1, process, pipe, provider, id => { provider.NodeContextTerminated(id); terminated.Set(); }, 5, options);
-        provider.NodeContextCreated(context, new TaskHostNodeKey(options, 1));
+        TaskHostRequest request = CommunicationsUtilities.GetTaskHostRequest(TaskHostParameters.Empty, nodeReuse: false);
+        NodeProviderOutOfProcBase.NodeContext<TaskHostHandshake> context = new(
+            1, process, new(pipe, 5), provider, id => { provider.NodeContextTerminated(id); terminated.Set(); }, CreateHandshake(request));
+        provider.NodeContextCreated(context, new TaskHostNodeKey(request, 1));
         Task shutdown = Task.Run(() => provider.ShutdownConnectedNodes(enableReuse: false));
 
         try
@@ -451,6 +490,13 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
             context.WaitForSendCompletion(10_000).ShouldBeTrue();
         }
     }
+
+    private static TaskHostHandshake CreateHandshake(TaskHostRequest request) => request switch
+    {
+        NetTaskHostRequest net => net.CreateHandshake(),
+        FrameworkTaskHostRequest framework => framework.CreateHandshake(),
+        Clr2TaskHostRequest clr2 => clr2.CreateHandshake(BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot),
+    };
 
     private sealed class RecordingHandler : INodePacketHandler
     {

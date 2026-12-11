@@ -498,15 +498,18 @@ namespace Microsoft.Build.Evaluation
 
             TaskHostParameters parameters = new(runtime, architecture);
 
-            HandshakeOptions desiredContext = CommunicationsUtilities.GetHandshakeOptions(taskHost: true, taskHostParameters: parameters);
+            TaskHostRequest desiredRequest = CommunicationsUtilities.GetTaskHostRequest(parameters);
 
-            string taskHostLocation = NodeProviderOutOfProcTaskHost.GetMSBuildExecutablePathForNonNETRuntimes(desiredContext);
-#if NETFRAMEWORK
-            if (Handshake.IsHandshakeOptionEnabled(desiredContext, HandshakeOptions.NET))
+            string taskHostLocation = desiredRequest switch
             {
-                taskHostLocation = NodeProviderOutOfProcTaskHost.GetMSBuildLocationForNETRuntime(desiredContext, parameters).MSBuildPath;
-            }
+                FrameworkTaskHostRequest frameworkRequest => NodeProviderOutOfProcTaskHost.GetMSBuildExecutablePathForNonNETRuntimes(frameworkRequest),
+                Clr2TaskHostRequest clr2Request => NodeProviderOutOfProcTaskHost.GetMSBuildExecutablePathForNonNETRuntimes(clr2Request),
+#if NETFRAMEWORK
+                NetTaskHostRequest netRequest => NodeProviderOutOfProcTaskHost.GetMSBuildLocationForNETRuntime(netRequest).MSBuildPath,
+#else
+                NetTaskHostRequest => NodeProviderOutOfProcTaskHost.GetCurrentInstallationMSBuildExecutablePath(),
 #endif
+            };
 
             return taskHostLocation != null && FileUtilities.FileExistsNoThrow(taskHostLocation);
         }

@@ -18,7 +18,6 @@ using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Framework.Telemetry;
 using Microsoft.Build.Internal;
-using Microsoft.Build.Shared;
 
 namespace Microsoft.Build.Server
 {
@@ -667,12 +666,7 @@ namespace Microsoft.Build.Server
                         _shutdownServerAfterBuild);
         }
 
-        private ServerNodeHandshake GetHandshake() => new(
-            CommunicationsUtilities.GetHandshakeOptions(
-                taskHost: false,
-                taskHostParameters: TaskHostParameters.Empty,
-                architectureFlagToSet: XMakeAttributes.GetCurrentMSBuildArchitecture()),
-            _serverInstanceId);
+        private ServerNodeHandshake GetHandshake() => CommunicationsUtilities.GetServerNodeHandshake(_serverInstanceId);
 
         /// <summary>
         /// Handle cancellation.
@@ -774,12 +768,11 @@ namespace Microsoft.Build.Server
             {
                 tryAgain = false;
 
-                HandshakeResult result;
-                bool connected;
+                NodeConnectionResult result;
                 try
                 {
-                    connected = NodeProviderOutOfProcBase.TryConnectToPipeStream(
-                        _nodeStream, _pipeName, _handshake, Math.Max(1, timeoutMilliseconds - (int)sw.ElapsedMilliseconds), out result);
+                    result = NodeConnection.TryConnectToPipeStream(
+                        _nodeStream, _pipeName, _handshake, Math.Max(1, timeoutMilliseconds - (int)sw.ElapsedMilliseconds));
                 }
                 catch (TimeoutException)
                 {
@@ -794,7 +787,7 @@ namespace Microsoft.Build.Server
                 }
                 catch (Exception ex) when (!ExceptionHandling.IsCriticalException(ex))
                 {
-                    // Mirror the exception-tolerant behavior of NodeProviderOutOfProcBase.TryConnectToProcess
+                    // Mirror the exception-tolerant behavior of the node provider's process connection.
                     // so any non-critical failure (UnauthorizedAccessException, IOException,
                     // InvalidOperationException, etc.) routes through the standard fallback path
                     // rather than escaping out of MSBuildClient.Execute.
@@ -803,13 +796,9 @@ namespace Microsoft.Build.Server
                     return false;
                 }
 
-                if (connected)
+                if (result is NodeConnectionResult.Failed failed)
                 {
-                    return true;
-                }
-                else
-                {
-                    if (result.Status is not HandshakeStatus.Timeout && sw.ElapsedMilliseconds < timeoutMilliseconds)
+                    if (failed.Status is not HandshakeStatus.Timeout && sw.ElapsedMilliseconds < timeoutMilliseconds)
                     {
                         CommunicationsUtilities.Trace($"Retrying to connect to server after {sw.ElapsedMilliseconds} ms");
                         // This solves race condition for time in which server started but have not yet listen on pipe or
@@ -819,10 +808,18 @@ namespace Microsoft.Build.Server
                     }
                     else
                     {
-                        LogConnectFailureDiagnostics(timeoutMilliseconds, isTimeout: result.Status is HandshakeStatus.Timeout, errorMessage: result.ErrorMessage);
+                        LogConnectFailureDiagnostics(timeoutMilliseconds, isTimeout: failed.Status is HandshakeStatus.Timeout, errorMessage: failed.ErrorMessage);
                         _exitResult.MSBuildClientExitType = MSBuildClientExitType.UnableToConnect;
                         return false;
                     }
+                }
+                else if (result is NodeConnectionResult.Connected)
+                {
+                    return true;
+                }
+                else
+                {
+                    return Assumed.Unreachable<bool>("Unexpected node connection result.");
                 }
             }
 

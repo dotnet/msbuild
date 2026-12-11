@@ -1,6 +1,9 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System;
+using System.IO;
+using System.Reflection;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
@@ -10,7 +13,7 @@ using Xunit;
 namespace Microsoft.Build.Engine.UnitTests.BackEnd
 {
     /// <summary>
-    /// Tests for <see cref="CommunicationsUtilities.GetHandshakeOptions"/> covering the worker
+    /// Tests for <see cref="CommunicationsUtilities.GetTaskHostRequest"/> covering the worker
     /// node side of NET task host launches: the worker node must suppress its own architecture
     /// bit on the wire so already-shipped SDK TaskHost nodes (whose <c>IsAllowedBitnessMismatch</c>
     /// tolerates "worker node sent no arch bit") accept the connection regardless of either
@@ -22,15 +25,15 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         [InlineData(XMakeAttributes.MSBuildArchitectureValues.x64)]
         [InlineData(XMakeAttributes.MSBuildArchitectureValues.arm64)]
         [InlineData(XMakeAttributes.MSBuildArchitectureValues.x86)]
-        public void GetHandshakeOptions_NetTaskHostWorkerNode_SuppressesArchBit(string workerArchitecture)
+        public void NetTaskHostRequest_SuppressesParentArchBit(string workerArchitecture)
         {
             var parameters = new TaskHostParameters(
                 runtime: XMakeAttributes.MSBuildRuntimeValues.net,
                 architecture: workerArchitecture);
 
-            HandshakeOptions options = CommunicationsUtilities.GetHandshakeOptions(
-                taskHost: true,
-                taskHostParameters: parameters);
+            TaskHostRequest request = CommunicationsUtilities.GetTaskHostRequest(parameters);
+            (request is NetTaskHostRequest).ShouldBeTrue();
+            HandshakeOptions options = request.HandshakeOptions;
 
             options.HasFlag(HandshakeOptions.NET).ShouldBeTrue();
             options.HasFlag(HandshakeOptions.X64).ShouldBeFalse();
@@ -38,43 +41,71 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         }
 
         [Fact]
-        public void GetHandshakeOptions_NonNetTaskHostWorkerNode_KeepsX64ArchBit()
+        public void FrameworkTaskHostRequest_KeepsX64ArchBit()
         {
             var parameters = new TaskHostParameters(
                 runtime: XMakeAttributes.MSBuildRuntimeValues.clr4,
                 architecture: XMakeAttributes.MSBuildArchitectureValues.x64);
 
-            HandshakeOptions options = CommunicationsUtilities.GetHandshakeOptions(
-                taskHost: true,
-                taskHostParameters: parameters);
+            TaskHostRequest request = CommunicationsUtilities.GetTaskHostRequest(parameters);
+            (request is FrameworkTaskHostRequest).ShouldBeTrue();
+            HandshakeOptions options = request.HandshakeOptions;
 
             options.HasFlag(HandshakeOptions.X64).ShouldBeTrue();
         }
 
         [Fact]
-        public void GetHandshakeOptions_NonNetTaskHostWorkerNode_KeepsArm64ArchBit()
+        public void FrameworkTaskHostRequest_KeepsArm64ArchBit()
         {
             var parameters = new TaskHostParameters(
                 runtime: XMakeAttributes.MSBuildRuntimeValues.clr4,
                 architecture: XMakeAttributes.MSBuildArchitectureValues.arm64);
 
-            HandshakeOptions options = CommunicationsUtilities.GetHandshakeOptions(
-                taskHost: true,
-                taskHostParameters: parameters);
+            HandshakeOptions options = CommunicationsUtilities.GetTaskHostRequest(parameters).HandshakeOptions;
 
             options.HasFlag(HandshakeOptions.Arm64).ShouldBeTrue();
         }
 
-        [Fact]
-        public void GetHandshakeOptions_NetTaskHostNode_KeepsArchBit()
+        [Theory]
+        [InlineData("x86", (int)TaskHostArchitecture.X86, 0)]
+        [InlineData("x64", (int)TaskHostArchitecture.X64, (int)HandshakeOptions.X64)]
+        [InlineData("ARM64", (int)TaskHostArchitecture.Arm64, (int)HandshakeOptions.Arm64)]
+        [InlineData("unknown", (int)TaskHostArchitecture.Unspecified, 0)]
+        public void FrameworkTaskHostRequest_EncodesOneArchitecture(string architecture, int expectedArchitecture, int expectedWireBits)
         {
-            // The TaskHost node invokes GetHandshakeOptions with TaskHostParameters.Empty; the
-            // helper then derives architectureFlagToSet from GetCurrentMSBuildArchitecture(). The
-            // suppression must not apply: the TaskHost node needs to keep its own arch bit so
-            // already-deployed worker nodes that still emit one continue to match.
-            HandshakeOptions options = CommunicationsUtilities.GetHandshakeOptions(
-                taskHost: true,
-                taskHostParameters: TaskHostParameters.Empty);
+            FrameworkTaskHostRequest request = CommunicationsUtilities.GetFrameworkTaskHostRequest(architecture);
+
+            request.Options.Architecture.ShouldBe((TaskHostArchitecture)expectedArchitecture);
+            (request.HandshakeOptions & (HandshakeOptions.X64 | HandshakeOptions.Arm64)).ShouldBe((HandshakeOptions)expectedWireBits);
+        }
+
+        [Fact]
+        public void TaskHostOptions_ExcludeLaunchPriorityFromWireFlags()
+        {
+            TaskHostHandshakeOptions options = new(
+                TaskHostArchitecture.Arm64,
+                NodeReuse: true,
+                LowPriority: true,
+                Administrator: true,
+                SidecarTaskHost: true);
+
+            options.ToWireOptions().ShouldBe(
+                HandshakeOptions.Arm64 | HandshakeOptions.NodeReuse
+                | HandshakeOptions.Administrator | HandshakeOptions.SidecarTaskHost);
+            options.LowPriority.ShouldBeTrue();
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TaskHostHandshake_KeepsChildArchBit(bool net)
+        {
+            HandshakeOptions options = net
+                ? CommunicationsUtilities.GetCurrentNetTaskHostHandshake().HandshakeOptions
+                : CommunicationsUtilities.GetCurrentFrameworkTaskHostHandshake().HandshakeOptions;
+            options.HasFlag(HandshakeOptions.TaskHost).ShouldBeTrue();
+            options.HasFlag(HandshakeOptions.NET).ShouldBe(net);
+            options.HasFlag(HandshakeOptions.CLR2).ShouldBeFalse();
 
             string currentArch = XMakeAttributes.GetCurrentMSBuildArchitecture();
             if (currentArch.Equals(XMakeAttributes.MSBuildArchitectureValues.x64, System.StringComparison.OrdinalIgnoreCase))
@@ -91,6 +122,98 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
                 options.HasFlag(HandshakeOptions.X64).ShouldBeFalse();
                 options.HasFlag(HandshakeOptions.Arm64).ShouldBeFalse();
             }
+        }
+
+        [Theory]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.net, true)]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.clr4, true)]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.clr2, false)]
+        public void TaskHostRequest_PreservesPriorityAndRuntimeReusePolicy(string runtime, bool reuseExpected)
+        {
+            TaskHostParameters parameters = new(runtime: runtime, architecture: XMakeAttributes.MSBuildArchitectureValues.arm64);
+            TaskHostRequest request = CommunicationsUtilities.GetTaskHostRequest(
+                parameters, nodeReuse: true, lowPriority: true);
+
+            request.HandshakeOptions.HasFlag(HandshakeOptions.TaskHost).ShouldBeTrue();
+            request.HandshakeOptions.HasFlag(HandshakeOptions.NodeReuse).ShouldBe(reuseExpected);
+            request.Options.LowPriority.ShouldBeTrue();
+            request.HandshakeOptions.HasFlag(HandshakeOptions.LowPriority).ShouldBeFalse();
+            request.HandshakeOptions.HasFlag(HandshakeOptions.NET).ShouldBe(runtime == XMakeAttributes.MSBuildRuntimeValues.net);
+            request.HandshakeOptions.HasFlag(HandshakeOptions.CLR2).ShouldBe(runtime == XMakeAttributes.MSBuildRuntimeValues.clr2);
+            request.HandshakeOptions.HasFlag(HandshakeOptions.Arm64).ShouldBe(runtime != XMakeAttributes.MSBuildRuntimeValues.net);
+        }
+
+        [Theory]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.net)]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.clr4)]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.clr2)]
+        [InlineData(null)]
+        public void TaskHostRequest_PreservesExplicitLaunchPaths(string? runtime)
+        {
+            TaskHostParameters parameters = new(
+                runtime: runtime,
+                architecture: runtime is null ? null : XMakeAttributes.MSBuildArchitectureValues.x64,
+                dotnetHostPath: "dotnet-host",
+                msBuildAssemblyPath: "msbuild-directory");
+
+            TaskHostRequest request = CommunicationsUtilities.GetTaskHostRequest(parameters);
+
+            request.LaunchPaths.MSBuildAssemblyPath.ShouldBe("msbuild-directory");
+            request.LaunchPaths.DotnetHostPath.ShouldBe("dotnet-host");
+        }
+
+        [Fact]
+        public void TaskHostRequests_CreateTypedHandshakesWithExpectedInstallationIdentity()
+        {
+            string toolsDirectory = Path.Combine(Path.GetTempPath(), "resolved-task-host");
+            string currentToolsDirectory = BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot;
+            Version fileVersion = new(typeof(IBuildEngine).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()!.Version);
+            NetTaskHostRequest netRequest = CommunicationsUtilities.GetNetTaskHostRequest(nodeReuse: true);
+            FrameworkTaskHostRequest frameworkRequest = CommunicationsUtilities.GetFrameworkTaskHostRequest(
+                XMakeAttributes.MSBuildArchitectureValues.x64, nodeReuse: true);
+            Clr2TaskHostRequest clr2Request = CommunicationsUtilities.GetClr2TaskHostRequest(
+                XMakeAttributes.MSBuildArchitectureValues.x64);
+
+            NetTaskHostHandshake net = netRequest.CreateHandshake(toolsDirectory);
+            FrameworkTaskHostHandshake framework = frameworkRequest.CreateHandshake();
+            Clr2TaskHostHandshake clr2 = clr2Request.CreateHandshake(toolsDirectory);
+
+            net.HandshakeOptions.ShouldBe(netRequest.HandshakeOptions);
+            framework.HandshakeOptions.ShouldBe(frameworkRequest.HandshakeOptions);
+            clr2.HandshakeOptions.ShouldBe(clr2Request.HandshakeOptions);
+            net.HandshakeOptions.HasFlag(HandshakeOptions.X64).ShouldBeFalse();
+            clr2.HandshakeOptions.HasFlag(HandshakeOptions.NodeReuse).ShouldBeFalse();
+            AssertIdentity(net.RetrieveHandshakeComponents(), toolsDirectory, new Version(99, 99, 99, 99));
+            AssertIdentity(framework.RetrieveHandshakeComponents(), currentToolsDirectory, fileVersion);
+            AssertIdentity(clr2.RetrieveHandshakeComponents(), toolsDirectory, fileVersion);
+
+            void AssertIdentity(HandshakeComponents components, string directory, Version version)
+            {
+                int expectedSalt = CommunicationsUtilities.GetHashCode(
+                    (Environment.GetEnvironmentVariable("MSBUILDNODEHANDSHAKESALT") ?? string.Empty) + directory);
+                components.Salt.ShouldBe(CommunicationsUtilities.AvoidEndOfHandshakeSignal(expectedSalt));
+                components.FileVersionMajor.ShouldBe(version.Major);
+                components.FileVersionMinor.ShouldBe(version.Minor);
+                components.FileVersionBuild.ShouldBe(version.Build);
+                components.FileVersionPrivate.ShouldBe(version.Revision);
+            }
+        }
+
+        [Fact]
+        public void NodeFactories_PreserveWorkerServerAndRarOptions()
+        {
+            WorkerNodeHandshake worker = CommunicationsUtilities.GetWorkerNodeHandshake(nodeReuse: true, lowPriority: true);
+            ServerNodeHandshake server = CommunicationsUtilities.GetServerNodeHandshake("instance", nodeReuse: true, lowPriority: true);
+            ServerNodeHandshake otherServer = CommunicationsUtilities.GetServerNodeHandshake("other-instance", nodeReuse: true, lowPriority: true);
+            ServerNodeHandshake rar = CommunicationsUtilities.GetRarNodeHandshake();
+
+            worker.HandshakeOptions.HasFlag(HandshakeOptions.NodeReuse).ShouldBeTrue();
+            worker.HandshakeOptions.HasFlag(HandshakeOptions.LowPriority).ShouldBeTrue();
+            (worker.HandshakeOptions & (HandshakeOptions.TaskHost | HandshakeOptions.NET | HandshakeOptions.CLR2)).ShouldBe(HandshakeOptions.None);
+            server.HandshakeOptions.ShouldBe(worker.HandshakeOptions);
+            server.RetrieveHandshakeComponents().SessionId.ShouldBe(0);
+            server.ComputeHash().ShouldNotBe(otherServer.ComputeHash());
+            rar.HandshakeOptions.ShouldBe(HandshakeOptions.None);
         }
     }
 }

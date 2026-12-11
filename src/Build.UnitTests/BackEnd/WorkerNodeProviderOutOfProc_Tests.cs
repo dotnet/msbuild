@@ -12,6 +12,7 @@ using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Exceptions;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
+using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
 using Shouldly;
 using Xunit;
@@ -21,13 +22,13 @@ using Xunit;
 namespace Microsoft.Build.UnitTests.BackEnd
 {
     /// <summary>
-    /// Tests for NodeProviderOutOfProc.
+    /// Tests for WorkerNodeProviderOutOfProc.
     /// </summary>
-    public class NodeProviderOutOfProc_Tests
+    public class WorkerNodeProviderOutOfProc_Tests
     {
         private readonly ITestOutputHelper _output;
 
-        public NodeProviderOutOfProc_Tests(ITestOutputHelper output)
+        public WorkerNodeProviderOutOfProc_Tests(ITestOutputHelper output)
         {
             _output = output;
         }
@@ -149,7 +150,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
 #endif
             new LoggingNodeConfiguration());
 
-        private sealed class QuickNodeProviderOutOfProc : NodeProviderOutOfProc
+        private sealed class QuickNodeProviderOutOfProc : WorkerNodeProviderOutOfProc
         {
             public const int Retries = 2;
 
@@ -190,7 +191,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
         private sealed class PartlyWorkingNodeLauncher(int workingNodeId, bool failWorkingNodeFirstAttempt = false) : INodeLauncher, IBuildComponent, INodePacketFactory, IDisposable
         {
             private readonly ConcurrentQueue<Process> _processes = new();
-            private ServerNodeEndpointOutOfProc _endpoint;
+            private NodeEndpointOutOfProc _endpoint;
             private int _failedProcessId;
             private int _transientFailedProcessId;
             private int _workingNodeAttempts;
@@ -221,9 +222,10 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 if (works)
                 {
                     _processes.Enqueue(process);
-                    _endpoint = new ServerNodeEndpointOutOfProc(
+                    _endpoint = new NodeEndpointOutOfProc(
                         NamedPipeUtil.GetPlatformSpecificPipeName(process.Id),
-                        NodeProviderOutOfProc.GetHandshake(enableNodeReuse: false, enableLowPriority: false));
+                        enableReuse: false,
+                        lowPriority: false);
                     _endpoint.Listen(this);
                 }
                 else
@@ -317,6 +319,23 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 return process;
             }
         }
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void WorkerLaunch_UsesTheSameOptionsForHandshakeAndArguments(bool nodeReuse, bool lowPriority)
+        {
+            NodeLaunchData<WorkerNodeHandshake> launch = NodeLaunchData.ForWorker(nodeReuse, lowPriority);
+
+            launch.ExpectedNodeMode.ShouldBe(NodeMode.OutOfProcNode);
+            NodeModeHelper.ExtractFromCommandLine(launch.CommandLineArgs).ShouldBe(launch.ExpectedNodeMode);
+            launch.Handshake.HandshakeOptions.HasFlag(HandshakeOptions.NodeReuse).ShouldBe(nodeReuse);
+            launch.Handshake.HandshakeOptions.HasFlag(HandshakeOptions.LowPriority).ShouldBe(lowPriority);
+            launch.CommandLineArgs.ShouldBe(
+                $"/noautoresponse /nologo /nodemode:1 /nodeReuse:{nodeReuse.ToString().ToLower()} /low:{lowPriority.ToString().ToLower()}");
+        }
+
         /// <summary>
         /// Test helper class to expose protected methods for testing.
         /// Uses configurable overrides for testing.

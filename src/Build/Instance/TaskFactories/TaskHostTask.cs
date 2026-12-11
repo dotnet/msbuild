@@ -1,4 +1,4 @@
-// Licensed to the .NET Foundation under one or more agreements.
+﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
@@ -93,7 +93,7 @@ namespace Microsoft.Build.BackEnd
         /// The task host context of the task host we're launching -- used to
         /// communicate with the task host.
         /// </summary>
-        private HandshakeOptions _requiredContext = HandshakeOptions.None;
+        private TaskHostRequest _requiredRequest;
 
         /// <summary>
         /// The ID of the node on which this task is scheduled to run.
@@ -104,7 +104,7 @@ namespace Microsoft.Build.BackEnd
         /// True if currently connected to the task host; false otherwise.
         /// </summary>
         private bool _connectedToTaskHost = false;
-        private NodeProviderOutOfProcBase.NodeContext _taskHostConnection;
+        private NodeProviderOutOfProcBase.NodeContext<TaskHostHandshake> _taskHostConnection;
 
         /// <summary>
         /// The provider for task host nodes.
@@ -388,19 +388,20 @@ namespace Microsoft.Build.BackEnd
                     lock (_taskHostLock)
                     {
                         effectiveNodeReuse = _buildComponentHost.BuildParameters.EnableNodeReuse && _allowNodeReuse;
-                        _requiredContext = CommunicationsUtilities.GetHandshakeOptions(
-                            taskHost: true,
-
+                        TaskHostRequest request = CommunicationsUtilities.GetTaskHostRequest(
                             // Determine if we should use node reuse based on build parameters or user preferences (comes from UsingTask element).
                             nodeReuse: effectiveNodeReuse,
-                            taskHostParameters: _taskHostParameters);
+                            taskHostParameters: _taskHostParameters,
+                            lowPriority: _buildComponentHost.BuildParameters.LowPriority);
+                        _requiredRequest = request;
 
                         _connectedToTaskHost = _taskHostProvider.AcquireAndSetUpHost(
-                            new TaskHostNodeKey(_requiredContext, _scheduledNodeId, _forwardConsoleOutput),
+                            request,
+                            _scheduledNodeId,
+                            _forwardConsoleOutput,
                             this,
                             this,
                             hostConfiguration,
-                            _taskHostParameters,
                             RequiresParameterConversion,
                             out parameterConversionUnsupported,
                             out hostProcessId,
@@ -448,16 +449,16 @@ namespace Microsoft.Build.BackEnd
                     }
                     else
                     {
-                        LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, null);
+                        LogErrorUnableToCreateTaskHost(_requiredRequest, _taskHostParameters.Runtime, _taskHostParameters.Architecture, null);
                     }
                 }
                 catch (BuildAbortedException ex)
                 {
-                    LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, ex);
+                    LogErrorUnableToCreateTaskHost(_requiredRequest, _taskHostParameters.Runtime, _taskHostParameters.Architecture, ex);
                 }
                 catch (NodeFailedToLaunchException e)
                 {
-                    LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, e);
+                    LogErrorUnableToCreateTaskHost(_requiredRequest, _taskHostParameters.Runtime, _taskHostParameters.Architecture, e);
                 }
             }
             finally
@@ -916,29 +917,34 @@ namespace Microsoft.Build.BackEnd
         /// Since we log that we weren't able to connect to the task host in a couple of different places,
         /// extract it out into a separate method.
         /// </summary>
-        private void LogErrorUnableToCreateTaskHost(HandshakeOptions requiredContext, string runtime, string architecture, Exception e)
+        private void LogErrorUnableToCreateTaskHost(TaskHostRequest requiredRequest, string runtime, string architecture, Exception e)
         {
             string taskHostLocation = null;
 
-            if (Handshake.IsHandshakeOptionEnabled(requiredContext, HandshakeOptions.NET))
+            switch (requiredRequest)
             {
-                (_, string msbuildPath) = NodeProviderOutOfProcTaskHost.GetMSBuildLocationForNETRuntime(requiredContext, _taskHostParameters);
-                if (msbuildPath != null)
-                {
-                    (taskHostLocation, _) = NodeProviderOutOfProcTaskHost.ResolveNetTaskHostLaunchPath(msbuildPath);
-                }
-            }
-            else
-            {
-                taskHostLocation = NodeProviderOutOfProcTaskHost.GetMSBuildExecutablePathForNonNETRuntimes(requiredContext);
+                case NetTaskHostRequest netRequest:
+                    (_, string msbuildPath) = NodeProviderOutOfProcTaskHost.GetMSBuildLocationForNETRuntime(netRequest);
+                    if (msbuildPath != null)
+                    {
+                        (taskHostLocation, _) = NodeProviderOutOfProcTaskHost.ResolveNetTaskHostLaunchPath(msbuildPath);
+                    }
+
+                    break;
+                case FrameworkTaskHostRequest frameworkRequest:
+                    taskHostLocation = NodeProviderOutOfProcTaskHost.GetMSBuildExecutablePathForNonNETRuntimes(frameworkRequest);
+                    break;
+                case Clr2TaskHostRequest clr2Request:
+                    taskHostLocation = NodeProviderOutOfProcTaskHost.GetMSBuildExecutablePathForNonNETRuntimes(clr2Request);
+                    break;
             }
 
             string msbuildLocation = taskHostLocation ??
                 // We don't know the path -- probably we're trying to get a 64-bit assembly on a
                 // 32-bit machine.  At least give them the exe name to look for, though ...
-                ((requiredContext & HandshakeOptions.CLR2) == HandshakeOptions.CLR2
+                (requiredRequest is Clr2TaskHostRequest
                 ? "MSBuildTaskHost.exe"
-                : NodeProviderOutOfProcTaskHost.GetTaskHostNameFromHostContext(requiredContext));
+                : NodeProviderOutOfProcTaskHost.GetTaskHostNameFromHostContext(requiredRequest));
 
             if (e == null)
             {

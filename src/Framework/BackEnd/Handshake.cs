@@ -9,17 +9,300 @@ using Microsoft.Build.Shared;
 
 namespace Microsoft.Build.Internal;
 
-internal class Handshake
+internal interface INodeHandshake
+{
+    HandshakeOptions HandshakeOptions { get; }
+    bool NodeReuse { get; }
+    HandshakeComponents RetrieveHandshakeComponents();
+    string GetKey();
+    byte? ExpectedVersionInFirstByte { get; }
+    bool IsNetTaskHostSaltMatch(int receivedSalt);
+}
+
+/// <summary>
+/// A handshake for a node that MSBuild launches itself, which determines the node mode the launched process runs in.
+/// </summary>
+internal interface ILaunchableNodeHandshake : INodeHandshake
 {
     /// <summary>
-    /// Marker indicating that the next integer in the child handshake response is the PacketVersion.
+    /// The node mode the launched process reports, or <see langword="null"/> when the process does not report one.
     /// </summary>
-    public const int PacketVersionFromChildMarker = -1;
+    NodeMode? ExpectedNodeMode { get; }
 
-    // The number is selected as an arbitrary value that is unlikely to conflict with any future sdk version.
+    /// <summary>
+    /// Whether the launched process runs at low priority.
+    /// </summary>
+    bool LowPriority { get; }
+}
+
+/// <summary>
+/// The closed set of handshake protocols. Node APIs use a concrete case, not this union.
+/// </summary>
+internal union Handshake(
+    WorkerNodeHandshake,
+    ServerNodeHandshake,
+    NetTaskHostHandshake,
+    FrameworkTaskHostHandshake,
+    Clr2TaskHostHandshake) : INodeHandshake
+{
+    public const int PacketVersionFromChildMarker = -1;
     public const int NetTaskHostHandshakeVersion = 99;
 
+    private INodeHandshake Protocol => this switch
+    {
+        WorkerNodeHandshake handshake => handshake,
+        ServerNodeHandshake handshake => handshake,
+        NetTaskHostHandshake handshake => handshake,
+        FrameworkTaskHostHandshake handshake => handshake,
+        Clr2TaskHostHandshake handshake => handshake,
+    };
+
+    public HandshakeOptions HandshakeOptions => Protocol.HandshakeOptions;
+    public bool NodeReuse => Protocol.NodeReuse;
+    public HandshakeComponents RetrieveHandshakeComponents() => Protocol.RetrieveHandshakeComponents();
+    public string GetKey() => Protocol.GetKey();
+    public byte? ExpectedVersionInFirstByte => Protocol.ExpectedVersionInFirstByte;
+    public bool IsNetTaskHostSaltMatch(int receivedSalt) => Protocol.IsNetTaskHostSaltMatch(receivedSalt);
+
+    internal static Handshake From(INodeHandshake handshake) => handshake switch
+    {
+        Handshake nodeHandshake => nodeHandshake,
+        TaskHostHandshake taskHostHandshake => taskHostHandshake.ToHandshake(),
+        WorkerNodeHandshake workerHandshake => workerHandshake,
+        ServerNodeHandshake serverHandshake => serverHandshake,
+        NetTaskHostHandshake netTaskHostHandshake => netTaskHostHandshake,
+        FrameworkTaskHostHandshake frameworkTaskHostHandshake => frameworkTaskHostHandshake,
+        Clr2TaskHostHandshake clr2TaskHostHandshake => clr2TaskHostHandshake,
+        _ => Assumed.Unreachable<Handshake>("The handshake must be a known node-handshake variant."),
+    };
+
+    internal static bool IsHandshakeOptionEnabled(HandshakeOptions hostContext, HandshakeOptions option)
+        => (hostContext & option) == option;
+
+#if NET
+    /// <summary>
+    /// The .NET task host tolerates a worker that does not emit an architecture bit when the
+    /// host is x64 or arm64. All other flags, including node reuse, must match to preserve
+    /// task-host ownership. The upper byte is the handshake version and is ignored.
+    /// </summary>
+    internal static bool IsAllowedBitnessMismatch(int expectedOptions, int receivedOptions)
+    {
+        var expectedNodeType = (HandshakeOptions)(expectedOptions & 0x00FFFFFF);
+        var receivedNodeType = (HandshakeOptions)(receivedOptions & 0x00FFFFFF);
+        const HandshakeOptions ArchitectureFlags = HandshakeOptions.X64 | HandshakeOptions.Arm64;
+
+        if ((expectedNodeType & ~ArchitectureFlags) != (receivedNodeType & ~ArchitectureFlags))
+        {
+            return false;
+        }
+
+        // An absent architecture bit is also the wire encoding for x86.
+        bool receivedIsX86 = !IsHandshakeOptionEnabled(receivedNodeType, HandshakeOptions.X64) &&
+                             !IsHandshakeOptionEnabled(receivedNodeType, HandshakeOptions.Arm64);
+
+        bool expectedIsX64 = IsHandshakeOptionEnabled(expectedNodeType, HandshakeOptions.X64);
+        bool expectedIsArm64 = IsHandshakeOptionEnabled(expectedNodeType, HandshakeOptions.Arm64);
+
+        return receivedIsX86 && (expectedIsX64 || expectedIsArm64);
+    }
+#endif
+}
+
+/// <summary>
+/// A task-host node can use only one of the three task-host protocols.
+/// </summary>
+internal union TaskHostHandshake(
+    NetTaskHostHandshake,
+    FrameworkTaskHostHandshake,
+    Clr2TaskHostHandshake) : ILaunchableNodeHandshake
+{
+    internal TaskHostHandshakeOptions Options => this switch
+    {
+        NetTaskHostHandshake handshake => handshake.Options,
+        FrameworkTaskHostHandshake handshake => handshake.Options,
+        Clr2TaskHostHandshake handshake => handshake.Options,
+    };
+
+    internal TaskHostArchitecture Architecture => Options.Architecture;
+
+    private INodeHandshake Protocol => this switch
+    {
+        NetTaskHostHandshake handshake => handshake,
+        FrameworkTaskHostHandshake handshake => handshake,
+        Clr2TaskHostHandshake handshake => handshake,
+    };
+
+    public HandshakeOptions HandshakeOptions => Protocol.HandshakeOptions;
+    public bool NodeReuse => Options.NodeReuse;
+    public HandshakeComponents RetrieveHandshakeComponents() => Protocol.RetrieveHandshakeComponents();
+    public string GetKey() => Protocol.GetKey();
+    public byte? ExpectedVersionInFirstByte => Protocol.ExpectedVersionInFirstByte;
+    public bool IsNetTaskHostSaltMatch(int receivedSalt) => Protocol.IsNetTaskHostSaltMatch(receivedSalt);
+
+    /// <summary>
+    /// Gets the expected mode from the selected task-host protocol.
+    /// </summary>
+    public NodeMode? ExpectedNodeMode => this switch
+    {
+        NetTaskHostHandshake or FrameworkTaskHostHandshake => NodeMode.OutOfProcTaskHostNode,
+        Clr2TaskHostHandshake clr2 => clr2.ExpectedNodeMode,
+    };
+    public bool LowPriority => Options.LowPriority;
+
+    internal Handshake ToHandshake() => this switch
+    {
+        NetTaskHostHandshake handshake => handshake,
+        FrameworkTaskHostHandshake handshake => handshake,
+        Clr2TaskHostHandshake handshake => handshake,
+    };
+}
+
+internal enum TaskHostArchitecture
+{
+    Unspecified,
+    X86,
+    X64,
+    Arm64,
+}
+
+/// <summary>
+/// Task-host options before they are encoded as handshake flags.
+/// </summary>
+/// <remarks>
+/// Existing task hosts do not report launch priority in the handshake. Low priority controls
+/// process launch only and is not part of the handshake identity.
+/// </remarks>
+internal readonly record struct TaskHostHandshakeOptions(
+    TaskHostArchitecture Architecture = TaskHostArchitecture.Unspecified,
+    bool NodeReuse = false,
+    bool LowPriority = false,
+    bool Administrator = false,
+    bool SidecarTaskHost = false)
+{
+    internal static TaskHostHandshakeOptions None => default;
+
+    internal HandshakeOptions ToWireOptions()
+    {
+        HandshakeOptions options = Architecture switch
+        {
+            TaskHostArchitecture.Unspecified or TaskHostArchitecture.X86 => HandshakeOptions.None,
+            TaskHostArchitecture.X64 => HandshakeOptions.X64,
+            TaskHostArchitecture.Arm64 => HandshakeOptions.Arm64,
+            _ => Assumed.Unreachable<HandshakeOptions>("Unsupported task-host architecture."),
+        };
+
+        if (NodeReuse)
+        {
+            options |= HandshakeOptions.NodeReuse;
+        }
+
+        if (Administrator)
+        {
+            options |= HandshakeOptions.Administrator;
+        }
+
+        if (SidecarTaskHost)
+        {
+            options |= HandshakeOptions.SidecarTaskHost;
+        }
+
+        return options;
+    }
+
+    // Unspecified and x86 have the same wire identity and must share reusable hosts.
+    public bool Equals(TaskHostHandshakeOptions other) => ToWireOptions() == other.ToWireOptions();
+
+    public override int GetHashCode() => (int)ToWireOptions();
+}
+
+internal sealed class WorkerNodeHandshake : NodeHandshake, ILaunchableNodeHandshake
+{
+    internal WorkerNodeHandshake(bool nodeReuse = false, bool lowPriority = false)
+        : this(new CommunicationsUtilities.WorkerNodeHandshakeConfiguration(nodeReuse, lowPriority))
+    {
+    }
+
+    internal WorkerNodeHandshake(CommunicationsUtilities.WorkerNodeHandshakeConfiguration configuration)
+        : base(configuration.HandshakeOptions, includeSessionId: true, toolsDirectory: null)
+    {
+    }
+
+    public NodeMode? ExpectedNodeMode => NodeMode.OutOfProcNode;
+    public bool LowPriority => (HandshakeOptions & global::Microsoft.Build.Internal.HandshakeOptions.LowPriority) != 0;
+}
+
+internal sealed class NetTaskHostHandshake : NodeHandshake, ILaunchableNodeHandshake
+{
+    private protected override bool IncludesChangeWave => false;
+    private protected override bool AcceptsDriveLetterCaseVariant => true;
+
+    internal TaskHostHandshakeOptions Options { get; }
+
+    internal NetTaskHostHandshake(TaskHostHandshakeOptions options = default, string? toolsDirectory = null)
+        : base(options.ToWireOptions() | HandshakeOptions.TaskHost | HandshakeOptions.NET, includeSessionId: true, toolsDirectory)
+    {
+        Options = options;
+    }
+
+    public NodeMode? ExpectedNodeMode => NodeMode.OutOfProcTaskHostNode;
+    public bool LowPriority => Options.LowPriority;
+
+    private protected override HandshakeComponents CreateComponents(int options, int salt, int sessionId) => new(
+        options,
+        salt,
+        Handshake.NetTaskHostHandshakeVersion,
+        Handshake.NetTaskHostHandshakeVersion,
+        Handshake.NetTaskHostHandshakeVersion,
+        Handshake.NetTaskHostHandshakeVersion,
+        sessionId);
+}
+
+internal sealed class FrameworkTaskHostHandshake : NodeHandshake, ILaunchableNodeHandshake
+{
+    private protected override bool IncludesChangeWave => false;
+
+    internal TaskHostHandshakeOptions Options { get; }
+
+    internal FrameworkTaskHostHandshake(TaskHostHandshakeOptions options = default)
+        : base(options.ToWireOptions() | HandshakeOptions.TaskHost, includeSessionId: true, toolsDirectory: null)
+    {
+        Options = options;
+    }
+
+    public NodeMode? ExpectedNodeMode => NodeMode.OutOfProcTaskHostNode;
+    public bool LowPriority => Options.LowPriority;
+}
+
+internal sealed class Clr2TaskHostHandshake : NodeHandshake, ILaunchableNodeHandshake
+{
+    private protected override bool IncludesChangeWave => false;
+
+    internal TaskHostHandshakeOptions Options { get; }
+
+    internal Clr2TaskHostHandshake(TaskHostHandshakeOptions options, string toolsDirectory)
+        : base(options.ToWireOptions() | HandshakeOptions.TaskHost | HandshakeOptions.CLR2, includeSessionId: true, toolsDirectory)
+    {
+        Options = options;
+    }
+
+    public NodeMode? ExpectedNodeMode =>
+#if FEATURE_NET35_TASKHOST
+        null;
+#else
+        NodeMode.OutOfProcTaskHostNode;
+#endif
+    public bool LowPriority => Options.LowPriority;
+}
+
+/// <summary>
+/// Shared wire encoding, deliberately unavailable as a node API parameter.
+/// </summary>
+internal abstract class NodeHandshake : INodeHandshake
+{
     protected readonly HandshakeComponents _handshakeComponents;
+
+    private protected virtual bool IncludesChangeWave => true;
+    private protected virtual bool AcceptsDriveLetterCaseVariant => false;
 
     /// <summary>
     /// For the .NET task host on Windows, the salt computed from the tools directory with the
@@ -33,54 +316,13 @@ internal class Handshake
     /// </summary>
     private readonly int? _netTaskHostSaltDriveCaseVariant;
 
-    /// <summary>
-    ///  Initializes a new instance of the <see cref="Handshake"/> class with the specified node type.
-    /// </summary>
-    /// <param name="nodeType">
-    ///  The <see cref="HandshakeOptions"/> that specifies the type of node and configuration options for the handshake operation.
-    /// </param>
-    public Handshake(HandshakeOptions nodeType)
-        : this(nodeType, includeSessionId: true, toolsDirectory: null)
-    {
-    }
-
-    /// <summary>
-    ///  Initializes a new instance of the <see cref="Handshake"/> class with the specified node type
-    ///  and optional predefined tools directory.
-    /// </summary>
-    /// <param name="nodeType">
-    ///  The <see cref="HandshakeOptions"/> that specifies the type of node and configuration options for the handshake operation.
-    /// </param>
-    /// <param name="toolsDirectory">
-    ///  The directory path to use for handshake salt calculation. For some task hosts, notably the .NET TaskHost (on .NET Framework)
-    ///  and the CLR2 TaskHost, this is needed to ensure the child process connects with the expected tools directory context.
-    /// </param>
-    public Handshake(HandshakeOptions nodeType, string toolsDirectory)
-        : this(nodeType, includeSessionId: true, toolsDirectory)
-    {
-    }
-
-    // Helper method to validate handshake option presence
-    internal static bool IsHandshakeOptionEnabled(HandshakeOptions hostContext, HandshakeOptions option)
-        => (hostContext & option) == option;
-
     // Source options of the handshake.
-    internal HandshakeOptions HandshakeOptions { get; }
+    public HandshakeOptions HandshakeOptions { get; }
+    public bool NodeReuse => (HandshakeOptions & global::Microsoft.Build.Internal.HandshakeOptions.NodeReuse) != 0;
 
-    protected Handshake(HandshakeOptions nodeType, bool includeSessionId, string? toolsDirectory)
+    private protected NodeHandshake(HandshakeOptions nodeType, bool includeSessionId, string? toolsDirectory)
     {
         HandshakeOptions = nodeType;
-
-#if NETFRAMEWORK
-        Assumed.True(
-            toolsDirectory is null || IsNetTaskHost || IsClr2TaskHost,
-            $"{toolsDirectory} should only be provided for .NET or CLR2 TaskHost nodes.");
-#else
-        // IsNetTaskHost covers the case when NET process spawns NET TaskHost.
-        Assumed.True(
-            toolsDirectory is null || IsNetTaskHost,
-            $"{toolsDirectory} should not have been provided.");
-#endif
 
         toolsDirectory ??= BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot;
 
@@ -106,7 +348,7 @@ internal class Handshake
         // case-sensitive hash, that produces a mismatch and the otherwise-valid handshake fails with
         // MSB4216. Precompute the salt for the alternate drive-letter casing so the child also accepts
         // the parent's spelling (see IsNetTaskHostSaltMatch). Only the child consults this value.
-        if (IsNetTaskHost && TryGetDriveLetterCaseVariant(toolsDirectory, out string? alternateToolsDirectory))
+        if (AcceptsDriveLetterCaseVariant && TryGetDriveLetterCaseVariant(toolsDirectory, out string? alternateToolsDirectory))
         {
             _netTaskHostSaltDriveCaseVariant = CommunicationsUtilities.GetHashCode($"{handshakeSalt}{alternateToolsDirectory}{changeWaveSalt}");
         }
@@ -127,16 +369,8 @@ internal class Handshake
             sessionId = currentProcess.SessionId;
         }
 
-        _handshakeComponents = IsNetTaskHost
-            ? CreateNetTaskHostComponents(options, salt, sessionId)
-            : CreateStandardComponents(options, salt, sessionId);
+        _handshakeComponents = CreateComponents(options, salt, sessionId);
     }
-
-    private bool IsNetTaskHost
-        => IsHandshakeOptionEnabled(HandshakeOptions, HandshakeOptions.NET | HandshakeOptions.TaskHost);
-
-    private bool IsTaskHost
-        => IsHandshakeOptionEnabled(HandshakeOptions, HandshakeOptions.TaskHost);
 
     /// <summary>
     /// The part of the handshake salt that represents the change wave this process resolved, so that nodes
@@ -157,7 +391,7 @@ internal class Handshake
     /// </summary>
     private string GetChangeWaveSalt()
     {
-        if (IsTaskHost)
+        if (!IncludesChangeWave)
         {
             return string.Empty;
         }
@@ -208,21 +442,7 @@ internal class Handshake
         return true;
     }
 
-#if NETFRAMEWORK
-    private bool IsClr2TaskHost
-        => IsHandshakeOptionEnabled(HandshakeOptions, HandshakeOptions.CLR2 | HandshakeOptions.TaskHost);
-#endif
-
-    private static HandshakeComponents CreateNetTaskHostComponents(int options, int salt, int sessionId) => new(
-        options,
-        salt,
-        NetTaskHostHandshakeVersion,
-        NetTaskHostHandshakeVersion,
-        NetTaskHostHandshakeVersion,
-        NetTaskHostHandshakeVersion,
-        sessionId);
-
-    private static HandshakeComponents CreateStandardComponents(int options, int salt, int sessionId)
+    private protected virtual HandshakeComponents CreateComponents(int options, int salt, int sessionId)
     {
         // Read the file version from the assembly's AssemblyFileVersionAttribute rather than from the file on
         // disk: Assembly.Location is empty in a single-file/Native AOT host (and the on-disk read carries an

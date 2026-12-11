@@ -1,8 +1,10 @@
-// Licensed to the .NET Foundation under one or more agreements.
+﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using Microsoft.Build.BackEnd;
+using Microsoft.Build.Framework;
 using Microsoft.Build.Internal;
+using Microsoft.Build.Shared;
 using Shouldly;
 using Xunit;
 
@@ -13,12 +15,15 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
     /// </summary>
     public class TaskHostNodeKey_Tests
     {
+        private static readonly NetTaskHostRequest s_netRequest = new(TaskHostHandshakeOptions.None);
+        private static readonly FrameworkTaskHostRequest s_frameworkRequest = new(new(TaskHostArchitecture.X64));
+
         [Fact]
         public void TaskHostNodeKey_Equality_SameValues_AreEqual()
         {
             TaskHostLaunchIdentity launchIdentity = new("msbuild", "arguments", "dotnet");
-            var key1 = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.NET, 1, LaunchIdentity: launchIdentity);
-            var key2 = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.NET, 1, LaunchIdentity: launchIdentity);
+            var key1 = new TaskHostNodeKey(s_netRequest, 1, launchIdentity: launchIdentity);
+            var key2 = new TaskHostNodeKey(s_netRequest, 1, launchIdentity: launchIdentity);
 
             key1.ShouldBe(key2);
             (key1 == key2).ShouldBeTrue();
@@ -28,18 +33,18 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         [Fact]
         public void TaskHostNodeKey_Equality_DifferentNodeId_AreNotEqual()
         {
-            var key1 = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.NET, 1);
-            var key2 = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.NET, 2);
+            var key1 = new TaskHostNodeKey(s_netRequest, 1);
+            var key2 = new TaskHostNodeKey(s_netRequest, 2);
 
             key1.ShouldNotBe(key2);
             (key1 != key2).ShouldBeTrue();
         }
 
         [Fact]
-        public void TaskHostNodeKey_Equality_DifferentHandshakeOptions_AreNotEqual()
+        public void TaskHostNodeKey_Equality_DifferentRequestKinds_AreNotEqual()
         {
-            var key1 = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.NET, 1);
-            var key2 = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.X64, 1);
+            var key1 = new TaskHostNodeKey(s_netRequest, 1);
+            var key2 = new TaskHostNodeKey(s_frameworkRequest, 1);
 
             key1.ShouldNotBe(key2);
             (key1 != key2).ShouldBeTrue();
@@ -48,8 +53,8 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         [Fact]
         public void TaskHostNodeKey_Equality_DifferentConsoleForwarding_AreNotEqual()
         {
-            var key1 = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.NET, 1, ForwardConsoleOutput: false);
-            var key2 = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.NET, 1, ForwardConsoleOutput: true);
+            var key1 = new TaskHostNodeKey(s_netRequest, 1, forwardConsoleOutput: false);
+            var key2 = new TaskHostNodeKey(s_netRequest, 1, forwardConsoleOutput: true);
 
             key1.ShouldNotBe(key2);
             (key1 != key2).ShouldBeTrue();
@@ -65,13 +70,13 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             string dotnetHostPath)
         {
             var key1 = new TaskHostNodeKey(
-                HandshakeOptions.TaskHost | HandshakeOptions.NET,
+                s_netRequest,
                 1,
-                LaunchIdentity: new TaskHostLaunchIdentity("msbuild", "arguments", "dotnet"));
+                launchIdentity: new TaskHostLaunchIdentity("msbuild", "arguments", "dotnet"));
             var key2 = new TaskHostNodeKey(
-                HandshakeOptions.TaskHost | HandshakeOptions.NET,
+                s_netRequest,
                 1,
-                LaunchIdentity: new TaskHostLaunchIdentity(executablePath, commandLineArgs, dotnetHostPath));
+                launchIdentity: new TaskHostLaunchIdentity(executablePath, commandLineArgs, dotnetHostPath));
 
             key1.ShouldNotBe(key2);
             (key1 != key2).ShouldBeTrue();
@@ -80,13 +85,53 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         [Fact]
         public void TaskHostNodeKey_Equality_NullAndPopulatedLaunchIdentity_AreNotEqual()
         {
-            var keyWithoutIdentity = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.NET, 1);
+            var keyWithoutIdentity = new TaskHostNodeKey(s_netRequest, 1);
             var keyWithIdentity = new TaskHostNodeKey(
-                HandshakeOptions.TaskHost | HandshakeOptions.NET,
+                s_netRequest,
                 1,
-                LaunchIdentity: new TaskHostLaunchIdentity(string.Empty, string.Empty, string.Empty));
+                launchIdentity: new TaskHostLaunchIdentity(string.Empty, string.Empty, string.Empty));
 
             keyWithoutIdentity.ShouldNotBe(keyWithIdentity);
+        }
+
+        [Fact]
+        public void TaskHostNodeKey_Equality_UnspecifiedAndX86ShareWireIdentity()
+        {
+            FrameworkTaskHostRequest unspecified = new(new(TaskHostArchitecture.Unspecified));
+            FrameworkTaskHostRequest x86 = new(new(TaskHostArchitecture.X86));
+            TaskHostNodeKey unspecifiedKey = new(unspecified, 1);
+            TaskHostNodeKey x86Key = new(x86, 1);
+
+            unspecified.Options.Architecture.ShouldNotBe(x86.Options.Architecture);
+            unspecifiedKey.ShouldBe(x86Key);
+            unspecifiedKey.GetHashCode().ShouldBe(x86Key.GetHashCode());
+        }
+
+        [Theory]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.net)]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.clr4)]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.clr2)]
+        public void TaskHostNodeKey_IgnoresLaunchPriorityBeforeResolution(string runtime)
+        {
+            TaskHostParameters parameters = new(runtime, XMakeAttributes.MSBuildArchitectureValues.x64);
+            TaskHostNodeKey normal = new(CommunicationsUtilities.GetTaskHostRequest(parameters, lowPriority: false), 1);
+            TaskHostNodeKey low = new(CommunicationsUtilities.GetTaskHostRequest(parameters, lowPriority: true), 1);
+
+            low.ShouldBe(normal);
+            low.GetHashCode().ShouldBe(normal.GetHashCode());
+        }
+
+        [Fact]
+        public void TaskHostNodeKey_UsesResolvedLaunchIdentityInsteadOfRequestedPaths()
+        {
+            NetTaskHostRequest first = new(TaskHostHandshakeOptions.None, new("sdk-one", "dotnet-one"));
+            NetTaskHostRequest second = new(TaskHostHandshakeOptions.None, new("sdk-two", "dotnet-two"));
+            TaskHostNodeKey firstKey = new(first, 1);
+            TaskHostNodeKey secondKey = new(second, 1);
+
+            firstKey.ShouldBe(secondKey);
+            (firstKey with { LaunchIdentity = new TaskHostLaunchIdentity("sdk-one", "", "dotnet-one") })
+                .ShouldNotBe(secondKey with { LaunchIdentity = new TaskHostLaunchIdentity("sdk-two", "", "dotnet-two") });
         }
 
         [Theory]
@@ -103,8 +148,8 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         {
             var dict = new System.Collections.Generic.Dictionary<TaskHostNodeKey, string>();
             TaskHostLaunchIdentity launchIdentity = new("msbuild", "arguments", "dotnet");
-            var key1 = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.NET, 1, LaunchIdentity: launchIdentity);
-            var key2 = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.X64, 2);
+            var key1 = new TaskHostNodeKey(s_netRequest, 1, launchIdentity: launchIdentity);
+            var key2 = new TaskHostNodeKey(s_frameworkRequest, 2);
 
             dict[key1] = "value1";
             dict[key2] = "value2";
@@ -113,7 +158,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             dict[key2].ShouldBe("value2");
 
             // Create a new key with same values as key1
-            var key1Copy = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.NET, 1, LaunchIdentity: launchIdentity);
+            var key1Copy = new TaskHostNodeKey(s_netRequest, 1, launchIdentity: launchIdentity);
             dict[key1Copy].ShouldBe("value1");
         }
 
@@ -121,9 +166,9 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         public void TaskHostNodeKey_LargeNodeId_Works()
         {
             // Test that we can use node IDs greater than 255 (the previous limit)
-            var key1 = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.NET, 256);
-            var key2 = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.NET, 1000);
-            var key3 = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.NET, int.MaxValue);
+            var key1 = new TaskHostNodeKey(s_netRequest, 256);
+            var key2 = new TaskHostNodeKey(s_netRequest, 1000);
+            var key3 = new TaskHostNodeKey(s_netRequest, int.MaxValue);
 
             key1.NodeId.ShouldBe(256);
             key2.NodeId.ShouldBe(1000);
@@ -139,32 +184,32 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         public void TaskHostNodeKey_NegativeNodeId_Works()
         {
             // Traditional multi-proc builds use -1 for node ID
-            var key = new TaskHostNodeKey(HandshakeOptions.TaskHost | HandshakeOptions.NET, -1);
+            var key = new TaskHostNodeKey(s_netRequest, -1);
 
             key.NodeId.ShouldBe(-1);
-            key.HandshakeOptions.ShouldBe(HandshakeOptions.TaskHost | HandshakeOptions.NET);
+            key.Request.ShouldBe(s_netRequest);
         }
 
         [Fact]
-        public void TaskHostNodeKey_AllHandshakeOptions_Work()
+        public void TaskHostNodeKey_PreservesRequestWireOptions()
         {
-            // Test various HandshakeOptions combinations
-            HandshakeOptions[] optionsList =
+            TaskHostRequest[] requests =
             [
-                HandshakeOptions.None,
-                HandshakeOptions.TaskHost,
-                HandshakeOptions.TaskHost | HandshakeOptions.NET,
-                HandshakeOptions.TaskHost | HandshakeOptions.X64,
-                HandshakeOptions.TaskHost | HandshakeOptions.NET | HandshakeOptions.NodeReuse,
-                HandshakeOptions.TaskHost | HandshakeOptions.CLR2,
-                HandshakeOptions.TaskHost | HandshakeOptions.Arm64
+                new FrameworkTaskHostRequest(TaskHostHandshakeOptions.None),
+                s_netRequest,
+                s_frameworkRequest,
+                new NetTaskHostRequest(new(NodeReuse: true)),
+                new Clr2TaskHostRequest(TaskHostHandshakeOptions.None),
+                new FrameworkTaskHostRequest(new(TaskHostArchitecture.Arm64))
             ];
 
-            foreach (var options in optionsList)
+            foreach (TaskHostRequest request in requests)
             {
-                var key = new TaskHostNodeKey(options, 42);
+                var key = new TaskHostNodeKey(request, 42);
 
-                key.HandshakeOptions.ShouldBe(options);
+                key.Request.Value.GetType().ShouldBe(request.Value.GetType());
+                key.Request.Options.ShouldBe(request.Options);
+                key.Request.LaunchPaths.ShouldBe(default);
                 key.NodeId.ShouldBe(42);
             }
         }

@@ -17,20 +17,20 @@ using Microsoft.Build.Shared;
 namespace Microsoft.Build.BackEnd
 {
     /// <summary>
-    /// The provider for out-of-proc nodes.  This manages the lifetime of external MSBuild.exe processes
-    /// which act as child nodes for the build system.
+    /// The provider for out-of-proc worker nodes. This manages the lifetime of external MSBuild.exe
+    /// processes which act as child nodes for the build system.
     /// </summary>
-    internal class NodeProviderOutOfProc : NodeProviderOutOfProcBase, INodeProvider
+    internal class WorkerNodeProviderOutOfProc : NodeProviderOutOfProcBase<WorkerNodeHandshake>, INodeProvider
     {
         /// <summary>
         /// A mapping of all the nodes managed by this provider.
         /// </summary>
-        private ConcurrentDictionary<int, NodeContext> _nodeContexts;
+        private ConcurrentDictionary<int, NodeContext<WorkerNodeHandshake>> _nodeContexts;
 
         /// <summary>
         /// Constructor.
         /// </summary>
-        protected NodeProviderOutOfProc()
+        protected WorkerNodeProviderOutOfProc()
         {
         }
 
@@ -68,10 +68,10 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         /// <param name="enableNodeReuse">Is reuse of build nodes allowed?</param>
         /// <param name="enableLowPriority">Is the build running at low priority?</param>
-        internal static Handshake GetHandshake(bool enableNodeReuse, bool enableLowPriority)
+        internal static WorkerNodeHandshake GetHandshake(bool enableNodeReuse, bool enableLowPriority)
         {
             CommunicationsUtilities.Trace($"""MSBUILDNODEHANDSHAKESALT="{Traits.MSBuildNodeHandshakeSalt}", msbuildDirectory="{BuildEnvironmentHelper.Instance.MSBuildToolsDirectory32}", enableNodeReuse={enableNodeReuse}, enableLowPriority={enableLowPriority}""");
-            return new Handshake(CommunicationsUtilities.GetHandshakeOptions(taskHost: false, taskHostParameters: TaskHostParameters.Empty, architectureFlagToSet: XMakeAttributes.GetCurrentMSBuildArchitecture(), nodeReuse: enableNodeReuse, lowPriority: enableLowPriority));
+            return CommunicationsUtilities.GetWorkerNodeHandshake(enableNodeReuse, enableLowPriority);
         }
 
         /// <summary>
@@ -89,21 +89,18 @@ namespace Microsoft.Build.BackEnd
             }
 
             ConcurrentBag<NodeInfo> nodes = new();
-            Handshake hostHandshake = new(CommunicationsUtilities.GetHandshakeOptions(taskHost: false, taskHostParameters: TaskHostParameters.Empty, architectureFlagToSet: XMakeAttributes.GetCurrentMSBuildArchitecture(), nodeReuse: ComponentHost.BuildParameters.EnableNodeReuse, lowPriority: ComponentHost.BuildParameters.LowPriority));
 
             // Start the new process.  We pass in a node mode with a node number of 1, to indicate that we
             // want to start up just a standard MSBuild out-of-proc node.
             // Note: We need to always pass /nodeReuse to ensure the value for /nodeReuse from msbuild.rsp
             // (next to msbuild.exe) is ignored.
-            NodeLaunchData nodeLaunchData = new(
-                MSBuildLocation: null,
-                CommandLineArgs: $"/noautoresponse /nologo {NodeModeHelper.ToCommandLineArgument(NodeMode.OutOfProcNode)} /nodeReuse:{ComponentHost.BuildParameters.EnableNodeReuse.ToString().ToLower()} /low:{ComponentHost.BuildParameters.LowPriority.ToString().ToLower()}",
-                Handshake: hostHandshake,
-                EnvironmentOverrides: DotnetHostEnvironmentHelper.CreateDotnetRootEnvironmentOverrides());
+            NodeLaunchData<WorkerNodeHandshake> nodeLaunchData = NodeLaunchData.ForWorker(
+                ComponentHost.BuildParameters.EnableNodeReuse,
+                ComponentHost.BuildParameters.LowPriority);
 
             CommunicationsUtilities.Trace($"Starting to acquire {numberOfNodesToCreate} new or existing node(s) to establish nodes from ID {nextNodeId} to {nextNodeId + numberOfNodesToCreate - 1}...");
      
-            IList<NodeContext> nodeContexts = GetNodes(nodeLaunchData, nextNodeId, factory, NodeContextCreated, NodeContextTerminated, numberOfNodesToCreate, out string lastConnectionFailure);
+            IList<NodeContext<WorkerNodeHandshake>> nodeContexts = GetNodes(nodeLaunchData, nextNodeId, factory, NodeContextCreated, NodeContextTerminated, numberOfNodesToCreate, out string lastConnectionFailure);
 
             if (nodeContexts.Count < numberOfNodesToCreate)
             {
@@ -128,7 +125,7 @@ namespace Microsoft.Build.BackEnd
                 .Select(nc => new NodeInfo(nc.NodeId, ProviderType))
                 .ToList();
 
-            void NodeContextCreated(NodeContext context)
+            void NodeContextCreated(NodeContext<WorkerNodeHandshake> context)
             {
                 NodeInfo nodeInfo = new NodeInfo(context.NodeId, ProviderType);
 
@@ -161,7 +158,7 @@ namespace Microsoft.Build.BackEnd
         public void ShutdownConnectedNodes(bool enableReuse)
         {
             // Send the build completion message to the nodes, causing them to shutdown or reset.
-            var contextsToShutDown = new List<NodeContext>(_nodeContexts.Values);
+            var contextsToShutDown = new List<NodeContext<WorkerNodeHandshake>>(_nodeContexts.Values);
 
             ShutdownConnectedNodes(contextsToShutDown, enableReuse);
         }
@@ -195,7 +192,7 @@ namespace Microsoft.Build.BackEnd
         public void InitializeComponent(IBuildComponentHost host)
         {
             this.ComponentHost = host;
-            _nodeContexts = new ConcurrentDictionary<int, NodeContext>();
+            _nodeContexts = new ConcurrentDictionary<int, NodeContext<WorkerNodeHandshake>>();
         }
 
         /// <summary>
@@ -213,7 +210,7 @@ namespace Microsoft.Build.BackEnd
         internal static IBuildComponent CreateComponent(BuildComponentType componentType)
         {
             Assumed.Equal(componentType, BuildComponentType.OutOfProcNodeProvider, $"Factory cannot create components of type {componentType}");
-            return new NodeProviderOutOfProc();
+            return new WorkerNodeProviderOutOfProc();
         }
 
         /// <summary>
