@@ -105,13 +105,31 @@ namespace Microsoft.Build.Construction
         /// </summary>
         internal static ProjectMetadataElement CreateDisconnected(string name, ProjectRootElement containingProject, ElementLocation location = null)
         {
-            XmlUtilities.VerifyThrowArgumentValidElementName(name);
-            ErrorUtilities.VerifyThrowArgument(!ItemSpecModifiers.IsItemSpecModifier(name), "ItemSpecModifierCannotBeCustomMetadata", name);
-            ErrorUtilities.VerifyThrowInvalidOperation(!XMakeElements.ReservedItemNames.Contains(name), "CannotModifyReservedItemMetadata", name);
+            VerifyThrowValidMetadataName(name);
 
             XmlElementWithLocation element = containingProject.CreateElement(name, location);
 
             return new ProjectMetadataElement(element, containingProject);
+        }
+
+        /// <summary>
+        /// Creates an unparented ProjectMetadataElement with explicit coordinates, avoiding eager
+        /// <see cref="ElementLocation"/> allocation during parsing.
+        /// </summary>
+        internal static ProjectMetadataElement CreateDisconnected(string name, ProjectRootElement containingProject, int lineNumber, int columnNumber)
+        {
+            VerifyThrowValidMetadataName(name);
+
+            XmlElementWithLocation element = containingProject.CreateElement(name, lineNumber, columnNumber);
+
+            return new ProjectMetadataElement(element, containingProject);
+        }
+
+        private static void VerifyThrowValidMetadataName(string name)
+        {
+            XmlUtilities.VerifyThrowArgumentValidElementName(name);
+            ErrorUtilities.VerifyThrowArgument(!ItemSpecModifiers.IsItemSpecModifier(name), "ItemSpecModifierCannotBeCustomMetadata", name);
+            ErrorUtilities.VerifyThrowInvalidOperation(!XMakeElements.ReservedItemNames.Contains(name), "CannotModifyReservedItemMetadata", name);
         }
 
         /// <summary>

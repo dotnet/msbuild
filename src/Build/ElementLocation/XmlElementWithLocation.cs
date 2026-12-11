@@ -3,6 +3,7 @@
 
 using System;
 using System.Diagnostics;
+using System.Threading;
 using System.Xml;
 using Microsoft.Build.ObjectModelRemoting;
 
@@ -21,8 +22,11 @@ namespace Microsoft.Build.Construction
     /// </remarks>
     internal class XmlElementWithLocation : XmlElement, IXmlLineInfo, ILinkedXml
     {
+        private readonly int _line;
+        private readonly int _column;
+
         /// <summary>
-        /// Line, column, file information
+        /// Line, column, file information, materialized lazily on demand.
         /// </summary>
         private ElementLocation _elementLocation;
 
@@ -44,10 +48,12 @@ namespace Microsoft.Build.Construction
             // In the past we pointed to the column of the open angle bracket whereas the XmlTextReader points to the first character of the element name.
             // In well formed XML these are always adjacent on the same line, so it's safe to subtract one.
             // If we're loading from a stream it's zero, so don't subtract one.
-            XmlDocumentWithLocation documentWithLocation = (XmlDocumentWithLocation)document;
-
             int adjustedColumn = (columnNumber == 0) ? columnNumber : columnNumber - 1;
-            _elementLocation = ElementLocation.Create(documentWithLocation.FullPath, lineNumber, adjustedColumn);
+            Assumed.PositiveOrZero(lineNumber, "Use zero for unknown");
+            Assumed.PositiveOrZero(adjustedColumn, "Use zero for unknown");
+
+            _line = lineNumber;
+            _column = adjustedColumn;
         }
 
         ProjectElementLink ILinkedXml.Link => null;
@@ -63,7 +69,7 @@ namespace Microsoft.Build.Construction
         {
             [DebuggerStepThrough]
             get
-            { return Location.Line; }
+            { return _line; }
         }
 
         /// <summary>
@@ -74,7 +80,7 @@ namespace Microsoft.Build.Construction
         {
             [DebuggerStepThrough]
             get
-            { return Location.Column; }
+            { return _column; }
         }
 
         /// <summary>
@@ -94,12 +100,23 @@ namespace Microsoft.Build.Construction
             {
                 // Caching the element location object saves significant memory
                 XmlDocumentWithLocation ownerDocumentWithLocation = (XmlDocumentWithLocation)OwnerDocument;
-                if (!String.Equals(_elementLocation.File, ownerDocumentWithLocation.FullPath ?? String.Empty, StringComparison.OrdinalIgnoreCase))
+                string fullPath = ownerDocumentWithLocation.FullPath ?? String.Empty;
+                ElementLocation location = Volatile.Read(ref _elementLocation);
+                if (location is null || (!ReferenceEquals(location.File, fullPath) && !String.Equals(location.File, fullPath, StringComparison.OrdinalIgnoreCase)))
                 {
-                    _elementLocation = ElementLocation.Create(ownerDocumentWithLocation.FullPath, _elementLocation.Line, _elementLocation.Column);
+                    ElementLocation created = ElementLocation.Create(fullPath, _line, _column);
+                    if (location is null)
+                    {
+                        location = Interlocked.CompareExchange(ref _elementLocation, created, null) ?? created;
+                    }
+                    else
+                    {
+                        Volatile.Write(ref _elementLocation, created);
+                        location = created;
+                    }
                 }
 
-                return _elementLocation;
+                return location;
             }
         }
 
@@ -109,7 +126,7 @@ namespace Microsoft.Build.Construction
         /// </summary>
         public bool HasLineInfo()
         {
-            return Location.Line != 0;
+            return _line != 0;
         }
 
         /// <summary>
