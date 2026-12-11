@@ -14,8 +14,12 @@
     planned branch point, and prints the consumed drop. A drop proven by a successful official build is
     a candidate for `OptProfBaselineDrop`; see documentation/release-checklist.md, step 1.0.
 
-    Central drops expire. When -OptimizationDataModule is supplied, the script also reports whether the
-    drop is finalized, deleted, and when it expires. Otherwise, verify that separately before pinning.
+    Central drops expire (typically ~90 days after creation). Official `vs*` builds automatically
+    check and extend pinned `OptimizationInputs/DevDiv/VS/...` drops up to `OptProfDropRetentionDays`
+    (default 1095 days, with rolling renewal), but the drop must still be finalized, non-deleted, and
+    unexpired before cutting a branch. When -OptimizationDataModule is supplied, the script also
+    reports whether the drop is finalized, deleted, and when it expires. Otherwise, verify that
+    separately before pinning.
 
     Requires `az login` with access to the devdiv Azure DevOps organization.
 
