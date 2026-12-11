@@ -1368,6 +1368,25 @@ namespace Microsoft.Build.Execution
 
                     if (loggingService != null)
                     {
+                        Assumed.NotNull(_buildParameters);
+                        if (_buildParameters.IsBuildCheckEnabled)
+                        {
+                            // Some evaluations never execute. Preserve their diagnostics before loggers finish.
+                            WaitForAllLoggingServiceEventsToBeProcessed();
+                            var buildCheckProvider = _componentFactories.GetComponent<IBuildCheckManagerProvider>(BuildComponentType.BuildCheckManagerProvider);
+                            buildCheckProvider.Instance.FinalizeProcessing(new CheckLoggingContext(
+                                loggingService,
+                                new BuildEventContext(
+                                    BuildEventContext.InvalidSubmissionId,
+                                    Scheduler.InProcNodeId,
+                                    BuildEventContext.InvalidEvaluationId,
+                                    BuildEventContext.InvalidProjectInstanceId,
+                                    BuildEventContext.InvalidProjectContextId,
+                                    BuildEventContext.InvalidTargetId,
+                                    BuildEventContext.InvalidTaskId)));
+                            WaitForAllLoggingServiceEventsToBeProcessed();
+                        }
+
                         // Override the build success if the user specified /warnaserror and any errors were logged outside of a build submission.
                         if (exceptionsThrownInEndBuild ||
                             (_overallBuildSuccess && loggingService.HasBuildSubmissionLoggedErrors(BuildEventContext.InvalidSubmissionId)))
