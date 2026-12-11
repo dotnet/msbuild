@@ -40,6 +40,11 @@ namespace Microsoft.Build.Framework
         public readonly bool ForceAllTasksOutOfProcToTaskHost = Environment.GetEnvironmentVariable("MSBUILDFORCEALLTASKSOUTOFPROC") == "1";
 
         /// <summary>
+        /// Use the legacy worker-side task inspection path instead of host-owned task preparation.
+        /// </summary>
+        internal readonly bool DisableTaskHostPreparation = Environment.GetEnvironmentVariable("MSBUILDDISABLETASKHOSTPREPARATION") == "1";
+
+        /// <summary>
         /// Force MSBuild to run in multi-threaded mode (using in-proc nodes for parallel build),
         /// equivalent to passing -multiThreaded / -mt on the command line.
         /// </summary>

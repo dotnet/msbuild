@@ -3,7 +3,7 @@
     <ExampleTaskPath>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', '..', '..', '..', '$(LatestDotNetCoreForMSBuild)', 'ExampleTask.dll'))</ExampleTaskPath>
   </PropertyGroup>
 
-  <UsingTask TaskName="ExampleTask" AssemblyFile="$(ExampleTaskPath)" TaskFactory="TaskHostFactory" Runtime="NET" />
+  <UsingTask TaskName="ExampleTask" AssemblyFile="$(ExampleTaskPath)" Runtime="NET" />
 
   <Target Name="TestParameterBinding">
     <ItemGroup>

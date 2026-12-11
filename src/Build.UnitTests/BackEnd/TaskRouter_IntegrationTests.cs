@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using Microsoft.Build.BackEnd;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
@@ -47,6 +48,87 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             // The resolved wave is cached in a static, so it has to be dropped along with the environment variable.
             ChangeWaves.ResetStateForTests();
         }
+
+#nullable enable
+        [Theory]
+        [InlineData(typeof(AttributeTestTask), true)]
+        [InlineData(typeof(NestedAttributeTestTask), true)]
+        [InlineData(typeof(Microsoft.Build.Tasks.Message), true)]
+        [InlineData(typeof(DerivedAttributeTestTask), false)]
+        [InlineData(typeof(InterfaceTestTask), false)]
+        public void ReadMultiThreadableStatus_UsesOnlyDirectTaskMarker(Type taskType, bool marked)
+        {
+            TaskRoutingMetadata.ReadMultiThreadableStatus(taskType.Assembly.Location, taskType.FullName)
+                .ShouldBe(marked
+                    ? new TaskRoutingMetadata.MultiThreadableStatus.Marked()
+                    : new TaskRoutingMetadata.MultiThreadableStatus.Unmarked());
+        }
+
+        [Theory]
+        [InlineData(typeof(AttributeTestTask))]
+        [InlineData(typeof(NestedAttributeTestTask))]
+        [InlineData(typeof(NonEnlightenedTestTask))]
+        public void ReadMultiThreadableStatus_ResolvesUnambiguousAliases(Type taskType)
+        {
+            TaskRoutingMetadata.ReadMultiThreadableStatus(taskType.Assembly.Location, taskType.Name)
+                .ShouldBe(taskType.GetCustomAttributes(typeof(MSBuildMultiThreadableTaskAttribute), inherit: false).Length > 0
+                    ? new TaskRoutingMetadata.MultiThreadableStatus.Marked()
+                    : new TaskRoutingMetadata.MultiThreadableStatus.Unmarked());
+        }
+
+        [Fact]
+        public void ReadMultiThreadableStatus_ReturnsUnknownForAmbiguousAliases()
+        {
+            TaskRoutingMetadata.ReadMultiThreadableStatus(typeof(AliasCollisionOne.AliasCollisionTask).Assembly.Location, nameof(AliasCollisionOne.AliasCollisionTask))
+                .ShouldBe(new TaskRoutingMetadata.MultiThreadableStatus.Unknown());
+        }
+
+        [Fact]
+        public void ReadMultiThreadableStatus_DoesNotUseMetadataFromADifferentModule()
+        {
+            Type taskType = typeof(AttributeTestTask);
+            TaskRoutingMetadata.ReadMultiThreadableStatus(taskType.Assembly.Location, taskType.FullName, taskType.Module.ModuleVersionId)
+                .ShouldBe(new TaskRoutingMetadata.MultiThreadableStatus.Marked());
+            TaskRoutingMetadata.ReadMultiThreadableStatus(taskType.Assembly.Location, taskType.FullName, Guid.NewGuid())
+                .ShouldBe(new TaskRoutingMetadata.MultiThreadableStatus.Unknown());
+        }
+
+        [Theory]
+        [InlineData(null, "Example.Task")]
+        [InlineData("", "Example.Task")]
+        [InlineData("assembly.dll", null)]
+        [InlineData("assembly.dll", "")]
+        public void ReadMultiThreadableStatus_ReturnsUnknownForMissingIdentity(string? assemblyPath, string? taskTypeName)
+        {
+            TaskRoutingMetadata.ReadMultiThreadableStatus(assemblyPath, taskTypeName)
+                .ShouldBe(new TaskRoutingMetadata.MultiThreadableStatus.Unknown());
+        }
+
+        [WindowsOnlyFact]
+        public void NativeImageHasNoTaskRoutingMetadata()
+        {
+            string nativeImage = Path.Combine(Environment.SystemDirectory, "kernel32.dll");
+            File.Exists(nativeImage).ShouldBeTrue();
+
+            TaskRoutingMetadata.ReadTaskAssemblyMetadata(nativeImage).ShouldBeNull();
+            TaskRoutingMetadata.ReadMultiThreadableStatus(nativeImage, "AnyTask")
+                .ShouldBe(new TaskRoutingMetadata.MultiThreadableStatus.Unknown());
+        }
+
+        private sealed class AliasCollisionOne
+        {
+            internal sealed class AliasCollisionTask
+            {
+            }
+        }
+
+        private sealed class AliasCollisionTwo
+        {
+            internal sealed class AliasCollisionTask
+            {
+            }
+        }
+#nullable disable
 
         /// <summary>
         /// Verifies that a NonEnlightened task (no interface, no attribute) runs in TaskHost
@@ -569,6 +651,14 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             _env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_12.ToString());
             BuildEnvironmentHelper.ResetInstance_ForUnitTestsOnly();
         }
+
+#pragma warning disable CS0436 // Type conflicts with imported type - intentional for testing
+        [Microsoft.Build.Framework.MSBuildMultiThreadableTask]
+#pragma warning restore CS0436
+        public sealed class NestedAttributeTestTask : Task
+        {
+            public override bool Execute() => true;
+        }
     }
 
     /// <summary>
@@ -834,6 +924,10 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             Log.LogMessage(MessageImportance.High, "TaskWithAttribute executed");
             return true;
         }
+    }
+
+    internal sealed class DerivedAttributeTestTask : AttributeTestTask
+    {
     }
 
     #endregion

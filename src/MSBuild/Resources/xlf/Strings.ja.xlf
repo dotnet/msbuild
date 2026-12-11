@@ -1827,6 +1827,11 @@
       LOCALIZATION: The response file paths are printed on separate lines after this message.
     </note>
       </trans-unit>
+      <trans-unit id="PreparedTaskAssemblyChanged">
+        <source>The task assembly "{0}" changed after the TaskHost loaded it. Restart MSBuild to run the task with the new assembly.</source>
+        <target state="new">The task assembly "{0}" changed after the TaskHost loaded it. Restart MSBuild to run the task with the new assembly.</target>
+        <note>Detail in a task failure diagnostic. {0} is the path to the task assembly.</note>
+      </trans-unit>
       <trans-unit id="Process">
         <source>Process = "{0}"</source>
         <target state="translated">プロセス = "{0}"</target>
@@ -1990,6 +1995,11 @@
         <source>Task output parameter "{0}" contained {1} null element(s) which have been filtered out.</source>
         <target state="translated">タスク出力パラメーター "{0}" には、フィルターで除外された {1} 個の null 要素が含まれていました。</target>
         <note>LOCALIZATION: {0} is the name of the task output parameter, {1} is the count of null elements filtered.</note>
+      </trans-unit>
+      <trans-unit id="TaskHostPreparationFailureDetails">
+        <source>The TaskHost with runtime "{0}" could not prepare the task. {1}</source>
+        <target state="new">The TaskHost with runtime "{0}" could not prepare the task. {1}</target>
+        <note>{0} is an MSBuild runtime identifier and should not be translated. {1} is the original error message reported by the TaskHost.</note>
       </trans-unit>
       <trans-unit id="TerminalLoggerNotUsedAutomated">
         <source>Terminal Logger was not used because it was detected that the build is running in an automated environment.</source>

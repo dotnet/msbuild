@@ -116,11 +116,6 @@ namespace Microsoft.Build.BackEnd
         /// Factory for deserialization.
         /// </summary>
         internal static INodePacket FactoryForDeserialization(ITranslator translator)
-        {
-            ServerNodeBuildCommand command = new();
-            command.Translate(translator);
-
-            return command;
-        }
+            => TranslatableFactory.FactoryForDeserialization<ServerNodeBuildCommand>(translator, static () => new ServerNodeBuildCommand());
     }
 }

@@ -73,6 +73,9 @@
     <Compile Include="OutOfProcTaskHostNode.cs" />
     <Compile Include="TaskHostEnvironment.cs" />
     <Compile Include="TaskExecutionContext.cs" />
+    <Compile Include="RemoteTaskDescriptorBuilder.cs" />
+    <Compile Include="PreparedRemoteTaskCache.cs" />
+    <Compile Include="OutOfProcTaskHostNode.TaskPreparation.cs" />
     <Compile Include="OutOfProcTaskAppDomainWrapperBase.cs" />
     <Compile Include="OutOfProcTaskAppDomainWrapper.cs" />
     <Compile Include="PerformanceLogEventListener.cs" />

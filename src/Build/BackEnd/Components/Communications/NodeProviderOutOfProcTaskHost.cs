@@ -438,6 +438,7 @@ namespace Microsoft.Build.BackEnd
 
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.LogMessage, LogMessagePacket.FactoryForDeserialization, this);
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.TaskHostTaskComplete, TaskHostTaskComplete.FactoryForDeserialization, this);
+            (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.TaskHostPrepareTaskResponse, TaskHostPrepareTaskResponse.FactoryForDeserialization, this);
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.NodeShutdown, NodeShutdown.FactoryForDeserialization, this);
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.NodeBuildComplete, NodeBuildComplete.FactoryForDeserialization, this);
             (this as INodePacketFactory).RegisterPacketHandler(NodePacketType.ConsoleWrite, ConsoleWritePacket.FactoryForDeserialization, this);
@@ -901,26 +902,37 @@ namespace Microsoft.Build.BackEnd
             return defaultPath;
         }
 
+#nullable enable
+        internal union HostAcquisition(
+            HostAcquisition.Acquired,
+            HostAcquisition.Unavailable,
+            HostAcquisition.ParameterConversionUnsupported,
+            HostAcquisition.TaskPreparationUnsupported)
+        {
+            internal sealed record Acquired(NodeContext Connection, int ProcessId, bool WasNewlyCreated);
+
+            internal readonly record struct Unavailable;
+
+            internal readonly record struct ParameterConversionUnsupported;
+
+            internal readonly record struct TaskPreparationUnsupported;
+        }
+#nullable disable
+
         /// <summary>
         /// Make sure a node in the requested context exists, validate its negotiated capabilities,
         /// and configure it for the task.
         /// </summary>
-        internal bool AcquireAndSetUpHost(
+        internal HostAcquisition AcquireAndSetUpHost(
             TaskHostNodeKey requestedNodeKey,
             INodePacketFactory factory,
             INodePacketHandler handler,
-            TaskHostConfiguration configuration,
+            INodePacket initialPacket,
             in TaskHostParameters taskHostParameters,
             bool requiresParameterConversion,
-            out bool parameterConversionUnsupported,
-            out int hostProcessId,
-            out bool wasNewlyCreated,
-            out NodeContext connection)
+            bool requiresTaskPreparation)
         {
-            parameterConversionUnsupported = false;
-            hostProcessId = -1;
-            wasNewlyCreated = false;
-            connection = null;
+            bool wasNewlyCreated = false;
             TaskHostNodeKey nodeKey = default;
 
             if (taskHostParameters.MSBuildAssemblyPath is null && taskHostParameters.DotnetHostPath is null)
@@ -967,7 +979,7 @@ namespace Microsoft.Build.BackEnd
                 nodeLaunchData = ResolveNodeLaunchConfiguration(requestedNodeKey.HandshakeOptions, taskHostParameters);
                 if (nodeLaunchData.MSBuildLocation is null)
                 {
-                    return false;
+                    return new HostAcquisition.Unavailable();
                 }
 
                 nodeKey = requestedNodeKey with
@@ -980,35 +992,41 @@ namespace Microsoft.Build.BackEnd
             {
                 if (nodeLaunchData == default)
                 {
-                    return false;
+                    return new HostAcquisition.Unavailable();
                 }
 
                 wasNewlyCreated = true;
                 if (!CreateNode(nodeKey, factory, nodeLaunchData))
                 {
-                    return false;
+                    return new HostAcquisition.Unavailable();
                 }
             }
 
             if (!_nodeContexts.TryGetValue(nodeKey, out NodeContext context))
             {
-                return false;
+                return new HostAcquisition.Unavailable();
             }
 
             if (requiresParameterConversion
                 && context.NegotiatedPacketVersion < NodePacketTypeExtensions.TaskParameterConversionMinVersion)
             {
-                parameterConversionUnsupported = true;
-                return false;
+                return new HostAcquisition.ParameterConversionUnsupported();
+            }
+
+            if (requiresTaskPreparation
+                && context.NegotiatedPacketVersion < NodePacketTypeExtensions.TaskPreparationMinVersion)
+            {
+                return new HostAcquisition.TaskPreparationUnsupported();
             }
 
             if (!TryAttachTaskHandler(context, handler))
             {
-                return false;
+                return new HostAcquisition.Unavailable();
             }
 
             try
             {
+                int hostProcessId;
                 try
                 {
                     hostProcessId = context.Process?.Id ?? -1;
@@ -1030,9 +1048,8 @@ namespace Microsoft.Build.BackEnd
                     }
                 }
 
-                context.SendData(configuration);
-                connection = context;
-                return true;
+                context.SendData(initialPacket);
+                return new HostAcquisition.Acquired(context, hostProcessId, wasNewlyCreated);
             }
             catch
             {

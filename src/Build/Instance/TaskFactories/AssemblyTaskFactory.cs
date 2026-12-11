@@ -47,10 +47,20 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private string _taskName = null;
 
-        /// <summary>
-        /// The loaded type (type, assembly name / file) of the task wrapped by the factory
-        /// </summary>
-        private LoadedType _loadedType;
+#nullable enable
+        internal union TaskRegistration(LoadedType, TaskRegistration.Deferred)
+        {
+            internal sealed record Deferred(AssemblyLoadInfo Assembly, bool ForwardConsoleOutput, TaskAssemblyMetadata? AssemblyMetadata);
+        }
+
+        private TaskRegistration _registration;
+
+        private union TaskExecutionPlan(LoadedType, ExternalTaskPlan);
+
+        private LoadedType? WorkerResolvedType => _registration is LoadedType loadedType ? loadedType : null;
+#nullable disable
+
+        private TaskRoutingMetadata.MultiThreadableStatus _multiThreadableStatus = new TaskRoutingMetadata.MultiThreadableStatus.Unknown();
 
 #if FEATURE_APPDOMAIN
         /// <summary>
@@ -83,11 +93,14 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         public string FactoryName
         {
-            get
-            {
-                return _loadedType.Assembly.AssemblyLocation;
-            }
+            get => TaskAssemblyLocation;
         }
+
+        internal string TaskAssemblyLocation => _registration switch
+        {
+            LoadedType loadedType => loadedType.Assembly.AssemblyLocation,
+            TaskRegistration.Deferred deferred => deferred.Assembly.AssemblyLocation,
+        };
 
         /// <summary>
         /// Gets the type of task this factory creates.
@@ -95,7 +108,7 @@ namespace Microsoft.Build.BackEnd
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)]
         public Type TaskType
         {
-            get { return _loadedType.Type; }
+            get { return WorkerResolvedType?.Type ?? typeof(TaskHostTask); }
         }
 
         /// <summary>
@@ -145,7 +158,7 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         public TaskPropertyInfo[] GetTaskParameters()
         {
-            return _loadedType.Properties;
+            return WorkerResolvedType?.Properties ?? [];
         }
 
         /// <summary>
@@ -236,7 +249,7 @@ namespace Microsoft.Build.BackEnd
         /// Initialize the factory from the task registry.
         /// </summary>
         [RequiresUnreferencedCode("Loads the task type by reflecting over an assembly discovered at runtime, which is incompatible with trimming.")]
-        internal LoadedType InitializeFactory(
+        internal TaskRegistration InitializeFactory(
             AssemblyLoadInfo loadInfo,
             string taskName,
             IDictionary<string, TaskPropertyInfo> taskParameters,
@@ -245,7 +258,10 @@ namespace Microsoft.Build.BackEnd
             bool taskHostExplicitlyRequested,
             LoggingContext targetLoggingContext,
             ElementLocation elementLocation,
-            string taskProjectFile)
+            string taskProjectFile,
+            bool isMultiThreadedBuild = false,
+            bool deferTaskTypeLoad = false,
+            TaskAssemblyMetadata assemblyMetadata = null)
         {
             ArgumentNullException.ThrowIfNull(loadInfo);
             VerifyThrowIdentityParametersValid(taskFactoryIdentityParameters, elementLocation, taskName, "Runtime", "Architecture");
@@ -262,11 +278,63 @@ namespace Microsoft.Build.BackEnd
             {
                 ArgumentException.ThrowIfNullOrEmpty(taskName);
                 _taskName = taskName;
+                bool forwardConsoleOutput = false;
+                bool canPrepareTask = CanPrepareTask(taskName);
+
+#nullable enable
+#if NET
+                bool targetsNetTaskHost =
+                    taskFactoryIdentityParameters.Runtime is null
+                    || taskFactoryIdentityParameters.Runtime.Equals(XMakeAttributes.MSBuildRuntimeValues.net, StringComparison.OrdinalIgnoreCase);
+                bool targetsPreparedClr4TaskHost =
+                    taskFactoryIdentityParameters.Runtime is not null
+                    && taskFactoryIdentityParameters.Runtime.Equals(XMakeAttributes.MSBuildRuntimeValues.clr4, StringComparison.OrdinalIgnoreCase)
+                    && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15);
+                bool hasTaskAssemblyReference =
+                    !loadInfo.IsInlineTask
+                    && (loadInfo.AssemblyFile is not null || loadInfo.AssemblyName is not null);
+
+                if (canPrepareTask
+                    && !deferTaskTypeLoad
+                    && (targetsNetTaskHost || targetsPreparedClr4TaskHost)
+                    && hasTaskAssemblyReference
+                    && (taskHostExplicitlyRequested || !taskHostParamsMatchCurrentProc))
+                {
+                    deferTaskTypeLoad = true;
+                }
+
+                if (canPrepareTask
+                    && !deferTaskTypeLoad
+                    && targetsNetTaskHost
+                    && isMultiThreadedBuild
+                    && hasTaskAssemblyReference)
+                {
+                    _multiThreadableStatus = loadInfo.AssemblyFile is string multiThreadedAssemblyFile
+                        ? TaskRoutingMetadata.ReadMultiThreadableStatus(multiThreadedAssemblyFile, taskName)
+                        : new TaskRoutingMetadata.MultiThreadableStatus.Unknown();
+                    deferTaskTypeLoad = _multiThreadableStatus is not TaskRoutingMetadata.MultiThreadableStatus.Marked;
+                    forwardConsoleOutput = deferTaskTypeLoad && !taskHostExplicitlyRequested;
+                }
+#endif
+#nullable disable
+
+                if (canPrepareTask && deferTaskTypeLoad)
+                {
+                    Assumed.True(!loadInfo.IsInlineTask && (loadInfo.AssemblyFile is not null || loadInfo.AssemblyName is not null));
+                    _registration = new TaskRegistration.Deferred(loadInfo, forwardConsoleOutput, assemblyMetadata);
+                    return _registration;
+                }
 
                 string assemblyName = loadInfo.AssemblyName ?? Path.GetFileName(loadInfo.AssemblyFile);
                 using var assemblyLoadsTracker = AssemblyLoadsTracker.StartTracking(targetLoggingContext, AssemblyLoadingContext.TaskRun, assemblyName);
-                _loadedType = _typeLoader.Load(taskName, loadInfo, targetLoggingContext.LogWarning, taskHostExplicitlyRequested, taskHostParamsMatchCurrentProc);
-                ProjectErrorUtilities.VerifyThrowInvalidProject(_loadedType != null, elementLocation, "TaskLoadFailure", taskName, loadInfo.AssemblyLocation, String.Empty);
+                LoadedType loadedType = _typeLoader.Load(taskName, loadInfo, targetLoggingContext.LogWarning, taskHostExplicitlyRequested, taskHostParamsMatchCurrentProc);
+                ProjectErrorUtilities.VerifyThrowInvalidProject(loadedType is not null, elementLocation, "TaskLoadFailure", taskName, loadInfo.AssemblyLocation, String.Empty);
+                _registration = loadedType;
+
+                if (isMultiThreadedBuild && !loadedType.LoadedViaMetadataLoadContext && loadInfo.AssemblyFile is not null)
+                {
+                    _multiThreadableStatus = TaskRoutingMetadata.ReadMultiThreadableStatusForLoadedType(loadInfo.AssemblyFile, loadedType.Type);
+                }
             }
             catch (TargetInvocationException e)
             {
@@ -302,7 +370,97 @@ namespace Microsoft.Build.BackEnd
                 ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, loadInfo.AssemblyLocation, e.Message);
             }
 
-            return _loadedType;
+            return _registration;
+        }
+
+        [RequiresUnreferencedCode("Loads the task type by reflecting over an assembly discovered at runtime, which is incompatible with trimming.")]
+        internal LoadedType LoadTaskTypeForLegacyTaskHostFallback(
+            in TaskHostParameters hostParameters,
+            TargetLoggingContext targetLoggingContext,
+            ElementLocation taskLocation,
+            string taskProjectFile)
+        {
+            if (_registration is not TaskRegistration.Deferred deferred)
+            {
+                return WorkerResolvedType;
+            }
+
+            AssemblyLoadInfo loadInfo = deferred.Assembly;
+            string assemblyName = loadInfo.AssemblyName ?? Path.GetFileName(loadInfo.AssemblyFile);
+            using var assemblyLoadsTracker = AssemblyLoadsTracker.StartTracking(
+                targetLoggingContext,
+                AssemblyLoadingContext.TaskRun,
+                assemblyName);
+
+            try
+            {
+                LoadedType loadedType = _typeLoader.Load(
+                    _taskName,
+                    loadInfo,
+                    targetLoggingContext.LogWarning,
+                    _taskHostExplicitlyRequested,
+                    TaskHostParametersMatchCurrentProcess(hostParameters));
+                ProjectErrorUtilities.VerifyThrowInvalidProject(
+                    loadedType is not null,
+                    taskLocation,
+                    "TaskLoadFailure",
+                    _taskName,
+                    loadInfo.AssemblyLocation,
+                    String.Empty);
+
+                return loadedType;
+            }
+            catch (TargetInvocationException e)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(
+                    taskLocation,
+                    "TaskLoadFailure",
+                    _taskName,
+                    loadInfo.AssemblyLocation,
+                    Environment.NewLine + e.InnerException.ToString());
+            }
+            catch (ReflectionTypeLoadException e)
+            {
+                foreach (Exception exception in e.LoaderExceptions)
+                {
+                    if (exception is not null)
+                    {
+                        targetLoggingContext.LogError(
+                            ElementLocation.Create(taskProjectFile),
+                            "TaskLoadFailure",
+                            _taskName,
+                            loadInfo.AssemblyLocation,
+                            exception.Message);
+                    }
+                }
+
+                ProjectErrorUtilities.ThrowInvalidProject(
+                    taskLocation,
+                    "TaskLoadFailure",
+                    _taskName,
+                    loadInfo.AssemblyLocation,
+                    e.Message);
+            }
+            catch (ArgumentNullException e)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(
+                    taskLocation,
+                    "TaskLoadFailure",
+                    _taskName,
+                    loadInfo.AssemblyLocation,
+                    e.Message);
+            }
+            catch (Exception e) when (!ExceptionHandling.NotExpectedReflectionException(e))
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(
+                    taskLocation,
+                    "TaskLoadFailure",
+                    _taskName,
+                    loadInfo.AssemblyLocation,
+                    e.Message);
+            }
+
+            return InternalError.Throw<LoadedType>("Expected task loading failure to throw.");
         }
 
         /// <summary>
@@ -324,44 +482,86 @@ namespace Microsoft.Build.BackEnd
             TaskEnvironment taskEnvironment)
         {
             // If the type was loaded via MetadataLoadContext, we MUST use TaskFactory since it didn't load any task assemblies in memory.
-            bool useTaskFactory = _loadedType.LoadedViaMetadataLoadContext;
+            LoadedType workerResolvedType = WorkerResolvedType;
+            bool useTaskFactory = _registration switch
+            {
+                LoadedType resolved => resolved.LoadedViaMetadataLoadContext,
+                TaskRegistration.Deferred => true,
+            };
 
             TaskHostParameters mergedParameters = TaskHostParameters.Empty;
-            bool useTaskHostForMultiThreadedCompatibility = false;
+            bool forwardConsoleOutput = _registration is TaskRegistration.Deferred { ForwardConsoleOutput: true };
 
-            // Optimization for the common (vanilla AssemblyTaskFactory) case -- only calculate
-            // the task factory parameters if we have any to calculate; otherwise even if we
-            // still launch the task factory, it will be with parameters corresponding to the
-            // current process.
+            // Avoid normalizing identity parameters for the common local AssemblyTaskFactory case.
+            // Deferred registrations get their host defaults from task assembly metadata below.
             if (!_factoryIdentityParameters.IsEmpty || !taskIdentityParameters.IsEmpty)
             {
                 VerifyThrowIdentityParametersValid(taskIdentityParameters, taskLocation, _taskName, "MSBuildRuntime", "MSBuildArchitecture");
 
-                mergedParameters = MergeTaskFactoryParameterSets(_factoryIdentityParameters, taskIdentityParameters);
-                useTaskFactory = _loadedType.LoadedViaMetadataLoadContext || !TaskHostParametersMatchCurrentProcess(mergedParameters);
+                mergedParameters = _registration is TaskRegistration.Deferred { AssemblyMetadata: { } assemblyMetadata }
+                    ? MergeTaskFactoryParameterSetsWithAssemblyMetadata(_factoryIdentityParameters, taskIdentityParameters, assemblyMetadata)
+                    : MergeTaskFactoryParameterSets(_factoryIdentityParameters, taskIdentityParameters);
+                bool requiresExternalHost = !TaskHostParametersMatchCurrentProcess(mergedParameters);
+                useTaskFactory |= requiresExternalHost;
+                forwardConsoleOutput &= !requiresExternalHost;
             }
 
             // Multi-threaded mode routing: Determine if non-thread-safe tasks need TaskHost isolation.
             if (!useTaskFactory
-                && _loadedType?.Type != null
+                && workerResolvedType?.Type is not null
                 && buildComponentHost?.BuildParameters?.MultiThreaded == true)
             {
-                if (TaskRouter.NeedsTaskHostInMultiThreadedMode(_loadedType.Type))
+                bool needsTaskHost = _multiThreadableStatus switch
+                {
+                    TaskRoutingMetadata.MultiThreadableStatus.Marked => false,
+                    TaskRoutingMetadata.MultiThreadableStatus.Unmarked => true,
+                    _ => TaskRouter.NeedsTaskHostInMultiThreadedMode(workerResolvedType.Type),
+                };
+
+                if (needsTaskHost)
                 {
                     useTaskFactory = true;
-                    useTaskHostForMultiThreadedCompatibility =
-                        !_taskHostExplicitlyRequested;
+                    forwardConsoleOutput = !_taskHostExplicitlyRequested;
                 }
             }
 
-            taskLoggingContext?.TargetLoggingContext?.ProjectLoggingContext?.ProjectTelemetry?.AddTaskExecution(GetType().FullName, isTaskHost: useTaskFactory);
-
+            TaskExecutionPlan executionPlan;
             if (useTaskFactory)
             {
-                Assumed.NotNull(buildComponentHost);
-
                 mergedParameters = UpdateTaskHostParameters(mergedParameters);
                 mergedParameters = AddNetHostParamsIfNeeded(mergedParameters, getProperty);
+
+                ExternalTaskPlan externalPlan = _registration switch
+                {
+                    TaskRegistration.Deferred deferred => PreparedExternalTaskPlan.FromRegistration(
+                        mergedParameters,
+                        _taskName,
+                        deferred.Assembly),
+                    LoadedType resolved => LegacyExternalTaskPlan.FromTaskType(
+                        mergedParameters,
+                        resolved.Type,
+                        resolved.Assembly.AssemblyLocation),
+                };
+                executionPlan = externalPlan;
+            }
+            else
+            {
+                Assumed.NotNull(workerResolvedType);
+                executionPlan = workerResolvedType;
+            }
+
+            taskLoggingContext?.TargetLoggingContext?.ProjectLoggingContext?.ProjectTelemetry?.AddTaskExecution(
+                GetType().FullName, isTaskHost: executionPlan is ExternalTaskPlan);
+
+            return executionPlan switch
+            {
+                ExternalTaskPlan external => CreateExternalTask(external),
+                LoadedType local => CreateLocalTask(local),
+            };
+
+            ITask CreateExternalTask(ExternalTaskPlan taskPlan)
+            {
+                Assumed.NotNull(buildComponentHost);
 
                 // Launching with /nodeReuse:true keeps the task host alive after the task finishes,
                 // which improves performance for tasks that run multiple times in a build. An
@@ -369,14 +569,13 @@ namespace Microsoft.Build.BackEnd
                 // for short lived tasks precisely so the process exits and releases its locks.
                 bool allowNodeReuse = !(_factoryIdentityParameters.TaskHostFactoryExplicitlyRequested ?? false);
 
-                TaskHostTask task = new(
+                return new TaskHostTask(
                     taskLocation,
                     taskLoggingContext,
                     buildComponentHost,
-                    mergedParameters,
-                    _loadedType,
+                    taskPlan,
                     allowNodeReuse: allowNodeReuse,
-                    forwardConsoleOutput: useTaskHostForMultiThreadedCompatibility,
+                    forwardConsoleOutput: forwardConsoleOutput,
                     projectFile,
 #if FEATURE_APPDOMAIN
                     appDomainSetup,
@@ -384,9 +583,9 @@ namespace Microsoft.Build.BackEnd
                     hostServices,
                     scheduledNodeId,
                     taskEnvironment: taskEnvironment);
-                return task;
             }
-            else
+
+            ITask CreateLocalTask(LoadedType loadedType)
             {
 #if FEATURE_APPDOMAIN
                 AppDomain taskAppDomain = null;
@@ -394,7 +593,7 @@ namespace Microsoft.Build.BackEnd
 
 #pragma warning disable SA1111, SA1009 // Closing parenthesis should be on line of last parameter
                 ITask taskInstance = TaskLoader.CreateTask(
-                    _loadedType,
+                    loadedType,
                     _taskName,
                     taskLocation.File,
                     taskLocation.Line,
@@ -407,7 +606,7 @@ namespace Microsoft.Build.BackEnd
                     taskEnvironment,
 #if FEATURE_APPDOMAIN
                     appDomainSetup,
-                    appDomain => AssemblyLoadsTracker.StartTracking(taskLoggingContext, AssemblyLoadingContext.TaskRun, _loadedType.Type, appDomain),
+                    appDomain => AssemblyLoadsTracker.StartTracking(taskLoggingContext, AssemblyLoadingContext.TaskRun, loadedType.Type, appDomain),
 #endif
                     isOutOfProc
 #if FEATURE_APPDOMAIN
@@ -426,8 +625,8 @@ namespace Microsoft.Build.BackEnd
                 // Track non-sealed subclasses of Microsoft-owned MSBuild tasks
                 if (taskInstance != null)
                 {
-                    bool isMicrosoftOwned = IsMicrosoftAuthoredTask();
-                    taskLoggingContext?.TargetLoggingContext?.ProjectLoggingContext?.ProjectTelemetry?.TrackTaskSubclassing(_loadedType.Type, isMicrosoftOwned);
+                    bool isMicrosoftOwned = IsMicrosoftAuthoredTask(loadedType);
+                    taskLoggingContext?.TargetLoggingContext?.ProjectLoggingContext?.ProjectTelemetry?.TrackTaskSubclassing(loadedType.Type, isMicrosoftOwned);
                 }
 
                 return taskInstance;
@@ -440,14 +639,19 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private TaskHostParameters UpdateTaskHostParameters(TaskHostParameters taskHostParameters)
         {
-            // Determine runtime: prefer explicit parameter, fallback to loaded type's runtime or current.
+            TaskAssemblyMetadata assemblyMetadata = _registration is TaskRegistration.Deferred deferred
+                ? deferred.AssemblyMetadata
+                : null;
+
+            // Explicit parameters take precedence over task type metadata, which takes precedence over current process defaults.
             string runtime = taskHostParameters.Runtime
-                ?? _loadedType?.Runtime
+                ?? WorkerResolvedType?.Runtime
+                ?? assemblyMetadata?.Runtime
                 ?? XMakeAttributes.GetCurrentMSBuildRuntime();
 
-            // Determine architecture: prefer explicit parameter, fallback to loaded type's architecture or current
             string architecture = taskHostParameters.Architecture
-                ?? _loadedType?.Architecture
+                ?? WorkerResolvedType?.Architecture
+                ?? assemblyMetadata?.Architecture
                 ?? XMakeAttributes.GetCurrentMSBuildArchitecture();
 
             return new TaskHostParameters(
@@ -470,17 +674,23 @@ namespace Microsoft.Build.BackEnd
                 return false;
             }
 
+            if (_registration is not LoadedType loadedType)
+            {
+                // The worker cannot discover additional names from a deferred assembly.
+                return TypeLoader.IsPartialTypeNameMatch(_taskName, taskName);
+            }
+
             try
             {
                 ArgumentException.ThrowIfNullOrEmpty(taskName, "TaskName");
                 // Parameters match, so now we check to see if the task exists.
-                return _typeLoader.ReflectionOnlyLoad(taskName, _loadedType.Assembly) != null;
+                return _typeLoader.ReflectionOnlyLoad(taskName, loadedType.Assembly) != null;
             }
             catch (TargetInvocationException e)
             {
                 // Exception thrown by the called code itself
                 // Log the stack, so the task vendor can fix their code
-                ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, _loadedType.Assembly.AssemblyLocation, Environment.NewLine + e.InnerException.ToString());
+                ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, loadedType.Assembly.AssemblyLocation, Environment.NewLine + e.InnerException.ToString());
             }
             catch (ReflectionTypeLoadException e)
             {
@@ -493,28 +703,28 @@ namespace Microsoft.Build.BackEnd
                             ElementLocation.Create(taskProjectFile),
                             "TaskLoadFailure",
                             taskName,
-                            _loadedType.Assembly.AssemblyLocation,
+                            loadedType.Assembly.AssemblyLocation,
                             exception.Message);
                     }
                 }
 
-                ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, _loadedType.Assembly.AssemblyLocation, e.Message);
+                ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, loadedType.Assembly.AssemblyLocation, e.Message);
             }
             catch (ArgumentNullException e)
             {
                 // taskName may be null
-                ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, _loadedType.Assembly.AssemblyLocation, e.Message);
+                ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, loadedType.Assembly.AssemblyLocation, e.Message);
             }
 #if NETCOREAPP
             catch (FileNotFoundException e)
             {
                 // The specified task assembly could not be found, it might be misspelled. It usually discovered during MetadataLoadContext run.
-                ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, _loadedType.Assembly.AssemblyLocation, e.Message);
+                ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, loadedType.Assembly.AssemblyLocation, e.Message);
             }
 #endif
             catch (Exception e) when (!ExceptionHandling.NotExpectedReflectionException(e))
             {
-                ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, _loadedType.Assembly.AssemblyLocation, e.Message);
+                ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, loadedType.Assembly.AssemblyLocation, e.Message);
             }
 
             return false;
@@ -638,6 +848,120 @@ namespace Microsoft.Build.BackEnd
                 architecture: mergedArchitecture);
         }
 
+        private static TaskHostParameters MergeTaskFactoryParameterSetsWithAssemblyMetadata(
+            in TaskHostParameters factoryIdentityParameters,
+            in TaskHostParameters taskIdentityParameters,
+            TaskAssemblyMetadata assemblyMetadata)
+        {
+            TaskHostParameters mergedParameters = MergeTaskFactoryParameterSets(factoryIdentityParameters, taskIdentityParameters);
+            string runtime = ResolveAssemblyTargetParameter(
+                taskIdentityParameters.Runtime,
+                factoryIdentityParameters.Runtime,
+                assemblyMetadata.Runtime,
+                mergedParameters.Runtime,
+                XMakeAttributes.MSBuildRuntimeValues.any);
+            string architecture = ResolveAssemblyTargetParameter(
+                taskIdentityParameters.Architecture,
+                factoryIdentityParameters.Architecture,
+                assemblyMetadata.Architecture,
+                mergedParameters.Architecture,
+                XMakeAttributes.MSBuildArchitectureValues.any);
+            string normalizedRuntime = XMakeAttributes.GetExplicitMSBuildRuntime(runtime);
+            string normalizedArchitecture = XMakeAttributes.GetExplicitMSBuildArchitecture(architecture, normalizedRuntime);
+
+            return new TaskHostParameters(
+                runtime: normalizedRuntime,
+                architecture: normalizedArchitecture,
+                dotnetHostPath: mergedParameters.DotnetHostPath,
+                msBuildAssemblyPath: mergedParameters.MSBuildAssemblyPath,
+                taskHostFactoryExplicitlyRequested: mergedParameters.TaskHostFactoryExplicitlyRequested);
+        }
+
+        private static string ResolveAssemblyTargetParameter(
+            string taskValue,
+            string factoryValue,
+            string metadataValue,
+            string mergedValue,
+            string anyValue)
+        {
+            if (!string.IsNullOrEmpty(taskValue) && !taskValue.Equals(anyValue, StringComparison.OrdinalIgnoreCase))
+            {
+                return taskValue;
+            }
+
+            if (!string.IsNullOrEmpty(factoryValue) && !factoryValue.Equals(anyValue, StringComparison.OrdinalIgnoreCase))
+            {
+                return factoryValue;
+            }
+
+            return metadataValue ?? mergedValue;
+        }
+
+        // The engine replaces these inbox task types with local intrinsic implementations.
+        internal static bool CanPrepareTask(string taskName)
+            => !Traits.Instance.DisableTaskHostPreparation
+                && !string.Equals(taskName, "Microsoft.Build.Tasks.MSBuild", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(taskName, "Microsoft.Build.Tasks.CallTarget", StringComparison.OrdinalIgnoreCase);
+
+        internal static bool InvocationSelectsPreparedTaskHost(
+            in TaskHostParameters factoryIdentityParameters,
+            in TaskHostParameters taskIdentityParameters)
+            => InvocationSelectsPreparedTaskHost(factoryIdentityParameters, taskIdentityParameters, null);
+
+        internal static bool InvocationSelectsPreparedTaskHost(
+            in TaskHostParameters factoryIdentityParameters,
+            in TaskHostParameters taskIdentityParameters,
+            TaskAssemblyMetadata assemblyMetadata)
+        {
+            if (!TaskIdentityParametersMatchFactory(factoryIdentityParameters, taskIdentityParameters))
+            {
+                return false;
+            }
+
+            if (assemblyMetadata is null)
+            {
+                if (taskIdentityParameters.IsEmpty
+                    && factoryIdentityParameters.Runtime is null
+                    && factoryIdentityParameters.Architecture is null)
+                {
+                    return false;
+                }
+
+                TaskHostParameters mergedParameters = MergeTaskFactoryParameterSets(factoryIdentityParameters, taskIdentityParameters);
+                return IsTaskHostPreparationEnabledForRuntime(mergedParameters.Runtime)
+                    && !TaskHostParametersMatchCurrentProcess(mergedParameters);
+            }
+
+            string runtime = ResolveAssemblyTargetParameter(
+                taskIdentityParameters.Runtime,
+                factoryIdentityParameters.Runtime,
+                assemblyMetadata.Runtime,
+                mergedValue: null,
+                anyValue: XMakeAttributes.MSBuildRuntimeValues.any);
+            if (runtime is null
+                || !IsTaskHostPreparationEnabledForRuntime(XMakeAttributes.GetExplicitMSBuildRuntime(runtime)))
+            {
+                return false;
+            }
+
+            string architecture = ResolveAssemblyTargetParameter(
+                taskIdentityParameters.Architecture,
+                factoryIdentityParameters.Architecture,
+                assemblyMetadata.Architecture,
+                mergedValue: null,
+                anyValue: XMakeAttributes.MSBuildArchitectureValues.any);
+            TaskHostParameters targetParameters = new(
+                runtime: XMakeAttributes.GetExplicitMSBuildRuntime(runtime),
+                architecture: XMakeAttributes.GetExplicitMSBuildArchitecture(architecture, runtime));
+
+            return !TaskHostParametersMatchCurrentProcess(targetParameters);
+        }
+
+        internal static bool IsTaskHostPreparationEnabledForRuntime(string runtime)
+            => XMakeAttributes.MSBuildRuntimeValues.net.Equals(runtime, StringComparison.OrdinalIgnoreCase)
+                || (XMakeAttributes.MSBuildRuntimeValues.clr4.Equals(runtime, StringComparison.OrdinalIgnoreCase)
+                    && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15));
+
         /// <summary>
         /// Adds the properties necessary for .NET task host instantiation if the runtime is .NET.
         /// Returns a new TaskHostParameters with .NET host parameters added, or the original if not needed.
@@ -721,22 +1045,17 @@ namespace Microsoft.Build.BackEnd
         /// <summary>
         /// Determines whether the current task is Microsoft-authored based on the assembly location and name.
         /// </summary>
-        private bool IsMicrosoftAuthoredTask()
+        private static bool IsMicrosoftAuthoredTask(LoadedType loadedType)
         {
-            if (_loadedType?.Type == null)
-            {
-                return false;
-            }
-
             // Check if the assembly is a Microsoft assembly by name
-            string assemblyName = _loadedType.Assembly.AssemblyName;
+            string assemblyName = loadedType.Assembly.AssemblyName;
             if (!string.IsNullOrEmpty(assemblyName) && FileClassifier.IsMicrosoftAssembly(assemblyName))
             {
                 return true;
             }
 
             // Check if the assembly is from a Microsoft-controlled location
-            string assemblyFile = _loadedType.Assembly.AssemblyFile;
+            string assemblyFile = loadedType.Assembly.AssemblyFile;
             if (!string.IsNullOrEmpty(assemblyFile))
             {
                 // Check if it's built-in MSBuild logic (e.g., from MSBuild installation)

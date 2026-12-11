@@ -4,11 +4,32 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using Microsoft.Build.Experimental.BuildCheck;
 
 #nullable disable
 
 namespace Microsoft.Build.BackEnd;
+
+internal union TaskHostExecutionReference(TaskHostExecutionReference.Legacy, TaskHostExecutionReference.Prepared)
+{
+    internal readonly record struct Legacy;
+
+    internal sealed record Prepared
+    {
+        internal Prepared(long handle)
+        {
+            if (handle <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(handle));
+            }
+
+            Handle = handle;
+        }
+
+        internal long Handle { get; }
+    }
+}
 
 /// <summary>
 /// TaskHostConfiguration contains information needed for the task host to
@@ -117,6 +138,8 @@ internal class TaskHostConfiguration : INodePacket
 
     private ICollection<string> _warningsAsMessages;
 
+    private TaskHostExecutionReference _executionReference = new TaskHostExecutionReference.Legacy();
+
     /// <summary>
     ///  Initializes a new instance of the <see cref="TaskHostConfiguration"/> class.
     /// </summary>
@@ -140,6 +163,7 @@ internal class TaskHostConfiguration : INodePacket
     /// <param name="warningsAsErrors">A collection of warning codes to be treated as errors.</param>
     /// <param name="warningsNotAsErrors">A collection of warning codes not to be treated as errors.</param>
     /// <param name="warningsAsMessages">A collection of warning codes to be treated as messages.</param>
+    /// <param name="executionReference">The execution source selected for this task host request.</param>
     public TaskHostConfiguration(
         int nodeId,
         string startupDirectory,
@@ -160,7 +184,8 @@ internal class TaskHostConfiguration : INodePacket
         Dictionary<string, string> globalParameters,
         ICollection<string> warningsAsErrors,
         ICollection<string> warningsNotAsErrors,
-        ICollection<string> warningsAsMessages)
+        ICollection<string> warningsAsMessages,
+        TaskHostExecutionReference? executionReference = null)
     {
         Assumed.NotNullOrEmpty(taskName);
         Assumed.NotNullOrEmpty(taskLocation);
@@ -188,6 +213,7 @@ internal class TaskHostConfiguration : INodePacket
         _warningsAsErrors = warningsAsErrors;
         _warningsNotAsErrors = warningsNotAsErrors;
         _warningsAsMessages = warningsAsMessages;
+        _executionReference = executionReference ?? new TaskHostExecutionReference.Legacy();
 
         if (taskParameters != null)
         {
@@ -227,6 +253,7 @@ internal class TaskHostConfiguration : INodePacket
     /// <param name="warningsAsErrors">A collection of warning codes to be treated as errors.</param>
     /// <param name="warningsNotAsErrors">A collection of warning codes not to be treated as errors.</param>
     /// <param name="warningsAsMessages">A collection of warning codes to be treated as messages.</param>
+    /// <param name="executionReference">The execution source selected for this task host request.</param>
     public TaskHostConfiguration(
         int nodeId,
         string startupDirectory,
@@ -248,7 +275,8 @@ internal class TaskHostConfiguration : INodePacket
         Dictionary<string, string> globalParameters,
         ICollection<string> warningsAsErrors,
         ICollection<string> warningsNotAsErrors,
-        ICollection<string> warningsAsMessages)
+        ICollection<string> warningsAsMessages,
+        TaskHostExecutionReference? executionReference = null)
         : this(
             nodeId,
             startupDirectory,
@@ -269,7 +297,8 @@ internal class TaskHostConfiguration : INodePacket
             globalParameters,
             warningsAsErrors,
             warningsNotAsErrors,
-            warningsAsMessages)
+            warningsAsMessages,
+            executionReference)
         => _appDomainSetup = appDomainSetup;
 #endif
 
@@ -422,12 +451,21 @@ internal class TaskHostConfiguration : INodePacket
 
     public ICollection<string> WarningsAsMessages => _warningsAsMessages;
 
+    internal TaskHostExecutionReference ExecutionReference => _executionReference;
+
     /// <summary>
     /// Translates the packet to/from binary form.
     /// </summary>
     /// <param name="translator">The translator to use.</param>
     public void Translate(ITranslator translator)
     {
+        if (translator.Mode == TranslationDirection.WriteToStream
+            && translator.NegotiatedPacketVersion < NodePacketTypeExtensions.TaskPreparationMinVersion
+            && _executionReference is TaskHostExecutionReference.Prepared)
+        {
+            throw new InvalidOperationException("Prepared task execution requires packet version 9 or later.");
+        }
+
         translator.Translate(ref _nodeId);
         translator.Translate(ref _startupDirectory);
         TranslateBuildProcessEnvironment(translator);
@@ -437,7 +475,7 @@ internal class TaskHostConfiguration : INodePacket
         // The packet version is used to determine if the AppDomain configuration should be serialized.
         // null = CLR2 (NET35) task host - supports AppDomain
         // 0 = CLR4 (NET472) task host - supports AppDomain
-        // We serialize AppDomain for Framework task hosts (null or 0), but not for .NET (>= 2).
+        // We serialize AppDomain configuration for legacy Framework task hosts (null or 0).
         if (translator.NegotiatedPacketVersion is null or 0)
         {
             byte[] appDomainConfigBytes = null;
@@ -457,6 +495,27 @@ internal class TaskHostConfiguration : INodePacket
             }
         }
 #endif
+        if (translator.NegotiatedPacketVersion >= NodePacketTypeExtensions.TaskPreparationMinVersion)
+        {
+            byte[] appDomainConfigBytes = null;
+#if FEATURE_APPDOMAIN
+            if (translator.Mode == TranslationDirection.WriteToStream)
+            {
+                appDomainConfigBytes = _appDomainSetup?.GetConfigurationBytes();
+            }
+#endif
+
+            translator.Translate(ref appDomainConfigBytes);
+
+#if FEATURE_APPDOMAIN
+            if (translator.Mode == TranslationDirection.ReadFromStream)
+            {
+                _appDomainSetup = new AppDomainSetup();
+                _appDomainSetup.SetConfigurationBytes(appDomainConfigBytes);
+            }
+#endif
+        }
+
         translator.Translate(ref _lineNumberOfTask);
         translator.Translate(ref _columnNumberOfTask);
         translator.Translate(ref _projectFileOfTask);
@@ -490,6 +549,54 @@ internal class TaskHostConfiguration : INodePacket
             collection: ref _warningsAsMessages,
             objectTranslator: (ITranslator t, ref string s) => t.Translate(ref s),
             collectionFactory: count => EnumerableExtensions.NewHashSet(count, StringComparer.OrdinalIgnoreCase));
+
+        if (translator.NegotiatedPacketVersion >= NodePacketTypeExtensions.TaskPreparationMinVersion)
+        {
+            byte discriminator = _executionReference switch
+            {
+                TaskHostExecutionReference.Legacy => 0,
+                TaskHostExecutionReference.Prepared => 1,
+            };
+            translator.Translate(ref discriminator);
+
+            switch (discriminator)
+            {
+                case 0:
+                    if (translator.Mode == TranslationDirection.ReadFromStream)
+                    {
+                        _executionReference = new TaskHostExecutionReference.Legacy();
+                    }
+
+                    break;
+
+                case 1:
+                    long handle = _executionReference is TaskHostExecutionReference.Prepared prepared
+                        ? prepared.Handle
+                        : 0;
+                    translator.Translate(ref handle);
+                    if (translator.Mode == TranslationDirection.ReadFromStream)
+                    {
+                        if (handle <= 0)
+                        {
+                            throw new InvalidDataException("The prepared TaskHost execution reference contains an invalid handle.");
+                        }
+
+                        _executionReference = new TaskHostExecutionReference.Prepared(handle);
+                    }
+
+                    break;
+
+                default:
+                    throw new InvalidDataException("The TaskHost configuration contains an unsupported execution reference.");
+            }
+        }
+        else
+        {
+            if (translator.Mode == TranslationDirection.ReadFromStream)
+            {
+                _executionReference = new TaskHostExecutionReference.Legacy();
+            }
+        }
     }
 
     /// <summary>
@@ -542,10 +649,5 @@ internal class TaskHostConfiguration : INodePacket
     /// Factory for deserialization.
     /// </summary>
     internal static INodePacket FactoryForDeserialization(ITranslator translator)
-    {
-        TaskHostConfiguration configuration = new();
-        configuration.Translate(translator);
-
-        return configuration;
-    }
+        => TranslatableFactory.FactoryForDeserialization<TaskHostConfiguration>(translator, static () => new TaskHostConfiguration());
 }

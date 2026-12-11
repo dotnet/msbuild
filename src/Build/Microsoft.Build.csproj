@@ -343,6 +343,7 @@
     <Compile Include="BackEnd\Components\RequestBuilder\TaskBuilder.cs" />
     <Compile Include="BackEnd\Components\RequestBuilder\TaskHost.cs" />
     <Compile Include="BackEnd\Components\RequestBuilder\TaskRouter.cs" />
+    <Compile Include="BackEnd\Components\RequestBuilder\TaskRoutingMetadata.cs" />
     <Compile Include="BackEnd\Shared\BuildRequest.cs" />
     <Compile Include="BackEnd\Shared\BuildRequestBlocker.cs" />
     <Compile Include="BackEnd\Shared\BuildRequestConfiguration.cs" />
@@ -544,8 +545,10 @@
     <Compile Include="Instance\ProjectTaskOutputItemInstance.cs" />
     <Compile Include="Instance\ProjectTaskOutputPropertyInstance.cs" />
     <Compile Include="Instance\TaskFactories\AssemblyTaskFactory.cs" />
+    <Compile Include="Instance\TaskFactories\ExternalTaskPlan.cs" />
     <Compile Include="Instance\TaskFactories\RegisteredTaskFactory.cs" />
     <Compile Include="Instance\TaskFactories\TaskHostTask.cs" />
+    <Compile Include="Instance\TaskFactories\TaskHostTask.Preparation.cs" />
     <Compile Include="Instance\TaskFactoryEngineContext.cs" />
     <Compile Include="Instance\TaskFactoryWrapper.cs" />
     <Compile Include="Instance\TaskRegistry.cs" />

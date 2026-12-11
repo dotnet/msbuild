@@ -811,6 +811,93 @@ namespace Microsoft.Build.UnitTests.BackEnd
             task.RequiresParameterConversion.ShouldBeFalse();
         }
 
+        [Fact]
+        public void PreparedNetTaskHostDoesNotBindFromWorkerMetadataWithoutDescriptor()
+        {
+            UsePreparedNetTaskHost();
+
+            var failure = Should.Throw<InvalidProjectFileException>(() => _host.SetTaskParameters(GetStandardParametersDictionary(true)));
+            failure.ErrorCode.ShouldBe("MSB4062");
+            failure.Message.ShouldContain("RemoteTask");
+        }
+
+        [Fact]
+        public void PreparedNetTaskHostBindsParametersAndOutputsFromPortableDescriptor()
+        {
+            TaskHostTask task = UsePreparedNetTaskHost();
+            _host._UNITTESTONLY_TaskFactoryWrapper = null;
+            RemoteTaskDescriptor descriptor = new(
+                taskName: "RemoteTask",
+                taskTypeName: "Remote.Tasks.RemoteTask",
+                assemblyPath: "Remote.Tasks.dll",
+                moduleVersionId: "7d17654e-a5c6-40ce-a8c0-7de1de8de88f",
+                parameters:
+                [
+                    new RemoteTaskParameterDescriptor(
+                        "RemoteOnlyEnum",
+                        "Remote.Enums.Mode",
+                        new RemoteTaskParameterKind.Enum(),
+                        RemoteTaskParameterFlags.Required),
+                    new RemoteTaskParameterDescriptor(
+                        "RemoteOnlyPath",
+                        "System.IO.FileInfo",
+                        new RemoteTaskParameterKind.Path(),
+                        RemoteTaskParameterFlags.None),
+                    new RemoteTaskParameterDescriptor(
+                        "RemoteOnlyPaths",
+                        "System.IO.FileInfo[]",
+                        new RemoteTaskParameterKind.Path(),
+                        RemoteTaskParameterFlags.Vector),
+                    new RemoteTaskParameterDescriptor(
+                        "RemoteOnlyCount",
+                        "System.Int32",
+                        new RemoteTaskParameterKind.Primitive(TypeCode.Int32),
+                        RemoteTaskParameterFlags.None),
+                    new RemoteTaskParameterDescriptor(
+                        "RemoteOnlyItem",
+                        "Example.Tasks.CustomItem",
+                        new RemoteTaskParameterKind.CustomItem(),
+                        RemoteTaskParameterFlags.None),
+                    new RemoteTaskParameterDescriptor(
+                        "RemoteOnlyOutput",
+                        "System.String",
+                        new RemoteTaskParameterKind.String(),
+                        RemoteTaskParameterFlags.Output),
+                ]);
+            typeof(TaskHostTask)
+                .GetField("_preparationOutcome", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(task, (TaskHostTask.PreparationOutcome)new TaskHostTask.PreparedRemoteTask(
+                    new NodeProviderOutOfProcTaskHost.HostAcquisition.Acquired(null, -1, false), 1, descriptor));
+
+            var parameters = new Dictionary<string, (string, ElementLocation)>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["RemoteOnlyEnum"] = ("Second", ElementLocation.Create("foo.proj")),
+                ["RemoteOnlyPath"] = ("relative.txt", ElementLocation.Create("foo.proj")),
+                ["RemoteOnlyPaths"] = ("first.txt;second.txt", ElementLocation.Create("foo.proj")),
+                ["RemoteOnlyCount"] = ("42", ElementLocation.Create("foo.proj")),
+                ["RemoteOnlyItem"] = ("custom.txt", ElementLocation.Create("foo.proj")),
+            };
+            _host.SetTaskParameters(parameters).ShouldBeTrue();
+            GetSetParameters(task)["RemoteOnlyEnum"].ShouldBe("Second");
+            Path.IsPathRooted((string)GetSetParameters(task)["RemoteOnlyPath"]).ShouldBeTrue();
+            ((string[])GetSetParameters(task)["RemoteOnlyPaths"])
+                .ShouldAllBe(path => Path.IsPathRooted(path));
+            GetSetParameters(task)["RemoteOnlyCount"].ShouldBe(42);
+            GetSetParameters(task)["RemoteOnlyItem"]
+                .ShouldBeAssignableTo<ITaskItem>()
+                .ItemSpec.ShouldBe("custom.txt");
+            task.RequiresParameterConversion.ShouldBeTrue();
+
+            GetSetParameters(task)["RemoteOnlyOutput"] = new TaskParameter("output-value");
+            _bucket.Lookup.SetProperty(ProjectPropertyInstance.Create("output", "initial-value"));
+            _host.GatherTaskOutputs(
+                "RemoteOnlyOutput",
+                ElementLocation.Create(".", 1, 1),
+                outputTargetIsItem: false,
+                "output").ShouldBeTrue();
+            _bucket.Lookup.GetProperty("output").EvaluatedValue.ShouldBe("output-value");
+        }
+
         /// <summary>
         /// Validate that setting an enum parameter to a value that does not map to a defined member is an error.
         /// </summary>
@@ -2512,19 +2599,26 @@ namespace Microsoft.Build.UnitTests.BackEnd
             return parameters;
         }
 
-        private TaskHostTask UseNetTaskHost()
+        private TaskHostTask UsePreparedNetTaskHost()
+            => UseNetTaskHost(new PreparedExternalTaskPlan(
+                new TaskHostParameters("NET", architecture: null),
+                "RemoteTask",
+                "Remote.Tasks.dll",
+                new TaskAssemblyReference.FilePath("Remote.Tasks.dll")));
+
+        private TaskHostTask UseNetTaskHost(ExternalTaskPlan? plan = null)
         {
             var taskHostParameters = new TaskHostParameters(
                 "NET",
                 architecture: null,
                 dotnetHostPath: null,
                 msBuildAssemblyPath: null);
+            LoadedType loadedType = _host._UNITTESTONLY_TaskFactoryWrapper.TaskFactoryLoadedType;
             var task = new TaskHostTask(
                 ElementLocation.Create("foo.proj"),
                 taskLoggingContext: null,
                 buildComponentHost: null,
-                taskHostParameters: taskHostParameters,
-                taskType: _host._UNITTESTONLY_TaskFactoryWrapper.TaskFactoryLoadedType,
+                plan: plan ?? LegacyExternalTaskPlan.FromTaskType(taskHostParameters, loadedType.Type, loadedType.Assembly.AssemblyLocation),
                 allowNodeReuse: false,
                 forwardConsoleOutput: false,
                 projectFile: "proj.proj",
