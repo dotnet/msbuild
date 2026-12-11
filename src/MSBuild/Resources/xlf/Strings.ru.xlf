@@ -1712,7 +1712,7 @@
       </trans-unit>
       <trans-unit id="MissingPropertyValueError">
         <source>MSBUILD : error MSB1086: No value was given for property "{0}" defined on the command line.</source>
-        <target state="new">MSBUILD : error MSB1086: No value was given for property "{0}" defined on the command line.</target>
+        <target state="translated">MSBUILD : error MSB1086: Для свойства "{0}", указанного в командной строке, не задано значение.</target>
         <note>{StrBegin="MSBUILD : error MSB1086: "}LOCALIZATION: {0} is the property name, as in "msbuild.exe -property:Configuration".</note>
       </trans-unit>
       <trans-unit id="MissingResponseFileError">
