@@ -632,6 +632,11 @@
         <target state="translated">MSB4234: 二進位記錄器事件篩選器無效: "{0}"。每個記錄器只能指定一次 Exclude=，後面接以逗號分隔的事件類型名稱。不允許空白、數字、未知、輔助或受保護的生命週期事件類型。ProjectEvaluationStarted 和 ProjectEvaluationFinished 必須同時排除，或都不排除。</target>
         <note>{StrBegin="MSB4234: "}Do not localize Exclude= or the event kind names.</note>
       </trans-unit>
+      <trans-unit id="InvalidPrecomputePath">
+        <source>MSBPC0008: The {0} path "{1}" on target "{2}" could not be normalized. {3}</source>
+        <target state="new">MSBPC0008: The {0} path "{1}" on target "{2}" could not be normalized. {3}</target>
+        <note>{StrBegin="MSBPC0008: "}UE: {0} is "input" or "output". {1} is the evaluated path. {2} is the target name. {3} is the path exception message.</note>
+      </trans-unit>
       <trans-unit id="InvalidVersionFormat">
         <source>Version string was not in a correct format.</source>
         <target state="translated">版本字串格式不正確。</target>
