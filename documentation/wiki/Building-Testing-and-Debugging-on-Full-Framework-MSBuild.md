@@ -35,6 +35,64 @@ To mimic our CI job run `build.cmd -pack -sign -publish -ci`.
 
 The CI does two builds. In the second build, it uses the binaries from the first build to build the repository again.
 
+### Manual DevDiv fallback when public CI or Helix is unavailable
+
+[MSBuild internal PR (definition 17259)](https://dev.azure.com/devdiv/DevDiv/_build?definitionId=17259) runs the same six-leg matrix on DevDiv agents: Windows Full, Windows Core, Windows Full Release, Linux Core, macOS Core, and Source-Build (Managed). Coverage is collected and published in the Linux leg. It does not use `dnceng-public` execution or Helix. Package feeds, SDK downloads, Azure DevOps, and hosted agents remain dependencies; this is not a fallback for outages of those services.
+
+Only **reviewed code** may be pushed to `DotNet-msbuild-Trusted` and run internally. Do not fetch arbitrary PRs from inside this privileged pipeline. The queued commit must contain the fallback YAML and SDK-test fixes; backport those reviewed fixes when validating older branches. Updating `main` does not update historical servicing branches.
+
+Review the PR integration snapshot and any fallback-fix commits first. In a fresh PowerShell terminal, replace the checkout path, PR number, and reviewed commit below. The commit may be the PR merge snapshot itself, or a reviewed descendant containing the fallback fixes. This verifies that it contains the current PR merge snapshot; it does not perform the code review.
+
+Before pushing, check the trusted repository's DevDiv pipeline trigger overrides still exclude `ci-fallback/*`. In particular, never use `exp/*` or `perf/*`: those branches trigger experimental official builds and can publish packages or start VS insertions.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $checkout = 'C:\src\msbuild'
+    $prNumber = 12345
+    $reviewedCommit = 'REPLACE_WITH_FULL_REVIEWED_COMMIT_SHA'
+    $trustedRepository = 'https://devdiv@dev.azure.com/devdiv/DevDiv/_git/DotNet-msbuild-Trusted'
+
+    Set-Location -LiteralPath $checkout
+    if ($reviewedCommit -notmatch '^[0-9a-fA-F]{40}$') {
+        throw 'Set reviewedCommit to the full SHA of the reviewed integration commit.'
+    }
+
+    git fetch https://github.com/dotnet/msbuild.git "refs/pull/$prNumber/merge"
+    if ($LASTEXITCODE -ne 0) { throw 'PR merge ref unavailable; do not substitute the PR head.' }
+    $mergeSha = git rev-parse --verify 'FETCH_HEAD^{commit}'
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the PR merge snapshot.' }
+
+    $pr = gh pr view $prNumber --repo dotnet/msbuild --json baseRefName,baseRefOid,headRefOid | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot read the current PR target and head.' }
+    $parents = (git show -s --format=%P $mergeSha) -split ' '
+    if ($LASTEXITCODE -ne 0 -or $parents.Count -ne 2) { throw 'Expected a two-parent PR merge snapshot.' }
+    if ($parents[0] -ne $pr.baseRefOid -or $parents[1] -ne $pr.headRefOid) {
+        throw 'PR or target changed; fetch and review the new integration snapshot.'
+    }
+
+    $testedSha = git rev-parse --verify "$reviewedCommit^{commit}"
+    if ($LASTEXITCODE -ne 0) { throw 'Reviewed commit is not available in this checkout.' }
+    git merge-base --is-ancestor $mergeSha $testedSha
+    if ($LASTEXITCODE -ne 0) { throw 'Reviewed commit does not contain the current PR integration snapshot.' }
+
+    $fallbackBranch = "ci-fallback/pr-$prNumber-$($testedSha.Substring(0, 12))"
+    git push $trustedRepository "${testedSha}:refs/heads/$fallbackBranch"
+    if ($LASTEXITCODE -ne 0) { throw 'Push to the trusted repository failed.' }
+
+    Write-Host "Target: $($pr.baseRefName) ($($parents[0]))"
+    Write-Host "PR merge SHA: $mergeSha"
+    Write-Host "Tested SHA: $testedSha"
+    Write-Host "DevDiv branch: $fallbackBranch"
+}
+```
+
+Open definition **17259**, choose **Run pipeline**, and select the printed `ci-fallback/pr-...` branch. Leave **Enable internal package sources on other DevDiv branches** unchecked for public PR validation. This namespace is for manually queued validation; do not expand automatic triggers or add GitHub check integration.
+
+DevDiv always runs the full matrix, even when the last commit changes only documentation. Internal-feed setup is automatic for `vs*` and `internal/*` branches; the queue parameter opts other DevDiv branches in. Servicing runs require authorization for the shared `dnceng-artifacts-feeds-read` connection. Existing package-source mappings and source-build configuration remain authoritative: the parameter does not add private-package mappings or enable private source-build infrastructure.
+
+Verify that the run's **Source version** equals the printed tested SHA, all six matrix legs succeeded, and test results plus the Linux coverage summary were published. Match the `Coverage_AttemptN` and `Cobertura_AttemptN` artifact suffixes to the successful Linux job's attempt number; do not use artifacts from an earlier failed attempt. There is no separate coverage job. Record the run URL, target SHA, PR merge SHA, and tested SHA with the review evidence. A PR or target update requires a new snapshot and run. The result is unofficial and does not replace branch protection or other required checks; quarantine validation remains separate.
+
 ### Unit testing inside virtualized environment 
 
 In case you develop on Windows OS, but need to run/debug tests on other platforms - unit tests can be run and debugged on a local virtualized environment supported by [Visual Studio Remote Testing](https://learn.microsoft.com/en-us/visualstudio/test/remote-testing).

@@ -1,3 +1,9 @@
+parameters:
+- name: enableInternalSources
+  displayName: Enable internal package sources on other DevDiv branches
+  type: boolean
+  default: false
+
 trigger:
   branches:
     include:
@@ -33,20 +39,17 @@ jobs:
   timeoutInMinutes: 120
   steps:
   - template: azure-pipelines/check-documentation-only-change.yml
-  - ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
-    - task: PowerShell@2
-      displayName: Setup Private Feeds Credentials
-      inputs:
-        filePath: $(Build.SourcesDirectory)/eng/common/SetupNugetSources.ps1
-        arguments: -ConfigFile $(Build.SourcesDirectory)/NuGet.config -Password $Env:Token
-      env:
-        Token: $(dn-bot-dnceng-artifact-feeds-rw)
+  - ${{ if and(eq(variables['System.TeamProject'], 'DevDiv'), or(parameters.enableInternalSources, startsWith(variables['Build.SourceBranch'], 'refs/heads/vs'), startsWith(variables['Build.SourceBranch'], 'refs/heads/internal/'))) }}:
+    - template: /eng/common/templates/steps/enable-internal-sources.yml
   - task: BatchScript@1
     displayName: Build (with stage2)
     inputs:
       filename: 'build.cmd'
       arguments: '-ci -test -stage2'
-    condition: eq(variables.onlyDocChanged, 0)
+    ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
+      condition: and(succeeded(), eq(variables.onlyDocChanged, 0))
+    ${{ else }}:
+      condition: eq(variables.onlyDocChanged, 0)
 # Task to collect code coverage on Windows. Disabled by default due to being unstable and sometimes it stucks forever
 #   - task: PowerShell@2
 #     displayName: Process coverage reports
@@ -144,20 +147,17 @@ jobs:
   timeoutInMinutes: 120
   steps:
   - template: azure-pipelines/check-documentation-only-change.yml
-  - ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
-    - task: PowerShell@2
-      displayName: Setup Private Feeds Credentials
-      inputs:
-        filePath: $(Build.SourcesDirectory)/eng/common/SetupNugetSources.ps1
-        arguments: -ConfigFile $(Build.SourcesDirectory)/NuGet.config -Password $Env:Token
-      env:
-        Token: $(dn-bot-dnceng-artifact-feeds-rw)
+  - ${{ if and(eq(variables['System.TeamProject'], 'DevDiv'), or(parameters.enableInternalSources, startsWith(variables['Build.SourceBranch'], 'refs/heads/vs'), startsWith(variables['Build.SourceBranch'], 'refs/heads/internal/'))) }}:
+    - template: /eng/common/templates/steps/enable-internal-sources.yml
   - task: BatchScript@1
     displayName: Build (with stage2)
     inputs:
       filename: 'build.cmd'
       arguments: '-msbuildEngine dotnet -ci -test -stage2'
-    condition: eq(variables.onlyDocChanged, 0)
+    ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
+      condition: and(succeeded(), eq(variables.onlyDocChanged, 0))
+    ${{ else }}:
+      condition: eq(variables.onlyDocChanged, 0)
     env:
       MSBUILDUSESERVER: "1"
 # Task to collect code coverage on Windows. Disabled by default due to being unstable and sometimes it stucks forever
@@ -229,20 +229,17 @@ jobs:
   timeoutInMinutes: 120
   steps:
   - template: azure-pipelines/check-documentation-only-change.yml
-  - ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
-    - task: PowerShell@2
-      displayName: Setup Private Feeds Credentials
-      inputs:
-        filePath: $(Build.SourcesDirectory)/eng/common/SetupNugetSources.ps1
-        arguments: -ConfigFile $(Build.SourcesDirectory)/NuGet.config -Password $Env:Token
-      env:
-        Token: $(dn-bot-dnceng-artifact-feeds-rw)
+  - ${{ if and(eq(variables['System.TeamProject'], 'DevDiv'), or(parameters.enableInternalSources, startsWith(variables['Build.SourceBranch'], 'refs/heads/vs'), startsWith(variables['Build.SourceBranch'], 'refs/heads/internal/'))) }}:
+    - template: /eng/common/templates/steps/enable-internal-sources.yml
   - task: BatchScript@1
     displayName: Build
     inputs:
       filename: 'build.cmd'
       arguments: '-pack -sign -publish -ci -configuration Release -test'
-    condition: eq(variables.onlyDocChanged, 0)
+    ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
+      condition: and(succeeded(), eq(variables.onlyDocChanged, 0))
+    ${{ else }}:
+      condition: eq(variables.onlyDocChanged, 0)
 # Task to collect code coverage on Windows. Disabled by default due to being unstable and sometimes it stucks forever
 #   - task: PowerShell@2
 #     displayName: Process coverage reports
@@ -304,22 +301,22 @@ jobs:
       name: NetCore-Public
       demands: ImageOverride -equals Build.Ubuntu.2204.Amd64.Open
     ${{ if ne(variables['System.TeamProject'], 'public') }}:
-      vmImage: 'ubuntu-latest'
+      ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
+        vmImage: 'ubuntu-24.04'
+      ${{ else }}:
+        vmImage: 'ubuntu-latest'
   steps:
   - template: azure-pipelines/check-documentation-only-change.yml
-  - ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
-    - task: Bash@3
-      displayName: Setup Private Feeds Credentials
-      inputs:
-        filePath: $(Build.SourcesDirectory)/eng/common/SetupNugetSources.sh
-        arguments: $(Build.SourcesDirectory)/NuGet.config $Token
-      env:
-        Token: $(dn-bot-dnceng-artifact-feeds-rw)
+  - ${{ if and(eq(variables['System.TeamProject'], 'DevDiv'), or(parameters.enableInternalSources, startsWith(variables['Build.SourceBranch'], 'refs/heads/vs'), startsWith(variables['Build.SourceBranch'], 'refs/heads/internal/'))) }}:
+    - template: /eng/common/templates/steps/enable-internal-sources.yml
   - bash: sudo apt-get update
   - bash: sudo apt-get install -y libxml2
   - bash: . 'build.sh' --ci --test --stage2
     displayName: Build (with stage2)
-    condition: eq(variables.onlyDocChanged, 0)
+    ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
+      condition: and(succeeded(), eq(variables.onlyDocChanged, 0))
+    ${{ else }}:
+      condition: eq(variables.onlyDocChanged, 0)
     env:
         MSBUILDUSESERVER: "1"
   - task: Bash@3
@@ -327,27 +324,47 @@ jobs:
     continueOnError: false
     condition: and(succeeded(), eq(variables.onlyDocChanged, 0))
     inputs:
-      filePath: $(Build.SourcesDirectory)/eng/process-coverage.sh
-      arguments: --repoRoot $(Build.SourcesDirectory)
+      ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
+        targetType: inline
+        script: |
+          set -e
+          bash -e "$(Build.SourcesDirectory)/eng/process-coverage.sh" --repoRoot "$(Build.SourcesDirectory)"
+          test -s "$(Build.SourcesDirectory)/artifacts/CoverageResults/merged.coverage"
+          test -s "$(Build.SourcesDirectory)/artifacts/CoverageResults/merged.cobertura.xml"
+      ${{ else }}:
+        filePath: $(Build.SourcesDirectory)/eng/process-coverage.sh
+        arguments: --repoRoot $(Build.SourcesDirectory)
   - task: PublishBuildArtifacts@1
     displayName: Publish Artifact $(Build.BuildNumber) Coverage
     inputs:
       PathtoPublish: '$(Build.SourcesDirectory)/artifacts/CoverageResults/merged.coverage'
-      ArtifactName: '$(Build.BuildNumber) Coverage'
-    continueOnError: true
+      ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
+        ArtifactName: '$(Build.BuildNumber) Coverage_Attempt$(System.JobAttempt)'
+      ${{ else }}:
+        ArtifactName: '$(Build.BuildNumber) Coverage'
+    ${{ if ne(variables['System.TeamProject'], 'DevDiv') }}:
+      continueOnError: true
     condition: and(succeeded(), eq(variables.onlyDocChanged, 0))
   - task: PublishBuildArtifacts@1
     displayName: Publish Artifact $(Build.BuildNumber) Cobertura
     inputs:
       PathtoPublish: '$(Build.SourcesDirectory)/artifacts/CoverageResults/merged.cobertura.xml'
-      ArtifactName: '$(Build.BuildNumber) Cobertura'
-    continueOnError: true
+      ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
+        ArtifactName: '$(Build.BuildNumber) Cobertura_Attempt$(System.JobAttempt)'
+      ${{ else }}:
+        ArtifactName: '$(Build.BuildNumber) Cobertura'
+    ${{ if ne(variables['System.TeamProject'], 'DevDiv') }}:
+      continueOnError: true
     condition: and(succeeded(), eq(variables.onlyDocChanged, 0))
   - task: PublishCodeCoverageResults@2
     inputs:
-      summaryFileLocation: '$(Build.SourcesDirectory)/artifacts/CoverageResults/merged.coverage'
+      ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
+        summaryFileLocation: '$(Build.SourcesDirectory)/artifacts/CoverageResults/merged.cobertura.xml'
+      ${{ else }}:
+        summaryFileLocation: '$(Build.SourcesDirectory)/artifacts/CoverageResults/merged.coverage'
       pathToSources: $(Build.SourcesDirectory)
-    continueOnError: true
+    ${{ if ne(variables['System.TeamProject'], 'DevDiv') }}:
+      continueOnError: true
     condition: and(succeeded(), eq(variables.onlyDocChanged, 0))
   - task: PublishTestResults@2
     displayName: Publish .NET Test Results
@@ -408,19 +425,18 @@ jobs:
   displayName: "macOS Core"
   pool:
     vmImage: 'macOS-latest'
+  ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
+    timeoutInMinutes: 120
   steps:
   - template: azure-pipelines/check-documentation-only-change.yml
-  - ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
-    - task: Bash@3
-      displayName: Setup Private Feeds Credentials
-      inputs:
-        filePath: $(Build.SourcesDirectory)/eng/common/SetupNugetSources.sh
-        arguments: $(Build.SourcesDirectory)/NuGet.config $Token
-      env:
-        Token: $(dn-bot-dnceng-artifact-feeds-rw)
+  - ${{ if and(eq(variables['System.TeamProject'], 'DevDiv'), or(parameters.enableInternalSources, startsWith(variables['Build.SourceBranch'], 'refs/heads/vs'), startsWith(variables['Build.SourceBranch'], 'refs/heads/internal/'))) }}:
+    - template: /eng/common/templates/steps/enable-internal-sources.yml
   - bash: . 'build.sh' --ci --test --stage2
     displayName: Build (with stage2)
-    condition: eq(variables.onlyDocChanged, 0)
+    ${{ if eq(variables['System.TeamProject'], 'DevDiv') }}:
+      condition: and(succeeded(), eq(variables.onlyDocChanged, 0))
+    ${{ else }}:
+      condition: eq(variables.onlyDocChanged, 0)
     env:
         MSBUILDUSESERVER: "1"
   - task: PublishTestResults@2
