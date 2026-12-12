@@ -2144,6 +2144,10 @@ Utilization:          {0} Average Utilization: {1:###.0}</value>
   <data name="ReportFileAccessesIncompatibleWithMultiThreaded" xml:space="preserve">
     <value>File-access reporting cannot be used with multi-threaded mode. File-access reporting requires process-isolated worker nodes so each access can be attributed to one project. Disable either ReportFileAccesses or MultiThreaded.</value>
   </data>
+  <data name="MultiThreadedIncompatibleWithDisableInProcNode" xml:space="preserve">
+    <value>Multi-threaded mode cannot be used when the in-proc node is disabled. Multi-threaded mode builds every project on in-proc nodes, but DisableInProcNode or the MSBUILDNOINPROCNODE environment variable requires every project to be built on an out-of-proc node. Disable MultiThreaded, or disable DisableInProcNode and unset MSBUILDNOINPROCNODE.</value>
+    <comment>LOCALIZATION: "MultiThreaded" and "DisableInProcNode" are API property names, and "MSBUILDNOINPROCNODE" is an environment variable. They should not be localized.</comment>
+  </data>
   <data name="Binlog_Source_MultiSubscribeError" xml:space="preserve">
     <value>Structured events and raw events cannot be replayed at the same time.</value>
   </data>

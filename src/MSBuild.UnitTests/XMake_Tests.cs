@@ -3722,6 +3722,41 @@ EndGlobal
 #endif
 
         [Fact]
+        public void MultiThreadedWithNoInProcNodeIsRejected()
+        {
+            CommandLineSwitchException exception = Should.Throw<CommandLineSwitchException>(
+                () => MSBuildApp.VerifyInProcNodeCompatibility(multiThreaded: true, inProcNodeDisabled: true));
+
+            exception.Message.ShouldContain("MSB1087");
+            exception.Message.ShouldContain("MSBUILDNOINPROCNODE");
+            exception.Message.ShouldContain("-mt:false");
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        public void MultiThreadedOrNoInProcNodeRemainValidIndividually(bool multiThreaded, bool inProcNodeDisabled)
+        {
+            Should.NotThrow(() => MSBuildApp.VerifyInProcNodeCompatibility(multiThreaded, inProcNodeDisabled));
+        }
+
+        [Fact]
+        public void MultiThreadedWithNoInProcNodeCommandLineReturnsSwitchError()
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create(_output);
+            testEnvironment.SetEnvironmentVariable("MSBUILDFORCEMULTITHREADED", null);
+            testEnvironment.SetEnvironmentVariable("MSBUILDENABLEMULTITHREADED", null);
+            testEnvironment.SetEnvironmentVariable("MSBUILDNOINPROCNODE", "1");
+            string project = testEnvironment.CreateTestProjectWithFiles(
+                "project.proj",
+                "<Project />").ProjectFile;
+
+            MSBuildApp.Execute([BuildEnvironmentHelper.Instance.CurrentMSBuildExePath, project, "-mt"])
+                .ShouldBe(MSBuildApp.ExitType.SwitchError);
+        }
+
+        [Fact]
         public void MSBuildForceMultiThreadedEnvironmentVariableUnsetDoesNotEnableMultiThreadedMode()
         {
             // When the env var is not set and the switch is not passed, IsMultiThreadedEnabled should return false.
