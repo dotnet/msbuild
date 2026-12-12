@@ -257,6 +257,14 @@ namespace Microsoft.Build.BackEnd.Logging
         }
 
         /// <summary>
+        /// Should evaluation emit <see cref="ProjectImportedEventArgs"/>?
+        /// </summary>
+        bool IncludeProjectImports
+        {
+            get;
+        }
+
+        /// <summary>
         /// Returns the minimum logging importance that must be logged because there is a possibility that
         /// at least one registered logger consumes it.
         /// </summary>
