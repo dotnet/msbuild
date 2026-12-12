@@ -609,6 +609,11 @@ namespace Microsoft.Build.BackEnd.Logging
             set => _includeTaskInputs = value;
         }
 
+        /// <summary>
+        /// Should evaluation emit <see cref="ProjectImportedEventArgs"/>?
+        /// </summary>
+        public bool IncludeProjectImports => _buildCheckEnabled;
+
         /// <inheritdoc cref="ILoggingService.SetIncludeEvaluationPropertiesAndItemsInEvents"/>
         public void SetIncludeEvaluationPropertiesAndItemsInEvents(bool inProjectStartedEvent, bool inEvaluationFinishedEvent)
         {

@@ -268,6 +268,11 @@ namespace Microsoft.Build.UnitTests.BackEnd
             set { }
         }
 
+        /// <summary>
+        /// Should evaluation emit <see cref="ProjectImportedEventArgs"/>?
+        /// </summary>
+        public bool IncludeProjectImports => false;
+
         public MessageImportance MinimumRequiredMessageImportance
         {
             get => MessageImportance.Low;
