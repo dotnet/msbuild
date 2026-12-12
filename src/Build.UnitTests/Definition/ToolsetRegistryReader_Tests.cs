@@ -5,19 +5,16 @@
 
 using System;
 using System.Collections.Generic;
-
 using Microsoft.Build.Collections;
 using Microsoft.Build.Evaluation;
+using Microsoft.Build.Exceptions;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Internal;
 using Microsoft.Win32;
-using Constants = Microsoft.Build.Framework.Constants;
-
 using Xunit;
 using Xunit.NetCore.Extensions;
-
-using InvalidToolsetDefinitionException = Microsoft.Build.Exceptions.InvalidToolsetDefinitionException;
+using Constants = Microsoft.Build.Framework.Constants;
 
 #nullable disable
 
@@ -28,50 +25,34 @@ namespace Microsoft.Build.UnitTests.Definition
     /// </summary>
     public class ToolsetRegistryReader_Tests : IDisposable
     {
+        private readonly TestEnvironment _env;
+
+        // The registry key that is passed as the baseKey parameter to the ToolsetRegistryReader class
+        private readonly TransientTestRegistryKey _testRegistry;
+
         // Subkey "3.5"
-        private RegistryKey _currentVersionRegistryKey = null;
+        private readonly RegistryKey _currentVersionRegistryKey;
+
         // Subkey "ToolsVersions"
-        private RegistryKey _toolsVersionsRegistryKey = null;
-
-        // Path to the registry key under HKCU
-        // Note that this is a test registry key created solely for unit testing.
-        private const string testRegistryPath = @"msbuildUnitTests";
+        private readonly RegistryKey _toolsVersionsRegistryKey;
 
         /// <summary>
-        /// Store the value of the "VisualStudioVersion" environment variable here so that
-        /// we can unset it for the duration of the test.
+        /// Create the test registry key and unset the "VisualStudioVersion" environment variable for the
+        /// duration of the test.
         /// </summary>
-        private string _oldVisualStudioVersion;
-
-        /// <summary>
-        /// Reset the testRegistryKey
-        /// </summary>
-        public ToolsetRegistryReader_Tests()
+        public ToolsetRegistryReader_Tests(ITestOutputHelper output)
         {
-            DeleteTestRegistryKey();
-            _currentVersionRegistryKey = Registry.CurrentUser.CreateSubKey(testRegistryPath + "\\" + Constants.AssemblyVersion);
-            _toolsVersionsRegistryKey = Registry.CurrentUser.CreateSubKey(testRegistryPath + "\\ToolsVersions");
+            _env = TestEnvironment.Create(output);
+            _testRegistry = _env.CreateRegistryKey();
+            _currentVersionRegistryKey = _testRegistry.Key.CreateSubKey(Constants.AssemblyVersion);
+            _toolsVersionsRegistryKey = _testRegistry.Key.CreateSubKey("ToolsVersions");
 
-            _oldVisualStudioVersion = Environment.GetEnvironmentVariable("VisualStudioVersion");
-            Environment.SetEnvironmentVariable("VisualStudioVersion", null);
+            _env.SetEnvironmentVariable("VisualStudioVersion", null);
         }
 
         public void Dispose()
         {
-            DeleteTestRegistryKey();
-
-            Environment.SetEnvironmentVariable("VisualStudioVersion", _oldVisualStudioVersion);
-        }
-
-        /// <summary>
-        /// Helper class to delete the testRegistryKey tree.
-        /// </summary>
-        private void DeleteTestRegistryKey()
-        {
-            if (Registry.CurrentUser.OpenSubKey(testRegistryPath) != null)
-            {
-                Registry.CurrentUser.DeleteSubKeyTree(testRegistryPath);
-            }
+            _env.Dispose();
         }
 
         /// <summary>
@@ -80,7 +61,7 @@ namespace Microsoft.Build.UnitTests.Definition
         [WindowsOnlyFact]
         public void ReadRegistry_DeletedKey()
         {
-            DeleteTestRegistryKey();
+            Registry.CurrentUser.DeleteSubKeyTree(_testRegistry.SubKeyPath);
 
             ToolsetReader reader = GetStandardRegistryReader();
             Dictionary<string, Toolset> values = new Dictionary<string, Toolset>(StringComparer.OrdinalIgnoreCase);
@@ -122,11 +103,10 @@ namespace Microsoft.Build.UnitTests.Definition
         public void DefaultValueInRegistryDoesNotExist()
         {
             using var collection = new ProjectCollection();
-            using var registry = new MockRegistryKey(testRegistryPath, "3.5" /* fail to find subkey 3.5 */);
+            using var registry = new MockRegistryKey(_testRegistry.SubKeyPath, "3.5" /* fail to find subkey 3.5 */);
             ToolsetReader reader = new ToolsetRegistryReader(collection.EnvironmentProperties, new PropertyDictionary<ProjectPropertyInstance>(), registry);
 
             Dictionary<string, Toolset> values = new Dictionary<string, Toolset>(StringComparer.OrdinalIgnoreCase);
-
 
             // Should not throw
             string msbuildOverrideTasksPath;
@@ -466,11 +446,12 @@ namespace Microsoft.Build.UnitTests.Definition
                 reader.ReadToolsets(values, new PropertyDictionary<ProjectPropertyInstance>(), new PropertyDictionary<ProjectPropertyInstance>(), false, out msbuildOverrideTasksPath, out defaultOverrideToolsVersion);
             });
         }
+
         private ToolsetRegistryReader GetStandardRegistryReader()
         {
             using var collection = new ProjectCollection();
 #pragma warning disable CA2000 // The return object depends on the registry key that should not be disposed in this scope.
-            var registry = new MockRegistryKey(testRegistryPath);
+            var registry = new MockRegistryKey(_testRegistry.SubKeyPath);
 #pragma warning restore CA2000 // The return object depends on the registry key that should not be disposed in this scope.
             return new ToolsetRegistryReader(collection.EnvironmentProperties, new PropertyDictionary<ProjectPropertyInstance>(), registry);
         }

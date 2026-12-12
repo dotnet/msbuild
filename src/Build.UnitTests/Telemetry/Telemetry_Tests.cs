@@ -27,14 +27,9 @@ using static Microsoft.Build.TelemetryInfra.TasksDetailsTelemetry;
 namespace Microsoft.Build.Engine.UnitTests
 {
     [Collection("TelemetryManagerTests")]
-    public class Telemetry_Tests
+    public class Telemetry_Tests(ITestOutputHelper output)
     {
-        private readonly ITestOutputHelper _output;
-
-        public Telemetry_Tests(ITestOutputHelper output)
-        {
-            _output = output;
-        }
+        private readonly ITestOutputHelper _output = output;
 
         [Theory]
         [InlineData(false, false)]
@@ -524,43 +519,37 @@ namespace Microsoft.Build.Engine.UnitTests
         [Fact]
         public void WorkerNodeTelemetryCollection_TracksIntrinsicTasksWithoutReflection()
         {
-            bool switchWasSet = AppContext.TryGetSwitch("Microsoft.Build.EnableReflectiveTaskExecution", out bool originalValue);
-            try
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetAppContextSwitch("Microsoft.Build.EnableReflectiveTaskExecution", false);
+
+            WorkerNodeTelemetryData? workerNodeTelemetryData = null;
+            InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted += x =>
             {
-                AppContext.SetSwitch("Microsoft.Build.EnableReflectiveTaskExecution", false);
+                workerNodeTelemetryData = x;
+            };
 
-                WorkerNodeTelemetryData? workerNodeTelemetryData = null;
-                InternalTelemetryConsumingLogger.TestOnly_InternalTelemetryAggregted += dt => workerNodeTelemetryData = dt;
+            const string TestProject = """
+                <Project>
+                    <Target Name="Build">
+                        <CallTarget Targets="Inner"/>
+                    </Target>
+                    <Target Name="Inner">
+                        <PropertyGroup>
+                            <InnerBuilt>true</InnerBuilt>
+                        </PropertyGroup>
+                    </Target>
+                </Project>
+                """;
 
-                var testProject = """
-                                  <Project>
-                                    <Target Name="Build">
-                                      <CallTarget Targets="Inner"/>
-                                    </Target>
-                                    <Target Name="Inner">
-                                      <PropertyGroup>
-                                        <InnerBuilt>true</InnerBuilt>
-                                      </PropertyGroup>
-                                    </Target>
-                                  </Project>
-                                  """;
+            MockLogger logger = new(_output);
+            Helpers.BuildProjectContentUsingBuildManager(TestProject, logger, new() { IsTelemetryEnabled = true })
+                .OverallResult
+                .ShouldBe(BuildResultCode.Success);
 
-                MockLogger logger = new(_output);
-                Helpers.BuildProjectContentUsingBuildManager(
-                    testProject,
-                    logger,
-                    new BuildParameters { IsTelemetryEnabled = true }).OverallResult.ShouldBe(BuildResultCode.Success);
-
-                workerNodeTelemetryData.ShouldNotBeNull();
-                TaskExecutionStats stats = workerNodeTelemetryData!.TasksExecutionData[(TaskOrTargetTelemetryKey)"Microsoft.Build.Tasks.CallTarget"];
-                stats.ExecutionsCount.ShouldBe(1);
-                stats.CumulativeExecutionTime.ShouldBe(TimeSpan.Zero);
-                stats.TotalMemoryBytes.ShouldBeNull();
-            }
-            finally
-            {
-                AppContext.SetSwitch("Microsoft.Build.EnableReflectiveTaskExecution", !switchWasSet || originalValue);
-            }
+            TaskExecutionStats stats = workerNodeTelemetryData.ShouldNotBeNull().TasksExecutionData[new("Microsoft.Build.Tasks.CallTarget")];
+            stats.ExecutionsCount.ShouldBe(1);
+            stats.CumulativeExecutionTime.ShouldBe(TimeSpan.Zero);
+            stats.TotalMemoryBytes.ShouldBeNull();
         }
 
         [Fact]

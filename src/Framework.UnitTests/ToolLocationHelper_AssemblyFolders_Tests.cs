@@ -71,45 +71,31 @@ public sealed partial class ToolLocationHelper_Tests
     [WindowsOnlyFact]
     public void GetAssemblyFoldersExInfoTest()
     {
-        SetupAssemblyFoldersExTestConditionRegistryKey();
-        IList<AssemblyFoldersExInfo> directories;
-        try
+        using TestEnvironment env = TestEnvironment.Create();
+        TransientTestRegistryKey registryKey = env.CreateRegistryKey();
+
+        using (RegistryKey folderKey = registryKey.Key.CreateSubKey(@"v2.0.3600\AssemblyFoldersEx\Component1"))
         {
-            directories = ToolLocationHelper.GetAssemblyFoldersExInfo(@"SOFTWARE\Microsoft\.UnitTest", "v3.0", "AssemblyFoldersEx", null, null, System.Reflection.ProcessorArchitecture.MSIL);
+            folderKey.SetValue("", @"C:\V1Control");
         }
-        finally
+
+        using (RegistryKey servicePackKey = registryKey.Key.CreateSubKey(@"v2.0.3600\AssemblyFoldersEx\Component2"))
         {
-            RemoveAssemblyFoldersExTestConditionRegistryKey();
+            servicePackKey.SetValue("", @"C:\V1Control2");
         }
+
+        IList<AssemblyFoldersExInfo> directories = ToolLocationHelper.GetAssemblyFoldersExInfo(
+            registryKey.SubKeyPath,
+            targetFrameworkVersion: "v3.0",
+            registryKeySuffix: "AssemblyFoldersEx",
+            osVersion: null,
+            platform: null,
+            targetProcessorArchitecture: System.Reflection.ProcessorArchitecture.MSIL);
 
         directories.ShouldNotBeNull();
         directories.Count.ShouldBe(2);
         directories[0].DirectoryPath.ShouldBe(@"C:\V1Control2", StringCompareShould.IgnoreCase);
         directories[1].DirectoryPath.ShouldBe(@"C:\V1Control", StringCompareShould.IgnoreCase);
-    }
-
-    private static void SetupAssemblyFoldersExTestConditionRegistryKey()
-    {
-        RegistryKey baseKey = Registry.CurrentUser;
-        baseKey.DeleteSubKeyTree(@"SOFTWARE\Microsoft\.UnitTest", false);
-        RegistryKey folderKey = baseKey.CreateSubKey(@"SOFTWARE\Microsoft\.UnitTest\v2.0.3600\AssemblyFoldersEx\Component1");
-        folderKey.SetValue("", @"C:\V1Control");
-
-        RegistryKey servicePackKey = baseKey.CreateSubKey(@"SOFTWARE\Microsoft\.UnitTest\v2.0.3600\AssemblyFoldersEx\Component2");
-        servicePackKey.SetValue("", @"C:\V1Control2");
-    }
-
-    private static void RemoveAssemblyFoldersExTestConditionRegistryKey()
-    {
-        RegistryKey baseKey = Registry.CurrentUser;
-        try
-        {
-            baseKey.DeleteSubKeyTree(@"SOFTWARE\Microsoft\.UnitTest\v2.0.3600\AssemblyFoldersEx\Component1");
-            baseKey.DeleteSubKeyTree(@"SOFTWARE\Microsoft\.UnitTest\v2.0.3600\AssemblyFoldersEx\Component2");
-        }
-        catch (Exception)
-        {
-        }
     }
 #endif
 }
