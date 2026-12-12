@@ -29,7 +29,7 @@ resources:
   - repository: vmr
     type: github
     name: dotnet/dotnet
-    endpoint: public
+    endpoint: 'GitHub - dotnet + NuGet'
 
 stages:
 - template: /eng/pipelines/templates/stages/vmr-build.yml@vmr
