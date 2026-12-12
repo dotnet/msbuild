@@ -83,6 +83,8 @@ namespace Microsoft.Build.Logging
         /// and name-value records.
         /// </summary>
         private BinaryWriter binaryWriter;
+        private bool _enablePayloadSharing;
+        private readonly bool _preserveBuildEnvironment;
 
         /// <summary>
         /// Hashtable used for deduplicating strings. When we need to write a string,
@@ -101,12 +103,15 @@ namespace Microsoft.Build.Logging
         /// Avoid repeatedly hashing shared string instances without retaining the full string population.
         /// </summary>
         private readonly StringReferenceCacheEntry[] stringReferenceCache = new StringReferenceCacheEntry[StringReferenceCacheSize];
+        private readonly StringSliceSourceCache stringSliceSources = new();
         private readonly StringReferenceCacheEntry[] largeStringReferenceCache = new StringReferenceCacheEntry[LargeStringReferenceCacheSize];
 
         /// <summary>
         /// Hashtable used for deduplicating name-value lists. Same as strings.
         /// </summary>
         private readonly Dictionary<HashKey, int> nameValueListHashes = new Dictionary<HashKey, int>();
+
+        private readonly ItemSequenceCache itemSequences = new();
 
         /// <summary>
         /// Avoid repeatedly enumerating and hashing metadata dictionaries shared across items without allocating GC handles or retaining unbounded dictionaries.
@@ -160,8 +165,12 @@ namespace Microsoft.Build.Logging
         /// Initializes a new instance of BuildEventArgsWriter with a BinaryWriter
         /// </summary>
         /// <param name="binaryWriter">A BinaryWriter to write the BuildEventArgs instances to</param>
-        public BuildEventArgsWriter(BinaryWriter binaryWriter)
+        /// <param name="enablePayloadSharing">Whether to emit version 29 string slices and item sequences.</param>
+        /// <param name="preserveBuildEnvironment">Whether to preserve recorded build environment entries during binlog replay.</param>
+        public BuildEventArgsWriter(BinaryWriter binaryWriter, bool enablePayloadSharing = false, bool preserveBuildEnvironment = false)
         {
+            _enablePayloadSharing = enablePayloadSharing;
+            _preserveBuildEnvironment = preserveBuildEnvironment;
             originalStream = binaryWriter.BaseStream;
 
             // this doesn't exceed 30K for smaller binlogs so seems like a reasonable
@@ -182,11 +191,28 @@ namespace Microsoft.Build.Logging
         /// </summary>
         internal void ClearMetadataReferenceCache() => Array.Clear(metadataReferenceCache, 0, metadataReferenceCache.Length);
 
+        internal void DisablePayloadSharing() => _enablePayloadSharing = false;
+
+        internal void ClearPayloadSharingCaches()
+        {
+            stringSliceSources.Clear();
+            itemSequences.Clear();
+        }
+
         /// <summary>
         /// Write a provided instance of BuildEventArgs to the BinaryWriter
         /// </summary>
         public void Write(BuildEventArgs e, BinaryLogRecordKind? originalRecordKind = null)
         {
+            // A reset must precede the entire event, never a list nested inside it.
+            if (_enablePayloadSharing && itemSequences.ResetRequired)
+            {
+                using var redirectionScope = RedirectWritesToOriginalWriter();
+                Write(BinaryLogRecordKind.ItemSequence);
+                Write(0);
+                itemSequences.Clear();
+            }
+
             // reset the temp stream (in case last usage forgot to do so).
             this.currentRecordStream.SetLength(0);
             BinaryLogRecordKind eventKind = WriteCore(e);
@@ -382,7 +408,8 @@ namespace Microsoft.Build.Logging
         private BinaryLogRecordKind Write(BuildStartedEventArgs e)
         {
             WriteBuildEventArgsFields(e);
-            if (Traits.LogAllEnvironmentVariables)
+            // Live builds filter environment variables unless full capture is enabled; binlog replay preserves recorded entries.
+            if (_preserveBuildEnvironment || Traits.LogAllEnvironmentVariables)
             {
                 Write(e.BuildEnvironment);
             }
@@ -1176,6 +1203,7 @@ namespace Microsoft.Build.Logging
                 count = reusableItemsList.Count;
             }
 
+            int sequenceStart = (int)currentRecordStream.Position;
             Write(count);
 
             MetadataReferenceCacheSet listMetadataCache = default;
@@ -1210,6 +1238,26 @@ namespace Microsoft.Build.Logging
             }
 
             reusableItemsList.Clear();
+
+            if (_enablePayloadSharing && count >= 2)
+            {
+                int length = (int)currentRecordStream.Position - sequenceStart;
+                var bytes = new ArraySegment<byte>(currentRecordStream.GetBuffer(), sequenceStart, length);
+                if (itemSequences.TryGetOrAdd(bytes, out int id, out bool added))
+                {
+                    if (added)
+                    {
+                        using var redirectionScope = RedirectWritesToOriginalWriter();
+                        Write(BinaryLogRecordKind.ItemSequence);
+                        Write(length);
+                        originalBinaryWriter.Write(bytes.Array, bytes.Offset, bytes.Count);
+                    }
+
+                    currentRecordStream.SetLength(sequenceStart);
+                    currentRecordStream.Position = sequenceStart;
+                    Write(~id);
+                }
+            }
         }
 
         private void WriteProjectItems(IEnumerable items, string projectFile)
@@ -1707,9 +1755,7 @@ namespace Microsoft.Build.Logging
                 recordId = stringRecordId;
                 stringHashes[hash] = stringRecordId;
 
-                WriteStringRecord(text);
-
-                stringRecordId += 1;
+                WriteStringRecord(text, allowSlice: true);
             }
 
             if (referenceCacheIndex >= 0)
@@ -1730,12 +1776,40 @@ namespace Microsoft.Build.Logging
             return (recordId, hash);
         }
 
-        internal void WriteStringRecord(string text)
+        internal void WriteStringRecord(string text, bool allowSlice = false)
         {
             using var redirectionScope = RedirectWritesToOriginalWriter();
 
-            Write(BinaryLogRecordKind.String);
-            binaryWriter.Write(text);
+            bool share = allowSlice && _enablePayloadSharing;
+            const string responsePrefix = "BuildResponseFile = '";
+            int payloadLength = text.Length - responsePrefix.Length - 1;
+            if (share
+                && payloadLength is >= StringSliceSourceCache.MinimumLength and <= StringSliceSourceCache.MaximumLength
+                && text.StartsWith(responsePrefix, StringComparison.Ordinal)
+                && text[text.Length - 1] == '\''
+                // A literal string would replace a leading unpaired low surrogate during UTF-8 encoding.
+                && !char.IsLowSurrogate(text[responsePrefix.Length])
+                && stringSliceSources.TryFindSuffix(text.AsSpan(responsePrefix.Length, payloadLength), out int sourceId, out int start))
+            {
+                Write(BinaryLogRecordKind.StringSlice);
+                Write(sourceId);
+                Write(start);
+                Write(payloadLength);
+                binaryWriter.Write(responsePrefix);
+                binaryWriter.Write("'");
+            }
+            else
+            {
+                Write(BinaryLogRecordKind.String);
+                binaryWriter.Write(text);
+                if (share)
+                {
+                    stringSliceSources.Add(stringRecordId, text);
+                }
+            }
+
+            // Raw replay also calls this method, once per original table entry, without deduplication.
+            stringRecordId++;
         }
 
         private void Write(DateTime timestamp)

@@ -44,6 +44,15 @@ If the binary log contains the projects/imports files the MSBuild Structured Log
 
 By default, MSBuild logs only the environment variables that are used to influence MSBuild, which is a subset of what is set in the environment. This reduces, but does not eliminate, the likelihood of leaking sensitive information through logs. This behavior can be changed to log the full environment by setting the environment variable `MSBUILDLOGALLENVIRONMENTVARIABLES=1`.
 
+These controls govern live-build capture. Controls such as `-clp:ShowEnvironment` also set
+the static `Traits.LogAllEnvironmentVariables` flag. Binlog-to-binlog replay through
+`BinaryLogger` preserves the `BuildStarted` environment already recorded in retained events
+after any explicit string scrubbing, rather than applying the live-build environment
+allowlist again. Replay wrapped by `-check` is treated as a live build and still uses that
+capture policy. Unlike the payload-sharing trait described below,
+`MSBUILDLOGALLENVIRONMENTVARIABLES` initializes a static flag that is not refreshed by
+`Traits.UpdateFromEnvironment()`.
+
 # Replaying a binary log
 
 Instead of passing the project/solution to MSBuild.exe you can now pass a binary log to "build". This will replay all events to all other loggers (just the console by default). Here's an example of replaying a `.binlog` file to the diagnostic verbosity text log:
@@ -122,6 +131,114 @@ When incrementing the file format, keep this in mind:
 The format is backwards compatible, i.e. MSBuild will be able to play back .binlog files created with an older version of MSBuild. The Viewer will also be able to open files of any older version. Since the viewer updates automatically and I can push out updates easily, we can consider the Viewer is always able to read all .binlogs.
 
 ## Forward compatibility reading
+
+### Opt-in payload sharing: compiler response strings and item sequences (version 29)
+
+New binary logs and structured rewrites default to **format 28, minimum reader 18**, without
+string slices or item sequences. Set `MSBUILDENABLEBINARYLOGPAYLOADSHARING=1` to opt in to
+**format 29, minimum reader 29**.
+Only the exact value `1` enables sharing; unset, `0`, and `true` leave it disabled.
+This payload-sharing trait is read when traits are initialized or refreshed, not for every
+logger. Set it before startup in in-process hosts such as Visual Studio that do not refresh
+traits. MSBuild Server calls `Traits.UpdateFromEnvironment()` for each build request,
+refreshing this trait from the client's environment. Each `BinaryLogger` captures the current
+value once during initialization; later trait refreshes do not reconfigure that logger.
+
+Reader support through version 29 is independent of this writer opt-in: the reader can open
+sharing-bearing v29 logs without the environment variable. Readers implementing only format 28
+or earlier cannot read sharing-bearing logs: skipping a string-table entry shifts subsequent
+implicit IDs, and skipping an item dictionary loses data required by known events. Such readers
+must reject a minimum reader version of 29, even in forward-compatible mode. Use reader
+assemblies with v29 support; opting in does not update existing viewers or other consumers.
+
+`StringSlice` (record kind **40**) has the same implicit sequential string ID as an ordinary `String`.
+Its payload is a 7-bit-encoded source string ID, UTF-16 start offset and UTF-16 length,
+followed by two ordinary `BinaryWriter.Write(string)` UTF-8 strings (prefix and suffix).
+The reconstructed value is prefix + source slice + suffix. These fragments do not have
+string IDs or independent string-read callbacks. Like an ordinary `String` record, this
+record does not have an enclosing event-length field.
+
+The reference window is part of this experimental format: the last eight **ordinary**
+string records whose original lengths are between 4,096 and 1,048,576 UTF-16 code units,
+inclusive. Shorter/longer strings and reconstructed slices do not enter or evict that
+window. References must name an entry still in the window; forward, expired, reserved,
+or out-of-range references are invalid data. Reader and writer use the same cache rules.
+This bounds additional source retention to 16 MiB of character data.
+
+The writer only attempts sharing for `BuildResponseFile = '<payload>'`, requiring
+an exact ordinal match of the payload to one of those source strings' suffixes.
+ToolTask logs the executable and command-line arguments followed by the response-file
+arguments, so this targets the compiler command/response duplication without changing
+Roslyn, events, or diagnostics. At most eight linear comparisons are made and no extra
+content hash is computed. A mismatch, absent/evicted source, or size-limit miss uses an
+ordinary string record; null/empty references and whole-string deduplication are unchanged.
+Payloads beginning with a low surrogate also use an ordinary string record, preserving literal
+UTF-8 replacement fallback instead of splitting a surrogate pair in the source.
+The actual hit rate and cold-build/binlog-size benefit must be measured, not assumed.
+
+Both structured and raw readers reconstruct slices. Original source strings are cached
+before `StringReadDone` modifications; the reconstructed target is then passed through
+its own callback exactly once, so source scrubbing cannot change slice offsets or
+bypass target scrubbing. Raw BinaryLogger replay expands slices into ordinary strings
+without deduplication, preserving IDs and the input version header. It never generates new
+sharing records or populates the writer's slice-source cache. Consequently raw replay is
+lossless but need not preserve bytes or the size saving.
+Only completed records can be replayed from an interrupted log; an incomplete slice
+throws rather than adding a partial string-table entry.
+
+`ItemSequence` (record kind **41**) has a 7-bit-encoded byte length, followed by the
+existing encoded item count and ordered `(ItemSpec string ID, metadata NameValueList ID)`
+pairs. Its ordinal since the last reset is its zero-based ID. A negative count in an
+event's item list is the bitwise complement of that ID; nonnegative counts retain their
+previous inline meaning, including zero for null/empty lists. The dictionary stores
+encoded bytes, not mutable task items or metadata. Hash matches require complete byte equality.
+
+Only lists with at least two items and 32 to 65,536 encoded bytes are cached. Each dictionary
+epoch is limited to 4,096 entries and 4 MiB of encoded payload on both writer and reader.
+When a new entry would exceed either limit it stays inline and schedules a reset before the
+next event. A zero-length `ItemSequence` record resets only the item dictionary. Resets never
+occur inside an event, where they could invalidate earlier nested lists. Tiny and oversized
+lists stay inline. Item sources are serialized once through the existing paths; deduplication
+uses the event buffer, without extra enumeration or bypassing embedded-file scanning.
+
+Definitions follow all their string/slice and metadata dependencies and precede the event
+that uses them. Structured replay ingests definitions and resets even before an unknown event
+that is skipped. Raw replay copies item definitions/references/resets unchanged, while expanding
+each slice into exactly one ordinary string at the same ID. This preserves the string IDs in
+item definitions even after length-changing source/target scrubbing. Rehydrated items and
+metadata are independent between uses. Item resets neither clear nor reorder the string-source
+window, and string-source eviction does not invalidate already reconstructed item strings.
+The writer releases both sharing caches on logger shutdown, including when flushing or closing
+the output stream fails.
+
+Raw replay is a preservation path, not a request to normalize every output to the default
+format. Without other structured subscribers or filtering, v18/v21/v28 inputs retain their
+headers. A v29 input, or another accepted input declaring minimum reader 29 or newer, forces a
+structured rewrite when any binary logger has not opted in, including an input declaring
+`29/18`; opted-out outputs then use `28/18` without sharing.
+These structured rewrites preserve already-recorded `BuildStarted` environments in retained
+events after any explicit string scrubbing, rather than re-filtering them according to the
+rewriting process's live-build capture policy.
+Opted-in outputs use `29/29` for structured writes and may preserve v29 input raw.
+All deferred loggers must permit raw replay; a later opt-in logger cannot override an earlier
+logger's veto.
+
+The opt-out alone does **not** force structured rewriting of unknown future formats declaring
+a minimum reader older than 29 (for example `30/18` or `31/18`). Those inputs remain raw,
+preserving unknown records and the original header. No recoverable read-error handler is
+required for raw replay. Accepted future inputs requiring reader 29 (for example `30/29` or
+`31/29`) instead follow the opted-out structured rewrite path. As with explicit structured
+subscribers or filters, the usual forward-compatibility limitations apply: unknown events or
+fields may be skipped and a `RecoverableReadError` subscriber is required when skipping is enabled.
+
+The historical `ForwardCompatibilityMinimalVersion` remains **18** (when length-prefixed events
+and the minimum-reader header were introduced). A headerless direct reader defaults its minimum
+to 29 for format 29, conservatively to the format version for newer formats, and to the historical
+minimum for formats 18-28. Pre-18 readers use their format version. File readers preserve the
+explicit on-disk minimum rather than substituting that default, and reject a declared minimum
+newer than this reader even when the file-format number is not newer. Structured writers always
+declare minimum 29 when sharing is enabled; editing that field does not make slices or item references
+readable by older tools.
 
 From version 18, the binlog contains as well the minimum version of reader that can interpret it (stored in bytes 4 to 8). Support for best effort forward compatibility is added by this version. It is “best effort” only because the binlog format is not self-describing, i.e. it doesn't carry its schema around for performance and compactness reasons.
 
@@ -256,10 +373,11 @@ Each replay output receives its own complete archive unless `ProjectImports=None
 the binary logger's own metadata messages, except for the filtering notice;
 `OmitInitialInfo` can suppress initial metadata without excluding other messages
 or the filtering notice. **Filtering is not redaction**, and does not guarantee
-a smaller output.
+a smaller output. Retained `BuildStarted` environments are preserved after any explicit string
+scrubbing, not re-filtered using live-build environment capture settings.
 
 For CLI filtered replay, the input must use a format supported by this reader, no newer
-than its current format.
+than the newest format this reader supports (29).
 Unlike ordinary forward-compatible replay, filtered rewriting does not skip unknown
 records or fields. It writes the current binlog format, not a byte-for-byte copy.
 
