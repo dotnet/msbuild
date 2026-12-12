@@ -1580,8 +1580,8 @@ namespace Microsoft.Build.Logging
         private BuildEventArgs ReadBuildCheckAcquisitionEventArgs()
         {
             var fields = ReadBuildEventArgsFields();
-            var acquisitionPath = ReadString();
-            var projectPath = ReadString();
+            string acquisitionPath = ReadDeduplicatedString() ?? string.Empty;
+            string projectPath = ReadDeduplicatedString() ?? string.Empty;
             var e = new BuildCheckAcquisitionEventArgs(acquisitionPath, projectPath);
             SetCommonFields(e, fields);
 
