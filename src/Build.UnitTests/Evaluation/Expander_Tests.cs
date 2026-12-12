@@ -5430,34 +5430,91 @@ $(
         [InlineData("$([System.Text.RegularExpressions.Regex]::Replace('abc123def', 'abc', ''))")]
         [InlineData("$([System.String]::new('Hi').Equals('Hello'))")]
         [InlineData("$([System.IO.Path]::GetFileNameWithoutExtension('C:\\folder\\file.txt'))")]
-        [InlineData("$([System.Int32]::new(123).ToString('mm')")]
         [InlineData("$([Microsoft.Build.Evaluation.IntrinsicFunctions]::NormalizeDirectory('C:/folder1/./folder2/'))")]
+        [InlineData("$([MSBuild]::NormalizeDirectory('C:/folder1/', 'folder2'))")]
+        [InlineData("$([MSBuild]::NormalizeDirectory('C:/folder1/', 'folder2', 'folder3'))")]
+        [InlineData("$([MSBuild]::MakeRelative('C:/folder1/', 'C:/folder1/folder2/file.txt'))")]
         [InlineData("$([Microsoft.Build.Evaluation.IntrinsicFunctions]::IsOSPlatform('Windows'))")]
         public void FastPathValidationTest(string methodInvocationMetadata)
         {
-            using (var env = TestEnvironment.Create())
-            {
-                // Setting this env variable allows to track if expander was using reflection for a function invocation.
-                env.SetEnvironmentVariable("MSBuildLogPropertyFunctionsRequiringReflection", "1");
+            using TestEnvironment env = TestEnvironment.Create(_output);
 
-                var logger = new MockLogger();
-                ILoggingService loggingService = LoggingService.CreateLoggingService(LoggerMode.Synchronous, 1);
-                loggingService.RegisterLogger(logger);
-                var loggingContext = new MockLoggingContext(
-                    loggingService,
-                    new BuildEventContext(0, 0, BuildEventContext.InvalidProjectContextId, 0, 0));
+            // The fast path was successfully resolved without reflection.
+            ExpandAndReadReflectionLog(env, methodInvocationMetadata).ShouldBeEmpty();
+        }
 
-                _ = new Expander<ProjectPropertyInstance, ProjectItemInstance>(
-                    new PropertyDictionary<ProjectPropertyInstance>(),
-                    FileSystems.Default,
-                    loggingContext)
-                    .ExpandIntoStringLeaveEscaped(methodInvocationMetadata, ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+        [Theory]
+        [InlineData("$([System.String]::new('abc').ToUpper())", "ReceiverType=System.String; ObjectInstanceType=System.String; MethodName=ToUpper()")]
+        [InlineData("$([System.IO.Path]::GetExtension('a.txt'))", "ReceiverType=System.IO.Path; ObjectInstanceType=; MethodName=GetExtension(String)")]
+        [InlineData("$([MSBuild]::IsOsUnixLike())", "ReceiverType=Microsoft.Build.Evaluation.IntrinsicFunctions; ObjectInstanceType=; MethodName=IsOsUnixLike()")]
+        [InlineData("$([System.Version]::new('1.0'))", "ReceiverType=System.Version; ObjectInstanceType=; MethodName=new(String)")]
+        public void ReflectionLog_RecordsCallsInvokedByReflection(string expression, string expectedLine)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
 
-                string reflectionInfoPath = Path.Combine(Directory.GetCurrentDirectory(), "PropertyFunctionsRequiringReflection");
+            // The .NET SDK's EvaluatorFastPathTests compares these lines exactly.
+            ExpandAndReadReflectionLog(env, expression).ShouldHaveSingleItem().ShouldBe(expectedLine);
+        }
 
-                // the fast path was successfully resolved without reflection.
-                File.Exists(reflectionInfoPath).ShouldBeFalse();
-            }
+        [Theory]
+        [InlineData("$([MSBuild]::NormalizeDirectory('C:/folder1/', null))")]
+        [InlineData("$([MSBuild]::MakeRelative(null, 'C:/folder1/'))")]
+        public void ReflectionLog_NullArgumentFailsWithoutReflection(string expression)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+
+            // The well-known implementation passes null through, so the function itself throws
+            // ArgumentNullException, which is reported as a project error, as it was through reflection.
+            Should.Throw<InvalidProjectFileException>(() => ExpandAndReadReflectionLog(env, expression));
+
+            // ExpandAndReadReflectionLog switched to an empty folder before expanding.
+            File.Exists("PropertyFunctionsRequiringReflection").ShouldBeFalse();
+        }
+
+        [Fact]
+        public void ReflectionLog_OmitsRegisterBuildCheck()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFile dummyAssemblyFile = env.CreateFile(env.CreateFolder(), "test.dll");
+
+            // RegisterBuildCheck is handled by the well-known call that needs properties, which runs
+            // after the first well-known attempt declines, so it never reaches reflection.
+            ExpandAndReadReflectionLog(env, $"$([MSBuild]::RegisterBuildCheck({dummyAssemblyFile.Path}))").ShouldBeEmpty();
+        }
+
+        /// <summary>
+        ///  Expands <paramref name="expression"/> with reflection logging enabled.
+        /// </summary>
+        /// <param name="env">The test environment that restores the environment variable and current directory.</param>
+        /// <param name="expression">The expression to expand.</param>
+        /// <returns>
+        ///  The lines written to the reflection log, or an empty array when nothing was invoked by reflection.
+        /// </returns>
+        private string[] ExpandAndReadReflectionLog(TestEnvironment env, string expression)
+        {
+            // Setting this environment variable logs every property-function call invoked by reflection.
+            env.SetEnvironmentVariable("MSBuildLogPropertyFunctionsRequiringReflection", "1");
+
+            // The log is written to the current directory and never deleted, so start in an empty folder.
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            env.SetCurrentDirectory(folder.Path);
+
+            var logger = new MockLogger(_output);
+            ILoggingService loggingService = LoggingService.CreateLoggingService(LoggerMode.Synchronous, 1);
+            loggingService.RegisterLogger(logger);
+            var loggingContext = new MockLoggingContext(
+                loggingService,
+                new BuildEventContext(0, 0, BuildEventContext.InvalidProjectContextId, 0, 0));
+
+            _ = new Expander<ProjectPropertyInstance, ProjectItemInstance>(
+                new PropertyDictionary<ProjectPropertyInstance>(),
+                FileSystems.Default,
+                loggingContext)
+                .ExpandIntoStringLeaveEscaped(expression, ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+
+            string logPath = Path.Combine(folder.Path, "PropertyFunctionsRequiringReflection");
+
+            return File.Exists(logPath) ? File.ReadAllLines(logPath) : [];
         }
 
         [Fact]
@@ -5999,6 +6056,23 @@ $(
 
             File.Exists(Path.Combine(correctDir.Path, "PropertyFunctionsRequiringReflection")).ShouldBeTrue();
             File.Exists(Path.Combine(wrongDir.Path, "PropertyFunctionsRequiringReflection")).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void LogPropertyFunctionsRequiringReflection_WritesToProcessWorkingDirectoryWhenWaveDisabled()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            env.SetEnvironmentVariable("MSBuildLogPropertyFunctionsRequiringReflection", "1");
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            ExpandWithThreadWorkingDirectory(env,
+                "$([System.Convert]::ToString(5))", correctDir.Path, wrongDir.Path);
+
+            File.Exists(Path.Combine(wrongDir.Path, "PropertyFunctionsRequiringReflection")).ShouldBeTrue();
+            File.Exists(Path.Combine(correctDir.Path, "PropertyFunctionsRequiringReflection")).ShouldBeFalse();
         }
 
         [Fact]
