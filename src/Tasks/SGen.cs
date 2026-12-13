@@ -344,9 +344,14 @@ namespace Microsoft.Build.Tasks
         /// must go directly onto the command line.
         /// Called after ValidateParameters and SkipTaskExecution
         /// </summary>
-        protected override string GenerateCommandLineCommands()
+        protected override string GenerateCommandLineCommands() => base.GenerateCommandLineCommands();
+
+        /// <summary>
+        /// Adds the switches and other information that can't go into a response file and
+        /// must go directly onto the command line.
+        /// </summary>
+        protected internal override void AddCommandLineCommands(CommandLineBuilderExtension commandLineBuilder)
         {
-            var commandLineBuilder = new CommandLineBuilderExtension();
             bool serializationAssemblyPathExists = false;
             try
             {
@@ -440,8 +445,6 @@ namespace Microsoft.Build.Tasks
                 // existing serialization assembly.  This would be extremely unlikely anyway because we
                 // found the serializer just a couple of milliseconds ago.
             }
-
-            return commandLineBuilder.ToString();
         }
 
         #endregion

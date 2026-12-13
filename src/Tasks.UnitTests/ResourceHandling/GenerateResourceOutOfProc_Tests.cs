@@ -2963,7 +2963,7 @@ namespace Microsoft.Build.UnitTests.GenerateResource_Tests.OutOfProc
                     + "/publicClass "
                     + "/r:baz "
                     + "/r:jazz " + possiblyQuotedResxFile + " "
-                    + possiblyQuotedResourcesFile + " " + "/str:\"C#\",,,");
+                    + possiblyQuotedResourcesFile + " " + "/str:C#,,,");
             }
             finally
             {
@@ -3007,7 +3007,7 @@ namespace Microsoft.Build.UnitTests.GenerateResource_Tests.OutOfProc
                     + "/r:baz "
                     + "/r:jazz " + possiblyQuotedResxFile + " "
                     + possiblyQuotedResourcesFile + " "
-                    + "/str:\"C#\",,wagwag,boo");
+                    + "/str:C#,,wagwag,boo");
             }
             finally
             {

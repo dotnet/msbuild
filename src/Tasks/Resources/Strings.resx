@@ -420,6 +420,10 @@
     <value>MSB3077: The command "{0}" exited with return value 0, but errors were detected during execution. ExitCode was set to -1.</value>
     <comment>{StrBegin="MSB3077: "}</comment>
   </data>
+  <data name="Exec.ArgumentListWithCommandProcessor">
+    <value>MSB3079: The "Exec" task cannot use "UseArgumentList" when "UseCommandProcessor" is true. Set "UseCommandProcessor" to false to run "Command" directly with "ArgumentList", or set "UseArgumentList" to false to run "Command" in a shell.</value>
+    <comment>{StrBegin="MSB3079: "}LOCALIZATION: "Exec", "UseArgumentList", "UseCommandProcessor", "Command", and "ArgumentList" should not be localized.</comment>
+  </data>
   <data name="Exec.InvalidWorkingDirectory">
     <value>The working directory "{0}" does not exist.</value>
     <comment>No error code because an error will be prefixed.</comment>

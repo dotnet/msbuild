@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using Microsoft.Build.Framework;
@@ -178,6 +179,21 @@ namespace Microsoft.Build.UnitTests
             CommandLine.ValidateHasParameter(
                 t,
                 "/embed:MyResource.bmp,Kenny,Private");
+        }
+
+        [Fact]
+        public void EmbedResourcesWithCommaDelimitedValuesFallBackToLegacyCommandLine()
+        {
+            TaskItem resource = new("a,b.resources");
+            resource.SetMetadata("LogicalName", "My, Name");
+            TestableAL task = new()
+            {
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                EmbedResources = [resource]
+            };
+
+            task.GetResponseFileArguments().ShouldBeNull();
+            task.GetResponseFileCommands().ShouldBe("/embed:\"a,b.resources\",\"My, Name\"");
         }
 
         /// <summary>
@@ -674,6 +690,10 @@ namespace Microsoft.Build.UnitTests
 
             public ProcessStartInfo CallGetProcessStartInfo(string pathToTool, string commandLineCommands, string responseFileSwitch)
                 => GetProcessStartInfo(pathToTool, commandLineCommands, responseFileSwitch);
+
+            public IEnumerable<string> GetResponseFileArguments() => GenerateResponseFileArguments();
+
+            public string GetResponseFileCommands() => GenerateResponseFileCommands();
         }
     }
 }

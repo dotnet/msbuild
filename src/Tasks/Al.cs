@@ -332,6 +332,10 @@ namespace Microsoft.Build.Tasks
             return TaskEnvironment.GetAbsolutePathOrEmpty(pathToTool);
         }
 
+        // AL uses quoted, comma-delimited values inside switches such as /embed and /link.
+        // A flat argument list cannot preserve those tool-specific quotes.
+        protected override bool UseArgumentLists => false;
+
         /// <summary>
         /// Fills the provided CommandLineBuilderExtension with those switches and other information that can go into a response file.
         /// </summary>

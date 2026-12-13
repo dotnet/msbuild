@@ -47,6 +47,40 @@ Then they can use in project file:
 
 This uses the AssemblyTaskFactory to load the task from the .dll and create an instance of it.
 
+### ToolTask argument sequences (prototype)
+
+Tasks that extend `ToolTask` can return one unescaped string per argument:
+
+```csharp
+protected override IEnumerable<string> GenerateCommandLineArguments()
+    => ["--link-attributes", attributesPath];
+```
+
+`GenerateCommandLineArguments()` and `GenerateResponseFileArguments()` each default to `null`.
+A non-null sequence replaces the corresponding legacy string method, including an empty sequence.
+The other method can continue to use strings.
+Sequence arguments bypass `AdjustCommandsForOperatingSystem`, so tasks must supply correct platform paths.
+For `Exec`, `ArgumentList` is a string array whose entries are passed as arguments without path normalization. Assigning it selects direct execution; set `UseArgumentList` to true to select direct execution when the list is empty.
+Direct execution in `Exec` cannot be combined with `UseCommandProcessor`; that combination reports `MSB3078`.
+
+`CommandLineBuilder.EscapeArgument(string)` uses Windows argv quoting rules.
+On .NET, direct process execution uses `ProcessStartInfo.ArgumentList` when `UseProcessStartInfoArgumentList` is enabled.
+It defaults to false on `ToolTask` to preserve derived-task behavior; `ToolTaskExtension` enables it for built-in tasks.
+.NET Framework uses an escaped command-line string.
+For `ToolTaskExtension`, argument-list generation is enabled for built-in tasks in the MSBuild tasks assembly.
+Derived tasks in other assemblies keep the legacy string generators unless they override `UseArgumentLists` to opt in.
+After opting in, overrides of the legacy string generators and `ResponseFileEscape` are not used.
+
+Response-file sequences contain one formatted argument per line.
+Override `FormatResponseFileArgument(string)` when the tool requires different response-file syntax.
+Its default uses `EscapeArgument`, without the legacy `ResponseFileEscape` transformation.
+The tool still controls response-file encoding through `ResponseFileEncoding`.
+
+When `UseCommandProcessor` is true, command-line arguments are quoted for `cmd.exe` or `/bin/sh`; the first argument is the program to run.
+On Windows, an argument containing a line break reports `MSB6013`.
+For direct execution, command logging uses the argv-escaped, space-separated form, which is not shell escaping.
+With `UseCommandProcessor`, the logged batch command uses shell-specific quoting.
+
 ## Diagram of task lifecycle
 
 ```mermaid

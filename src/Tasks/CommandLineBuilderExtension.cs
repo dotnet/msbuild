@@ -87,25 +87,6 @@ namespace Microsoft.Build.Tasks
 
 
         /// <summary>
-        /// Set a switch if its value exists by choosing from the input choices
-        /// </summary>
-        internal void AppendByChoiceSwitch(
-            string switchName,
-            Hashtable bag,
-            string parameterName,
-            string choice1,
-            string choice2)
-        {
-            object obj = bag[parameterName];
-            // If the switch isn't set, don't add it to the command line.
-            if (obj != null)
-            {
-                bool value = (bool)obj;
-                AppendSwitchUnquotedIfNotNull(switchName, value ? choice1 : choice2);
-            }
-        }
-
-        /// <summary>
         /// Set an integer switch only if its value exists.
         /// </summary>
         internal void AppendSwitchWithInteger(
@@ -123,13 +104,16 @@ namespace Microsoft.Build.Tasks
         }
 
         /// <summary>
-        /// Adds an aliased switch, used for ResGen:
-        ///      /reference:Foo=System.Xml.dll
+        /// Adds one argument, quoting and escaping it if necessary.
+        /// This method appends a space to the command line (if it's not currently empty) before the argument.
         /// </summary>
-        internal void AppendSwitchAliased(string switchName, string alias, string parameter)
+        internal void AppendQuotedArgument(string argument)
         {
-            AppendSwitchUnquotedIfNotNull(switchName, alias + "=");
-            AppendTextWithQuoting(parameter);
+            if (argument != null)
+            {
+                AppendSpaceIfNotEmpty();
+                AppendTextWithQuoting(argument);
+            }
         }
 
         /// <summary>
@@ -254,7 +238,7 @@ namespace Microsoft.Build.Tasks
                                 if (treatAsFlags == null || !treatAsFlags[i])
                                 {
                                     // Not a boolean flag.
-                                    CommandLine.Append(',');
+                                    AppendTextUnquoted(",");
                                     AppendTextWithQuoting(metadataValue);
                                 }
                                 else
@@ -263,7 +247,7 @@ namespace Microsoft.Build.Tasks
                                     bool flagSet = MetadataConversionUtilities.TryConvertItemMetadataToBool(parameter, metadataNames[i]);
                                     if (flagSet)
                                     {
-                                        CommandLine.Append(',');
+                                        AppendTextUnquoted(",");
                                         AppendTextWithQuoting(metadataNames[i]);
                                     }
                                 }

@@ -1306,13 +1306,11 @@ namespace Microsoft.Build.Tasks
         {
             CommandLineBuilderExtension currentCommand = new CommandLineBuilderExtension();
 
-            if (!String.IsNullOrEmpty(resourcelessCommand))
-            {
-                currentCommand.AppendTextUnquoted(resourcelessCommand);
-            }
+            // Only the length matters here; the separating space is counted instead of appending the command text.
+            int baseLength = String.IsNullOrEmpty(resourcelessCommand) ? 0 : resourcelessCommand.Length + 1;
 
             int i = initialResourceIndex;
-            while (currentCommand.Length < s_maximumCommandLength && i < inputsToProcess.Count)
+            while (baseLength + currentCommand.Length < s_maximumCommandLength && i < inputsToProcess.Count)
             {
                 currentCommand.AppendFileNamesIfNotNull(
                         [inputsToProcess[i], outputsToProcess[i]],
@@ -1321,7 +1319,7 @@ namespace Microsoft.Build.Tasks
             }
 
             int numberOfResourcesToAdd;
-            if (currentCommand.Length <= s_maximumCommandLength)
+            if (baseLength + currentCommand.Length <= s_maximumCommandLength)
             {
                 // We've successfully added all the rest.
                 numberOfResourcesToAdd = i - initialResourceIndex;
