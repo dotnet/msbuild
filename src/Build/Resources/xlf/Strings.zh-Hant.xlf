@@ -451,6 +451,11 @@
         <note>{StrBegin="MSB4006: "}UE: This message is shown when the build engine detects a target referenced in a circular manner -- a project cannot
     request a target to build itself (perhaps via a chain of other targets).</note>
       </trans-unit>
+      <trans-unit id="ContinuingWithoutWorkerNodes">
+        <source>MSBuild could not connect to {0} of {1} child MSBuild.exe processes. {2} The build continues without them and does not start more worker processes, so it can be slower. If the build runs in a sandbox or in another environment that restricts communication between processes, use the -maxCpuCount:1 switch to build in a single process. To log the communication with child processes, set the MSBUILDDEBUGCOMM environment variable to 1.</source>
+        <target state="new">MSBuild could not connect to {0} of {1} child MSBuild.exe processes. {2} The build continues without them and does not start more worker processes, so it can be slower. If the build runs in a sandbox or in another environment that restricts communication between processes, use the -maxCpuCount:1 switch to build in a single process. To log the communication with child processes, set the MSBUILDDEBUGCOMM environment variable to 1.</target>
+        <note>{0} and {1} are numbers of processes. {2} is the reason for the last failed connection attempt (see NodeConnectionFailed), or empty. Do not translate "-maxCpuCount:1" or "MSBUILDDEBUGCOMM".</note>
+      </trans-unit>
       <trans-unit id="CoordinatorFailedToConnect">
         <source>Failed to connect to the build coordinator. The build will proceed without node coordination.</source>
         <target state="translated">無法連線到組建協調器。組建將在沒有節點協調的情況下繼續進行。</target>
@@ -2586,9 +2591,9 @@ Errors: {3}</source>
         <note />
       </trans-unit>
       <trans-unit id="TaskHostAcquireFailed">
-        <source>MSB4216: Could not run the "{0}" task because MSBuild could not create or connect to a task host with runtime "{1}" and architecture "{2}".  Please ensure that (1) the requested runtime and/or architecture are available on the machine, and (2) that the required executable "{3}" exists and can be run.</source>
-        <target state="translated">MSB4216: 因為 MSBuild 無法建立或連接到執行階段為 "{1}" 且結構為 "{2}" 的工作主機，所以無法執行 "{0}" 工作。請確定 (1) 要求的執行階段及 (或) 結構可在電腦上提供使用，以及 (2) 必要的可執行檔 "{3}" 存在且可以執行。</target>
-        <note>{StrBegin="MSB4216: "}</note>
+        <source>MSB4216: Could not run the "{0}" task because MSBuild could not create or connect to a task host with runtime "{1}" and architecture "{2}". {4} Please ensure that (1) the requested runtime and/or architecture are available on the machine, and (2) that the required executable "{3}" exists and can be run.</source>
+        <target state="new">MSB4216: Could not run the "{0}" task because MSBuild could not create or connect to a task host with runtime "{1}" and architecture "{2}". {4} Please ensure that (1) the requested runtime and/or architecture are available on the machine, and (2) that the required executable "{3}" exists and can be run.</target>
+        <note>{StrBegin="MSB4216: "} {4} is the reason for the last failed connection attempt (see NodeConnectionFailed), or empty.</note>
       </trans-unit>
       <trans-unit id="TaskHostNodeFailedToLaunch">
         <source>MSB4221: Could not run the "{0}" task because MSBuild could not create or connect to a task host with runtime "{1}" and architecture "{2}".  Please ensure that (1) the requested runtime and/or architecture are available on the machine, and (2) that the required executable "{3}" exists and can be run. Error {4} {5}.</source>

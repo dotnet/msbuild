@@ -62,6 +62,12 @@ namespace Microsoft.Build.BackEnd
         IEnumerable<ScheduleResponse> ReportNodesCreated(IEnumerable<NodeInfo> nodeInfo);
 
         /// <summary>
+        /// Stops the creation of out-of-proc nodes for the rest of the build, because they could not be connected.
+        /// The scheduler then uses only the nodes that already exist.
+        /// </summary>
+        void DisableOutOfProcNodeCreation();
+
+        /// <summary>
         /// Reports to the scheduler than a node aborted the build.
         /// </summary>
         /// <param name="nodeId">The node which aborted.</param>

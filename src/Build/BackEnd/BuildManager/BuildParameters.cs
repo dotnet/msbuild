@@ -322,6 +322,7 @@ namespace Microsoft.Build.Execution
             SaveOperatingEnvironment = other.SaveOperatingEnvironment;
             _useSynchronousLogging = other._useSynchronousLogging;
             _disableInProcNode = other._disableInProcNode;
+            AllowInProcNodeFallback = other.AllowInProcNodeFallback;
             _logTaskInputs = other._logTaskInputs;
             _logInitialPropertiesAndItems = other._logInitialPropertiesAndItems;
             WarningsAsErrors = other.WarningsAsErrors == null ? null : new HashSet<string>(other.WarningsAsErrors, StringComparer.OrdinalIgnoreCase);
@@ -840,6 +841,16 @@ namespace Microsoft.Build.Execution
         ///  (for diagnostic use) Whether or not this is out of proc
         /// </summary>
         internal bool IsOutOfProc { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value that tells whether the build can continue when worker nodes cannot be connected.
+        /// When this is true and some or all worker nodes fail to connect, the build continues with the nodes
+        /// that connected, which can be only the in-proc node, and logs a message instead of failing.
+        /// The default is false. The MSBuild command line sets it to true.
+        /// Hosts that run the in-proc node inside their own process, such as an IDE, should keep the default.
+        /// The fallback is not used when the in-proc node is disabled, and it is controlled by the 18.15 change wave.
+        /// </summary>
+        public bool AllowInProcNodeFallback { get; set; }
 
         /// <nodoc/>
         public ProjectLoadSettings ProjectLoadSettings
