@@ -112,6 +112,7 @@ internal class PropertiesUsageCheck : WorkerNodeCheck
     //   2. Property is read in the checked scope and then initialized anywhere.
     private Dictionary<string, IMSBuildElementLocation> _uninitializedReadsInScope = new(MSBuildNameIgnoreCaseComparer.Default);
     private Dictionary<string, IMSBuildElementLocation> _uninitializedReadsOutOfScope = new(MSBuildNameIgnoreCaseComparer.Default);
+    private Dictionary<string, IMSBuildElementLocation> _uninitializedReadsInBC0201Scope = new(MSBuildNameIgnoreCaseComparer.Default);
 
     private void ProcessPropertyWrite(BuildCheckDataContext<PropertyWriteData> context)
     {
@@ -126,31 +127,38 @@ internal class PropertiesUsageCheck : WorkerNodeCheck
             _writenProperties[writeData.PropertyName] = writeData.ElementLocation;
         }
 
-        if (initializedAfterUseConfig.IsEnabled && !writeData.IsEmpty)
+        if (!writeData.IsEmpty)
         {
-            // For initialized after used check - we can remove the read from dictionary after hitting write - because
-            //  once the property is written it should no more be uninitialized (so shouldn't be added again).
+            // Any non-empty definition disqualifies the property from BC0201 (never initialized).
+            _uninitializedReadsInBC0201Scope.Remove(writeData.PropertyName);
 
-            if (_uninitializedReadsInScope.TryGetValue(writeData.PropertyName, out IMSBuildElementLocation? uninitInScopeReadLocation))
+            if (initializedAfterUseConfig.IsEnabled)
             {
-                _uninitializedReadsInScope.Remove(writeData.PropertyName);
+                // Once a property is initialized, clear its pending reads so BC0202 reports only the first definition.
 
-                context.ReportResult(BuildCheckResult.CreateBuiltIn(
-                    _initializedAfterUsedRule,
-                    uninitInScopeReadLocation,
-                    writeData.PropertyName, writeData.ElementLocation?.LocationString ?? string.Empty));
-            }
+                if (_uninitializedReadsInScope.TryGetValue(writeData.PropertyName, out IMSBuildElementLocation? uninitInScopeReadLocation))
+                {
+                    _uninitializedReadsInScope.Remove(writeData.PropertyName);
 
-            if (CheckScopeClassifier.IsActionInObservedScope(initializedAfterUseConfig.EvaluationCheckScope,
-                    writeData.ElementLocation, writeData.ProjectFilePath) &&
-                _uninitializedReadsOutOfScope.TryGetValue(writeData.PropertyName, out IMSBuildElementLocation? uninitOutScopeReadLocation))
-            {
-                _uninitializedReadsOutOfScope.Remove(writeData.PropertyName);
+                    context.ReportResult(BuildCheckResult.CreateBuiltIn(
+                        _initializedAfterUsedRule,
+                        uninitInScopeReadLocation,
+                        writeData.PropertyName, writeData.ElementLocation?.LocationString ?? string.Empty));
+                }
 
-                context.ReportResult(BuildCheckResult.CreateBuiltIn(
-                    _initializedAfterUsedRule,
-                    uninitOutScopeReadLocation,
-                    writeData.PropertyName, writeData.ElementLocation?.LocationString ?? string.Empty));
+                if (_uninitializedReadsOutOfScope.TryGetValue(writeData.PropertyName, out IMSBuildElementLocation? uninitOutScopeReadLocation))
+                {
+                    _uninitializedReadsOutOfScope.Remove(writeData.PropertyName);
+
+                    if (CheckScopeClassifier.IsActionInObservedScope(initializedAfterUseConfig.EvaluationCheckScope,
+                            writeData.ElementLocation, writeData.ProjectFilePath))
+                    {
+                        context.ReportResult(BuildCheckResult.CreateBuiltIn(
+                            _initializedAfterUsedRule,
+                            uninitOutScopeReadLocation,
+                            writeData.PropertyName, writeData.ElementLocation?.LocationString ?? string.Empty));
+                    }
+                }
             }
         }
     }
@@ -190,6 +198,14 @@ internal class PropertiesUsageCheck : WorkerNodeCheck
                 {
                     _uninitializedReadsOutOfScope[readData.PropertyName] = readData.ElementLocation;
                 }
+
+                // Track BC0201 candidates under BC0201's own scope independently of BC0202's scope.
+                if (uninitializedReadConfig.IsEnabled &&
+                    CheckScopeClassifier.IsActionInObservedScope(uninitializedReadConfig.EvaluationCheckScope,
+                        readData.ElementLocation, readData.ProjectFilePath))
+                {
+                    _uninitializedReadsInBC0201Scope[readData.PropertyName] = readData.ElementLocation;
+                }
             }
             else if (CheckScopeClassifier.IsActionInObservedScope(uninitializedReadConfig.EvaluationCheckScope,
                          readData.ElementLocation, readData.ProjectFilePath))
@@ -227,24 +243,12 @@ internal class PropertiesUsageCheck : WorkerNodeCheck
         //  uninitialized reads immediately (instead we wait if they are attempted to be initialized late).
         if (uninitializedReadConfig.IsEnabled)
         {
-            ReportUninitializedReadsInScope(_uninitializedReadsInScope);
-            ReportUninitializedReadsInScope(_uninitializedReadsOutOfScope);
-        }
-
-        void ReportUninitializedReadsInScope(Dictionary<string, IMSBuildElementLocation> candidates)
-        {
-            foreach (var uninitializedRead in candidates)
+            foreach (var uninitializedRead in _uninitializedReadsInBC0201Scope)
             {
-                if (CheckScopeClassifier.IsActionInObservedScope(
-                        uninitializedReadConfig.EvaluationCheckScope,
-                        uninitializedRead.Value,
-                        context.Data.ProjectFilePath))
-                {
-                    context.ReportResult(BuildCheckResult.CreateBuiltIn(
-                        _usedBeforeInitializedRule,
-                        uninitializedRead.Value,
-                        uninitializedRead.Key));
-                }
+                context.ReportResult(BuildCheckResult.CreateBuiltIn(
+                    _usedBeforeInitializedRule,
+                    uninitializedRead.Value,
+                    uninitializedRead.Key));
             }
         }
 
@@ -252,5 +256,6 @@ internal class PropertiesUsageCheck : WorkerNodeCheck
         _writenProperties = new Dictionary<string, IMSBuildElementLocation?>(MSBuildNameIgnoreCaseComparer.Default);
         _uninitializedReadsInScope = new Dictionary<string, IMSBuildElementLocation>(MSBuildNameIgnoreCaseComparer.Default);
         _uninitializedReadsOutOfScope = new Dictionary<string, IMSBuildElementLocation>(MSBuildNameIgnoreCaseComparer.Default);
+        _uninitializedReadsInBC0201Scope = new Dictionary<string, IMSBuildElementLocation>(MSBuildNameIgnoreCaseComparer.Default);
     }
 }
