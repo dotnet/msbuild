@@ -11,15 +11,19 @@ namespace Microsoft.Build.Graph
 {
     public sealed class GraphBuildResult : BuildResultBase
     {
+        private readonly bool _hasLoggedErrors;
+
         /// <summary>
         /// Constructor creates a build result with results for each graph node.
         /// </summary>
         /// <param name="submissionId">The id of the build submission.</param>
         /// <param name="resultsByNode">The set of results for each graph node.</param>
-        internal GraphBuildResult(int submissionId, IReadOnlyDictionary<ProjectGraphNode, BuildResult> resultsByNode)
+        /// <param name="hasLoggedErrors">Whether the graph submission logged errors (for example, BuildCheck evaluation errors or warnings promoted to errors).</param>
+        internal GraphBuildResult(int submissionId, IReadOnlyDictionary<ProjectGraphNode, BuildResult> resultsByNode, bool hasLoggedErrors = false)
         {
             SubmissionId = submissionId;
             ResultsByNode = resultsByNode;
+            _hasLoggedErrors = hasLoggedErrors;
         }
 
         /// <summary>
@@ -56,7 +60,7 @@ namespace Microsoft.Build.Graph
         {
             get
             {
-                if (Exception != null)
+                if (Exception != null || _hasLoggedErrors)
                 {
                     return BuildResultCode.Failure;
                 }
