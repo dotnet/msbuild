@@ -146,14 +146,14 @@ safe-outputs:
   mentions: false
   data:
     type: object
-    required: [action, maestro_base_sha, error_hash, category]
+    required: [action, maestro_base_sha, error_hash, category, failing_log_url, precedent_prs]
     additionalProperties: false
     properties:
       action: { type: string, enum: [fix_pushed, rerequest_flaky, escalated] }
       maestro_base_sha: { type: string, pattern: "^[0-9a-f]{40}$" }
       error_hash: { type: string, pattern: "^(conflict:)?[0-9a-f]{12}$" }
       category: { type: string, enum: [B, C, D, E, F, G, H, I] }
-      failing_log_url: { type: string, pattern: "^https://dev\\.azure\\.com/dnceng-public/" }
+      failing_log_url: { type: string, pattern: "^(|https://dev\\.azure\\.com/dnceng-public/.+)$" }
       precedent_prs:
         type: array
         items: { type: string, pattern: "^#[0-9]+$" }
