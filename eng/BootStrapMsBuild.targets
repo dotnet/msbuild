@@ -110,6 +110,7 @@
       <FreshlyBuiltBinaries Include="$(OutputPath)**\*.dll.config" />
       <FreshlyBuiltBinaries Include="$(MSBuildTaskHostBinPath)**\Microsoft.NET.StringTools.net35.dll" />
       <FreshlyBuiltBinaries Include="$(MSBuildTaskHostBinPath)**\*.exe" />
+      <FreshlyBuiltBinaries Include="$(MSBuildTaskHostBinPath)**\MSBuildTaskHost.resources.dll" />
       <FreshlyBuiltBinaries Include="$(MSBuildTaskHostBinPath)**\*.pdb" />
       <FreshlyBuiltBinaries Include="$(MSBuildTaskHostBinPath)**\*.exe.config" />
       <FreshlyBuiltBinaries Include="$(MSBuildTaskHostBinPath)**\*.dll.config" />
@@ -127,6 +128,7 @@
       <FreshlyBuiltBinariesx64 Remove="$(X64BinPath)**\Microsoft.VisualStudio.SolutionPersistence.dll" />
       <FreshlyBuiltBinariesx64 Include="$(MSBuildTaskHostX64BinPath)**\Microsoft.NET.StringTools.net35.dll" />
       <FreshlyBuiltBinariesx64 Include="$(MSBuildTaskHostX64BinPath)**\*.exe" />
+      <FreshlyBuiltBinariesx64 Include="$(MSBuildTaskHostX64BinPath)**\MSBuildTaskHost.resources.dll" />
       <FreshlyBuiltBinariesx64 Include="$(MSBuildTaskHostX64BinPath)**\*.pdb" />
       <FreshlyBuiltBinariesx64 Include="$(MSBuildTaskHostX64BinPath)**\*.exe.config" />
       <FreshlyBuiltBinariesx64 Include="$(MSBuildTaskHostX64BinPath)**\*.dll.config" />

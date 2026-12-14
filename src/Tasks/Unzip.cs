@@ -44,6 +44,12 @@ namespace Microsoft.Build.Tasks
         private string[] _excludePatterns;
 
         /// <summary>
+        /// Indicates whether the <see cref="ChangeWaves.Wave18_15"/> behavior is enabled: a single <see cref="Include"/> or
+        /// <see cref="Exclude"/> pattern is normalized like a list of patterns, so that it matches the normalized entry names.
+        /// </summary>
+        private bool _wave18_15Enabled;
+
+        /// <summary>
         /// Gets or sets a <see cref="ITaskItem"/> with a destination folder path to unzip the files to.
         /// </summary>
         [Required]
@@ -89,6 +95,8 @@ namespace Microsoft.Build.Tasks
         /// <inheritdoc cref="Task.Execute"/>
         public override bool Execute()
         {
+            _wave18_15Enabled = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15);
+
             DirectoryInfo destinationDirectory;
             try
             {
@@ -355,9 +363,9 @@ namespace Microsoft.Build.Tasks
                 }
                 else
                 {
-                    patterns = pattern.Contains(';')
-                                   ? pattern.Split([';'], StringSplitOptions.RemoveEmptyEntries).Select(FileMatcher.Normalize).ToArray()
-                                   : [pattern];
+                    // Under the wave, a single pattern is normalized like a list of patterns, so that it matches the normalized
+                    // entry names.
+                    patterns = _wave18_15Enabled || pattern.Contains(';') ? ArchiveEntryPatterns.Split(pattern) : [pattern];
                 }
             }
         }

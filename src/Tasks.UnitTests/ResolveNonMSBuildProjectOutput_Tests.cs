@@ -7,12 +7,14 @@ using System.IO;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Tasks;
 using Microsoft.Build.Utilities;
+using Shouldly;
 using Xunit;
 
 #nullable disable
 
 namespace Microsoft.Build.UnitTests
 {
+    [Collection(nameof(ResolveNonMSBuildProjectOutputTestCollection))]
     public sealed class ResolveNonMSBuildProjectOutput_Tests
     {
         private const string attributeProject = "Project";
@@ -223,13 +225,46 @@ namespace Microsoft.Build.UnitTests
             projectOutputs.Add("{2F6BBCC3-7111-4116-A68B-000000000000}", Path.Combine("obj", "managed.dll"));
             projectOutputs.Add("{2F6BBCC3-7111-4116-A68B-34CFC76F37C5}", Path.Combine("obj", "unmanaged.dll"));
 
-            TestUnresolvedReferencesHelper(projectRefs, projectOutputs, path => (path == Path.Combine("obj", "managed.dll")), out unresolvedOutputs, out resolvedOutputs);
+            TestUnresolvedReferencesHelper(projectRefs, projectOutputs, path => path == Path.GetFullPath(Path.Combine("obj", "managed.dll")), out unresolvedOutputs, out resolvedOutputs);
 
             Assert.NotNull(resolvedOutputs);
             Assert.True(resolvedOutputs.Contains(Path.Combine("obj", "managed.dll")));
             Assert.True(resolvedOutputs.Contains(Path.Combine("obj", "unmanaged.dll")));
             Assert.Equal("true", ((ITaskItem)resolvedOutputs[Path.Combine("obj", "managed.dll")]).GetMetadata("ManagedAssembly"));
             Assert.NotEqual("true", ((ITaskItem)resolvedOutputs[Path.Combine("obj", "unmanaged.dll")]).GetMetadata("ManagedAssembly"));
+        }
+
+        [Fact]
+        public void RelativePathsUseProjectDirectory()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder projectDirectory = env.CreateFolder();
+            const string relativeOutputPath = "reference.dll";
+            File.Copy(typeof(ResolveNonMSBuildProjectOutput).Assembly.Location, Path.Combine(projectDirectory.Path, relativeOutputPath));
+            env.SetCurrentDirectory(env.CreateFolder().Path);
+            var engine = new MockEngine(_output);
+
+            var task = new ResolveNonMSBuildProjectOutput
+            {
+                BuildEngine = engine,
+                TaskEnvironment = TaskEnvironment.CreateWithProjectDirectoryAndEnvironment(projectDirectory.Path),
+                ProjectReferences = [CreateReferenceItem(Path.Combine(projectDirectory.Path, "reference.vcxproj"), null, null, "reference")],
+                PreresolvedProjectOutputs = $"""
+                    <VSIDEResolvedNonMSBuildProjectOutputs>
+                      <ProjectRef Project="11111111-1111-1111-1111-111111111111" AbsolutePath="reference.vcxproj">{relativeOutputPath}</ProjectRef>
+                    </VSIDEResolvedNonMSBuildProjectOutputs>
+                    """
+            };
+
+            task.Execute().ShouldBeTrue();
+
+            ITaskItem output = task.ResolvedOutputPaths.ShouldHaveSingleItem();
+            output.ItemSpec.ShouldBe(relativeOutputPath);
+            output.GetMetadata("Name").ShouldBe("reference");
+            output.GetMetadata("ManagedAssembly").ShouldBe("true");
+            task.UnresolvedProjectReferences.ShouldBeEmpty();
+            engine.Errors.ShouldBe(0);
+            engine.Warnings.ShouldBe(0);
         }
 
         /// <summary>
@@ -353,5 +388,10 @@ namespace Microsoft.Build.UnitTests
             Assert.Equal(1, engine.Errors);
             engine.AssertLogContains("MSB3107");
         }
+    }
+
+    [CollectionDefinition(nameof(ResolveNonMSBuildProjectOutputTestCollection), DisableParallelization = true)]
+    public sealed class ResolveNonMSBuildProjectOutputTestCollection
+    {
     }
 }

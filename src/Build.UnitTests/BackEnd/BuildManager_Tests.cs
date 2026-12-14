@@ -5203,5 +5203,82 @@ $@"<Project InitialTargets=`Sleep`>
                 hasNonEmptyTraceFile.ShouldBeTrue("Expected at least one EngineTrace_*.txt file to contain trace data.");
             });
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ReusedBuildManager_ReinitializesBuildCheckPerBuild(bool disableInProcNode)
+        {
+            TransientTestFolder folder = _env.CreateFolder();
+            TransientTestFile editorConfigFile = _env.CreateFile(folder, ".editorconfig", """
+                root = true
+
+                [*.proj]
+                build_check.BC0106.severity = warning
+                build_check.BC0201.severity = warning
+                """);
+            TransientTestFile projectFile = _env.CreateFile(folder, "CheckReuse.proj", """
+                <Project DefaultTargets="Build">
+                  <PropertyGroup>
+                    <UsedProp>$(UninitializedProp)</UsedProp>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <None Include="input.txt" CopyToOutputDirectory="Always" />
+                  </ItemGroup>
+                  <Target Name="Build" />
+                </Project>
+                """);
+
+            BuildResult RunBuild(bool isBuildCheckEnabled, out MockLogger logger)
+            {
+                logger = new MockLogger(_output);
+                BuildParameters parameters = new()
+                {
+                    Loggers = [logger],
+                    IsBuildCheckEnabled = isBuildCheckEnabled,
+                    DisableInProcNode = disableInProcNode,
+                    EnableNodeReuse = false,
+                };
+                BuildRequestData request = new(
+                    projectFile.Path,
+                    new Dictionary<string, string>(),
+                    MSBuildDefaultToolsVersion,
+                    ["Build"],
+                    null);
+
+                return _buildManager.Build(parameters, request);
+            }
+
+            // Build 1 without BuildCheck must not poison subsequent BuildCheck-enabled builds.
+            BuildResult build1 = RunBuild(isBuildCheckEnabled: false, out MockLogger logger1);
+            build1.ShouldHaveSucceeded();
+            logger1.Warnings.ShouldNotContain(w => w.Code == "BC0106" || w.Code == "BC0201");
+
+            // Build 2 with BuildCheck must report both EventArgs-based (BC0106) and BuildExecution-based (BC0201) checks.
+            BuildResult build2 = RunBuild(isBuildCheckEnabled: true, out MockLogger logger2);
+            build2.ShouldHaveSucceeded();
+            logger2.Warnings.ShouldContain(w => w.Code == "BC0106");
+            logger2.Warnings.ShouldContain(w => w.Code == "BC0201");
+
+            // Updating .editorconfig must take effect on Build 3, proving BuildCheck configuration and per-check state are reset per build.
+            File.WriteAllText(editorConfigFile.Path, """
+                root = true
+
+                [*.proj]
+                build_check.BC0106.severity = error
+                build_check.BC0201.severity = warning
+                """);
+
+            BuildResult build3 = RunBuild(isBuildCheckEnabled: true, out MockLogger logger3);
+            build3.ShouldHaveFailed();
+            logger3.Errors.ShouldContain(e => e.Code == "BC0106");
+            logger3.Warnings.ShouldContain(w => w.Code == "BC0201");
+
+            // Build 4 without BuildCheck must not inherit Build 3's BuildCheckManager.
+            BuildResult build4 = RunBuild(isBuildCheckEnabled: false, out MockLogger logger4);
+            build4.ShouldHaveSucceeded();
+            logger4.Errors.ShouldBeEmpty();
+            logger4.Warnings.ShouldNotContain(w => w.Code == "BC0106" || w.Code == "BC0201");
+        }
     }
 }

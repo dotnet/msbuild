@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Frozen;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace Microsoft.Build.Evaluation;
@@ -13,8 +14,8 @@ namespace Microsoft.Build.Evaluation;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Used when the <c>RestrictPropertyFunctionReceivers</c> feature switch (in Microsoft.Build.Framework) is
-/// enabled. It limits dotting to a curated, bounded set of receiver types so the members reachable by
+/// Used when Change Wave 18.15 or the <c>RestrictPropertyFunctionReceivers</c> feature switch is enabled.
+/// It limits dotting to a curated, bounded set of receiver types so the members reachable by
 /// reflection are predictable and statically known, which keeps the property-function path trim compatible.
 /// </para>
 /// <para>
@@ -36,12 +37,16 @@ internal static class PropertyFunctionReceiver
     /// (string and decimal operations, date math, globalization, regex results).
     /// </para>
     /// </remarks>
+    // OSPlatform and the regex collections preserve existing ToString and match-indexing chains.
+    // The collections expose no public methods to modify them; CopyTo writes to its destination array.
     private static readonly FrozenSet<Type> s_allowedReceivers = new[]
     {
         typeof(string), typeof(decimal),
         typeof(DateTime), typeof(DateTimeOffset), typeof(TimeSpan),
         typeof(Guid), typeof(Version), typeof(CultureInfo),
-        typeof(Uri), typeof(Regex), typeof(Match), typeof(Group), typeof(Capture),
+        typeof(Uri), typeof(OSPlatform),
+        typeof(Regex), typeof(Match), typeof(Group), typeof(Capture),
+        typeof(MatchCollection), typeof(GroupCollection), typeof(CaptureCollection),
     }.ToFrozenSet();
 
     /// <summary>
@@ -66,6 +71,48 @@ internal static class PropertyFunctionReceiver
         "LastAccessTime", "LastAccessTimeUtc",
         "LastWriteTime", "LastWriteTimeUtc",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The receiver types whose entire public instance surface is permitted.
+    /// </summary>
+    /// <remarks>
+    /// Tests use this set to generate the reviewed API-surface snapshots and to check the trimming roots.
+    /// </remarks>
+    internal static FrozenSet<Type> AllowedReceiverTypes => s_allowedReceivers;
+
+    /// <summary>
+    /// Returns <see langword="true"/> for instance members that are rejected outside the
+    /// <c>EnableAllPropertyFunctions</c> escape hatch, regardless of the receiver restriction.
+    /// </summary>
+    /// <remarks>
+    /// <c>GetType</c> returns an open-ended <see cref="Type"/>, which would make the reachable member surface unpredictable.
+    /// </remarks>
+    internal static bool IsAlwaysExcluded(string methodName)
+        => string.Equals("GetType", methodName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Returns the type to bind instance members against under the restricted mode for a receiver of
+    /// runtime type <paramref name="runtimeType"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>Regex.Match</c> returns the internal <c>MatchSparse</c> type for a pattern with sparse group numbers.
+    /// This method maps only that type to <see cref="Match"/>, so the policy and the binder use the public contract.
+    /// Virtual dispatch still runs the <c>MatchSparse</c> implementation.
+    /// </para>
+    /// <para>
+    /// All other types keep their runtime type. A new non-public subtype appears as rejected in the
+    /// receiver surface snapshots, so a reviewer can decide whether to bind it.
+    /// </para>
+    /// </remarks>
+    internal static Type GetBindingType(Type runtimeType)
+        => !runtimeType.IsVisible
+            && runtimeType.Assembly == typeof(Match).Assembly
+            && string.Equals(runtimeType.FullName, MatchSparseTypeName, StringComparison.Ordinal)
+                ? typeof(Match)
+                : runtimeType;
+
+    private const string MatchSparseTypeName = "System.Text.RegularExpressions.MatchSparse";
 
     /// <summary>
     /// Returns <see langword="true"/> if an instance member named <paramref name="methodName"/> may

@@ -674,6 +674,14 @@ namespace Microsoft.Build.Logging
                 stream = null;
             }
 
+            if (eventArgsWriter != null)
+            {
+                lock (eventArgsWriter)
+                {
+                    eventArgsWriter.ClearMetadataReferenceCache();
+                }
+            }
+
             // Copy the binlog file to additional destinations if specified
             if (AdditionalFilePaths != null && AdditionalFilePaths.Count > 0)
             {

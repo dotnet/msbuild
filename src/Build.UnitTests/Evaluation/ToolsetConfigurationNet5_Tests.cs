@@ -19,8 +19,10 @@ namespace Microsoft.Build.UnitTests.Evaluation
     /// <summary>
     /// Unit tests for MSBuild Net5.0 Configuration Parsing
     /// </summary>
-    public class ToolsetConfigurationNet5Test
+    public class ToolsetConfigurationNet5Test(ITestOutputHelper output)
     {
+        private readonly ITestOutputHelper _output = output;
+
         [Fact]
         // The default ToolsetDefintionLocations is None, which results in only the local which results in only the several included
         // paths such as SDK path and RoslynTargetPath and nothing else. This behavior is expected and the exact same as before.
@@ -85,19 +87,10 @@ namespace Microsoft.Build.UnitTests.Evaluation
         // silently returning no configuration-file toolsets.
         public void ToolsetDefinitionLocationsIsConfigurationThrowsWhenFeatureDisabled()
         {
-            const string SwitchName = "Microsoft.Build.EnableConfigurationFileToolsets";
-            bool switchWasSet = AppContext.TryGetSwitch(SwitchName, out bool originalValue);
-            try
-            {
-                AppContext.SetSwitch(SwitchName, false);
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetAppContextSwitch("Microsoft.Build.EnableConfigurationFileToolsets", false);
 
-                Should.Throw<ArgumentException>(() => new ProjectCollection(ToolsetDefinitionLocations.ConfigurationFile));
-            }
-            finally
-            {
-                // The switch defaults to true when unset, so restore that effective default if it was not set before.
-                AppContext.SetSwitch(SwitchName, !switchWasSet || originalValue);
-            }
+            Should.Throw<ArgumentException>(() => new ProjectCollection(ToolsetDefinitionLocations.ConfigurationFile));
         }
     }
 }

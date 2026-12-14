@@ -108,8 +108,9 @@
        used, but SDK properties such as $(NetCoreSdkRoot) cannot. The .NET Framework registration therefore lives in Microsoft.Common.CurrentVersion.targets,
        which is evaluated per project. -->
   <UsingTask TaskName="Microsoft.Build.Tasks.TarDirectory"                          AssemblyName="Microsoft.Build.Tasks.Core, Version=15.1.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a" Condition="'$(MSBuildRuntimeType)' == 'Core'" />
-  <!-- Untar relies on System.Formats.Tar, which is only available on .NET (not .NET Framework), so it is compiled only into the .NETCoreApp tasks assembly.
+  <!-- TarFiles and Untar rely on System.Formats.Tar, which is only available on .NET (not .NET Framework), so they are compiled only into the .NETCoreApp tasks assembly.
        See the note above TarDirectory for why only the Core registration lives here. -->
+  <UsingTask TaskName="Microsoft.Build.Tasks.TarFiles"                              AssemblyName="Microsoft.Build.Tasks.Core, Version=15.1.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a" Condition="'$(MSBuildRuntimeType)' == 'Core'" />
   <UsingTask TaskName="Microsoft.Build.Tasks.Untar"                                 AssemblyName="Microsoft.Build.Tasks.Core, Version=15.1.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a" Condition="'$(MSBuildRuntimeType)' == 'Core'" />
 
   <!--
