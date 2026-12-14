@@ -1,4 +1,4 @@
-name: "Maestro Stage 2 Fixer Dispatcher & Proof-Linked Reporter"
+name: "Maestro Stage 2 Analyzer Dispatcher & Flaky-Rerun Reporter"
 
 on:
   check_run:
@@ -11,6 +11,20 @@ on:
         description: "Optional single PR number to inspect (blank = sweep all open Maestro PRs)"
         required: false
         type: string
+      fork_test_mode:
+        description: "Fork-only: allow running Stage 2 dispatcher on mock darc-* PRs in a fork"
+        required: false
+        type: boolean
+        default: false
+      source_build_id:
+        description: "Fork-only: optional public dotnet/msbuild AzDO build ID for Get-MaestroPrFailures"
+        required: false
+        type: string
+      target_check_name:
+        description: "Fork-only: check run name to observe/rerequest (default: msbuild-pr)"
+        required: false
+        type: string
+        default: "msbuild-pr"
 
 permissions:
   actions: write
@@ -27,7 +41,7 @@ concurrency:
 jobs:
   dispatch:
     if: >-
-      !github.event.repository.fork &&
+      (!github.event.repository.fork || (github.event_name == 'workflow_dispatch' && inputs.fork_test_mode == true)) &&
       vars.MAESTRO_AUTOMATION_MODE != 'off' &&
       (
         github.event_name != 'check_run' ||
@@ -45,13 +59,16 @@ jobs:
             .github/maestro-branches.json
           sparse-checkout-cone-mode: false
 
-      - name: Run serialized Tier 2 dispatch, agent flaky rerequests, and deterministic @dotnet/kitten reporting
+      - name: Run serialized Tier 2 dispatch, agent flaky rerequests, and post-rerun completion reporting
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           AUTOMATION_MODE: ${{ vars.MAESTRO_AUTOMATION_MODE || 'live' }}
           FILTER_PR: ${{ inputs.pr_number || '' }}
+          FORK_TEST: ${{ github.event.repository.fork && inputs.fork_test_mode == true }}
+          SOURCE_BUILD_ID: ${{ inputs.source_build_id || '' }}
+          TARGET_CHECK_NAME: ${{ (github.event.repository.fork && inputs.fork_test_mode == true && inputs.target_check_name) || 'msbuild-pr' }}
         run: |
           Set-StrictMode -Version Latest
           $ErrorActionPreference = 'Stop'
@@ -59,7 +76,8 @@ jobs:
 
           Import-Module ./.github/workflows/scripts/MaestroAutomationCommon.psm1 -Force
 
-          $branchesCfg       = Get-Content ./.github/maestro-branches.json -Raw | ConvertFrom-Json
+          $isForkTest        = ($env:FORK_TEST -eq 'true')
+          $checkName         = if ([string]::IsNullOrWhiteSpace($env:TARGET_CHECK_NAME)) { 'msbuild-pr' } else { $env:TARGET_CHECK_NAME }
           $maxGlobalActive   = 3
           $maxAttemptsPerSha = 2
           $maxAttempts14d    = 2
@@ -70,14 +88,14 @@ jobs:
             catch { return @() }
           }
 
-          $advisorRuns = @(Get-Runs 'maestro-pr-advisor.agent.lock.yml')
-          $fixerRuns   = @(Get-Runs 'maestro-pr-fixer.agent.lock.yml')
-          $activeCount = @(@($advisorRuns + $fixerRuns) | Where-Object { $_.status -in @('queued', 'in_progress', 'waiting', 'pending') }).Count
+          $advisorRuns  = @(Get-Runs 'maestro-pr-advisor.agent.lock.yml')
+          $analyzerRuns = @(Get-Runs 'maestro-pr-analyzer.agent.lock.yml')
+          $activeCount  = @(@($advisorRuns + $analyzerRuns) | Where-Object { $_.status -in @('queued', 'in_progress', 'waiting', 'pending') }).Count
           Write-Output "Active Maestro LLM runs: $activeCount / $maxGlobalActive"
 
           $openPrs = @(Invoke-GhApiPagedJson -Endpoint "repos/$($env:REPO)/pulls?state=open" -MaxPages 5 | Where-Object {
-            -not $_.draft -and
-            $_.user.login -eq 'dotnet-maestro[bot]' -and
+            ($isForkTest -or -not $_.draft) -and
+            ($isForkTest -or $_.user.login -eq 'dotnet-maestro[bot]') -and
             $null -ne $_.head.repo -and $_.head.repo.full_name -eq $env:REPO -and
             $_.head.ref -match '^darc-' -and
             ($env:FILTER_PR -eq '' -or $_.number -eq [int]$env:FILTER_PR)
@@ -98,19 +116,84 @@ jobs:
             foreach ($r in $reviews) { if ($r.state -in @('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED')) { $latestRev[$r.user.login] = $r.state } }
             if (@($latestRev.Values | Where-Object { $_ -eq 'CHANGES_REQUESTED' }).Count -gt 0) { continue }
 
-            $prov = Get-MaestroBranchProvenance -Repository $env:REPO -HeadRef $headRef -ExpectedHeadSha $headSha
+            $prov = if ($isForkTest) {
+              [pscustomobject]@{ status = 'pure_maestro'; last_actor = $pr.user.login; fixer_shas = @() }
+            } else {
+              Get-MaestroBranchProvenance -Repository $env:REPO -HeadRef $headRef -ExpectedHeadSha $headSha
+            }
             if ($prov.status -notin @('pure_maestro', 'ai_modified')) { continue }
 
             $comments  = @(Invoke-GhApiPagedJson -Endpoint "repos/$($env:REPO)/issues/$prNum/comments" -MaxPages 20)
             $checkRuns = @((Invoke-GhApiJson "repos/$($env:REPO)/commits/$headSha/check-runs?per_page=100").check_runs)
-            $msPr = $checkRuns | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq 9426) } | Sort-Object completed_at -Descending | Select-Object -First 1
+            $msPr = $checkRuns | Where-Object {
+              $_.name -eq $checkName -and ($isForkTest -or $_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq 9426)
+            } | Sort-Object completed_at -Descending | Select-Object -First 1
             if ($null -eq $msPr -or $msPr.status -ne 'completed') { continue }
 
-            $buildId = if ($msPr.details_url -match 'buildId=(\d+)') { $Matches[1] } else { '' }
+            $buildId       = if ($msPr.details_url -match 'buildId=(\d+)') { $Matches[1] } elseif ($isForkTest -and -not [string]::IsNullOrWhiteSpace($env:SOURCE_BUILD_ID)) { $env:SOURCE_BUILD_ID } else { '' }
+            $currentRunKey = if ($msPr.details_url -match 'buildId=(\d+)') { $Matches[1] } else { "$($msPr.id)@$($msPr.completed_at)" }
+            $runLink       = if ($msPr.details_url) { $msPr.details_url } else { $msPr.html_url }
 
-            # Helper: find latest verified Fixer analysis comment (verified strictly via last gh-aw footer run_id).
-            $latestFixerComment = $null
-            $latestFixerData    = $null
+            # --- ROUTE 1: Post-Flaky-Rerun Completion Reporter (wait for rerun to complete, then report if it helped) ---
+            $priorAgentRetry = $null
+            foreach ($c in ($comments | Sort-Object id -Descending)) {
+              if ($c.user.login -ne 'github-actions[bot]') { continue }
+              if ($c.body -match '```json\s*(\{[\s\S]*?"flaky_rerequest_sha"[\s\S]*?\})\s*```') {
+                try {
+                  $d = $Matches[1] | ConvertFrom-Json
+                  if ($d.flaky_rerequest_sha -eq $headSha -and $d.kind -eq 'agent_flaky') {
+                    $priorAgentRetry = $d; break
+                  }
+                } catch {}
+              }
+            }
+            if ($null -ne $priorAgentRetry) {
+              $prevRunKey = if ($msPr.details_url -match 'buildId=(\d+)') {
+                [string]$priorAgentRetry.build_id
+              } elseif ($priorAgentRetry.PSObject.Properties['check_run_key'] -and $priorAgentRetry.check_run_key) {
+                [string]$priorAgentRetry.check_run_key
+              } else {
+                [string]$priorAgentRetry.build_id
+              }
+              if ($currentRunKey -ne $prevRunKey) {
+                $alreadyReported = @($comments | Where-Object {
+                  $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"agent_flaky_reported_id"' -and $_.body -match [regex]::Escape($currentRunKey)
+                }).Count -gt 0
+                if (-not $alreadyReported) {
+                  $diagUrl = if ($priorAgentRetry.PSObject.Properties['analysis_url'] -and $priorAgentRetry.analysis_url -match '^https://github\.com/') { $priorAgentRetry.analysis_url } else { '' }
+                  $diagRef = if ($diagUrl) { " ([original diagnosis]($diagUrl))" } else { '' }
+                  $outcome = if ($msPr.conclusion -eq 'success') { 'succeeded' } else { 'failed' }
+                  $mData = [ordered]@{
+                    agent_flaky_reported_id = $currentRunKey
+                    prev_id                 = $prevRunKey
+                    head_sha                = $headSha
+                    outcome                 = $outcome
+                  }
+                  if ($outcome -ne 'succeeded') { $mData.tier2_escalated_sha = $headSha }
+                  $mJson = $mData | ConvertTo-Json -Compress
+                  $rMsg = if ($msPr.conclusion -eq 'success') {
+                    "Re-requested [``$checkName`` (#$currentRunKey)]($runLink) **succeeded** on ``$($headSha.Substring(0,8))`` — the single rerun resolved the flaky failure$diagRef. **Human review and approval required.**"
+                  } else {
+                    "@dotnet/kitten Re-requested [``$checkName`` (#$currentRunKey)]($runLink) **still failed** (``$($msPr.conclusion)``) on ``$($headSha.Substring(0,8))`` — the single flaky rerun did **not** resolve the failure$diagRef. **Human investigation required.**"
+                  }
+                  $rBody = "$rMsg`n`n<details><summary>Structured data</summary>`n`n``````json`n$mJson`n```````n`n</details>"
+                  if ($env:AUTOMATION_MODE -eq 'shadow' -and -not $isForkTest) {
+                    Write-Output "[SHADOW] Would post agent flaky rerun outcome on PR #${prNum}:`n$rBody"
+                  } else {
+                    $rf = Join-Path $env:RUNNER_TEMP "agent-flaky-outcome-$prNum.md"
+                    $rBody | Set-Content -Path $rf -Encoding utf8
+                    gh pr comment $prNum --repo $env:REPO --body-file $rf
+                  }
+                }
+                continue
+              }
+            }
+
+            if ($msPr.conclusion -notin @('failure', 'timed_out')) { continue }
+
+            # Helper: find latest verified Analyzer comment (verified strictly via last gh-aw footer run_id).
+            $latestAnalyzerComment = $null
+            $latestAnalyzerData    = $null
             foreach ($c in ($comments | Sort-Object id -Descending)) {
               if ($c.user.login -ne 'github-actions[bot]') { continue }
               $runLinks = @([regex]::Matches($c.body, "https://github\.com/$([regex]::Escape($env:REPO))/actions/runs/(\d+)"))
@@ -118,86 +201,59 @@ jobs:
               $lastRunId = $runLinks[-1].Groups[1].Value
               try {
                 $run = Invoke-GhApiJson "repos/$($env:REPO)/actions/runs/$lastRunId"
-                if ($run.path -eq '.github/workflows/maestro-pr-fixer.agent.lock.yml' -and $run.display_title -match "^maestro-fix #$prNum ") {
-                  $latestFixerComment = $c
+                if ($run.path -eq '.github/workflows/maestro-pr-analyzer.agent.lock.yml' -and $run.display_title -match "^maestro-analyze #$prNum ") {
+                  $latestAnalyzerComment = $c
                   if ($c.body -match '```json\s*(\{[\s\S]*?"action"[\s\S]*?\})\s*```') {
-                    $latestFixerData = $Matches[1] | ConvertFrom-Json
+                    $latestAnalyzerData = $Matches[1] | ConvertFrom-Json
                   }
                   break
                 }
               } catch {}
             }
 
-            # --- ROUTE 1: Green + AI-Modified (Tier 2 Fixer pushed) -> Deterministic @dotnet/kitten Reporter ---
-            if ($msPr.conclusion -eq 'success' -and $prov.status -eq 'ai_modified' -and $null -ne $latestFixerData -and $latestFixerData.action -eq 'fix_pushed') {
-              $alreadyReported = @($comments | Where-Object { $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"tier2_reported_sha"' -and $_.body -match [regex]::Escape($headSha) }).Count -gt 0
-              if ($alreadyReported) { continue }
-
-              $fixerSha  = $prov.fixer_shas[-1]
-              $commitUrl = "https://github.com/$($env:REPO)/pull/$prNum/commits/$fixerSha"
-              $cat       = if ($latestFixerData.category -match '^[B-I]$') { $latestFixerData.category } else { 'Tier 2' }
-              $precs     = if ($latestFixerData.PSObject.Properties['precedent_prs']) { @($latestFixerData.precedent_prs | Where-Object { $_ -match '^#[0-9]+$' }) } else { @() }
-              $precNote  = if ($precs.Count -gt 0) { " (precedents: $($precs -join ', '))" } else { '' }
-              $repMarker = (@{ tier2_reported_sha = $headSha; pushed_sha = $fixerSha; build_id = $buildId } | ConvertTo-Json -Compress)
-
-              $lines = New-Object System.Collections.Generic.List[string]
-              $lines.Add("@dotnet/kitten Automated fix applied (Category ``$cat``) and ``msbuild-pr`` is green. **Human review and approval required.**")
-              $lines.Add('')
-              if ($latestFixerData.PSObject.Properties['failing_log_url'] -and $latestFixerData.failing_log_url -match '^https://dev\.azure\.com/dnceng-public/') {
-                $lines.Add("- **Failing CI:** [original ``msbuild-pr`` log]($($latestFixerData.failing_log_url))")
-              } elseif ($latestFixerData.error_hash -match '^conflict:') {
-                $lines.Add("- **Trigger:** Merge conflict detected against ``$baseRef``")
-              }
-              $lines.Add("- **Change:** [commit ``$($fixerSha.Substring(0,8))``]($commitUrl)$precNote")
-              $lines.Add("- **Analysis:** [diagnosis & reasoning]($($latestFixerComment.html_url))")
-              $lines.Add("- **Verification:** [``msbuild-pr`` build #$buildId]($($msPr.details_url)) succeeded on ``$($headSha.Substring(0,8))``.")
-              if ($headSha -ne $fixerSha) {
-                $lines.Add("- **Note:** Maestro appended newer commit(s) after ``$($fixerSha.Substring(0,8))``; ``msbuild-pr`` passed on ``$($headSha.Substring(0,8))``.")
-              }
-              $lines.Add("`n<details><summary>Structured data</summary>`n`n``````json`n$repMarker`n```````n`n</details>")
-
-              if ($env:AUTOMATION_MODE -eq 'shadow') {
-                Write-Output "[SHADOW] Would post Tier 2 report on PR #${prNum}:`n$($lines -join "`n")"
-              } else {
-                $rf = Join-Path $env:RUNNER_TEMP "tier2-report-$prNum.md"
-                ($lines -join "`n") | Set-Content -Path $rf -Encoding utf8
-                gh pr comment $prNum --repo $env:REPO --body-file $rf
-              }
-              continue
-            }
-
-            if ($msPr.conclusion -notin @('failure', 'timed_out')) { continue }
-
-            # --- ROUTE 2: Act on agent-decided flaky rerun (max 1/SHA) or escalation ping ---
-            if ($null -ne $latestFixerData -and $latestFixerData.maestro_base_sha -eq $headSha) {
-              if ($latestFixerData.action -eq 'rerequest_flaky') {
+            # --- ROUTE 2: Act on Analyzer verdict for this headSha (execute flaky rerun once; avoid re-dispatching analyzed failures) ---
+            if ($null -ne $latestAnalyzerData -and $latestAnalyzerData.maestro_base_sha -eq $headSha) {
+              if ($latestAnalyzerData.action -eq 'rerequest_flaky') {
                 $alreadyRetried = @($comments | Where-Object { $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"flaky_rerequest_sha"' -and $_.body -match [regex]::Escape($headSha) }).Count -gt 0
-                if (-not $alreadyRetried -and $env:AUTOMATION_MODE -ne 'shadow') {
+                if (-not $alreadyRetried) {
                   $suiteId = $msPr.check_suite.id
-                  gh api -X POST "repos/$($env:REPO)/check-suites/$suiteId/rerequest"
-                  $rData = (@{ flaky_rerequest_sha = $headSha; build_id = $buildId; suite_id = [long]$suiteId; kind = 'agent_flaky' } | ConvertTo-Json -Compress)
-                  $rb = "Re-requested ``msbuild-pr`` once after [diagnosis]($($latestFixerComment.html_url)) identified an unrelated flaky failure.`n`n<details><summary>Structured data</summary>`n`n``````json`n$rData`n```````n`n</details>"
-                  $rf = Join-Path $env:RUNNER_TEMP "agent-flaky-$prNum.md"
-                  $rb | Set-Content -Path $rf -Encoding utf8
-                  gh pr comment $prNum --repo $env:REPO --body-file $rf
+                  if ($env:AUTOMATION_MODE -eq 'shadow' -and -not $isForkTest) {
+                    Write-Output "[SHADOW] Would rerequest check suite $suiteId for PR #$prNum based on Analyzer comment $($latestAnalyzerComment.html_url)"
+                  } else {
+                    gh api -X POST "repos/$($env:REPO)/check-suites/$suiteId/rerequest"
+                    $rData = (@{
+                      flaky_rerequest_sha = $headSha
+                      build_id            = $buildId
+                      check_run_key       = $currentRunKey
+                      suite_id            = [long]$suiteId
+                      kind                = 'agent_flaky'
+                      analysis_url        = $latestAnalyzerComment.html_url
+                    } | ConvertTo-Json -Compress)
+                    $rb = "Re-requested ``$checkName`` once after [diagnosis]($($latestAnalyzerComment.html_url)) identified an unrelated flaky failure. Will report the outcome once the rerun completes.`n`n<details><summary>Structured data</summary>`n`n``````json`n$rData`n```````n`n</details>"
+                    $rf = Join-Path $env:RUNNER_TEMP "agent-flaky-$prNum.md"
+                    $rb | Set-Content -Path $rf -Encoding utf8
+                    gh pr comment $prNum --repo $env:REPO --body-file $rf
+                  }
                 }
                 continue
               }
-              if ($latestFixerData.action -eq 'escalated') {
-                $alreadyPinged = @($comments | Where-Object { $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"tier2_escalated_sha"' -and $_.body -match [regex]::Escape($headSha) }).Count -gt 0
-                if (-not $alreadyPinged -and $env:AUTOMATION_MODE -ne 'shadow') {
-                  $eData = (@{ tier2_escalated_sha = $headSha; error_hash = $latestFixerData.error_hash } | ConvertTo-Json -Compress)
-                  $eb = "@dotnet/kitten Automated fix skipped for Category ``$($latestFixerData.category)`` (requires human review).`n`n- **Diagnosis:** [root-cause analysis]($($latestFixerComment.html_url))`n- **Failing CI:** [``msbuild-pr`` build #$buildId]($($msPr.details_url))`n`n<details><summary>Structured data</summary>`n`n``````json`n$eData`n```````n`n</details>"
-                  $ef = Join-Path $env:RUNNER_TEMP "tier2-esc-$prNum.md"
-                  $eb | Set-Content -Path $ef -Encoding utf8
-                  gh pr comment $prNum --repo $env:REPO --body-file $ef
-                }
+              if ($latestAnalyzerData.action -in @('suggest_fix', 'escalated')) {
+                Write-Output "PR #${prNum}: already analyzed for $headSha (action=$($latestAnalyzerData.action)); skipping."
                 continue
               }
             }
 
-            # --- ROUTE 3: Dispatch Tier 2 Fixer (respecting Tier 1 precedence & attempt caps) ---
-            $failJson = & ./.github/workflows/scripts/Get-MaestroPrFailures.ps1 -Repository $env:REPO -PrNumber $prNum -BuildId $buildId -Normalize | ConvertFrom-Json
+            # --- ROUTE 3: Dispatch Read-Only Stage 2 Analyzer (respecting Tier 1 precedence & caps) ---
+            $failParams = @{
+              Repository = $env:REPO
+              PrNumber   = $prNum
+              BuildId    = $buildId
+              Normalize  = $true
+            }
+            if ($isForkTest -and -not [string]::IsNullOrWhiteSpace($env:SOURCE_BUILD_ID)) {
+              $failParams.AllowHistoricalReplay = $true
+            }
+            $failJson = & ./.github/workflows/scripts/Get-MaestroPrFailures.ps1 @failParams | ConvertFrom-Json
             if ($failJson.version_bump_only) {
               Write-Output "PR #${prNum}: deferring to Stage 1 deterministic Tier 1 version bumper."
               continue
@@ -205,19 +261,19 @@ jobs:
 
             $cutoff24h = (Get-Date).ToUniversalTime().AddHours(-24)
             $cutoff14d = (Get-Date).ToUniversalTime().AddDays(-14)
-            $dispatches24h = @($fixerRuns | Where-Object { $_.display_title -match "^maestro-fix #$prNum " -and ([DateTime]$_.created_at).ToUniversalTime() -ge $cutoff24h }).Count
+            $dispatches24h = @($analyzerRuns | Where-Object { $_.display_title -match "^maestro-analyze #$prNum " -and ([DateTime]$_.created_at).ToUniversalTime() -ge $cutoff24h }).Count
             if ($dispatches24h -ge $maxDispatches24h) { continue }
 
             $errHash = [string]$failJson.error_hash
-            $shaAttempts    = @($fixerRuns | Where-Object { $_.display_title -match "^maestro-fix #$prNum .* m=$headSha " }).Count
-            $errAttempts14d = @($fixerRuns | Where-Object { $_.display_title -match "^maestro-fix #\d+ $([regex]::Escape($baseRef)) $([regex]::Escape($upstream)) .* e=$([regex]::Escape($errHash)) " -and ([DateTime]$_.created_at).ToUniversalTime() -ge $cutoff14d }).Count
+            $shaAttempts    = @($analyzerRuns | Where-Object { $_.display_title -match "^maestro-analyze #$prNum .* m=$headSha " }).Count
+            $errAttempts14d = @($analyzerRuns | Where-Object { $_.display_title -match "^maestro-analyze #\d+ $([regex]::Escape($baseRef)) $([regex]::Escape($upstream)) .* e=$([regex]::Escape($errHash)) " -and ([DateTime]$_.created_at).ToUniversalTime() -ge $cutoff14d }).Count
 
             if ($shaAttempts -ge $maxAttemptsPerSha -or $errAttempts14d -ge $maxAttempts14d) {
               $alreadyCapPinged = @($comments | Where-Object { $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"tier2_escalated_sha"' -and $_.body -match [regex]::Escape($headSha) }).Count -gt 0
-              if (-not $alreadyCapPinged -and $env:AUTOMATION_MODE -ne 'shadow') {
+              if (-not $alreadyCapPinged -and ($env:AUTOMATION_MODE -ne 'shadow' -or $isForkTest)) {
                 $failUrl = if ($failJson.failed_jobs.Count -gt 0) { $failJson.failed_jobs[0].log_url } else { $failJson.build_url }
                 $eData = (@{ tier2_escalated_sha = $headSha; error_hash = $errHash } | ConvertTo-Json -Compress)
-                $eb = "@dotnet/kitten Automated remediation exhausted retry caps for error ``$errHash``. **Human investigation required.**`n`n- **Failing CI:** [``msbuild-pr`` build #$buildId]($failUrl)`n`n<details><summary>Structured data</summary>`n`n``````json`n$eData`n```````n`n</details>"
+                $eb = "@dotnet/kitten Automated failure analysis reached its retry cap for error ``$errHash``. **Human investigation required.**`n`n- **Failing CI:** [``$checkName`` build #$buildId]($failUrl)`n`n<details><summary>Structured data</summary>`n`n``````json`n$eData`n```````n`n</details>"
                 $ef = Join-Path $env:RUNNER_TEMP "cap-esc-$prNum.md"
                 $eb | Set-Content -Path $ef -Encoding utf8
                 gh pr comment $prNum --repo $env:REPO --body-file $ef
@@ -226,21 +282,31 @@ jobs:
             }
 
             if ($activeCount -ge $maxGlobalActive) {
-              Write-Output "Global LLM cap reached ($activeCount/$maxGlobalActive); deferring Fixer for PR #$prNum."
+              Write-Output "Global LLM cap reached ($activeCount/$maxGlobalActive); deferring Analyzer for PR #$prNum."
               continue
             }
 
             $nextAttempt = $shaAttempts + 1
-            Write-Output "Dispatching Stage 2 Fixer for PR #$prNum ($baseRef $upstream err=$errHash attempt=$nextAttempt)"
-            gh workflow run maestro-pr-fixer.agent.lock.yml --repo $env:REPO `
-              -f pr_number="$prNum" `
-              -f expected_head_sha="$headSha" `
-              -f maestro_base_sha="$headSha" `
-              -f head_ref="$headRef" `
-              -f base_ref="$baseRef" `
-              -f upstream="$upstream" `
-              -f error_hash="$errHash" `
-              -f attempt_number="$nextAttempt"
+            Write-Output "Dispatching Stage 2 Analyzer for PR #$prNum ($baseRef $upstream err=$errHash attempt=$nextAttempt)"
+            $dispatchArgs = @(
+              'workflow', 'run', 'maestro-pr-analyzer.agent.lock.yml',
+              '--repo', $env:REPO,
+              '-f', "pr_number=$prNum",
+              '-f', "expected_head_sha=$headSha",
+              '-f', "maestro_base_sha=$headSha",
+              '-f', "head_ref=$headRef",
+              '-f', "base_ref=$baseRef",
+              '-f', "upstream=$upstream",
+              '-f', "error_hash=$errHash",
+              '-f', "attempt_number=$nextAttempt"
+            )
+            if ($isForkTest) {
+              $dispatchArgs += @('-f', 'fork_test_mode=true')
+              if (-not [string]::IsNullOrWhiteSpace($env:SOURCE_BUILD_ID)) {
+                $dispatchArgs += @('-f', "source_build_id=$($env:SOURCE_BUILD_ID)")
+              }
+            }
+            & gh @dispatchArgs
             $activeCount++
           }
           exit 0

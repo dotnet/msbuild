@@ -18,7 +18,7 @@ tools:
           head_sha: { type: string }
           error_hash: { type: string }
           category: { type: string, enum: [A, B, C, D, E, F, G, H, I, HOLD, CLEAN] }
-          action: { type: string, enum: [ready_labeled, hold_flagged, fix_pushed, escalated, curated] }
+          action: { type: string, enum: [ready_labeled, hold_flagged, fix_suggested, flaky_rerequested, fix_pushed, escalated, curated] }
           blocking_ref: { type: string }
           proof_urls:
             type: array
