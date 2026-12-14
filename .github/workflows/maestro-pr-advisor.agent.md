@@ -1,9 +1,9 @@
 ---
 name: "Maestro PR Readiness & Hold Advisor"
-description: "Hourly (and manually dispatchable) read-only advisor that runs deterministic and semantic hold checks on green pure-Maestro PRs across main and vs*, posting a concise proof-linked comment (tagging only @dotnet/kitten on holds). Never approves PRs, never pushes code, and uses no custom labels."
+run-name: "maestro-advise #${{ inputs.pr_number || 'auto' }}"
+description: "Event-driven (and manually dispatchable) read-only advisor dispatched by maestro-pr-dispatcher when msbuild-pr turns green on pure-Maestro PRs across main and vs*, posting a concise proof-linked comment (tagging only @dotnet/kitten on holds). Never approves PRs, never pushes code, and uses no custom labels."
 
 on:
-  schedule: hourly
   workflow_dispatch:
     inputs:
       pr_number:
@@ -19,6 +19,7 @@ on:
         required: false
         type: boolean
         default: false
+  bots: ["github-actions[bot]"]
   permissions:
     contents: read
     pull-requests: read
@@ -51,12 +52,12 @@ on:
         if ($env:REPLAY_IGNORE -eq 'true') { $p.IgnoreBlockingLabelsForReplay = $true }
         & ./.maestro-trusted/.github/workflows/scripts/Test-MaestroCleanChecks.ps1 @p
 
-if: ${{ (github.event_name == 'workflow_dispatch' || !github.event.repository.fork) && needs.pre_activation.outputs.select_result == 'success' }}
+if: ${{ needs.pre_activation.outputs.select_result == 'success' }}
 
-# Shared group serializes scheduled and manual runs so they cannot double-comment the same PR/SHA.
+# Serialize per PR so concurrent dispatches cannot double-comment the same PR/SHA.
 concurrency:
-  group: "maestro-advisor"
-  job-discriminator: ${{ github.run_id }}
+  group: "maestro-advisor-pr-${{ inputs.pr_number || 'auto' }}"
+  job-discriminator: ${{ inputs.pr_number || github.run_id }}
   cancel-in-progress: false
 
 permissions:

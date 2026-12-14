@@ -1,10 +1,11 @@
-name: "Maestro Stage 2 Analyzer Dispatcher & Flaky-Rerun Reporter"
+name: "Maestro PR Dispatcher & Flaky-Rerun Reporter"
 
 on:
   check_run:
     types: [completed]
   schedule:
-    - cron: "37 * * * *"
+    # Lightweight fallback sweep (zero LLM cost when idle) catches PRs unblocked after a holding PR or lockdown closes.
+    - cron: "37 */6 * * *"
   workflow_dispatch:
     inputs:
       pr_number:
@@ -59,7 +60,7 @@ jobs:
             .github/maestro-branches.json
           sparse-checkout-cone-mode: false
 
-      - name: Run serialized Tier 2 dispatch, agent flaky rerequests, and post-rerun completion reporting
+      - name: Run serialized Advisor/Analyzer dispatch, agent flaky rerequests, and post-rerun completion reporting
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -187,6 +188,34 @@ jobs:
                 }
                 continue
               }
+            }
+
+            # --- ROUTE 1b: Green pure-Maestro PR -> Event-driven Stage 1 Advisor dispatch (zero polling delay) ---
+            if ($msPr.conclusion -eq 'success' -and $prov.status -eq 'pure_maestro') {
+              $alreadyRunningAdvisor = @($advisorRuns | Where-Object {
+                $_.display_title -match "^maestro-advise #$prNum\b" -and $_.status -in @('queued', 'in_progress', 'waiting', 'pending')
+              }).Count -gt 0
+              if ($alreadyRunningAdvisor) {
+                Write-Output "PR #${prNum}: Advisor run already active; skipping."
+                continue
+              }
+              $isAdvEligible = $false
+              try {
+                & ./.github/workflows/scripts/Test-MaestroCleanChecks.ps1 -Repository $env:REPO -PrNumber $prNum -CheckCandidateOnly | Out-Null
+                $isAdvEligible = $true
+              } catch {
+                $isAdvEligible = $false
+              }
+              if ($isAdvEligible) {
+                if ($activeCount -ge $maxGlobalActive) {
+                  Write-Output "Global LLM cap reached ($activeCount/$maxGlobalActive); deferring Advisor for PR #$prNum."
+                  continue
+                }
+                Write-Output "Dispatching Stage 1 Advisor for green PR #$prNum ($baseRef $upstream @ $($headSha.Substring(0,8)))"
+                & gh workflow run maestro-pr-advisor.agent.lock.yml --repo $env:REPO -f "pr_number=$prNum"
+                $activeCount++
+              }
+              continue
             }
 
             if ($msPr.conclusion -notin @('failure', 'timed_out')) { continue }

@@ -42,13 +42,21 @@ try {
         if ($wfText -match 'sqlite3:\*') { throw 'Agent should read pre-exported ledger-state.json rather than invoking sqlite3' }
     }
 
-    Assert-Test 'Dispatcher inline PowerShell parses with zero AST errors' {
+    Assert-Test 'Advisor workflow is event-driven (no hourly schedule) and allows github-actions[bot] dispatch' {
+        $advText = Get-Content (Join-Path $repoRoot '.github' 'workflows' 'maestro-pr-advisor.agent.md') -Raw
+        if ($advText -match '(?m)^\s*schedule\s*:') { throw 'Advisor should be event-driven via dispatcher, not scheduled' }
+        if ($advText -notmatch 'github-actions\[bot\]') { throw 'Advisor must allow github-actions[bot] dispatch' }
+    }
+
+    Assert-Test 'Dispatcher inline PowerShell parses with zero AST errors and routes both Advisor and Analyzer' {
         $dispYaml = Get-Content (Join-Path $repoRoot '.github' 'workflows' 'maestro-pr-dispatcher.yml') -Raw
         if ($dispYaml -notmatch '(?s)run: \|\r?\n(.*)') { throw 'Missing run block in dispatcher YAML' }
         $body = ($Matches[1] -split '\r?\n' | ForEach-Object { $_ -replace '^          ', '' }) -join "`n"
         $tok = $null; $errs = $null
         [System.Management.Automation.Language.Parser]::ParseInput($body, [ref]$tok, [ref]$errs) | Out-Null
         if ($errs.Count -gt 0) { throw "Dispatcher PS AST errors: $($errs | Out-String)" }
+        if ($body -notmatch 'maestro-pr-advisor\.agent\.lock\.yml') { throw 'Dispatcher missing Advisor dispatch' }
+        if ($body -notmatch 'maestro-pr-analyzer\.agent\.lock\.yml') { throw 'Dispatcher missing Analyzer dispatch' }
     }
 
     $precScript  = Join-Path $scriptsDir 'Find-MaestroPrecedents.ps1'

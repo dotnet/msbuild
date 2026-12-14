@@ -13,11 +13,11 @@
 
 | 2024–2026 Outcome (N = 742) | Count | Share | Automation Path |
 |---|---:|---:|---|
-| Clean merge, zero human commits (`main`: 276, `vs*`: 31) | 307 | 41.4% | **PR 1 (Stage 1) — Readiness & Hold Advisor** (`maestro-ai-ready` or `HOLD`) |
-| Servicing `VersionPrefix` bump only (+ optional base merge) | 258 | 34.8% | **PR 1 (Stage 1) — Deterministic Tier 1 Bumper** (zero LLM) |
-| Base branch merge / conflict sync only | 37 | 5.0% | **PR 2 (Stage 2) — Conflict diagnosis & escalation** |
-| Substantive manual fix commit(s), merged (92 PRs all-time) | 51 | 6.9% | **PR 2 (Stage 2) — Comment-only Failure Analyzer** (`binlog-mcp` + suggested diff) |
-| Closed unmerged (strategic holds, reverts, retired branches, VMR bugs) | 80 | 10.8% | **PR 1 (Stage 1) — Deterministic + Semantic Hold Advisor** |
+| Clean merge, zero human commits (`main`: 276, `vs*`: 31) | 307 | 41.4% | **Stage 1 — Readiness & Hold Advisor** (`CLEAR` or `HOLD`) |
+| Servicing `VersionPrefix` bump only (+ optional base merge) | 258 | 34.8% | **Stage 1 — Deterministic Tier 1 Bumper** (zero LLM) |
+| Base branch merge / conflict sync only | 37 | 5.0% | **Stage 2 — Conflict diagnosis & escalation** |
+| Substantive manual fix commit(s), merged (92 PRs all-time) | 51 | 6.9% | **Stage 2 — Comment-only Failure Analyzer** (`binlog-mcp` + suggested diff) |
+| Closed unmerged (strategic holds, reverts, retired branches, VMR bugs) | 80 | 10.8% | **Stage 1 — Deterministic + Semantic Hold Advisor** |
 | Open at snapshot (3 labeled `do-not-merge`: `#15720`, `#15525`, `#15442`) | 9 | 1.2% | Replay & live testbed |
 
 **Policy boundary (non-negotiable):** Bot auto-approval is prohibited by policy (evaluated `dotnet/dotnet`'s `maestro-approver` in `dotnet/arcade-services` and ruled out on both policy and forward-flow-only technical grounds). **Human approval is always required on every Maestro PR.**
@@ -40,18 +40,19 @@ Seeded into `.github/skills/maestro-pr-triage/` (`SKILL.md`, `references/histori
 
 ```mermaid
 flowchart LR
-    subgraph PR1["PR 1 (Stage 1 — This PR: Advisor + Deterministic Tier 1 Actions, Zero Custom Labels)"]
-        A["maestro-pr-advisor.agent.md<br/>hourly + workflow_dispatch<br/>• on.steps zero-LLM candidate gate (per-SHA comment dedupe)<br/>• Test-MaestroCleanChecks.ps1 (7 deterministic holds)<br/>• Semantic hold agent (MEMBER/OWNER PRs only)<br/>• Live on dotnet/msbuild (staged on forks or mode=shadow)"]
+    subgraph PR1["Stage 1 — Readiness/Hold Advisor + Deterministic Tier 1 Actions (Zero Custom Labels)"]
+        A["maestro-pr-advisor.agent.md<br/>event-driven on msbuild-pr success (via Dispatcher)<br/>• on.steps zero-LLM candidate gate (per-SHA comment dedupe)<br/>• Test-MaestroCleanChecks.ps1 (deterministic holds)<br/>• Semantic hold agent (MEMBER/OWNER PRs only)<br/>• Live on dotnet/msbuild (staged on forks or mode=shadow)"]
         A -->|CLEAR| R["Concise status comment<br/>(no ping; human approves)"]
         A -->|HOLD| H["Proof-linked hold comment<br/>tagging only @dotnet/kitten"]
         T1["maestro-tier1-automation.yml (Zero LLM)<br/>• Byte-exact VersionPrefix bump (vs17.14/18.0/18.9)<br/>  via msbuild-maestro-fixer App -> reports CI result<br/>• 1x flaky/transient-infra check-suite rerequest<br/>  -> reports whether rerun resolved failure"]
     end
 
-    subgraph PR2["PR 2 (Stage 2 — Read-Only Failure Analyzer + binlog-mcp, Zero AI Pushes)"]
-        D["Serialized Dispatcher<br/>(Activity API provenance, normalized error_hash,<br/>attempt & 14d caps, global cap of 3 LLM runs)"]
+    subgraph PR2["Stage 2 — Unified Dispatcher + Read-Only Failure Analyzer (binlog-mcp, Zero AI Pushes)"]
+        D["maestro-pr-dispatcher.yml (check_run: completed + 6h fallback)<br/>• Routes green msbuild-pr -> Advisor<br/>• Routes failed msbuild-pr -> Analyzer (caps + Activity API)"]
         F["maestro-pr-analyzer.agent.md (Comment-Only)<br/>• binlog-mcp over hardened AzDO .binlog zips<br/>• case-catalog.jsonl + tools.ledger<br/>• Posts diagnosis + AzDO proof + suggested diff<br/>• Or recommends 1x flaky rerun (silent)"]
         Rep["Deterministic Rerun & Reporter<br/>• Executes 1x check-suite rerequest on flaky verdict<br/>• Wakes on check_run: completed<br/>• Reports whether rerun succeeded or still failed"]
-        D --> F --> Rep
+        D -->|success| A
+        D -->|failure| F --> Rep
     end
 ```
 
@@ -64,8 +65,10 @@ flowchart LR
 
 ---
 
-## 4. Incremental Delivery Plan (3 Focused PRs)
+## 4. Delivery Plan (2 Focused PRs)
 
-- **PR 1 (Stage 1 — current `#15779`):** Curated historical knowledge base (`.github/maestro-branches.json`, `.github/skills/maestro-pr-triage/`), `shared/maestro-copilot-auth.md`, `Test-MaestroCleanChecks.ps1`, `Invoke-MaestroVersionBump.ps1`, `Test-MaestroFlakyFailure.ps1` + tests, `maestro-pr-advisor.agent.{md,lock.yml}` (zero custom labels; comments tagging only `@dotnet/kitten` on holds), and `maestro-tier1-automation.yml` (deterministic Tier 1 servicing version bumps, single flaky-test / transient-infra check-suite rerequest, and post-CI completion reporting).
-- **PR 2 (Stage 2 — Read-Only Failure Analyzer & `binlog-mcp`):** Adds `Get-MaestroPrFailures.ps1` (hardened `.binlog` download + timeline/`.trx`), `Find-MaestroPrecedents.ps1`, `shared/maestro-ledger.md` (+ `agentics-maintenance.yml` compaction), `maestro-pr-analyzer.agent.{md,lock.yml}` (containerized `binlog-mcp`, comment-only diagnosis with suggested diffs — zero AI code pushes), and serialized Dispatcher + post-rerun completion Reporter.
-- **PR 3 (Stage 3 — Weekly History Curator):** Adds `maestro-history-curator.agent.{md,lock.yml}` to compare bot verdicts/fixes against actual human merges/overrides and open ≤1 human-reviewed PR/week updating `.github/skills/maestro-pr-triage/`.
+- **PR 1 (Stage 1 + Stage 2 — current `#15779`):**
+  - **Knowledge base & auth:** `.github/maestro-branches.json`, `.github/skills/maestro-pr-triage/`, `shared/maestro-copilot-auth.md`, `shared/maestro-ledger.md` (+ `agentics-maintenance.yml` weekly ledger compaction).
+  - **Stage 1 (Readiness Advisor + Deterministic Tier 1):** `Test-MaestroCleanChecks.ps1`, `Test-MaestroAdvisorOutput.ps1`, `Invoke-MaestroVersionBump.ps1`, `Test-MaestroFlakyFailure.ps1`, `maestro-pr-advisor.agent.{md,lock.yml}` (zero custom labels; comments tagging only `@dotnet/kitten` on holds), and `maestro-tier1-automation.yml` (deterministic Tier 1 servicing version bumps, single flaky-test / transient-infra check-suite rerequest, and post-CI completion reporting).
+  - **Stage 2 (Read-Only Failure Analyzer + Dispatcher/Reporter):** `MaestroAutomationCommon.psm1`, `Test-MaestroPrEligible.ps1`, `Get-MaestroPrFailures.ps1` (hardened ZIP64 `.binlog` download + timeline/`.trx`), `Find-MaestroPrecedents.ps1`, `maestro-pr-analyzer.agent.{md,lock.yml}` (containerized `binlog-mcp`, comment-only diagnosis with copy-pasteable suggested diffs — zero AI code pushes), and `maestro-pr-dispatcher.yml` (serialized capped dispatcher, agent flaky rerequest execution, and post-rerun completion reporting).
+- **PR 2 (Stage 3 — Follow-up Weekly History Curator):** Adds `maestro-history-curator.agent.{md,lock.yml}` to compare bot verdicts/suggestions against actual human merges/overrides and open ≤1 human-reviewed PR/week refining `.github/skills/maestro-pr-triage/`.
