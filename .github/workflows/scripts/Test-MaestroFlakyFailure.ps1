@@ -21,8 +21,12 @@ function Emit-NoRetry([string]$Kind, [string]$Reason) {
 }
 
 function Get-LegTokens([string]$Name) {
-    $n = $Name.ToLowerInvariant() -replace '[^a-z0-9]+', ' '
-    return @($n -split '\s+' | Where-Object { $_ -in @('windows', 'linux', 'mac', 'macos', 'core', 'full', 'release', 'multithreaded', 'source', 'build') } | Select-Object -Unique)
+    # Split camelCase artifact names (e.g. "CoreOnMac test logs", "FullOnWindows Release test logs")
+    $spaced = [regex]::Replace($Name, '(?<=[a-z0-9])(?=[A-Z])', ' ')
+    $n = $spaced.ToLowerInvariant() -replace '[^a-z0-9]+', ' '
+    return @($n -split '\s+' | ForEach-Object { if ($_ -eq 'mac') { 'macos' } else { $_ } } |
+        Where-Object { $_ -in @('windows', 'linux', 'macos', 'core', 'full', 'release', 'multithreaded', 'source', 'build') } |
+        Select-Object -Unique)
 }
 
 $adoApi = 'https://dev.azure.com/dnceng-public/public/_apis'
@@ -115,10 +119,7 @@ try {
         $matchingArt = $null
         foreach ($art in $testLogArtifacts) {
             $aTokens = Get-LegTokens ([string]$art.name -replace '(?i)\s*test logs\s*$', '')
-            # Normalize mac -> macos for token intersection
-            $normJ = @($jobTokens | ForEach-Object { if ($_ -eq 'mac') { 'macos' } else { $_ } })
-            $normA = @($aTokens   | ForEach-Object { if ($_ -eq 'mac') { 'macos' } else { $_ } })
-            $allIn = ($normA.Count -gt 0) -and (@($normA | Where-Object { $_ -notin $normJ }).Count -eq 0) -and (@($normJ | Where-Object { $_ -notin $normA }).Count -eq 0)
+            $allIn = ($aTokens.Count -gt 0) -and (@($aTokens | Where-Object { $_ -notin $jobTokens }).Count -eq 0) -and (@($jobTokens | Where-Object { $_ -notin $aTokens }).Count -eq 0)
             if ($allIn) { $matchingArt = $art; break }
         }
 
@@ -142,11 +143,18 @@ try {
             try {
                 foreach ($entry in $zip.Entries) {
                     if (-not $entry.FullName.EndsWith('.trx', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-                    $sr = New-Object System.IO.StreamReader($entry.Open())
+                    $settings = New-Object System.Xml.XmlReaderSettings
+                    $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+                    $settings.XmlResolver = $null
+                    $stream = $entry.Open()
+                    $reader = [System.Xml.XmlReader]::Create($stream, $settings)
+                    $doc = New-Object System.Xml.XmlDocument
+                    $doc.XmlResolver = $null
                     try {
-                        [xml]$doc = $sr.ReadToEnd()
+                        $doc.Load($reader)
                     } finally {
-                        $sr.Dispose()
+                        $reader.Dispose()
+                        $stream.Dispose()
                     }
                     $nsm = New-Object System.Xml.XmlNamespaceManager($doc.NameTable)
                     $nsm.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
