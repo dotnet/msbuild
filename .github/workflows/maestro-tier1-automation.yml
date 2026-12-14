@@ -227,7 +227,7 @@ jobs:
                 if ($c.body -match '```json\s*(\{[\s\S]*?"flaky_rerequest_sha"[\s\S]*?\})\s*```') {
                   try {
                     $d = $Matches[1] | ConvertFrom-Json
-                    if ($d.flaky_rerequest_sha -eq $headSha -and $d.kind -in @('flaky_test', 'transient_infra')) {
+                    if ($d.flaky_rerequest_sha -eq $headSha -and $d.kind -in @('known_flaky_test', 'flaky_test', 'transient_infra')) {
                       $priorRetry = $d; break
                     }
                   } catch {}
