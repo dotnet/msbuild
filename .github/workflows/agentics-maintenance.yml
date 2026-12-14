@@ -734,6 +734,8 @@ jobs:
                     "enum": [
                       "ready_labeled",
                       "hold_flagged",
+                      "fix_suggested",
+                      "flaky_rerequested",
                       "fix_pushed",
                       "escalated",
                       "curated"
@@ -872,6 +874,8 @@ jobs:
                     "enum": [
                       "ready_labeled",
                       "hold_flagged",
+                      "fix_suggested",
+                      "flaky_rerequested",
                       "fix_pushed",
                       "escalated",
                       "curated"

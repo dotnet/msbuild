@@ -35,11 +35,19 @@ try {
     }
     Assert-Throws 'Rejects wildcard in HeadRef' { Test-MaestroInputFormat -HeadRef 'darc-main-*' } 'Invalid Maestro head ref'
 
-    Assert-Test 'Analyzer workflow has zero AI push or edit capabilities (read-only)' {
+    Assert-Test 'Analyzer workflow is read-only and honors MAESTRO_AUTOMATION_MODE=off kill switch' {
         $wfText = Get-Content (Join-Path $repoRoot '.github' 'workflows' 'maestro-pr-analyzer.agent.md') -Raw
         if ($wfText -match 'push-to-pull-request-branch') { throw 'Unexpected push-to-pull-request-branch in read-only analyzer' }
         if ($wfText -match '(?m)^\s*edit\s*:') { throw 'Unexpected tools.edit in read-only analyzer' }
         if ($wfText -match 'sqlite3:\*') { throw 'Agent should read pre-exported ledger-state.json rather than invoking sqlite3' }
+        if ($wfText -notmatch "AUTOMATION_MODE -eq 'off'") { throw 'Analyzer must honor MAESTRO_AUTOMATION_MODE=off in pre-activation' }
+    }
+
+    Assert-Test 'Tier 1 and Dispatcher share one serialized concurrency group to prevent rerequest races' {
+        $t1Yaml   = Get-Content (Join-Path $repoRoot '.github' 'workflows' 'maestro-tier1-automation.yml') -Raw
+        $dispYaml = Get-Content (Join-Path $repoRoot '.github' 'workflows' 'maestro-pr-dispatcher.yml') -Raw
+        if ($t1Yaml -notmatch '(?m)^\s+group:\s*maestro-pr-sweep\s*$') { throw 'Tier 1 must use maestro-pr-sweep concurrency group' }
+        if ($dispYaml -notmatch '(?m)^\s+group:\s*maestro-pr-sweep\s*$') { throw 'Dispatcher must use maestro-pr-sweep concurrency group' }
     }
 
     Assert-Test 'Advisor workflow is event-driven (no hourly schedule) and allows github-actions[bot] dispatch' {
@@ -48,7 +56,7 @@ try {
         if ($advText -notmatch 'github-actions\[bot\]') { throw 'Advisor must allow github-actions[bot] dispatch' }
     }
 
-    Assert-Test 'Dispatcher inline PowerShell parses with zero AST errors and routes both Advisor and Analyzer' {
+    Assert-Test 'Dispatcher inline PowerShell parses with zero AST errors and guards active runs, conflicts, and per-PR throws' {
         $dispYaml = Get-Content (Join-Path $repoRoot '.github' 'workflows' 'maestro-pr-dispatcher.yml') -Raw
         if ($dispYaml -notmatch '(?s)run: \|\r?\n(.*)') { throw 'Missing run block in dispatcher YAML' }
         $body = ($Matches[1] -split '\r?\n' | ForEach-Object { $_ -replace '^          ', '' }) -join "`n"
@@ -57,6 +65,18 @@ try {
         if ($errs.Count -gt 0) { throw "Dispatcher PS AST errors: $($errs | Out-String)" }
         if ($body -notmatch 'maestro-pr-advisor\.agent\.lock\.yml') { throw 'Dispatcher missing Advisor dispatch' }
         if ($body -notmatch 'maestro-pr-analyzer\.agent\.lock\.yml') { throw 'Dispatcher missing Analyzer dispatch' }
+        if ($body -notmatch 'alreadyRunningAnalyzer') { throw 'Dispatcher must skip PRs with an active Analyzer run' }
+        if ($body -notmatch 'mergeable_state -eq ''dirty''') { throw 'Dispatcher must route merge-conflicting PRs without waiting for msbuild-pr' }
+        if ($body -notmatch 'try\s*\{\s*\$failJson\s*=\s*&.*Get-MaestroPrFailures\.ps1') { throw 'Dispatcher must isolate Get-MaestroPrFailures throws per PR' }
+    }
+
+    Assert-Test 'agentics-maintenance.yml compaction schemas include fix_suggested and flaky_rerequested' {
+        $maint = Get-Content (Join-Path $repoRoot '.github' 'workflows' 'agentics-maintenance.yml') -Raw
+        $fixSugCount = ([regex]::Matches($maint, '"fix_suggested"')).Count
+        $flakyCount  = ([regex]::Matches($maint, '"flaky_rerequested"')).Count
+        if ($fixSugCount -lt 2 -or $flakyCount -lt 2) {
+            throw "Expected both planning and apply compaction schemas to include fix_suggested ($fixSugCount) and flaky_rerequested ($flakyCount)"
+        }
     }
 
     $precScript  = Join-Path $scriptsDir 'Find-MaestroPrecedents.ps1'

@@ -43,6 +43,7 @@ on:
       shell: pwsh
       env:
         GH_TOKEN: ${{ github.token }}
+        AUTOMATION_MODE: ${{ vars.MAESTRO_AUTOMATION_MODE || 'live' }}
         PR_NUMBER: ${{ inputs.pr_number }}
         EXPECTED_SHA: ${{ inputs.expected_head_sha }}
         MAESTRO_BASE_SHA: ${{ inputs.maestro_base_sha }}
@@ -52,6 +53,7 @@ on:
         FORK_TEST: ${{ github.event.repository.fork && inputs.fork_test_mode == true }}
       run: |
         $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+        if ($env:AUTOMATION_MODE -eq 'off') { Write-Output 'Automation mode is off.'; exit 1 }
         $p = @{}
         if ($env:FORK_TEST -eq 'true') { $p.ForkTestMode = $true }
         & ./.maestro-trusted/.github/workflows/scripts/Test-MaestroPrEligible.ps1 @p

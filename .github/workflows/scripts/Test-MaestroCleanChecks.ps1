@@ -75,8 +75,10 @@ function Test-HasUnresolvedVerdictForSha {
     param(
         [object[]]$Comments,
         [string]$HeadSha,
+        [string]$BaseRef = '',
         [object]$CurrentMsPr = $null,
-        [scriptblock]$IssueStateResolver = $null
+        [scriptblock]$IssueStateResolver = $null,
+        [scriptblock]$LockdownActiveResolver = $null
     )
     $verdictComments = @($Comments | Where-Object {
         $_.user.login -eq 'github-actions[bot]' -and
@@ -99,6 +101,19 @@ function Test-HasUnresolvedVerdictForSha {
                 $ciTime = ([DateTime]$CurrentMsPr.completed_at).ToUniversalTime()
                 $commentTime = ([DateTime]$latest.created_at).ToUniversalTime()
                 if ($ciTime -gt $commentTime) { return $false }
+            }
+
+            # Invalidate lockdown HOLD once Branch lockdown ruleset (233430) is no longer active on main.
+            if ($d.verdict -eq 'HOLD' -and $holdType -eq 'lockdown' -and $BaseRef -eq 'main') {
+                try {
+                    $isLocked = if ($null -ne $LockdownActiveResolver) {
+                        [bool](& $LockdownActiveResolver)
+                    } else {
+                        $lock = @(Invoke-GhJson "repos/$Repository/rulesets") | Where-Object { $_.id -eq 233430 -and $_.enforcement -eq 'active' } | Select-Object -First 1
+                        ($null -ne $lock)
+                    }
+                    if (-not $isLocked) { return $false }
+                } catch {}
             }
 
             # Only invalidate incoming_pr HOLDs when all referenced open blocking PRs have closed/merged.
@@ -154,9 +169,9 @@ function Test-PrCandidate([object]$Pr, [bool]$IgnoreLabels, [bool]$SkipCi = $fal
             $msPr = $checks | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq $AzdoAppId) } | Sort-Object completed_at -Descending | Select-Object -First 1
             if ($null -eq $msPr -or $msPr.status -ne 'completed' -or $msPr.conclusion -ne 'success') { return $false }
 
-            # Paginate full comment history before verdict deduplication (including resolved incoming_pr & refreshed stale_base invalidation).
+            # Paginate full comment history before verdict deduplication (including resolved incoming_pr, lifted lockdown & refreshed stale_base).
             $allComments = @(Invoke-GhPagedJson "repos/$Repository/issues/$($Pr.number)/comments")
-            if (Test-HasUnresolvedVerdictForSha -Comments $allComments -HeadSha $Pr.head.sha -CurrentMsPr $msPr) { return $false }
+            if (Test-HasUnresolvedVerdictForSha -Comments $allComments -HeadSha $Pr.head.sha -BaseRef $Pr.base.ref -CurrentMsPr $msPr) { return $false }
 
             if ((Test-PureMaestroProvenance $Repository $Pr.head.ref $Pr.head.sha) -ne 'pure_maestro') { return $false }
         }

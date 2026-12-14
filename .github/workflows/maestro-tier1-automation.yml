@@ -34,9 +34,9 @@ permissions:
   issues: write
   pull-requests: write
 
-# Single serialized sweep prevents concurrent version-bump collisions and duplicate flaky rerequests.
+# Shared sweep group serializes Tier 1 and Dispatcher so concurrent check_run events cannot double-rerequest a suite.
 concurrency:
-  group: maestro-tier1-actions
+  group: maestro-pr-sweep
   cancel-in-progress: false
 
 jobs:

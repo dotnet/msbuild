@@ -142,6 +142,20 @@ try {
         }
     }
 
+    Assert-Test 'lockdown HOLD invalidates once ruleset 233430 is lifted (stays deduped while active)' {
+        $c = [pscustomobject]@{
+            user       = [pscustomobject]@{ login = 'github-actions[bot]' }
+            created_at = '2026-12-14T10:00:00Z'
+            body       = "HOLD`n``````json`n{`"verdict`":`"HOLD`",`"hold_type`":`"lockdown`",`"blocking_refs`":[],`"head_sha`":`"$sha`"}`n``````"
+        }
+        if (-not (Test-HasUnresolvedVerdictForSha -Comments @($c) -HeadSha $sha -BaseRef 'main' -LockdownActiveResolver { $true })) {
+            throw 'Expected active lockdown HOLD to stay deduplicated'
+        }
+        if (Test-HasUnresolvedVerdictForSha -Comments @($c) -HeadSha $sha -BaseRef 'main' -LockdownActiveResolver { $false }) {
+            throw 'Expected lifted lockdown HOLD to invalidate dedupe'
+        }
+    }
+
     $testInfraPatterns = @(
         'The hosted runner lost communication',
         'The agent .* lost communication',
