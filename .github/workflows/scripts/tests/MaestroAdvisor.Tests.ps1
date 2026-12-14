@@ -187,6 +187,13 @@ try {
         if ($cls.classification -ne 'reject') { throw "Expected reject, got $($cls.classification) ($($cls.reason))" }
     }
 
+    Assert-Test 'Unexplained job-level non-infra error rejects flaky retry even when test-runner task failed' {
+        $job = [pscustomobject]@{ name = 'Windows Core'; issues = @([pscustomobject]@{ type = 'error'; message = 'Out of disk space initializing workspace' }) }
+        $t1  = [pscustomobject]@{ type = 'Task'; name = 'Build (with stage2)'; result = 'failed'; issues = @([pscustomobject]@{ type = 'error'; message = 'XUnit(0,0): error : Tests failed: foo.html' }) }
+        $cls = Test-JobFlakyOrInfraClassification -Job $job -JobTasks @($t1) -Patterns $testInfraPatterns
+        if ($cls.classification -ne 'reject') { throw "Expected reject, got $($cls.classification) ($($cls.reason))" }
+    }
+
     Assert-Test 'Read-BoundedTrxFailedTests parses failed TRX via streaming XmlReader and rejects oversized TRX' {
         Add-Type -AssemblyName System.IO.Compression
         Add-Type -AssemblyName System.IO.Compression.FileSystem

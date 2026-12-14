@@ -35,12 +35,31 @@ try {
     }
     Assert-Throws 'Rejects wildcard in HeadRef' { Test-MaestroInputFormat -HeadRef 'darc-main-*' } 'Invalid Maestro head ref'
 
-    Assert-Test 'Analyzer workflow is read-only and honors MAESTRO_AUTOMATION_MODE=off kill switch' {
+    Assert-Test 'Analyzer workflow is read-only, honors kill switch, guards head_sha, and validates pre-publish output' {
         $wfText = Get-Content (Join-Path $repoRoot '.github' 'workflows' 'maestro-pr-analyzer.agent.md') -Raw
         if ($wfText -match 'push-to-pull-request-branch') { throw 'Unexpected push-to-pull-request-branch in read-only analyzer' }
         if ($wfText -match '(?m)^\s*edit\s*:') { throw 'Unexpected tools.edit in read-only analyzer' }
         if ($wfText -match 'sqlite3:\*') { throw 'Agent should read pre-exported ledger-state.json rather than invoking sqlite3' }
         if ($wfText -notmatch "AUTOMATION_MODE -eq 'off'") { throw 'Analyzer must honor MAESTRO_AUTOMATION_MODE=off in pre-activation' }
+        if ($wfText -notmatch '\$fb\.head_sha -ne \$env:EXPECTED_SHA') { throw 'Analyzer must verify failures.json.head_sha matches EXPECTED_SHA' }
+        if ($wfText -notmatch 'Test-MaestroAnalyzerOutput\.ps1') { throw 'Analyzer must run Test-MaestroAnalyzerOutput.ps1 in safe-outputs.steps' }
+    }
+
+    $anOutScript = Join-Path $scriptsDir 'Test-MaestroAnalyzerOutput.ps1'
+    $shaA = '1111111111111111111111111111111111111111'
+    $shaB = '2222222222222222222222222222222222222222'
+    Assert-Test 'Test-MaestroAnalyzerOutput accepts matching maestro_base_sha and rejects mismatch or mode=off' {
+        $aoOk = Join-Path $tmp 'an_ok.json'
+        @{ items = @(@{ type = 'add_comment'; body = 'ok'; data = @{ action = 'escalated'; maestro_base_sha = $shaA; error_hash = 'abcdef012345'; category = 'H'; failing_log_url = ''; precedent_prs = @() } }) } | ConvertTo-Json -Depth 6 | Set-Content $aoOk
+        & $anOutScript -PrNumber '15875' -ExpectedSha $shaA -MaestroBaseSha $shaA -AgentOutputPath $aoOk -SkipLiveGitHubChecks | Out-Null
+
+        $mismatchThrew = $false
+        try { & $anOutScript -PrNumber '15875' -ExpectedSha $shaB -MaestroBaseSha $shaB -AgentOutputPath $aoOk -SkipLiveGitHubChecks | Out-Null } catch { $mismatchThrew = ($_.Exception.Message -match 'does not match dispatched input') }
+        if (-not $mismatchThrew) { throw 'Expected maestro_base_sha mismatch to fail closed' }
+
+        $offThrew = $false
+        try { & $anOutScript -PrNumber '15875' -ExpectedSha $shaA -MaestroBaseSha $shaA -AgentOutputPath $aoOk -AutomationMode 'off' -SkipLiveGitHubChecks | Out-Null } catch { $offThrew = ($_.Exception.Message -match 'MAESTRO_AUTOMATION_MODE is off') }
+        if (-not $offThrew) { throw 'Expected MAESTRO_AUTOMATION_MODE=off to fail closed' }
     }
 
     Assert-Test 'Tier 1 and Dispatcher share one serialized concurrency group to prevent rerequest races' {

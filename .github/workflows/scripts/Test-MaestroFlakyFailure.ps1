@@ -152,6 +152,12 @@ function Test-JobFlakyOrInfraClassification {
     }
 
     # Unexplained non-test failed task(s) or non-infra job-level error -> fail closed!
+    if ($jobOwnNonInfra.Count -gt 0) {
+        return [pscustomobject]@{
+            classification = 'reject'
+            reason         = "Failed job '$($Job.name)' has unexplained job-level error(s): $($jobOwnNonInfra -join '; ')"
+        }
+    }
     if ($unexplainedTasks.Count -gt 0) {
         return [pscustomobject]@{
             classification = 'reject'

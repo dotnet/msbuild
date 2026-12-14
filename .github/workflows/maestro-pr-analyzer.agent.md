@@ -129,6 +129,10 @@ pre-agent-steps:
         $failParams.AllowHistoricalReplay = $true
       }
       & ./.github/workflows/scripts/Get-MaestroPrFailures.ps1 @failParams
+      $fb = Get-Content /tmp/gh-aw/maestro/failures.json -Raw | ConvertFrom-Json
+      if ([string]$fb.head_sha -ne $env:EXPECTED_SHA) {
+        throw "PR #$($env:PR_NUMBER) head moved before analysis (failures.json=$($fb.head_sha) vs checkout=$($env:EXPECTED_SHA)); aborting."
+      }
       & ./.github/workflows/scripts/Find-MaestroPrecedents.ps1 -FailureBundle /tmp/gh-aw/maestro/failures.json -Catalog .github/skills/maestro-pr-triage/references/case-catalog.jsonl -Output /tmp/gh-aw/maestro/precedents.json
 
 mcp-servers:
@@ -174,6 +178,33 @@ safe-outputs:
       precedent_prs:
         type: array
         items: { type: string, pattern: "^#[0-9]+$" }
+  steps:
+    - name: Checkout trusted validator scripts
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.sha }}
+        path: .maestro-trusted-validate
+        persist-credentials: false
+        sparse-checkout: .github/workflows/scripts
+        sparse-checkout-cone-mode: false
+    - name: Enforce live eligibility, HEAD SHA freshness & maestro_base_sha binding
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        AUTOMATION_MODE: ${{ vars.MAESTRO_AUTOMATION_MODE || 'live' }}
+        PR_NUMBER: ${{ inputs.pr_number }}
+        EXPECTED_SHA: ${{ inputs.expected_head_sha }}
+        MAESTRO_BASE_SHA: ${{ inputs.maestro_base_sha }}
+        HEAD_REF: ${{ inputs.head_ref }}
+        BASE_REF: ${{ inputs.base_ref }}
+        UPSTREAM: ${{ inputs.upstream }}
+        AGENT_OUTPUT: /tmp/gh-aw/agent_output.json
+        FORK_TEST: ${{ github.event.repository.fork && inputs.fork_test_mode == true }}
+      run: |
+        $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+        $p = @{}
+        if ($env:FORK_TEST -eq 'true') { $p.ForkTestMode = $true }
+        & ./.maestro-trusted-validate/.github/workflows/scripts/Test-MaestroAnalyzerOutput.ps1 @p
   add-comment:
     target: ${{ inputs.pr_number }}
     staged: ${{ !(github.event.repository.fork && inputs.fork_test_mode == true) && vars.MAESTRO_AUTOMATION_MODE == 'shadow' }}
