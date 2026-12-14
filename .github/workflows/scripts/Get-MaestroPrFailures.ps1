@@ -303,8 +303,14 @@ try {
                 try {
                     foreach ($e in $z.Entries) {
                         if (-not $e.FullName.EndsWith('.trx', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-                        $sr = New-Object System.IO.StreamReader($e.Open())
-                        try { [xml]$doc = $sr.ReadToEnd() } finally { $sr.Dispose() }
+                        $settings = New-Object System.Xml.XmlReaderSettings
+                        $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+                        $settings.XmlResolver = $null
+                        $stream = $e.Open()
+                        $reader = [System.Xml.XmlReader]::Create($stream, $settings)
+                        $doc = New-Object System.Xml.XmlDocument
+                        $doc.XmlResolver = $null
+                        try { $doc.Load($reader) } finally { $reader.Dispose(); $stream.Dispose() }
                         $nsm = New-Object System.Xml.XmlNamespaceManager($doc.NameTable)
                         $nsm.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
                         foreach ($n in $doc.SelectNodes('//t:UnitTestResult[@outcome="Failed"]', $nsm)) {
