@@ -210,11 +210,21 @@ try {
     }
 
     Assert-Test 'Orchestrator inline PowerShell blocks (tier1 + dispatch) parse with zero AST errors' {
-        $yaml = Get-Content (Join-Path $repoRoot '.github' 'workflows' 'maestro-pr-dispatcher.yml') -Raw
-        $blocks = @([regex]::Matches($yaml, '(?ms)^\s{8}run: \|\r?\n((?:(?:\s{10}.*)|\r?)\n?)+'))
-        if ($blocks.Count -lt 2) { throw "Expected 2 inline PowerShell blocks (tier1 + dispatch), found $($blocks.Count)" }
-        foreach ($blk in $blocks) {
-            $body = (($blk.Value -replace '^\s+run: \|\r?\n', '') -split '\r?\n' | ForEach-Object { $_ -replace '^          ', '' }) -join "`n"
+        $lines = @(Get-Content (Join-Path $repoRoot '.github' 'workflows' 'maestro-pr-dispatcher.yml'))
+        $blocks = New-Object System.Collections.Generic.List[string]
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^        run: \|$') {
+                $sb = New-Object System.Collections.Generic.List[string]
+                for ($j = $i + 1; $j -lt $lines.Count; $j++) {
+                    if ($lines[$j] -eq '' -or $lines[$j].StartsWith('          ')) {
+                        $sb.Add(($lines[$j] -replace '^          ', ''))
+                    } else { break }
+                }
+                $blocks.Add(($sb -join "`n"))
+            }
+        }
+        if ($blocks.Count -ne 2) { throw "Expected 2 inline PowerShell blocks (tier1 + dispatch), found $($blocks.Count)" }
+        foreach ($body in $blocks) {
             $tok = $null; $errs = $null
             [System.Management.Automation.Language.Parser]::ParseInput($body, [ref]$tok, [ref]$errs) | Out-Null
             if ($errs.Count -gt 0) { throw "PS AST errors in maestro-pr-dispatcher.yml: $($errs | Out-String)" }
