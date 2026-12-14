@@ -87,6 +87,132 @@ try {
     Assert-Throws 'Test-MaestroFlakyFailure rejects non-numeric BuildId' {
         & $flakyScript -Repository 'dotnet/msbuild' -BuildId '123;bad' | Out-Null
     } 'Invalid BuildId'
+
+    # Load internal functions from Test-MaestroCleanChecks.ps1 and Test-MaestroFlakyFailure.ps1 via AST for direct unit testing.
+    function Import-ScriptFunctions([string]$Path, [string[]]$Names) {
+        $tok = $null; $errs = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tok, [ref]$errs)
+        if ($errs.Count -gt 0) { throw "Parse errors in ${Path}: $($errs | Out-String)" }
+        $fns = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in $Names }, $true)
+        foreach ($fn in $fns) { Invoke-Expression ($fn.Extent.Text -replace '^function\s+', 'function script:') }
+    }
+
+    Import-ScriptFunctions $scriptPath @('Test-HasUnresolvedVerdictForSha')
+    Import-ScriptFunctions $flakyScript @('Test-IsTransientInfraMessage', 'Get-RecordErrorMessages', 'Test-JobFlakyOrInfraClassification', 'Read-BoundedTrxFailedTests')
+
+    $sha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+
+    Assert-Test 'recent_revert HOLD remains deduplicated even though merged revert PR is closed' {
+        $c = [pscustomobject]@{
+            user       = [pscustomobject]@{ login = 'github-actions[bot]' }
+            created_at = '2026-12-14T10:00:00Z'
+            body       = "HOLD`n``````json`n{`"verdict`":`"HOLD`",`"hold_type`":`"recent_revert`",`"blocking_refs`":[`"dotnet/msbuild#15534`"],`"head_sha`":`"$sha`"}`n``````"
+        }
+        $res = Test-HasUnresolvedVerdictForSha -Comments @($c) -HeadSha $sha -IssueStateResolver { param($r, $n) 'closed' }
+        if (-not $res) { throw 'Expected recent_revert HOLD to remain deduplicated' }
+    }
+
+    Assert-Test 'incoming_pr HOLD invalidates once all blocking PRs close (stays deduped while open)' {
+        $c = [pscustomobject]@{
+            user       = [pscustomobject]@{ login = 'github-actions[bot]' }
+            created_at = '2026-12-14T10:00:00Z'
+            body       = "HOLD`n``````json`n{`"verdict`":`"HOLD`",`"hold_type`":`"incoming_pr`",`"blocking_refs`":[`"dotnet/msbuild#15540`"],`"head_sha`":`"$sha`"}`n``````"
+        }
+        if (-not (Test-HasUnresolvedVerdictForSha -Comments @($c) -HeadSha $sha -IssueStateResolver { param($r, $n) 'open' })) {
+            throw 'Expected open incoming_pr HOLD to stay deduplicated'
+        }
+        if (Test-HasUnresolvedVerdictForSha -Comments @($c) -HeadSha $sha -IssueStateResolver { param($r, $n) 'closed' }) {
+            throw 'Expected closed incoming_pr HOLD to invalidate dedupe'
+        }
+    }
+
+    Assert-Test 'stale_base HOLD invalidates when a newer msbuild-pr run completes after HOLD comment' {
+        $c = [pscustomobject]@{
+            user       = [pscustomobject]@{ login = 'github-actions[bot]' }
+            created_at = '2026-12-14T10:00:00Z'
+            body       = "HOLD`n``````json`n{`"verdict`":`"HOLD`",`"hold_type`":`"stale_base`",`"blocking_refs`":[],`"head_sha`":`"$sha`"}`n``````"
+        }
+        $olderCi = [pscustomobject]@{ completed_at = '2026-12-14T09:30:00Z' }
+        $newerCi = [pscustomobject]@{ completed_at = '2026-12-14T11:00:00Z' }
+        if (-not (Test-HasUnresolvedVerdictForSha -Comments @($c) -HeadSha $sha -CurrentMsPr $olderCi)) {
+            throw 'Expected stale_base HOLD to remain deduplicated for older CI run'
+        }
+        if (Test-HasUnresolvedVerdictForSha -Comments @($c) -HeadSha $sha -CurrentMsPr $newerCi) {
+            throw 'Expected stale_base HOLD to invalidate after newer CI rerun completed'
+        }
+    }
+
+    $testInfraPatterns = @(
+        'The hosted runner lost communication',
+        'The agent .* lost communication',
+        'The job running on agent .* has exceeded the maximum execution time',
+        'The HTTP request timed out',
+        'Response status code does not indicate success: (502|503|504)'
+    )
+
+    Assert-Test 'Job-level runner-lost-communication issue classifies as transient_infra' {
+        $job = [pscustomobject]@{ name = 'Linux Core'; issues = @([pscustomobject]@{ type = 'error'; message = 'The hosted runner lost communication with the server.' }) }
+        $t1  = [pscustomobject]@{ type = 'Task'; name = 'Build (with stage2)'; result = 'canceled'; issues = @() }
+        $cls = Test-JobFlakyOrInfraClassification -Job $job -JobTasks @($t1) -Patterns $testInfraPatterns
+        if ($cls.classification -ne 'transient_infra') { throw "Expected transient_infra, got $($cls.classification) ($($cls.reason))" }
+    }
+
+    Assert-Test 'Artifact upload timeout does not conceal a failed Build/Test task (requires TRX inspection)' {
+        $job = [pscustomobject]@{ name = 'macOS Core'; issues = @() }
+        $t1  = [pscustomobject]@{ type = 'Task'; name = 'Build (with stage2)'; result = 'failed'; issues = @([pscustomobject]@{ type = 'error'; message = 'XUnit(0,0): error : Tests failed: foo.html' }) }
+        $t2  = [pscustomobject]@{ type = 'Task'; name = 'Publish Artifact: logs'; result = 'failed'; issues = @([pscustomobject]@{ type = 'error'; message = 'The HTTP request timed out' }) }
+        $cls = Test-JobFlakyOrInfraClassification -Job $job -JobTasks @($t1, $t2) -Patterns $testInfraPatterns
+        if ($cls.classification -ne 'needs_trx') { throw "Expected needs_trx, got $($cls.classification) ($($cls.reason))" }
+    }
+
+    Assert-Test 'Unexplained non-test task failure (Process coverage reports) rejects flaky retry even with test failure' {
+        $job = [pscustomobject]@{ name = 'Linux Core'; issues = @() }
+        $t1  = [pscustomobject]@{ type = 'Task'; name = 'Build (with stage2)'; result = 'failed'; issues = @([pscustomobject]@{ type = 'error'; message = 'XUnit(0,0): error : Tests failed: foo.html' }) }
+        $t2  = [pscustomobject]@{ type = 'Task'; name = 'Process coverage reports'; result = 'failed'; issues = @([pscustomobject]@{ type = 'error'; message = 'Coverage tool crashed' }) }
+        $cls = Test-JobFlakyOrInfraClassification -Job $job -JobTasks @($t1, $t2) -Patterns $testInfraPatterns
+        if ($cls.classification -ne 'reject') { throw "Expected reject, got $($cls.classification) ($($cls.reason))" }
+    }
+
+    Assert-Test 'Read-BoundedTrxFailedTests parses failed TRX via streaming XmlReader and rejects oversized TRX' {
+        Add-Type -AssemblyName System.IO.Compression
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $okZip = Join-Path $tmp 'ok_trx.zip'
+        $fs = [System.IO.File]::Create($okZip)
+        try {
+            $za = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create)
+            try {
+                $e = $za.CreateEntry('results/sample.trx')
+                $sw = New-Object System.IO.StreamWriter($e.Open())
+                try {
+                    $sw.Write('<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results><UnitTestResult testName="NS.T.Pass" outcome="Passed" /><UnitTestResult testName="NS.T.FlakyOne" outcome="Failed" /></Results></TestRun>')
+                } finally { $sw.Dispose() }
+            } finally { $za.Dispose() }
+        } finally { $fs.Dispose() }
+
+        $res = @(Read-BoundedTrxFailedTests -ZipPath $okZip)
+        if ($res.Count -ne 1 -or $res[0] -ne 'NS.T.FlakyOne') { throw "Unexpected TRX parse: $($res -join ',')" }
+
+        $threwSize = $false
+        try { Read-BoundedTrxFailedTests -ZipPath $okZip -MaxSingleTrxBytes 50 | Out-Null } catch { $threwSize = ($_.Exception.Message -match 'exceeds limit') }
+        if (-not $threwSize) { throw 'Expected oversized TRX entry to be rejected' }
+    }
+
+    Assert-Test 'maestro-tier1-automation.yml passes PS AST and enforces non-CI holds, bump-before-report, reachability, and claim-before-rerequest' {
+        $t1Yaml = Get-Content (Join-Path $repoRoot '.github' 'workflows' 'maestro-tier1-automation.yml') -Raw
+        if ($t1Yaml -notmatch '(?s)run: \|\r?\n(.*)') { throw 'Missing run block in maestro-tier1-automation.yml' }
+        $body = ($Matches[1] -split '\r?\n' | ForEach-Object { $_ -replace '^          ', '' }) -join "`n"
+        $tok = $null; $errs = $null
+        [System.Management.Automation.Language.Parser]::ParseInput($body, [ref]$tok, [ref]$errs) | Out-Null
+        if ($errs.Count -gt 0) { throw "Tier 1 PS AST errors: $($errs | Out-String)" }
+        if ($body -notmatch '-SkipCiChecks') { throw 'Tier 1 must run non-CI hold checks before mutating' }
+        if ($body.IndexOf('Invoke-MaestroVersionBump.ps1') -gt $body.IndexOf('Post-Bump Deterministic Reporter')) {
+            throw 'VersionPrefix bump must run before Post-Bump Reporter so stale N+1 PRs bump to N+2'
+        }
+        if ($body -notmatch "compare/\$\{candSha\}\.\.\.\$\{headSha\}") { throw 'Post-Bump Reporter must verify Fixer commit reachability' }
+        if ($body.IndexOf("status = 'claimed'") -gt $body.IndexOf('check-suites/$suiteId/rerequest')) {
+            throw 'Flaky retry claim must be persisted before POST /check-suites/{id}/rerequest'
+        }
+    }
 } finally {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

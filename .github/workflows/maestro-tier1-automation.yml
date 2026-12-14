@@ -213,12 +213,27 @@ jobs:
               continue
             }
 
+            # Gate red and green PRs alike on non-CI deterministic holds (retired branch, disallowed dep, lockdown,
+            # held sibling Maestro PR, 30-day revert, post-commit maintainer comment, band jump, unexpected files).
+            if (-not $isForkTest) {
+              $nonCi = (& ./.maestro-trusted/.github/workflows/scripts/Test-MaestroCleanChecks.ps1 `
+                -Repository $env:REPO `
+                -PrNumber $prNum `
+                -BranchesConfigPath ./.maestro-trusted/.github/maestro-branches.json `
+                -SkipCiChecks) | ConvertFrom-Json
+              if ($nonCi.deterministic_verdict -ne 'CLEAR') {
+                $holdSummary = ($nonCi.holds | ForEach-Object { "$($_.hold_type): $($_.reason)" }) -join '; '
+                Write-Output "PR #${prNum} ($baseRef): non-CI deterministic hold(s) present ($holdSummary); skipping Tier 1 actions."
+                continue
+              }
+            }
+
             $checkRuns = @((Invoke-GhJson "repos/$($env:REPO)/commits/$headSha/check-runs?per_page=100").check_runs)
             $msPr = $checkRuns | Where-Object {
               $_.name -eq $checkName -and ($isForkTest -or $_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq 9426)
             } | Sort-Object completed_at -Descending | Select-Object -First 1
 
-            # 0. Post-Flaky-Rerun Completion Reporter: check if a Tier 1 flaky rerun finished and report whether it helped.
+            # 0. Post-Flaky-Rerun Completion Reporter: check if a confirmed Tier 1 flaky rerun finished and report whether it helped.
             if ($null -ne $msPr -and $msPr.status -eq 'completed') {
               $currentRunKey = if ($msPr.details_url -match 'buildId=(\d+)') { $Matches[1] } else { "$($msPr.id)@$($msPr.completed_at)" }
               $priorRetry = $null
@@ -227,7 +242,8 @@ jobs:
                 if ($c.body -match '```json\s*(\{[\s\S]*?"flaky_rerequest_sha"[\s\S]*?\})\s*```') {
                   try {
                     $d = $Matches[1] | ConvertFrom-Json
-                    if ($d.flaky_rerequest_sha -eq $headSha -and $d.kind -in @('known_flaky_test', 'flaky_test', 'transient_infra')) {
+                    $st = if ($d.PSObject.Properties['status']) { [string]$d.status } else { 'confirmed' }
+                    if ($d.flaky_rerequest_sha -eq $headSha -and $d.kind -in @('known_flaky_test', 'flaky_test', 'transient_infra') -and $st -eq 'confirmed') {
                       $priorRetry = $d; break
                     }
                   } catch {}
@@ -263,85 +279,12 @@ jobs:
                       gh pr comment $prNum --repo $env:REPO --body-file $rf
                     }
                   }
-                  if ($msPr.conclusion -eq 'success') { continue }
                 }
               }
             }
 
-            # 1. Post-Bump Deterministic Reporter: msbuild-pr completed on Fixer-bumped PR -> report whether bump succeeded or still failed (NEVER approve!).
-            if ($null -ne $msPr -and $msPr.status -eq 'completed' -and $prov.status -eq 'ai_modified') {
-              $fixerSha = $prov.fixer_shas[-1]
-              $bid = if ($msPr.details_url -match 'buildId=(\d+)') { $Matches[1] } else { [string]$msPr.id }
-              $tier1Data = $null
-              foreach ($c in ($comments | Sort-Object id -Descending)) {
-                if ($c.user.login -ne 'github-actions[bot]') { continue }
-                if ($c.body -match '```json\s*(\{[\s\S]*?"tier"\s*:\s*1[\s\S]*?\})\s*```') {
-                  try {
-                    $d = $Matches[1] | ConvertFrom-Json
-                    $run = Invoke-GhJson "repos/$($env:REPO)/actions/runs/$($d.run_id)"
-                    if ($run.path -eq '.github/workflows/maestro-tier1-automation.yml') { $tier1Data = $d; break }
-                  } catch {}
-                }
-              }
-              if ($null -ne $tier1Data) {
-                $ruleUrl = if ($tier1Data.rule_url -match '^https://github\.com/dotnet/') { $tier1Data.rule_url } else { "https://github.com/$($env:REPO)/blob/$baseRef/.vsts-dotnet-ci.yml" }
-                $commitUrl = "https://github.com/$($env:REPO)/pull/$prNum/commits/$fixerSha"
-                $runLink = if ($msPr.details_url) { $msPr.details_url } else { $msPr.html_url }
-                if ($msPr.conclusion -eq 'success') {
-                  $alreadyReported = @($comments | Where-Object { $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"tier1_reported_sha"' -and $_.body -match [regex]::Escape($headSha) }).Count -gt 0
-                  if ($alreadyReported) { continue }
-                  $repMarker = (@{ tier1_reported_sha = $headSha; pushed_sha = $fixerSha; build_id = $bid } | ConvertTo-Json -Compress)
-                  $reportBody = @"
-          @dotnet/kitten Applied servicing ``VersionPrefix`` bump (``$($tier1Data.old_version)`` → ``$($tier1Data.new_version)``) per [``.vsts-dotnet-ci.yml``]($ruleUrl) and ``$checkName`` is green. **Human review and approval required.**
-
-          - **Change:** [``eng/Versions.props`` commit ``$($fixerSha.Substring(0,8))``]($commitUrl)
-          - **Verification:** [``$checkName`` build #$bid]($runLink) succeeded on ``$($headSha.Substring(0,8))``.
-
-          <details><summary>Structured data</summary>
-
-          ``````json
-          $repMarker
-          ``````
-
-          </details>
-          "@
-                  if ($env:AUTOMATION_MODE -eq 'shadow' -and -not $isForkTest) {
-                    Write-Output "[SHADOW] Would post Tier 1 completion report on PR #${prNum}:`n$reportBody"
-                  } else {
-                    $rf = Join-Path $env:RUNNER_TEMP "tier1-report-$prNum.md"
-                    $reportBody | Set-Content -Path $rf -Encoding utf8
-                    gh pr comment $prNum --repo $env:REPO --body-file $rf
-                  }
-                  continue
-                } elseif ($msPr.conclusion -in @('failure', 'timed_out')) {
-                  $alreadyFailedRep = @($comments | Where-Object { $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"tier1_failed_reported_build"' -and $_.body -match [regex]::Escape($bid) }).Count -gt 0
-                  if (-not $alreadyFailedRep) {
-                    $repMarker = (@{ tier1_failed_reported_build = $bid; head_sha = $headSha; pushed_sha = $fixerSha } | ConvertTo-Json -Compress)
-                    $reportBody = @"
-          Applied servicing ``VersionPrefix`` bump (``$($tier1Data.old_version)`` → ``$($tier1Data.new_version)``) in [``$($fixerSha.Substring(0,8))``]($commitUrl), but [``$checkName`` build #$bid]($runLink) **still failed** (``$($msPr.conclusion)``) on ``$($headSha.Substring(0,8))``.
-
-          <details><summary>Structured data</summary>
-
-          ``````json
-          $repMarker
-          ``````
-
-          </details>
-          "@
-                    if ($env:AUTOMATION_MODE -eq 'shadow' -and -not $isForkTest) {
-                      Write-Output "[SHADOW] Would post Tier 1 failure report on PR #${prNum}:`n$reportBody"
-                    } else {
-                      $rf = Join-Path $env:RUNNER_TEMP "tier1-fail-report-$prNum.md"
-                      $reportBody | Set-Content -Path $rf -Encoding utf8
-                      gh pr comment $prNum --repo $env:REPO --body-file $rf
-                    }
-                  }
-                  continue
-                }
-              }
-            }
-
-            # 2. Deterministic Tier 1 Servicing VersionPrefix Bump (active servicing branches with allowed upstream only!).
+            # 1. Deterministic Tier 1 Servicing VersionPrefix Bump (runs BEFORE post-bump reporter so if a sibling PR
+            #    merged and advanced the base branch from N to N+1, this PR gets bumped to N+2 instead of sticking!).
             $bProp = $branchesCfg.branches.PSObject.Properties[$baseRef]
             $isAllowedUpstream = ($null -ne $bProp -and $bProp.Value.status -eq 'active' -and $upstream -in @($bProp.Value.allowedAutoDeps))
             if ($isAllowedUpstream -and $bProp.Value.requiresVersionPrefixBump -eq $true) {
@@ -406,6 +349,118 @@ jobs:
               }
             }
 
+            # 2. Post-Bump Deterministic Reporter: msbuild-pr completed on Fixer-bumped PR whose bump is up-to-date
+            #    against current base and reachable from headSha -> report success (@dotnet/kitten) or failure (NEVER approve!).
+            if ($null -ne $msPr -and $msPr.status -eq 'completed' -and $prov.status -eq 'ai_modified') {
+              # Verify the latest audited Fixer commit is actually an ancestor of headSha (guards against Maestro force-push!).
+              $fixerSha = $null
+              for ($fi = $prov.fixer_shas.Count - 1; $fi -ge 0; $fi--) {
+                $candSha = [string]$prov.fixer_shas[$fi]
+                try {
+                  $cmp = Invoke-GhJson "repos/$($env:REPO)/compare/${candSha}...${headSha}"
+                  if ($null -ne $cmp -and $cmp.status -in @('ahead', 'identical')) {
+                    $fixerSha = $candSha
+                    break
+                  }
+                } catch {}
+              }
+              if ([string]::IsNullOrWhiteSpace($fixerSha)) {
+                Write-Output "PR #${prNum}: no audited Fixer commit is reachable from $headSha (likely superseded by force-push); skipping report."
+                continue
+              }
+
+              $bid = if ($msPr.details_url -match 'buildId=(\d+)') { $Matches[1] } else { [string]$msPr.id }
+              $tier1Data = $null
+              foreach ($c in ($comments | Sort-Object id -Descending)) {
+                if ($c.user.login -ne 'github-actions[bot]') { continue }
+                if ($c.body -match '```json\s*(\{[\s\S]*?"tier"\s*:\s*1[\s\S]*?\})\s*```') {
+                  try {
+                    $d = $Matches[1] | ConvertFrom-Json
+                    if ($d.pushed_sha -ne $fixerSha) { continue }
+                    $run = Invoke-GhJson "repos/$($env:REPO)/actions/runs/$($d.run_id)"
+                    if ($run.path -eq '.github/workflows/maestro-tier1-automation.yml') { $tier1Data = $d; break }
+                  } catch {}
+                }
+              }
+
+              # Fallback recovery: if the silent state comment was lost after push, reconstruct old/new versions from the audited Fixer commit diff.
+              if ($null -eq $tier1Data) {
+                try {
+                  $fc = Invoke-GhJson "repos/$($env:REPO)/commits/$fixerSha"
+                  $vpFile = @($fc.files) | Where-Object { $_.filename -eq 'eng/Versions.props' } | Select-Object -First 1
+                  if ($null -ne $vpFile -and @($fc.files).Count -eq 1 -and
+                      $vpFile.patch -match '(?m)^-[^\n]*<VersionPrefix>([^<]+)</VersionPrefix>' -and
+                      $vpFile.patch -match '(?m)^\+[^\n]*<VersionPrefix>([^<]+)</VersionPrefix>') {
+                    $oldV = ([regex]::Match($vpFile.patch, '(?m)^-[^\n]*<VersionPrefix>([^<]+)</VersionPrefix>')).Groups[1].Value
+                    $newV = ([regex]::Match($vpFile.patch, '(?m)^\+[^\n]*<VersionPrefix>([^<]+)</VersionPrefix>')).Groups[1].Value
+                    $tier1Data = [pscustomobject]@{
+                      pushed_sha  = $fixerSha
+                      old_version = $oldV
+                      new_version = $newV
+                      rule_url    = "https://github.com/$($env:REPO)/blob/$baseRef/.vsts-dotnet-ci.yml"
+                    }
+                  }
+                } catch {}
+              }
+
+              if ($null -ne $tier1Data) {
+                $ruleUrl = if ($tier1Data.rule_url -match '^https://github\.com/dotnet/') { $tier1Data.rule_url } else { "https://github.com/$($env:REPO)/blob/$baseRef/.vsts-dotnet-ci.yml" }
+                $commitUrl = "https://github.com/$($env:REPO)/pull/$prNum/commits/$fixerSha"
+                $runLink = if ($msPr.details_url) { $msPr.details_url } else { $msPr.html_url }
+                if ($msPr.conclusion -eq 'success') {
+                  $alreadyReported = @($comments | Where-Object { $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"tier1_reported_sha"' -and $_.body -match [regex]::Escape($headSha) }).Count -gt 0
+                  if ($alreadyReported) { continue }
+                  $repMarker = (@{ tier1_reported_sha = $headSha; pushed_sha = $fixerSha; build_id = $bid } | ConvertTo-Json -Compress)
+                  $reportBody = @"
+          @dotnet/kitten Applied servicing ``VersionPrefix`` bump (``$($tier1Data.old_version)`` → ``$($tier1Data.new_version)``) per [``.vsts-dotnet-ci.yml``]($ruleUrl) and ``$checkName`` is green. **Human review and approval required.**
+
+          - **Change:** [``eng/Versions.props`` commit ``$($fixerSha.Substring(0,8))``]($commitUrl)
+          - **Verification:** [``$checkName`` build #$bid]($runLink) succeeded on ``$($headSha.Substring(0,8))``.
+
+          <details><summary>Structured data</summary>
+
+          ``````json
+          $repMarker
+          ``````
+
+          </details>
+          "@
+                  if ($env:AUTOMATION_MODE -eq 'shadow' -and -not $isForkTest) {
+                    Write-Output "[SHADOW] Would post Tier 1 completion report on PR #${prNum}:`n$reportBody"
+                  } else {
+                    $rf = Join-Path $env:RUNNER_TEMP "tier1-report-$prNum.md"
+                    $reportBody | Set-Content -Path $rf -Encoding utf8
+                    gh pr comment $prNum --repo $env:REPO --body-file $rf
+                  }
+                  continue
+                } elseif ($msPr.conclusion -in @('failure', 'timed_out')) {
+                  $alreadyFailedRep = @($comments | Where-Object { $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"tier1_failed_reported_build"' -and $_.body -match [regex]::Escape($bid) }).Count -gt 0
+                  if (-not $alreadyFailedRep) {
+                    $repMarker = (@{ tier1_failed_reported_build = $bid; head_sha = $headSha; pushed_sha = $fixerSha } | ConvertTo-Json -Compress)
+                    $reportBody = @"
+          Applied servicing ``VersionPrefix`` bump (``$($tier1Data.old_version)`` → ``$($tier1Data.new_version)``) in [``$($fixerSha.Substring(0,8))``]($commitUrl), but [``$checkName`` build #$bid]($runLink) **still failed** (``$($msPr.conclusion)``) on ``$($headSha.Substring(0,8))``.
+
+          <details><summary>Structured data</summary>
+
+          ``````json
+          $repMarker
+          ``````
+
+          </details>
+          "@
+                    if ($env:AUTOMATION_MODE -eq 'shadow' -and -not $isForkTest) {
+                      Write-Output "[SHADOW] Would post Tier 1 failure report on PR #${prNum}:`n$reportBody"
+                    } else {
+                      $rf = Join-Path $env:RUNNER_TEMP "tier1-fail-report-$prNum.md"
+                      $reportBody | Set-Content -Path $rf -Encoding utf8
+                      gh pr comment $prNum --repo $env:REPO --body-file $rf
+                    }
+                  }
+                  continue
+                }
+              }
+            }
+
             # 3. Deterministic Flaky-Test / Transient-Infra Single Check-Suite Rerequest (pure-Maestro failing PRs only, max 1/SHA).
             if ($null -ne $msPr -and $msPr.status -eq 'completed' -and $msPr.conclusion -in @('failure', 'timed_out') -and $prov.status -eq 'pure_maestro') {
               $alreadyRetried = @($comments | Where-Object { $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"flaky_rerequest_sha"' -and $_.body -match [regex]::Escape($headSha) }).Count -gt 0
@@ -420,12 +475,30 @@ jobs:
                   if ($env:AUTOMATION_MODE -eq 'shadow' -and -not $isForkTest) {
                     Write-Output "[SHADOW] Would rerequest check suite $suiteId for PR #${prNum} ($($flaky.kind)):`n$detailLines"
                   } else {
-                    gh api -X POST "repos/$($env:REPO)/check-suites/$suiteId/rerequest"
-                    $rData = (@{ flaky_rerequest_sha = $headSha; build_id = [int]$bid; check_run_key = "$($msPr.id)@$($msPr.completed_at)"; suite_id = [long]$suiteId; kind = $flaky.kind } | ConvertTo-Json -Compress)
-                    $rBody = "Re-requested ``$checkName`` once ($($flaky.kind), zero build errors):`n$detailLines`n`n<details><summary>Structured data</summary>`n`n``````json`n$rData`n```````n`n</details>"
-                    $rf = Join-Path $env:RUNNER_TEMP "flaky-$prNum.md"
-                    $rBody | Set-Content -Path $rf -Encoding utf8
-                    gh pr comment $prNum --repo $env:REPO --body-file $rf
+                    # Persist durable per-SHA claim BEFORE POST /rerequest (fail closed so crashes cannot double-retry).
+                    $claimData = (@{ flaky_rerequest_sha = $headSha; build_id = [int]$bid; check_run_key = "$($msPr.id)@$($msPr.completed_at)"; suite_id = [long]$suiteId; kind = $flaky.kind; status = 'claimed' } | ConvertTo-Json -Compress)
+                    $claimBody = "Requesting single ``$checkName`` rerun ($($flaky.kind), zero build errors):`n$detailLines`n`n<details><summary>Structured data</summary>`n`n``````json`n$claimData`n```````n`n</details>"
+                    $claimPayload = (@{ body = $claimBody } | ConvertTo-Json -Compress)
+                    $claimFile = Join-Path $env:RUNNER_TEMP "flaky-claim-$prNum.json"
+                    $claimPayload | Set-Content -Path $claimFile -Encoding utf8
+                    $createdComment = ((& gh api -X POST "repos/$($env:REPO)/issues/$prNum/comments" --input $claimFile) -join "`n") | ConvertFrom-Json
+                    $commentId = $createdComment.id
+
+                    try {
+                      gh api -X POST "repos/$($env:REPO)/check-suites/$suiteId/rerequest"
+                      $okData = (@{ flaky_rerequest_sha = $headSha; build_id = [int]$bid; check_run_key = "$($msPr.id)@$($msPr.completed_at)"; suite_id = [long]$suiteId; kind = $flaky.kind; status = 'confirmed' } | ConvertTo-Json -Compress)
+                      $okBody = "Re-requested ``$checkName`` once ($($flaky.kind), zero build errors):`n$detailLines`n`n<details><summary>Structured data</summary>`n`n``````json`n$okData`n```````n`n</details>"
+                      $okFile = Join-Path $env:RUNNER_TEMP "flaky-ok-$prNum.json"
+                      (@{ body = $okBody } | ConvertTo-Json -Compress) | Set-Content -Path $okFile -Encoding utf8
+                      gh api -X PATCH "repos/$($env:REPO)/issues/comments/$commentId" --input $okFile | Out-Null
+                    } catch {
+                      $errData = (@{ flaky_rerequest_sha = $headSha; build_id = [int]$bid; check_run_key = "$($msPr.id)@$($msPr.completed_at)"; suite_id = [long]$suiteId; kind = $flaky.kind; status = 'request_failed' } | ConvertTo-Json -Compress)
+                      $errBody = "Failed to re-request ``$checkName`` ($($flaky.kind)); per-SHA retry slot consumed (fail closed).`n`n<details><summary>Structured data</summary>`n`n``````json`n$errData`n```````n`n</details>"
+                      $errFile = Join-Path $env:RUNNER_TEMP "flaky-err-$prNum.json"
+                      (@{ body = $errBody } | ConvertTo-Json -Compress) | Set-Content -Path $errFile -Encoding utf8
+                      try { gh api -X PATCH "repos/$($env:REPO)/issues/comments/$commentId" --input $errFile | Out-Null } catch {}
+                      throw
+                    }
                   }
                 }
               }

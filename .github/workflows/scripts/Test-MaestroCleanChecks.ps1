@@ -9,7 +9,8 @@ param(
     [int]$AzdoAppId = 9426,
     [switch]$CheckCandidateOnly,
     [switch]$AllowCrossRepoRulesetFallback,
-    [switch]$IgnoreBlockingLabelsForReplay
+    [switch]$IgnoreBlockingLabelsForReplay,
+    [switch]$SkipCiChecks
 )
 
 Set-StrictMode -Version Latest
@@ -70,7 +71,13 @@ function Test-PureMaestroProvenance([string]$Repo, [string]$HeadRef, [string]$He
     return 'pure_maestro'
 }
 
-function Test-HasUnresolvedVerdictForSha([object[]]$Comments, [string]$HeadSha) {
+function Test-HasUnresolvedVerdictForSha {
+    param(
+        [object[]]$Comments,
+        [string]$HeadSha,
+        [object]$CurrentMsPr = $null,
+        [scriptblock]$IssueStateResolver = $null
+    )
     $verdictComments = @($Comments | Where-Object {
         $_.user.login -eq 'github-actions[bot]' -and
         $_.body -match '"verdict"\s*:\s*"(CLEAR|HOLD)"' -and
@@ -83,14 +90,31 @@ function Test-HasUnresolvedVerdictForSha([object[]]$Comments, [string]$HeadSha) 
         try {
             $d = $Matches[1] | ConvertFrom-Json
             if ($d.verdict -eq 'CLEAR') { return $true }
-            # If HOLD has blocking_refs and ALL of them are now closed/merged, invalidate dedupe so PR gets reassessed!
-            if ($d.verdict -eq 'HOLD' -and $d.PSObject.Properties['blocking_refs']) {
+            $holdType = if ($d.PSObject.Properties['hold_type']) { [string]$d.hold_type } else { '' }
+
+            # Invalidate stale_base HOLD when a newer msbuild-pr run completed after the HOLD comment was posted.
+            if ($d.verdict -eq 'HOLD' -and $holdType -eq 'stale_base' -and $null -ne $CurrentMsPr -and
+                $CurrentMsPr.PSObject.Properties['completed_at'] -and -not [string]::IsNullOrWhiteSpace([string]$CurrentMsPr.completed_at) -and
+                $latest.PSObject.Properties['created_at'] -and -not [string]::IsNullOrWhiteSpace([string]$latest.created_at)) {
+                $ciTime = ([DateTime]$CurrentMsPr.completed_at).ToUniversalTime()
+                $commentTime = ([DateTime]$latest.created_at).ToUniversalTime()
+                if ($ciTime -gt $commentTime) { return $false }
+            }
+
+            # Only invalidate incoming_pr HOLDs when all referenced open blocking PRs have closed/merged.
+            # Never invalidate recent_revert HOLDs because revert PRs are already merged (closed) from the outset.
+            if ($d.verdict -eq 'HOLD' -and $holdType -eq 'incoming_pr' -and $d.PSObject.Properties['blocking_refs']) {
                 $refs = @($d.blocking_refs | Where-Object { $_ -match '^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)$' })
                 if ($refs.Count -gt 0) {
                     $allClosed = $true
                     foreach ($ref in $refs) {
                         $null = $ref -match '^([^#]+)#([0-9]+)$'
-                        if ((Invoke-GhJson "repos/$($Matches[1])/issues/$($Matches[2])").state -eq 'open') {
+                        $state = if ($null -ne $IssueStateResolver) {
+                            & $IssueStateResolver $Matches[1] $Matches[2]
+                        } else {
+                            (Invoke-GhJson "repos/$($Matches[1])/issues/$($Matches[2])").state
+                        }
+                        if ($state -eq 'open') {
                             $allClosed = $false
                             break
                         }
@@ -103,7 +127,7 @@ function Test-HasUnresolvedVerdictForSha([object[]]$Comments, [string]$HeadSha) 
     return $true
 }
 
-function Test-PrCandidate([object]$Pr, [bool]$IgnoreLabels) {
+function Test-PrCandidate([object]$Pr, [bool]$IgnoreLabels, [bool]$SkipCi = $false) {
     if ($Pr.state -ne 'open' -or $Pr.draft) { return $false }
     if ($Pr.user.login -ne 'dotnet-maestro[bot]') { return $false }
     if ($null -eq $Pr.head.repo -or $Pr.head.repo.full_name -ne $Repository) { return $false }
@@ -115,24 +139,27 @@ function Test-PrCandidate([object]$Pr, [bool]$IgnoreLabels) {
         if (@($labels | Where-Object { $_ -in @('do-not-merge', 'blocked', 'merge-when-branch-open') }).Count -gt 0) {
             return $false
         }
-        # Paginate full comment history before verdict deduplication (including resolved-blocker invalidation).
-        $allComments = @(Invoke-GhPagedJson "repos/$Repository/issues/$($Pr.number)/comments")
-        if (Test-HasUnresolvedVerdictForSha $allComments $Pr.head.sha) { return $false }
-
         $reviews = @(Invoke-GhPagedJson "repos/$Repository/pulls/$($Pr.number)/reviews")
         $latest = @{}
         foreach ($r in $reviews) {
             if ($r.state -in @('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED')) { $latest[$r.user.login] = $r.state }
         }
         if (@($latest.Values | Where-Object { $_ -eq 'CHANGES_REQUESTED' }).Count -gt 0) { return $false }
-        $needed = if ($Pr.base.ref -eq 'main') { 1 } else { 2 }
-        if (@($latest.Values | Where-Object { $_ -eq 'APPROVED' }).Count -ge $needed) { return $false }
 
-        $checks = @((Invoke-GhJson "repos/$Repository/commits/$($Pr.head.sha)/check-runs?per_page=100").check_runs)
-        $msPr = $checks | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq $AzdoAppId) } | Sort-Object completed_at -Descending | Select-Object -First 1
-        if ($null -eq $msPr -or $msPr.status -ne 'completed' -or $msPr.conclusion -ne 'success') { return $false }
+        if (-not $SkipCi) {
+            $needed = if ($Pr.base.ref -eq 'main') { 1 } else { 2 }
+            if (@($latest.Values | Where-Object { $_ -eq 'APPROVED' }).Count -ge $needed) { return $false }
 
-        if ((Test-PureMaestroProvenance $Repository $Pr.head.ref $Pr.head.sha) -ne 'pure_maestro') { return $false }
+            $checks = @((Invoke-GhJson "repos/$Repository/commits/$($Pr.head.sha)/check-runs?per_page=100").check_runs)
+            $msPr = $checks | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq $AzdoAppId) } | Sort-Object completed_at -Descending | Select-Object -First 1
+            if ($null -eq $msPr -or $msPr.status -ne 'completed' -or $msPr.conclusion -ne 'success') { return $false }
+
+            # Paginate full comment history before verdict deduplication (including resolved incoming_pr & refreshed stale_base invalidation).
+            $allComments = @(Invoke-GhPagedJson "repos/$Repository/issues/$($Pr.number)/comments")
+            if (Test-HasUnresolvedVerdictForSha -Comments $allComments -HeadSha $Pr.head.sha -CurrentMsPr $msPr) { return $false }
+
+            if ((Test-PureMaestroProvenance $Repository $Pr.head.ref $Pr.head.sha) -ne 'pure_maestro') { return $false }
+        }
     }
     return $true
 }
@@ -141,14 +168,14 @@ function Test-PrCandidate([object]$Pr, [bool]$IgnoreLabels) {
 $pr = $null
 if (-not [string]::IsNullOrWhiteSpace($PrNumber)) {
     $candidate = Invoke-GhJson "repos/$Repository/pulls/$PrNumber"
-    if ($null -eq $candidate -or -not (Test-PrCandidate $candidate ([bool]$IgnoreBlockingLabelsForReplay))) {
+    if ($null -eq $candidate -or -not (Test-PrCandidate $candidate ([bool]$IgnoreBlockingLabelsForReplay) ([bool]$SkipCiChecks))) {
         throw "PR #$PrNumber is not an eligible Maestro Advisor candidate"
     }
     $pr = $candidate
 } else {
     $openPrs = @(Invoke-GhPagedJson "repos/$Repository/pulls?state=open" 5)
     foreach ($c in $openPrs) {
-        if (Test-PrCandidate $c $false) { $pr = $c; break }
+        if (Test-PrCandidate $c $false ([bool]$SkipCiChecks)) { $pr = $c; break }
     }
     if ($null -eq $pr) {
         Write-Output 'No eligible green pure-Maestro PRs pending triage.'
@@ -268,39 +295,42 @@ if ($unexpected.Count -gt 0) {
 }
 
 # 7. Authoritative CI checks, dual-SHA AzDO staleness (fail closed on null merge_commit_sha!) & base freshness
-$checkRuns = @((Invoke-GhJson "repos/$Repository/commits/$headSha/check-runs?per_page=100").check_runs)
-$msPr = $checkRuns | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq $AzdoAppId) } | Sort-Object completed_at -Descending | Select-Object -First 1
-$cla  = $checkRuns | Where-Object { $_.name -eq 'license/cla' } | Sort-Object completed_at -Descending | Select-Object -First 1
-if ($null -eq $msPr -or $msPr.status -ne 'completed' -or $msPr.conclusion -ne 'success') {
-    Add-Hold 'stale_base' "Required check 'msbuild-pr' is not completed/success" @(if ($msPr) { $msPr.details_url } else { $pr.html_url })
-} else {
-    $ageH = ((Get-Date).ToUniversalTime() - ([DateTime]$msPr.completed_at).ToUniversalTime()).TotalHours
-    if ($ageH -gt $MaxCheckAgeHours) { Add-Hold 'stale_base' "'msbuild-pr' is $([Math]::Round($ageH,1))h old (limit ${MaxCheckAgeHours}h)" @($msPr.details_url) }
-    if ($msPr.details_url -match 'buildId=(\d+)') {
-        $bid = $Matches[1]
-        try {
-            $b = Invoke-RestMethod -Uri "https://dev.azure.com/dnceng-public/public/_apis/build/builds/${bid}?api-version=7.1" -TimeoutSec 20
-            if ([string]::IsNullOrWhiteSpace($b.triggerInfo.'pr.sourceSha') -or $b.triggerInfo.'pr.sourceSha' -ne $headSha) {
-                Add-Hold 'stale_base' "AzDO build $bid pr.sourceSha mismatch or missing (fail closed)" @($msPr.details_url)
+$cmp = $null
+if (-not $SkipCiChecks) {
+    $checkRuns = @((Invoke-GhJson "repos/$Repository/commits/$headSha/check-runs?per_page=100").check_runs)
+    $msPr = $checkRuns | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq $AzdoAppId) } | Sort-Object completed_at -Descending | Select-Object -First 1
+    $cla  = $checkRuns | Where-Object { $_.name -eq 'license/cla' } | Sort-Object completed_at -Descending | Select-Object -First 1
+    if ($null -eq $msPr -or $msPr.status -ne 'completed' -or $msPr.conclusion -ne 'success') {
+        Add-Hold 'stale_base' "Required check 'msbuild-pr' is not completed/success" @(if ($msPr) { $msPr.details_url } else { $pr.html_url })
+    } else {
+        $ageH = ((Get-Date).ToUniversalTime() - ([DateTime]$msPr.completed_at).ToUniversalTime()).TotalHours
+        if ($ageH -gt $MaxCheckAgeHours) { Add-Hold 'stale_base' "'msbuild-pr' is $([Math]::Round($ageH,1))h old (limit ${MaxCheckAgeHours}h)" @($msPr.details_url) }
+        if ($msPr.details_url -match 'buildId=(\d+)') {
+            $bid = $Matches[1]
+            try {
+                $b = Invoke-RestMethod -Uri "https://dev.azure.com/dnceng-public/public/_apis/build/builds/${bid}?api-version=7.1" -TimeoutSec 20
+                if ([string]::IsNullOrWhiteSpace($b.triggerInfo.'pr.sourceSha') -or $b.triggerInfo.'pr.sourceSha' -ne $headSha) {
+                    Add-Hold 'stale_base' "AzDO build $bid pr.sourceSha mismatch or missing (fail closed)" @($msPr.details_url)
+                }
+                if ([string]::IsNullOrWhiteSpace($pr.merge_commit_sha) -or [string]::IsNullOrWhiteSpace($b.sourceVersion)) {
+                    Add-Hold 'stale_base' "PR merge_commit_sha or AzDO sourceVersion unavailable; base freshness cannot be verified (fail closed)" @($msPr.details_url)
+                } elseif ($b.sourceVersion -ne $pr.merge_commit_sha) {
+                    Add-Hold 'stale_base' "Base '$baseRef' advanced since AzDO build $bid" @($msPr.details_url)
+                }
+            } catch {
+                Add-Hold 'stale_base' "Could not verify AzDO build $bid freshness (fail closed)" @($msPr.details_url)
             }
-            if ([string]::IsNullOrWhiteSpace($pr.merge_commit_sha) -or [string]::IsNullOrWhiteSpace($b.sourceVersion)) {
-                Add-Hold 'stale_base' "PR merge_commit_sha or AzDO sourceVersion unavailable; base freshness cannot be verified (fail closed)" @($msPr.details_url)
-            } elseif ($b.sourceVersion -ne $pr.merge_commit_sha) {
-                Add-Hold 'stale_base' "Base '$baseRef' advanced since AzDO build $bid" @($msPr.details_url)
-            }
-        } catch {
-            Add-Hold 'stale_base' "Could not verify AzDO build $bid freshness (fail closed)" @($msPr.details_url)
         }
     }
-}
-if ($null -eq $cla -or $cla.conclusion -ne 'success') { Add-Hold 'stale_base' "Check 'license/cla' is not success" @($pr.html_url) }
-foreach ($mp in @('Maestro auto-merge - Validate coherency', 'Maestro auto-merge - Do not automerge downgrades', 'Maestro auto-merge - Version.Details.props Validation Merge Policy', 'Maestro auto-merge - Codeflow verification')) {
-    $cr = $checkRuns | Where-Object { $_.name -eq $mp } | Sort-Object completed_at -Descending | Select-Object -First 1
-    if ($null -ne $cr -and ($cr.status -ne 'completed' -or $cr.conclusion -ne 'success')) { Add-Hold 'band_jump' "Policy '$mp' is $($cr.status)/$($cr.conclusion)" @($pr.html_url) }
-}
-$cmp = Invoke-GhJson "repos/$Repository/compare/$([System.Uri]::EscapeDataString($baseRef))...$headSha"
-if ($null -ne $cmp -and [int]$cmp.behind_by -gt $MaxBehindCommits) {
-    Add-Hold 'stale_base' "PR is $($cmp.behind_by) commits behind '$baseRef' (limit $MaxBehindCommits)" @($cmp.html_url)
+    if ($null -eq $cla -or $cla.conclusion -ne 'success') { Add-Hold 'stale_base' "Check 'license/cla' is not success" @($pr.html_url) }
+    foreach ($mp in @('Maestro auto-merge - Validate coherency', 'Maestro auto-merge - Do not automerge downgrades', 'Maestro auto-merge - Version.Details.props Validation Merge Policy', 'Maestro auto-merge - Codeflow verification')) {
+        $cr = $checkRuns | Where-Object { $_.name -eq $mp } | Sort-Object completed_at -Descending | Select-Object -First 1
+        if ($null -ne $cr -and ($cr.status -ne 'completed' -or $cr.conclusion -ne 'success')) { Add-Hold 'band_jump' "Policy '$mp' is $($cr.status)/$($cr.conclusion)" @($pr.html_url) }
+    }
+    $cmp = Invoke-GhJson "repos/$Repository/compare/$([System.Uri]::EscapeDataString($baseRef))...$headSha"
+    if ($null -ne $cmp -and [int]$cmp.behind_by -gt $MaxBehindCommits) {
+        Add-Hold 'stale_base' "PR is $($cmp.behind_by) commits behind '$baseRef' (limit $MaxBehindCommits)" @($cmp.html_url)
+    }
 }
 
 $verdict = if ($holds.Count -eq 0) { 'CLEAR' } else { 'HOLD' }

@@ -135,14 +135,15 @@ jobs:
             $currentRunKey = if ($msPr.details_url -match 'buildId=(\d+)') { $Matches[1] } else { "$($msPr.id)@$($msPr.completed_at)" }
             $runLink       = if ($msPr.details_url) { $msPr.details_url } else { $msPr.html_url }
 
-            # --- ROUTE 1: Post-Flaky-Rerun Completion Reporter (wait for rerun to complete, then report if it helped) ---
+            # --- ROUTE 1: Post-Flaky-Rerun Completion Reporter (wait for confirmed rerun to complete, then report if it helped) ---
             $priorAgentRetry = $null
             foreach ($c in ($comments | Sort-Object id -Descending)) {
               if ($c.user.login -ne 'github-actions[bot]') { continue }
               if ($c.body -match '```json\s*(\{[\s\S]*?"flaky_rerequest_sha"[\s\S]*?\})\s*```') {
                 try {
                   $d = $Matches[1] | ConvertFrom-Json
-                  if ($d.flaky_rerequest_sha -eq $headSha -and $d.kind -eq 'agent_flaky') {
+                  $st = if ($d.PSObject.Properties['status']) { [string]$d.status } else { 'confirmed' }
+                  if ($d.flaky_rerequest_sha -eq $headSha -and $d.kind -eq 'agent_flaky' -and $st -eq 'confirmed') {
                     $priorAgentRetry = $d; break
                   }
                 } catch {}
@@ -249,19 +250,53 @@ jobs:
                   if ($env:AUTOMATION_MODE -eq 'shadow' -and -not $isForkTest) {
                     Write-Output "[SHADOW] Would rerequest check suite $suiteId for PR #$prNum based on Analyzer comment $($latestAnalyzerComment.html_url)"
                   } else {
-                    gh api -X POST "repos/$($env:REPO)/check-suites/$suiteId/rerequest"
-                    $rData = (@{
+                    # Persist durable per-SHA claim BEFORE POST /rerequest (fail closed so crashes cannot double-retry).
+                    $claimData = (@{
                       flaky_rerequest_sha = $headSha
                       build_id            = $buildId
                       check_run_key       = $currentRunKey
                       suite_id            = [long]$suiteId
                       kind                = 'agent_flaky'
                       analysis_url        = $latestAnalyzerComment.html_url
+                      status              = 'claimed'
                     } | ConvertTo-Json -Compress)
-                    $rb = "Re-requested ``$checkName`` once after [diagnosis]($($latestAnalyzerComment.html_url)) identified an unrelated flaky failure. Will report the outcome once the rerun completes.`n`n<details><summary>Structured data</summary>`n`n``````json`n$rData`n```````n`n</details>"
-                    $rf = Join-Path $env:RUNNER_TEMP "agent-flaky-$prNum.md"
-                    $rb | Set-Content -Path $rf -Encoding utf8
-                    gh pr comment $prNum --repo $env:REPO --body-file $rf
+                    $claimBody = "Requesting single ``$checkName`` rerun after [diagnosis]($($latestAnalyzerComment.html_url)) identified an unrelated flaky failure.`n`n<details><summary>Structured data</summary>`n`n``````json`n$claimData`n```````n`n</details>"
+                    $claimFile = Join-Path $env:RUNNER_TEMP "agent-flaky-claim-$prNum.json"
+                    (@{ body = $claimBody } | ConvertTo-Json -Compress) | Set-Content -Path $claimFile -Encoding utf8
+                    $createdComment = ((& gh api -X POST "repos/$($env:REPO)/issues/$prNum/comments" --input $claimFile) -join "`n") | ConvertFrom-Json
+                    $commentId = $createdComment.id
+
+                    try {
+                      gh api -X POST "repos/$($env:REPO)/check-suites/$suiteId/rerequest"
+                      $okData = (@{
+                        flaky_rerequest_sha = $headSha
+                        build_id            = $buildId
+                        check_run_key       = $currentRunKey
+                        suite_id            = [long]$suiteId
+                        kind                = 'agent_flaky'
+                        analysis_url        = $latestAnalyzerComment.html_url
+                        status              = 'confirmed'
+                      } | ConvertTo-Json -Compress)
+                      $okBody = "Re-requested ``$checkName`` once after [diagnosis]($($latestAnalyzerComment.html_url)) identified an unrelated flaky failure. Will report the outcome once the rerun completes.`n`n<details><summary>Structured data</summary>`n`n``````json`n$okData`n```````n`n</details>"
+                      $okFile = Join-Path $env:RUNNER_TEMP "agent-flaky-ok-$prNum.json"
+                      (@{ body = $okBody } | ConvertTo-Json -Compress) | Set-Content -Path $okFile -Encoding utf8
+                      gh api -X PATCH "repos/$($env:REPO)/issues/comments/$commentId" --input $okFile | Out-Null
+                    } catch {
+                      $errData = (@{
+                        flaky_rerequest_sha = $headSha
+                        build_id            = $buildId
+                        check_run_key       = $currentRunKey
+                        suite_id            = [long]$suiteId
+                        kind                = 'agent_flaky'
+                        analysis_url        = $latestAnalyzerComment.html_url
+                        status              = 'request_failed'
+                      } | ConvertTo-Json -Compress)
+                      $errBody = "Failed to re-request ``$checkName`` after [diagnosis]($($latestAnalyzerComment.html_url)); per-SHA retry slot consumed (fail closed).`n`n<details><summary>Structured data</summary>`n`n``````json`n$errData`n```````n`n</details>"
+                      $errFile = Join-Path $env:RUNNER_TEMP "agent-flaky-err-$prNum.json"
+                      (@{ body = $errBody } | ConvertTo-Json -Compress) | Set-Content -Path $errFile -Encoding utf8
+                      try { gh api -X PATCH "repos/$($env:REPO)/issues/comments/$commentId" --input $errFile | Out-Null } catch {}
+                      throw
+                    }
                   }
                 }
                 continue
