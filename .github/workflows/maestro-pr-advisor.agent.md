@@ -10,8 +10,8 @@ on:
         description: "Optional Maestro PR number to inspect (blank = next eligible green PR)"
         required: false
         type: string
-      target_repo:
-        description: "Fork/shadow-only: optional target repo to inspect read-only (e.g. dotnet/msbuild)"
+      inspect_repo:
+        description: "Fork/shadow-only: optional repository to inspect read-only (e.g. dotnet/msbuild)"
         required: false
         type: string
       replay_ignore_labels:
@@ -41,7 +41,7 @@ on:
       env:
         GH_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ inputs.pr_number || '' }}
-        MAESTRO_TARGET_REPO: ${{ (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') && inputs.target_repo || github.repository }}
+        MAESTRO_TARGET_REPO: ${{ (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') && inputs.inspect_repo || github.repository }}
         AUTOMATION_MODE: ${{ vars.MAESTRO_AUTOMATION_MODE || 'live' }}
         REPLAY_IGNORE: ${{ inputs.replay_ignore_labels == true && (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') }}
       run: |
@@ -73,9 +73,9 @@ pre-agent-steps:
     env:
       GH_TOKEN: ${{ github.token }}
       PR_NUMBER: ${{ inputs.pr_number || '' }}
-      MAESTRO_TARGET_REPO: ${{ (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') && inputs.target_repo || github.repository }}
+      MAESTRO_TARGET_REPO: ${{ (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') && inputs.inspect_repo || github.repository }}
       REPLAY_IGNORE: ${{ inputs.replay_ignore_labels == true && (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') }}
-      IS_FORK_CROSS_REPO: ${{ github.event.repository.fork && inputs.target_repo != '' && inputs.target_repo != github.repository }}
+      IS_FORK_CROSS_REPO: ${{ github.event.repository.fork && inputs.inspect_repo != '' && inputs.inspect_repo != github.repository }}
     run: |
       $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
       New-Item -ItemType Directory -Force -Path /tmp/gh-aw/maestro | Out-Null
@@ -85,7 +85,7 @@ pre-agent-steps:
       & ./.github/workflows/scripts/Test-MaestroCleanChecks.ps1 @p
 
 tools:
-  bash: ["gh", "jq", "cat", "grep", "head", "tail"]
+  bash: ["gh:*", "jq:*", "cat:*", "grep:*", "head:*", "tail:*"]
   github:
     mode: gh-proxy
     toolsets: [repos, pull_requests, issues]
@@ -127,9 +127,9 @@ safe-outputs:
       env:
         GH_TOKEN: ${{ github.token }}
         AGENT_OUTPUT: /tmp/gh-aw/agent_output.json
-        MAESTRO_TARGET_REPO: ${{ (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') && inputs.target_repo || github.repository }}
+        MAESTRO_TARGET_REPO: ${{ (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') && inputs.inspect_repo || github.repository }}
         REPLAY_IGNORE: ${{ inputs.replay_ignore_labels == true && (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') }}
-        IS_FORK_CROSS_REPO: ${{ github.event.repository.fork && inputs.target_repo != '' && inputs.target_repo != github.repository }}
+        IS_FORK_CROSS_REPO: ${{ github.event.repository.fork && inputs.inspect_repo != '' && inputs.inspect_repo != github.repository }}
       run: |
         $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
         $p = @{}
