@@ -20,6 +20,8 @@ Some of the env variables listed here are unsupported, meaning there is no guara
   - Dump generated code for task to a `<GUID>.txt` file in the TEMP directory
 - `MSBUILDDISABLENODEREUSE=1`
   - Set this to not leave MSBuild processes behind (see `/nr:false`, but the environment variable is useful to also set this for Visual Studio for example).
+- `MSBUILDNODECREATIONTIMEOUT=<milliseconds>`
+  - How long MSBuild waits for a newly launched worker node or TaskHost to connect before it launches another one. After 10 attempts, it fails with MSB4218 (worker node) or MSB4216 (TaskHost). The default is `30000`. Raise it when nodes start slowly, for example when the build runs at a lower process priority on a busy machine. Values that aren't positive are ignored.
 - `MSBUILDLOGASYNC=1`
   - Enable asynchronous logging.
 - `MSBUILDDEBUGONSTART=1`
