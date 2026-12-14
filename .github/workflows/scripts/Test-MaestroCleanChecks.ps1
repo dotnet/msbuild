@@ -38,14 +38,20 @@ function Test-PrCandidate([object]$Pr, [bool]$IgnoreLabels, [bool]$SkipCi = $fal
         }
         $reviews = @(Invoke-GhApiPagedJson "repos/$Repository/pulls/$($Pr.number)/reviews")
         $latest = @{}
+        $latestMaintainer = @{}
         foreach ($r in $reviews) {
-            if ($r.state -in @('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED')) { $latest[$r.user.login] = $r.state }
+            if ($r.state -in @('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED')) {
+                $latest[$r.user.login] = $r.state
+                if ($r.author_association -in @('MEMBER', 'OWNER', 'COLLABORATOR')) {
+                    $latestMaintainer[$r.user.login] = $r.state
+                }
+            }
         }
         if (@($latest.Values | Where-Object { $_ -eq 'CHANGES_REQUESTED' }).Count -gt 0) { return $false }
 
         if (-not $SkipCi) {
             $needed = if ($Pr.base.ref -eq 'main') { 1 } else { 2 }
-            if (@($latest.Values | Where-Object { $_ -eq 'APPROVED' }).Count -ge $needed) { return $false }
+            if (@($latestMaintainer.Values | Where-Object { $_ -eq 'APPROVED' }).Count -ge $needed) { return $false }
 
             $checks = @((Invoke-GhApiJson "repos/$Repository/commits/$($Pr.head.sha)/check-runs?per_page=100").check_runs)
             $msPr = $checks | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq $AzdoAppId) } | Sort-Object completed_at -Descending | Select-Object -First 1
@@ -258,7 +264,12 @@ if ($upstream -eq 'dotnet/dotnet' -and $unexpected -contains 'eng/Versions.props
     $vpEntry = $prFiles | Where-Object { $_.filename -eq 'eng/Versions.props' } | Select-Object -First 1
     if ($null -ne $vpEntry -and -not [string]::IsNullOrWhiteSpace($vpEntry.patch)) {
         $hunkChanged = @($vpEntry.patch -split "`r?`n" | Where-Object { ($_ -match '^[+-]') -and ($_ -notmatch '^(\+\+\+|---)') })
-        $versionPrefixOnly = ($hunkChanged.Count -eq 2) -and (@($hunkChanged | Where-Object { $_ -notmatch '<VersionPrefix>\d+\.\d+\.\d+</VersionPrefix>' }).Count -eq 0)
+        $remLine = $hunkChanged | Where-Object { $_.StartsWith('-') } | Select-Object -First 1
+        $addLine = $hunkChanged | Where-Object { $_.StartsWith('+') } | Select-Object -First 1
+        $vpRx = '<VersionPrefix>\d+\.\d+\.\d+</VersionPrefix>'
+        $versionPrefixOnly = ($hunkChanged.Count -eq 2) -and ($null -ne $remLine) -and ($null -ne $addLine) -and
+            ($remLine -match $vpRx) -and ($addLine -match $vpRx) -and
+            (([regex]::Replace($remLine.Substring(1), $vpRx, '<VersionPrefix>X</VersionPrefix>')) -ceq ([regex]::Replace($addLine.Substring(1), $vpRx, '<VersionPrefix>X</VersionPrefix>')))
         if ($versionPrefixOnly) {
             $vpProv = Get-MaestroBranchProvenance -Repository $Repository -HeadRef $pr.head.ref -ExpectedHeadSha $headSha
             if ($vpProv.status -eq 'ai_modified' -and $vpProv.fixer_shas.Count -gt 0) {

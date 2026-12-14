@@ -44,7 +44,11 @@ if ($AutomationMode -eq 'shadow' -and -not $ForkTestMode) {
 
 $commentItems = @($items | Where-Object { $_.type -eq 'add_comment' })
 if ($commentItems.Count -eq 0) {
-    Write-Output 'No add_comment output item present; nothing to validate.'
+    $ledgerItems = @($items | Where-Object { $_.type -in @('ledger_append', 'ledger_request_compaction') })
+    if ($ledgerItems.Count -gt 0) {
+        throw 'Ledger mutation item(s) without a validated add_comment are rejected (fail closed)'
+    }
+    Write-Output 'No add_comment or ledger output items present; nothing to validate.'
     exit 0
 }
 if ($commentItems.Count -gt 1) {

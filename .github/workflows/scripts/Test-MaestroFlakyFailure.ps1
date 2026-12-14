@@ -96,7 +96,10 @@ function Test-JobFlakyOrInfraClassification {
     )
     $jobOwnErrors = @(Get-RecordErrorMessages $Job)
     $failedTasks  = @($JobTasks | Where-Object {
-        $_.type -eq 'Task' -and $_.PSObject.Properties['result'] -and $_.result -in @('failed', 'canceled', 'abandoned')
+        $_.type -eq 'Task' -and $_.PSObject.Properties['result'] -and (
+            $_.result -in @('failed', 'canceled', 'abandoned') -or
+            ($_.result -eq 'succeededWithIssues' -and @(Get-RecordErrorMessages $_).Count -gt 0)
+        )
     })
 
     $jobOwnInfra = @($jobOwnErrors | Where-Object { Test-IsTransientInfraMessage $_ $Patterns })

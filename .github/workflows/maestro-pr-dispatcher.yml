@@ -718,13 +718,35 @@ jobs:
               }
             }
 
-            # --- ROUTE 3: Dispatch Read-Only Stage 2 Analyzer (respecting active runs, Tier 1 precedence & caps) ---
+            # --- ROUTE 3: Dispatch Read-Only Stage 2 Analyzer (respecting active runs, pending retries, Tier 1 precedence & caps) ---
             $alreadyRunningAnalyzer = @($analyzerRuns | Where-Object {
               $_.display_title -match "^maestro-analyze #$prNum\b" -and $_.status -in @('queued', 'in_progress', 'waiting', 'pending')
             }).Count -gt 0
             if ($alreadyRunningAnalyzer) {
               Write-Output "PR #${prNum}: Analyzer run already active; skipping."
               continue
+            }
+
+            # Defer analysis if a confirmed flaky retry (Tier 1 or agent) for this exact failed build is still awaiting a newer completed check.
+            if (-not $isConflict) {
+              $pendingRetry = $false
+              foreach ($c in ($comments | Sort-Object id -Descending)) {
+                if ($c.user.login -ne 'github-actions[bot]') { continue }
+                if ($c.body -match '```json\s*(\{[\s\S]*?"flaky_rerequest_sha"[\s\S]*?\})\s*```') {
+                  try {
+                    $d = $Matches[1] | ConvertFrom-Json
+                    $st = if ($d.PSObject.Properties['status']) { [string]$d.status } else { 'confirmed' }
+                    if ($d.flaky_rerequest_sha -eq $headSha -and $st -eq 'confirmed') {
+                      $rKey = if ($msPr.details_url -match 'buildId=(\d+)') { [string]$d.build_id } elseif ($d.PSObject.Properties['check_run_key'] -and $d.check_run_key) { [string]$d.check_run_key } else { [string]$d.build_id }
+                      if ($rKey -eq $currentRunKey) { $pendingRetry = $true; break }
+                    }
+                  } catch {}
+                }
+              }
+              if ($pendingRetry) {
+                Write-Output "PR #${prNum}: confirmed flaky retry for build $currentRunKey is awaiting completion; deferring Analyzer."
+                continue
+              }
             }
 
             $failParams = @{

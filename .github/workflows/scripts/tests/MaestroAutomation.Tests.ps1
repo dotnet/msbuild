@@ -115,6 +115,9 @@ try {
         $tCov = [pscustomobject]@{ type = 'Task'; name = 'Process coverage reports'; result = 'failed'; issues = @([pscustomobject]@{ type = 'error'; message = 'Coverage tool crashed' }) }
         if ((Test-JobFlakyOrInfraClassification -Job $jEmpty -JobTasks @($tTest, $tCov) -Patterns $infraPats).classification -ne 'reject') { throw 'Unexplained non-test task must fail closed' }
 
+        $tContErr = [pscustomobject]@{ type = 'Task'; name = 'Publish Artifact: logs'; result = 'succeededWithIssues'; issues = @([pscustomobject]@{ type = 'error'; message = 'Artifact upload permission denied' }) }
+        if ((Test-JobFlakyOrInfraClassification -Job $jEmpty -JobTasks @($tTest, $tContErr) -Patterns $infraPats).classification -ne 'reject') { throw 'continueOnError task with non-infra error must fail closed' }
+
         $jDisk = [pscustomobject]@{ name = 'Windows Core'; issues = @([pscustomobject]@{ type = 'error'; message = 'Out of disk space initializing workspace' }) }
         if ((Test-JobFlakyOrInfraClassification -Job $jDisk -JobTasks @($tTest) -Patterns $infraPats).classification -ne 'reject') { throw 'Unexplained job-level error must fail closed' }
     }
@@ -175,10 +178,15 @@ try {
         @{ items = @(@{ type = 'add_comment'; body = 'ok'; data = @{ action = 'escalated'; maestro_base_sha = $sha; error_hash = 'abcdef012345'; category = 'H'; failing_log_url = ''; precedent_prs = @() } }) } | ConvertTo-Json -Depth 6 | Set-Content $aoNoUrl
         $emptyUrlRejected = $false; try { & $anOutScript -PrNumber '15875' -ExpectedSha $sha -MaestroBaseSha $sha -AgentOutputPath $aoNoUrl -SkipLiveGitHubChecks | Out-Null } catch { $emptyUrlRejected = $true }
 
+        # Ledger-only output batch without a validated add_comment must fail closed.
+        $aoLedgerOnly = Join-Path $tmp 'ao_ledger_only.json'
+        @{ items = @(@{ type = 'ledger_append'; ledger = 'maestro-resolutions'; operation = 'upsert'; value = @{ record_key = 'k1' } }) } | ConvertTo-Json -Depth 6 | Set-Content $aoLedgerOnly
+        $ledgerOnlyRejected = $false; try { & $anOutScript -PrNumber '15875' -ExpectedSha $sha -MaestroBaseSha $sha -AgentOutputPath $aoLedgerOnly -SkipLiveGitHubChecks | Out-Null } catch { $ledgerOnlyRejected = $true }
+
         $badSha = $false; try { & $anOutScript -PrNumber '15875' -ExpectedSha $shaB -MaestroBaseSha $shaB -AgentOutputPath $ao -SkipLiveGitHubChecks | Out-Null } catch { $badSha = $true }
         $modeOff = $false; try { & $anOutScript -PrNumber '15875' -ExpectedSha $sha -MaestroBaseSha $sha -AgentOutputPath $ao -AutomationMode 'off' -SkipLiveGitHubChecks | Out-Null } catch { $modeOff = $true }
-        if (-not $badSha -or -not $modeOff -or -not $emptyUrlRejected) {
-            throw "Expected mismatch ($badSha), mode=off ($modeOff), and empty buildId URL ($emptyUrlRejected) to fail closed"
+        if (-not $badSha -or -not $modeOff -or -not $emptyUrlRejected -or -not $ledgerOnlyRejected) {
+            throw "Expected mismatch ($badSha), mode=off ($modeOff), empty buildId URL ($emptyUrlRejected), and ledger-only ($ledgerOnlyRejected) to fail closed"
         }
     }
 
