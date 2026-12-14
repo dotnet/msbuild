@@ -316,7 +316,7 @@ namespace Microsoft.Build.UnitTests
         public void FallbackDriveRelativeResolutionCanBeDisabled(string relativePath)
         {
             using TestEnvironment env = TestEnvironment.Create(_output);
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_11.ToString());
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
             ChangeWaves.ResetStateForTests();
             char currentDrive = char.ToUpperInvariant(Path.GetPathRoot(Directory.GetCurrentDirectory())![0]);
             string path = (currentDrive == 'C' ? "D:" : "C:") + relativePath;

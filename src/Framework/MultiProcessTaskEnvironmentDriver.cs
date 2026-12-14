@@ -44,7 +44,7 @@ namespace Microsoft.Build.Framework
             ArgumentException.ThrowIfNullOrEmpty(path);
 
             if (NativeMethods.IsWindows &&
-                ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_11) &&
+                ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15) &&
                 FileUtilitiesRegex.TryGetDriveRelativePath(path, out string driveRelativePath))
             {
                 // Preserve the per-drive current directory used by file APIs in multi-process mode.
