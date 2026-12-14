@@ -7,8 +7,8 @@ on:
   workflow_dispatch:
     inputs:
       pr_number:
-        description: "Optional Maestro PR number to inspect (blank = next eligible green PR)"
-        required: false
+        description: "Maestro PR number to inspect (dispatched by maestro-pr-dispatcher or manually)"
+        required: true
         type: string
       inspect_repo:
         description: "Fork/shadow-only: optional repository to inspect read-only (e.g. dotnet/msbuild)"
@@ -125,10 +125,12 @@ safe-outputs:
           .github/workflows/scripts/Test-MaestroAdvisorOutput.ps1
           .github/maestro-branches.json
         sparse-checkout-cone-mode: false
-    - name: Enforce deterministic HOLD non-overridability & live HEAD SHA match
+    - name: Enforce deterministic HOLD non-overridability, kill switch, target PR & live HEAD SHA match
       shell: pwsh
       env:
         GH_TOKEN: ${{ github.token }}
+        AUTOMATION_MODE: ${{ vars.MAESTRO_AUTOMATION_MODE || 'live' }}
+        PR_NUMBER: ${{ inputs.pr_number }}
         AGENT_OUTPUT: /tmp/gh-aw/agent_output.json
         MAESTRO_TARGET_REPO: ${{ (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') && inputs.inspect_repo || github.repository }}
         REPLAY_IGNORE: ${{ inputs.replay_ignore_labels == true && (github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow') }}
@@ -140,7 +142,7 @@ safe-outputs:
         if ($env:IS_FORK_CROSS_REPO -eq 'true') { $p.AllowCrossRepoRulesetFallback = $true }
         & ./.maestro-trusted-validate/.github/workflows/scripts/Test-MaestroAdvisorOutput.ps1 @p
   add-comment:
-    target: "*"
+    target: ${{ inputs.pr_number }}
     # Live on dotnet/msbuild; staged preview automatically on forks or when MAESTRO_AUTOMATION_MODE == 'shadow'
     staged: ${{ github.event.repository.fork || vars.MAESTRO_AUTOMATION_MODE == 'shadow' }}
     hide-older-comments: true

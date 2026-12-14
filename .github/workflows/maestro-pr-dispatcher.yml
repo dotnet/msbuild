@@ -132,23 +132,16 @@ jobs:
             if ($prov.status -notin @('pure_maestro', 'ai_modified')) { continue }
 
             $comments  = @(Invoke-GhApiPagedJson -Endpoint "repos/$($env:REPO)/issues/$prNum/comments" -MaxPages 20)
+            $fullPr    = Invoke-GhApiJson "repos/$($env:REPO)/pulls/$prNum"
+            if ($fullPr.head.sha -ne $headSha) { continue }
             $checkRuns = @((Invoke-GhApiJson "repos/$($env:REPO)/commits/$headSha/check-runs?per_page=100").check_runs)
             $msPr = $checkRuns | Where-Object {
               $_.name -eq $checkName -and ($isForkTest -or $_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq 9426)
             } | Sort-Object completed_at -Descending | Select-Object -First 1
 
-            # Merge-conflicting PRs often produce no msbuild-pr check run (GitHub cannot create a merge commit);
-            # detect them before requiring a completed check run so they still reach merge_conflict diagnosis.
-            $isConflict = $false
-            if ($null -eq $msPr -or $msPr.status -ne 'completed') {
-              try {
-                $fullPr = Invoke-GhApiJson "repos/$($env:REPO)/pulls/$prNum"
-                if ($fullPr.mergeable_state -eq 'dirty' -or $fullPr.mergeable -eq $false) {
-                  $isConflict = $true
-                }
-              } catch {}
-              if (-not $isConflict) { continue }
-            }
+            # Check live mergeability BEFORE routing (even if an older green msbuild-pr check exists on this headSha!).
+            $isConflict = ($fullPr.mergeable_state -eq 'dirty' -or $fullPr.mergeable -eq $false)
+            if (-not $isConflict -and ($null -eq $msPr -or $msPr.status -ne 'completed')) { continue }
 
             $buildId       = if (-not $isConflict -and $msPr.details_url -match 'buildId=(\d+)') { $Matches[1] } elseif ($isForkTest -and -not [string]::IsNullOrWhiteSpace($env:SOURCE_BUILD_ID)) { $env:SOURCE_BUILD_ID } else { '' }
             $currentRunKey = if ($isConflict) { "conflict:$headSha" } elseif ($msPr.details_url -match 'buildId=(\d+)') { $Matches[1] } else { "$($msPr.id)@$($msPr.completed_at)" }
@@ -263,9 +256,13 @@ jobs:
               } catch {}
             }
 
-            # --- ROUTE 2: Act on Analyzer verdict for this headSha (execute flaky rerun once; avoid re-dispatching analyzed failures) ---
+            # --- ROUTE 2: Act on Analyzer verdict for this exact headSha & failed build (execute flaky rerun once; avoid re-dispatching same failure) ---
             if ($null -ne $latestAnalyzerData -and $latestAnalyzerData.maestro_base_sha -eq $headSha) {
-              if ($latestAnalyzerData.action -eq 'rerequest_flaky' -and -not $isConflict -and $null -ne $msPr) {
+              $diagLogUrl = if ($latestAnalyzerData.PSObject.Properties['failing_log_url']) { [string]$latestAnalyzerData.failing_log_url } else { '' }
+              $diagBid    = if ($diagLogUrl -match 'buildId=(\d+)') { $Matches[1] } else { '' }
+              $diagMatchesCurrent = $isForkTest -or ($isConflict -and $latestAnalyzerData.error_hash -match '^conflict:') -or (-not $isConflict -and -not [string]::IsNullOrWhiteSpace($buildId) -and $diagBid -eq $buildId)
+
+              if ($diagMatchesCurrent -and $latestAnalyzerData.action -eq 'rerequest_flaky' -and -not $isConflict -and $null -ne $msPr) {
                 $alreadyRetried = @($comments | Where-Object { $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"flaky_rerequest_sha"' -and $_.body -match [regex]::Escape($headSha) }).Count -gt 0
                 if (-not $alreadyRetried) {
                   if (-not $isForkTest) {
@@ -273,6 +270,17 @@ jobs:
                     if ($nonCi.deterministic_verdict -ne 'CLEAR') {
                       $holdSummary = ($nonCi.holds | ForEach-Object { "$($_.hold_type): $($_.reason)" }) -join '; '
                       Write-Output "PR #${prNum}: non-CI deterministic hold(s) present ($holdSummary); skipping agent flaky rerequest."
+                      continue
+                    }
+                    # Verify the diagnosed build's merge commit still matches live merge_commit_sha (base hasn't advanced into a new failure).
+                    try {
+                      $adoB = Invoke-RestMethod -Uri "https://dev.azure.com/dnceng-public/public/_apis/build/builds/${buildId}?api-version=7.1" -TimeoutSec 20
+                      if ([string]::IsNullOrWhiteSpace([string]$fullPr.merge_commit_sha) -or $adoB.sourceVersion -ne $fullPr.merge_commit_sha) {
+                        Write-Warning "PR #${prNum}: base advanced since diagnosed build $buildId; skipping stale flaky rerequest."
+                        continue
+                      }
+                    } catch {
+                      Write-Warning "PR #${prNum}: could not verify AzDO build $buildId merge SHA (fail closed); skipping flaky rerequest."
                       continue
                     }
                   }
@@ -299,8 +307,8 @@ jobs:
                 }
                 continue
               }
-              if ($latestAnalyzerData.action -in @('suggest_fix', 'escalated')) {
-                Write-Output "PR #${prNum}: already analyzed for $headSha (action=$($latestAnalyzerData.action)); skipping."
+              if ($diagMatchesCurrent -and $latestAnalyzerData.action -in @('suggest_fix', 'escalated')) {
+                Write-Output "PR #${prNum}: already analyzed for $headSha / build '$buildId' (action=$($latestAnalyzerData.action)); skipping."
                 continue
               }
             }

@@ -151,14 +151,14 @@ jobs:
 
             # Paginate full comment history so markers on long threads are never missed.
             $comments = @(Invoke-GhApiPagedJson "repos/$($env:REPO)/issues/$prNum/comments" 20)
+            $checkRuns = @((Invoke-GhApiJson "repos/$($env:REPO)/commits/$headSha/check-runs?per_page=100").check_runs)
+            $msPr = $checkRuns | Where-Object {
+              $_.name -eq $checkName -and ($isForkTest -or $_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq 9426)
+            } | Sort-Object completed_at -Descending | Select-Object -First 1
 
-            # Skip bumps/retries if an unresolved Advisor HOLD comment exists for this headSha.
-            $advisorVerdicts = @($comments | Where-Object {
-              $_.user.login -eq 'github-actions[bot]' -and $_.body -match '"verdict"\s*:\s*"(CLEAR|HOLD)"' -and $_.body -match [regex]::Escape($headSha)
-            })
-            $hasActiveHold = ($advisorVerdicts.Count -gt 0 -and $advisorVerdicts[-1].body -match '"verdict"\s*:\s*"HOLD"')
-            if ($hasActiveHold) {
-              Write-Output "PR #${prNum} ($baseRef): active Advisor HOLD comment present for $headSha; skipping."
+            # Skip bumps/retries only if an UNRESOLVED Advisor HOLD exists (honors closed incoming_pr, lifted lockdown, refreshed stale_base).
+            if (Test-HasUnresolvedVerdictForSha -Repository $env:REPO -Comments $comments -HeadSha $headSha -BaseRef $baseRef -CurrentMsPr $msPr -HoldOnly) {
+              Write-Output "PR #${prNum} ($baseRef): unresolved Advisor HOLD comment present for $headSha; skipping."
               continue
             }
 
@@ -176,11 +176,6 @@ jobs:
                 continue
               }
             }
-
-            $checkRuns = @((Invoke-GhApiJson "repos/$($env:REPO)/commits/$headSha/check-runs?per_page=100").check_runs)
-            $msPr = $checkRuns | Where-Object {
-              $_.name -eq $checkName -and ($isForkTest -or $_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq 9426)
-            } | Sort-Object completed_at -Descending | Select-Object -First 1
 
             # 0. Post-Flaky-Rerun Completion Reporter: check if a confirmed Tier 1 flaky rerun finished and report whether it helped.
             if ($null -ne $msPr -and $msPr.status -eq 'completed') {

@@ -24,77 +24,6 @@ if ([string]::IsNullOrWhiteSpace($PrNumber)) {
     Test-MaestroInputFormat -Repository $Repository -PrNumber $PrNumber
 }
 
-function Test-HasUnresolvedVerdictForSha {
-    param(
-        [object[]]$Comments,
-        [string]$HeadSha,
-        [string]$BaseRef = '',
-        [object]$CurrentMsPr = $null,
-        [scriptblock]$IssueStateResolver = $null,
-        [scriptblock]$LockdownActiveResolver = $null
-    )
-    $verdictComments = @($Comments | Where-Object {
-        $_.user.login -eq 'github-actions[bot]' -and
-        $_.body -match '"verdict"\s*:\s*"(CLEAR|HOLD)"' -and
-        $_.body -match [regex]::Escape($HeadSha)
-    })
-    if ($verdictComments.Count -eq 0) { return $false }
-
-    $latest = $verdictComments[-1]
-    if ($latest.body -match '```json\s*(\{[\s\S]*?"verdict"\s*:\s*"(CLEAR|HOLD)"[\s\S]*?\})\s*```') {
-        try {
-            $d = $Matches[1] | ConvertFrom-Json
-            if ($d.verdict -eq 'CLEAR') { return $true }
-            $holdType = if ($d.PSObject.Properties['hold_type']) { [string]$d.hold_type } else { '' }
-
-            # Invalidate stale_base HOLD when a newer msbuild-pr run completed after the HOLD comment was posted.
-            if ($d.verdict -eq 'HOLD' -and $holdType -eq 'stale_base' -and $null -ne $CurrentMsPr -and
-                $CurrentMsPr.PSObject.Properties['completed_at'] -and -not [string]::IsNullOrWhiteSpace([string]$CurrentMsPr.completed_at) -and
-                $latest.PSObject.Properties['created_at'] -and -not [string]::IsNullOrWhiteSpace([string]$latest.created_at)) {
-                $ciTime = ([DateTime]$CurrentMsPr.completed_at).ToUniversalTime()
-                $commentTime = ([DateTime]$latest.created_at).ToUniversalTime()
-                if ($ciTime -gt $commentTime) { return $false }
-            }
-
-            # Invalidate lockdown HOLD once Branch lockdown ruleset (233430) is no longer active on main.
-            if ($d.verdict -eq 'HOLD' -and $holdType -eq 'lockdown' -and $BaseRef -eq 'main') {
-                try {
-                    $isLocked = if ($null -ne $LockdownActiveResolver) {
-                        [bool](& $LockdownActiveResolver)
-                    } else {
-                        $lock = @(Invoke-GhApiJson "repos/$Repository/rulesets") | Where-Object { $_.id -eq 233430 -and $_.enforcement -eq 'active' } | Select-Object -First 1
-                        ($null -ne $lock)
-                    }
-                    if (-not $isLocked) { return $false }
-                } catch {}
-            }
-
-            # Only invalidate incoming_pr HOLDs when all referenced open blocking PRs have closed/merged.
-            # Never invalidate recent_revert HOLDs because revert PRs are already merged (closed) from the outset.
-            if ($d.verdict -eq 'HOLD' -and $holdType -eq 'incoming_pr' -and $d.PSObject.Properties['blocking_refs']) {
-                $refs = @($d.blocking_refs | Where-Object { $_ -match '^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)$' })
-                if ($refs.Count -gt 0) {
-                    $allClosed = $true
-                    foreach ($ref in $refs) {
-                        $null = $ref -match '^([^#]+)#([0-9]+)$'
-                        $state = if ($null -ne $IssueStateResolver) {
-                            & $IssueStateResolver $Matches[1] $Matches[2]
-                        } else {
-                            (Invoke-GhApiJson "repos/$($Matches[1])/issues/$($Matches[2])").state
-                        }
-                        if ($state -eq 'open') {
-                            $allClosed = $false
-                            break
-                        }
-                    }
-                    if ($allClosed) { return $false }
-                }
-            }
-        } catch {}
-    }
-    return $true
-}
-
 function Test-PrCandidate([object]$Pr, [bool]$IgnoreLabels, [bool]$SkipCi = $false) {
     if ($Pr.state -ne 'open' -or $Pr.draft) { return $false }
     if ($Pr.user.login -ne 'dotnet-maestro[bot]') { return $false }
@@ -124,7 +53,7 @@ function Test-PrCandidate([object]$Pr, [bool]$IgnoreLabels, [bool]$SkipCi = $fal
 
             # Paginate full comment history before verdict deduplication (including resolved incoming_pr, lifted lockdown & refreshed stale_base).
             $allComments = @(Invoke-GhApiPagedJson "repos/$Repository/issues/$($Pr.number)/comments")
-            if (Test-HasUnresolvedVerdictForSha -Comments $allComments -HeadSha $Pr.head.sha -BaseRef $Pr.base.ref -CurrentMsPr $msPr) { return $false }
+            if (Test-HasUnresolvedVerdictForSha -Repository $Repository -Comments $allComments -HeadSha $Pr.head.sha -BaseRef $Pr.base.ref -CurrentMsPr $msPr) { return $false }
 
             if ((Get-MaestroBranchProvenance -Repository $Repository -HeadRef $Pr.head.ref -ExpectedHeadSha $Pr.head.sha).status -ne 'pure_maestro') { return $false }
         }

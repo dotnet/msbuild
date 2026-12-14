@@ -77,21 +77,26 @@ if (-not $SkipLiveGitHubChecks) {
                 throw "PR #${PrNumber} is no longer conflicting (mergeable_state=$($livePr.mergeable_state)); aborting stale conflict diagnosis"
             }
         } else {
-            $bid = if ($logUrl -match 'buildId=(\d+)') { $Matches[1] } else { '' }
-            if ([string]::IsNullOrWhiteSpace($bid)) {
-                $checks = @((Invoke-GhApiJson -Endpoint "repos/$Repository/commits/$ExpectedSha/check-runs?per_page=100").check_runs)
-                $msPr = $checks | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq 9426) } | Sort-Object completed_at -Descending | Select-Object -First 1
-                if ($null -ne $msPr -and $msPr.details_url -match 'buildId=(\d+)') { $bid = $Matches[1] }
+            # Verify the diagnosed build is still the LATEST completed failing msbuild-pr check (blocks obsolete diagnoses after a green rerun!).
+            $checks = @((Invoke-GhApiJson -Endpoint "repos/$Repository/commits/$ExpectedSha/check-runs?per_page=100").check_runs)
+            $msPr = $checks | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq 9426) } | Sort-Object completed_at -Descending | Select-Object -First 1
+            if ($null -eq $msPr -or $msPr.status -ne 'completed' -or $msPr.conclusion -notin @('failure', 'timed_out')) {
+                $st = if ($msPr) { "$($msPr.status)/$($msPr.conclusion)" } else { 'missing' }
+                throw "Latest msbuild-pr check on PR #${PrNumber} @ $ExpectedSha is no longer a completed failure ($st); aborting stale diagnosis"
             }
-            if ([string]::IsNullOrWhiteSpace($bid)) {
-                throw "Could not resolve msbuild-pr AzDO buildId for PR #${PrNumber} @ $ExpectedSha (fail closed)"
+            if ($msPr.details_url -notmatch 'buildId=(\d+)') {
+                throw "Could not extract AzDO buildId from latest msbuild-pr check on PR #${PrNumber} (fail closed)"
             }
-            $adoBuild = Invoke-RestMethod -Uri "https://dev.azure.com/dnceng-public/public/_apis/build/builds/${bid}?api-version=7.1" -TimeoutSec 20
+            $latestBid = $Matches[1]
+            if ($logUrl -match 'buildId=(\d+)' -and $Matches[1] -ne $latestBid) {
+                throw "Diagnosed AzDO build $($Matches[1]) is superseded by newer msbuild-pr build $latestBid; aborting stale diagnosis"
+            }
+            $adoBuild = Invoke-RestMethod -Uri "https://dev.azure.com/dnceng-public/public/_apis/build/builds/${latestBid}?api-version=7.1" -TimeoutSec 20
             if ([string]::IsNullOrWhiteSpace([string]$adoBuild.triggerInfo.'pr.sourceSha') -or $adoBuild.triggerInfo.'pr.sourceSha' -ne $ExpectedSha) {
-                throw "AzDO build $bid pr.sourceSha mismatch (fail closed)"
+                throw "AzDO build $latestBid pr.sourceSha mismatch (fail closed)"
             }
             if ([string]::IsNullOrWhiteSpace([string]$livePr.merge_commit_sha) -or [string]::IsNullOrWhiteSpace([string]$adoBuild.sourceVersion) -or $adoBuild.sourceVersion -ne $livePr.merge_commit_sha) {
-                throw "Base advanced during analysis: AzDO build $bid sourceVersion='$($adoBuild.sourceVersion)' != live merge_commit_sha='$($livePr.merge_commit_sha)' (fail closed)"
+                throw "Base advanced during analysis: AzDO build $latestBid sourceVersion='$($adoBuild.sourceVersion)' != live merge_commit_sha='$($livePr.merge_commit_sha)' (fail closed)"
             }
         }
     }

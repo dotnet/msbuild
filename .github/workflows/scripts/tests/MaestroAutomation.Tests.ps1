@@ -26,11 +26,12 @@ function Import-ScriptFunctions([string]$Path, [string[]]$Names) {
 $cleanScript = Join-Path $scriptsDir 'Test-MaestroCleanChecks.ps1'
 $bumpScript  = Join-Path $scriptsDir 'Invoke-MaestroVersionBump.ps1'
 $flakyScript = Join-Path $scriptsDir 'Test-MaestroFlakyFailure.ps1'
+$advOutScript = Join-Path $scriptsDir 'Test-MaestroAdvisorOutput.ps1'
 $anOutScript = Join-Path $scriptsDir 'Test-MaestroAnalyzerOutput.ps1'
 $precScript  = Join-Path $scriptsDir 'Find-MaestroPrecedents.ps1'
 $catalogPath = Join-Path $repoRoot '.github' 'skills' 'maestro-pr-triage' 'references' 'case-catalog.jsonl'
 
-Import-ScriptFunctions $cleanScript @('Test-HasUnresolvedVerdictForSha', 'Get-ManifestVersionIssues')
+Import-ScriptFunctions $cleanScript @('Get-ManifestVersionIssues')
 Import-ScriptFunctions $flakyScript @('Test-IsTransientInfraMessage', 'Get-RecordErrorMessages', 'Test-JobFlakyOrInfraClassification')
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "maestro-automation-tests-$PID"
@@ -95,6 +96,8 @@ try {
             (Test-HasUnresolvedVerdictForSha -Comments @($lock) -HeadSha $sha -BaseRef 'main' -LockdownActiveResolver { $false })) {
             throw 'lockdown HOLD invalidation mismatch'
         }
+        $clear = [pscustomobject]@{ user = [pscustomobject]@{ login = 'github-actions[bot]' }; created_at = '2026-12-14T10:00:00Z'; body = "CLEAR`n``````json`n{`"verdict`":`"CLEAR`",`"hold_type`":`"none`",`"blocking_refs`":[],`"head_sha`":`"$sha`"}`n``````" }
+        if (Test-HasUnresolvedVerdictForSha -Comments @($clear) -HeadSha $sha -HoldOnly) { throw 'HoldOnly must return false for CLEAR' }
     }
 
     $infraPats = @('The hosted runner lost communication', 'The HTTP request timed out')
@@ -141,15 +144,22 @@ try {
         if ($h1 -ne $h2) { throw "Hashes differed: $h1 vs $h2" }
     }
 
-    Assert-Test 'Test-MaestroAnalyzerOutput enforces maestro_base_sha binding and kill switch' {
+    Assert-Test 'Test-MaestroAdvisorOutput and Test-MaestroAnalyzerOutput enforce target binding and kill switch' {
         $shaB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+        $advAo = Join-Path $tmp 'adv_ao.json'
+        @{ items = @(@{ type = 'add_comment'; item_number = 15877; body = 'ok'; data = @{ verdict = 'CLEAR'; hold_type = 'none'; blocking_refs = @(); head_sha = $sha } }) } | ConvertTo-Json -Depth 6 | Set-Content $advAo
+        & $advOutScript -ExpectedPrNumber '15877' -AgentOutputPath $advAo -SkipLiveGitHubChecks | Out-Null
+        $badPr = $false; try { & $advOutScript -ExpectedPrNumber '15878' -AgentOutputPath $advAo -SkipLiveGitHubChecks | Out-Null } catch { $badPr = $true }
+        $advOff = $false; try { & $advOutScript -ExpectedPrNumber '15877' -AgentOutputPath $advAo -AutomationMode 'off' -SkipLiveGitHubChecks | Out-Null } catch { $advOff = $true }
+        if (-not $badPr -or -not $advOff) { throw "Expected Advisor PR mismatch ($badPr) and mode=off ($advOff) to fail closed" }
+
         $ao = Join-Path $tmp 'ao.json'
         @{ items = @(@{ type = 'add_comment'; body = 'ok'; data = @{ action = 'escalated'; maestro_base_sha = $sha; error_hash = 'abcdef012345'; category = 'H'; failing_log_url = ''; precedent_prs = @() } }) } | ConvertTo-Json -Depth 6 | Set-Content $ao
         & $anOutScript -PrNumber '15875' -ExpectedSha $sha -MaestroBaseSha $sha -AgentOutputPath $ao -SkipLiveGitHubChecks | Out-Null
 
         $badSha = $false; try { & $anOutScript -PrNumber '15875' -ExpectedSha $shaB -MaestroBaseSha $shaB -AgentOutputPath $ao -SkipLiveGitHubChecks | Out-Null } catch { $badSha = $true }
         $modeOff = $false; try { & $anOutScript -PrNumber '15875' -ExpectedSha $sha -MaestroBaseSha $sha -AgentOutputPath $ao -AutomationMode 'off' -SkipLiveGitHubChecks | Out-Null } catch { $modeOff = $true }
-        if (-not $badSha -or -not $modeOff) { throw "Expected mismatch ($badSha) and mode=off ($modeOff) to fail closed" }
+        if (-not $badSha -or -not $modeOff) { throw "Expected Analyzer mismatch ($badSha) and mode=off ($modeOff) to fail closed" }
     }
 
     Assert-Test 'Find-MaestroPrecedents ranks #15491 top for Roslyn CS9057' {
