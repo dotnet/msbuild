@@ -131,7 +131,7 @@ network:
 
 tools:
   edit:
-  bash: ["git", "gh", "jq", "sqlite3", "ls", "cat", "grep", "head", "tail", "wc", "sort", "uniq", "diff", "echo", "date", "test", "binlog-mcp:*"]
+  bash: ["git:*", "gh:*", "jq:*", "sqlite3:*", "ls:*", "cat:*", "grep:*", "head:*", "tail:*", "wc:*", "sort:*", "uniq:*", "diff:*", "echo:*", "date:*", "test:*", "binlog-mcp:*"]
   github:
     mode: gh-proxy
     toolsets: [repos, pull_requests, issues]
