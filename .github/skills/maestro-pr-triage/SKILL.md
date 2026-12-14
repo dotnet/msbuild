@@ -44,7 +44,7 @@ When diagnosing a failing `msbuild-pr` build:
 | Tier | Scope (see `references/historical-resolutions.md`) | Action |
 |---|---|---|
 | **Hold** | Any Step 1 hold condition | **Read-only (`HOLD` / `escalated`).** Tag `@dotnet/kitten` with exact proof links. |
-| **Tier 1 (Deterministic — outside LLM)** | Category A servicing `VersionPrefix` bump (`vs17.14`/`vs18.0`/`vs18.9`) or 100% known `flaky-test` / transient-infra CI rerun | Handled deterministically by `maestro-tier1-automation.yml`. |
+| **Tier 1 (Deterministic — outside LLM)** | Category A servicing `VersionPrefix` bump (`vs17.14`/`vs18.0`/`vs18.9`) or 100% known `flaky-test` / transient-infra CI rerun | Handled deterministically by the `tier1` job in `maestro-pr-dispatcher.yml`. |
 | **Tier 2 (Read-Only AI Diagnosis)** | Localized Categories B, C (compatible), D, E (non-VS-shared), H (unrelated flake or verified `main` CI backport), or I (small `.editorconfig`): **≤ 5 files**, **≤ 200 lines**. | **Never edit or push.** Emit `rerequest_flaky` (silent; Dispatcher runs 1× check-suite rerun and reports outcome) or `suggest_fix` tagging `@dotnet/kitten` with AzDO proof, precedent PRs, and a copy-pasteable `diff`. |
 | **Tier 3 (Escalate Only)** | Categories F–G, VS-shared desktop assemblies/`app.config`, `SourceBuildPrebuiltBaseline.xml`, multi-file refactors, or low confidence. | **Read-only (`escalated`).** Tag `@dotnet/kitten` with concise proof-linked root cause (zero custom labels, zero pushes). |
 

@@ -31,7 +31,7 @@ $anOutScript = Join-Path $scriptsDir 'Test-MaestroAnalyzerOutput.ps1'
 $precScript  = Join-Path $scriptsDir 'Find-MaestroPrecedents.ps1'
 $catalogPath = Join-Path $repoRoot '.github' 'skills' 'maestro-pr-triage' 'references' 'case-catalog.jsonl'
 
-Import-ScriptFunctions $cleanScript @('Get-ManifestVersionIssues')
+Import-ScriptFunctions $cleanScript @('Compare-SemVerVersion', 'Get-ManifestVersionIssues')
 Import-ScriptFunctions $flakyScript @('Test-IsTransientInfraMessage', 'Get-RecordErrorMessages', 'Test-JobFlakyOrInfraClassification')
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "maestro-automation-tests-$PID"
@@ -154,12 +154,32 @@ try {
         if (-not $badPr -or -not $advOff) { throw "Expected Advisor PR mismatch ($badPr) and mode=off ($advOff) to fail closed" }
 
         $ao = Join-Path $tmp 'ao.json'
-        @{ items = @(@{ type = 'add_comment'; body = 'ok'; data = @{ action = 'escalated'; maestro_base_sha = $sha; error_hash = 'abcdef012345'; category = 'H'; failing_log_url = ''; precedent_prs = @() } }) } | ConvertTo-Json -Depth 6 | Set-Content $ao
+        $validUrl = 'https://dev.azure.com/dnceng-public/public/_build/results?buildId=1727076&view=logs'
+        @{ items = @(
+            @{ type = 'add_comment'; body = 'ok'; data = @{ action = 'escalated'; maestro_base_sha = $sha; error_hash = 'abcdef012345'; category = 'H'; failing_log_url = $validUrl; precedent_prs = @() } },
+            @{ type = 'ledger_append'; ledger = 'maestro-resolutions'; operation = 'upsert'; value = @{ record_key = 'k1' } }
+        ) } | ConvertTo-Json -Depth 6 | Set-Content $ao
         & $anOutScript -PrNumber '15875' -ExpectedSha $sha -MaestroBaseSha $sha -AgentOutputPath $ao -SkipLiveGitHubChecks | Out-Null
+
+        # Shadow mode must strip ledger mutations while preserving the staged add_comment item.
+        $aoShadow = Join-Path $tmp 'ao_shadow.json'
+        Copy-Item $ao $aoShadow -Force
+        & $anOutScript -PrNumber '15875' -ExpectedSha $sha -MaestroBaseSha $sha -AgentOutputPath $aoShadow -AutomationMode 'shadow' -SkipLiveGitHubChecks | Out-Null
+        $afterShadow = Get-Content $aoShadow -Raw | ConvertFrom-Json
+        if (@($afterShadow.items | Where-Object { $_.type -eq 'ledger_append' }).Count -ne 0 -or @($afterShadow.items | Where-Object { $_.type -eq 'add_comment' }).Count -ne 1) {
+            throw 'Shadow mode must strip ledger_append while keeping add_comment'
+        }
+
+        # Non-conflict output with empty failing_log_url must fail closed.
+        $aoNoUrl = Join-Path $tmp 'ao_nourl.json'
+        @{ items = @(@{ type = 'add_comment'; body = 'ok'; data = @{ action = 'escalated'; maestro_base_sha = $sha; error_hash = 'abcdef012345'; category = 'H'; failing_log_url = ''; precedent_prs = @() } }) } | ConvertTo-Json -Depth 6 | Set-Content $aoNoUrl
+        $emptyUrlRejected = $false; try { & $anOutScript -PrNumber '15875' -ExpectedSha $sha -MaestroBaseSha $sha -AgentOutputPath $aoNoUrl -SkipLiveGitHubChecks | Out-Null } catch { $emptyUrlRejected = $true }
 
         $badSha = $false; try { & $anOutScript -PrNumber '15875' -ExpectedSha $shaB -MaestroBaseSha $shaB -AgentOutputPath $ao -SkipLiveGitHubChecks | Out-Null } catch { $badSha = $true }
         $modeOff = $false; try { & $anOutScript -PrNumber '15875' -ExpectedSha $sha -MaestroBaseSha $sha -AgentOutputPath $ao -AutomationMode 'off' -SkipLiveGitHubChecks | Out-Null } catch { $modeOff = $true }
-        if (-not $badSha -or -not $modeOff) { throw "Expected Analyzer mismatch ($badSha) and mode=off ($modeOff) to fail closed" }
+        if (-not $badSha -or -not $modeOff -or -not $emptyUrlRejected) {
+            throw "Expected mismatch ($badSha), mode=off ($modeOff), and empty buildId URL ($emptyUrlRejected) to fail closed"
+        }
     }
 
     Assert-Test 'Find-MaestroPrecedents ranks #15491 top for Roslyn CS9057' {
@@ -169,7 +189,7 @@ try {
         if ($res.matches[0].pr -ne 15491) { throw "Expected #15491, got $($res.matches[0].pr)" }
     }
 
-    Assert-Test 'Get-ManifestVersionIssues catches major jump even when another dependency is added in the same diff' {
+    Assert-Test 'Get-ManifestVersionIssues catches major jump with added dependency and prerelease downgrades' {
         $patch = @"
 -    <Dependency Name="Microsoft.DotNet.Arcade.Sdk" Version="10.0.0-beta.1">
 +    <Dependency Name="Microsoft.DotNet.Arcade.Sdk" Version="11.0.0-beta.1">
@@ -179,16 +199,25 @@ try {
         if ($iss.Count -ne 1 -or $iss[0] -notmatch 'Major version jump.*Arcade\.Sdk') {
             throw "Expected Arcade major jump to be caught, got: $($iss -join '; ')"
         }
+        $preDown = @"
+-    <Dependency Name="Microsoft.DotNet.Arcade.Sdk" Version="10.0.0-beta.26611.9">
++    <Dependency Name="Microsoft.DotNet.Arcade.Sdk" Version="10.0.0-beta.26577.3">
+"@
+        $iss2 = @(Get-ManifestVersionIssues -Filename 'eng/Version.Details.xml' -Patch $preDown)
+        if ($iss2.Count -ne 1 -or $iss2[0] -notmatch 'Version downgrade.*26611\.9 -> 10\.0\.0-beta\.26577\.3') {
+            throw "Expected prerelease downgrade to be caught, got: $($iss2 -join '; ')"
+        }
     }
 
-    Assert-Test 'Workflow inline PowerShell blocks parse with zero AST errors' {
-        foreach ($wf in @('maestro-tier1-automation.yml', 'maestro-pr-dispatcher.yml')) {
-            $yaml = Get-Content (Join-Path $repoRoot '.github' 'workflows' $wf) -Raw
-            if ($yaml -notmatch '(?s)run: \|\r?\n(.*)') { throw "Missing run block in $wf" }
-            $body = ($Matches[1] -split '\r?\n' | ForEach-Object { $_ -replace '^          ', '' }) -join "`n"
+    Assert-Test 'Orchestrator inline PowerShell blocks (tier1 + dispatch) parse with zero AST errors' {
+        $yaml = Get-Content (Join-Path $repoRoot '.github' 'workflows' 'maestro-pr-dispatcher.yml') -Raw
+        $blocks = @([regex]::Matches($yaml, '(?ms)^\s{8}run: \|\r?\n((?:(?:\s{10}.*)|\r?)\n?)+'))
+        if ($blocks.Count -lt 2) { throw "Expected 2 inline PowerShell blocks (tier1 + dispatch), found $($blocks.Count)" }
+        foreach ($blk in $blocks) {
+            $body = (($blk.Value -replace '^\s+run: \|\r?\n', '') -split '\r?\n' | ForEach-Object { $_ -replace '^          ', '' }) -join "`n"
             $tok = $null; $errs = $null
             [System.Management.Automation.Language.Parser]::ParseInput($body, [ref]$tok, [ref]$errs) | Out-Null
-            if ($errs.Count -gt 0) { throw "PS AST errors in ${wf}: $($errs | Out-String)" }
+            if ($errs.Count -gt 0) { throw "PS AST errors in maestro-pr-dispatcher.yml: $($errs | Out-String)" }
         }
     }
 } finally {

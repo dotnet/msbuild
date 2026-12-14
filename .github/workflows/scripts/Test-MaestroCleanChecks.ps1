@@ -170,31 +170,62 @@ if (-not $IgnoreBlockingLabelsForReplay) {
     }
 }
 
+function Compare-SemVerVersion([string]$OldVersion, [string]$NewVersion) {
+    $rx = '^(?<maj>\d+)\.(?<min>\d+)\.(?<pat>\d+)(?:-(?<pre>[A-Za-z0-9.-]+))?'
+    $om = [regex]::Match($OldVersion, $rx)
+    $nm = [regex]::Match($NewVersion, $rx)
+    if (-not $om.Success -or -not $nm.Success) { return 0 }
+
+    foreach ($g in @('maj', 'min', 'pat')) {
+        $ov = [long]$om.Groups[$g].Value; $nv = [long]$nm.Groups[$g].Value
+        if ($nv -ne $ov) { return [Math]::Sign($nv - $ov) }
+    }
+    $op = $om.Groups['pre'].Value; $np = $nm.Groups['pre'].Value
+    if ($op -eq $np) { return 0 }
+    if ([string]::IsNullOrEmpty($op)) { return -1 } # stable -> prerelease is a downgrade
+    if ([string]::IsNullOrEmpty($np)) { return 1 }  # prerelease -> stable is an upgrade
+
+    $oParts = $op -split '\.'; $nParts = $np -split '\.'
+    $len = [Math]::Min($oParts.Count, $nParts.Count)
+    for ($i = 0; $i -lt $len; $i++) {
+        if ($oParts[$i] -eq $nParts[$i]) { continue }
+        $oNum = 0L; $nNum = 0L
+        $oIsNum = [long]::TryParse($oParts[$i], [ref]$oNum)
+        $nIsNum = [long]::TryParse($nParts[$i], [ref]$nNum)
+        if ($oIsNum -and $nIsNum) { return [Math]::Sign($nNum - $oNum) }
+        if ($oIsNum -and -not $nIsNum) { return 1 }
+        if (-not $oIsNum -and $nIsNum) { return -1 }
+        return [Math]::Sign([string]::CompareOrdinal($nParts[$i], $oParts[$i]))
+    }
+    return [Math]::Sign($nParts.Count - $oParts.Count)
+}
+
 function Get-ManifestVersionIssues([string]$Filename, [string]$Patch) {
     $issues = New-Object System.Collections.Generic.List[string]
     if ([string]::IsNullOrWhiteSpace($Patch)) { return @() }
 
+    $verRx = '(?<ver>(?<maj>\d+)\.(?<min>\d+)\.(?<pat>\d+)(?:-[A-Za-z0-9.-]+)?)'
     $keyPattern = if ($Filename -eq 'eng/Version.Details.xml') {
-        '(?m)^(?<sign>[-+])[^\n]*Name="(?<key>[^"]+)"[^\n]*Version="(?<maj>\d+)\.(?<min>\d+)\.(?<pat>\d+)'
+        "(?m)^(?<sign>[-+])[^\n]*Name=`"(?<key>[^`"]+)`"[^\n]*Version=`"$verRx`""
     } else {
-        '(?m)^(?<sign>[-+])[^\n]*"(?<key>version|dotnet|Microsoft\.DotNet\.Arcade\.Sdk)"\s*:\s*"(?<maj>\d+)\.(?<min>\d+)\.(?<pat>\d+)'
+        "(?m)^(?<sign>[-+])[^\n]*`"(?<key>version|dotnet|Microsoft\.DotNet\.Arcade\.Sdk)`"\s*:\s*`"$verRx`""
     }
 
     $oldByKey = @{}
     $newByKey = @{}
     foreach ($m in [regex]::Matches($Patch, $keyPattern)) {
-        $v = @([int]$m.Groups['maj'].Value, [int]$m.Groups['min'].Value, [int]$m.Groups['pat'].Value)
+        $entry = [pscustomobject]@{ ver = $m.Groups['ver'].Value; maj = [int]$m.Groups['maj'].Value }
         $k = $m.Groups['key'].Value
-        if ($m.Groups['sign'].Value -eq '-') { $oldByKey[$k] = $v } else { $newByKey[$k] = $v }
+        if ($m.Groups['sign'].Value -eq '-') { $oldByKey[$k] = $entry } else { $newByKey[$k] = $entry }
     }
 
     foreach ($k in $oldByKey.Keys) {
         if (-not $newByKey.ContainsKey($k)) { continue }
         $o = $oldByKey[$k]; $n = $newByKey[$k]
-        if ($n[0] -gt $o[0]) {
-            $issues.Add("Major version jump for '$k' in ${Filename}: $($o -join '.') -> $($n -join '.')")
-        } elseif ($n[0] -lt $o[0] -or ($n[0] -eq $o[0] -and $n[1] -lt $o[1]) -or ($n[0] -eq $o[0] -and $n[1] -eq $o[1] -and $n[2] -lt $o[2])) {
-            $issues.Add("Version downgrade for '$k' in ${Filename}: $($o -join '.') -> $($n -join '.')")
+        if ($n.maj -gt $o.maj) {
+            $issues.Add("Major version jump for '$k' in ${Filename}: $($o.ver) -> $($n.ver)")
+        } elseif ((Compare-SemVerVersion $o.ver $n.ver) -lt 0) {
+            $issues.Add("Version downgrade for '$k' in ${Filename}: $($o.ver) -> $($n.ver)")
         }
     }
 
@@ -270,9 +301,13 @@ if (-not $SkipCiChecks) {
         }
     }
     if ($null -eq $cla -or $cla.conclusion -ne 'success') { Add-Hold 'stale_base' "Check 'license/cla' is not success" @($pr.html_url) }
-    foreach ($mp in @('Maestro auto-merge - Validate coherency', 'Maestro auto-merge - Do not automerge downgrades', 'Maestro auto-merge - Version.Details.props Validation Merge Policy', 'Maestro auto-merge - Codeflow verification')) {
-        $cr = $checkRuns | Where-Object { $_.name -eq $mp } | Sort-Object completed_at -Descending | Select-Object -First 1
-        if ($null -ne $cr -and ($cr.status -ne 'completed' -or $cr.conclusion -ne 'success')) { Add-Hold 'band_jump' "Policy '$mp' is $($cr.status)/$($cr.conclusion)" @($pr.html_url) }
+    # Check EVERY Maestro auto-merge policy check (including coherency, downgrades, Version.Details.props, Codeflow, and MSBuild SDK Validation).
+    $maestroPolicies = @($checkRuns | Where-Object { $_.name -like 'Maestro auto-merge - *' } | Group-Object name)
+    foreach ($grp in $maestroPolicies) {
+        $cr = $grp.Group | Sort-Object completed_at -Descending | Select-Object -First 1
+        if ($null -ne $cr -and ($cr.status -ne 'completed' -or $cr.conclusion -ne 'success')) {
+            Add-Hold 'band_jump' "Policy '$($cr.name)' is $($cr.status)/$($cr.conclusion)" @($pr.html_url)
+        }
     }
     $cmp = Invoke-GhApiJson "repos/$Repository/compare/$([System.Uri]::EscapeDataString($baseRef))...$headSha"
     if ($null -ne $cmp -and [int]$cmp.behind_by -gt $MaxBehindCommits) {

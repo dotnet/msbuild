@@ -29,6 +29,19 @@ if (-not (Test-Path -LiteralPath $AgentOutputPath)) {
 
 $agentOut = Get-Content -LiteralPath $AgentOutputPath -Raw | ConvertFrom-Json
 $items = if ($agentOut.PSObject.Properties['items']) { @($agentOut.items) } else { @() }
+
+# Shadow mode must never mutate the live ledger: strip ledger_append / ledger_request_compaction before Process Safe Outputs runs.
+if ($AutomationMode -eq 'shadow' -and -not $ForkTestMode) {
+    $nonLedger = @($items | Where-Object { $_.type -notin @('ledger_append', 'ledger_request_compaction') })
+    if ($nonLedger.Count -ne $items.Count) {
+        $stripped = $items.Count - $nonLedger.Count
+        $agentOut.items = $nonLedger
+        $agentOut | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $AgentOutputPath -Encoding utf8
+        $items = $nonLedger
+        Write-Output "Shadow mode: stripped $stripped ledger mutation item(s) so live ledger remains untouched."
+    }
+}
+
 $commentItems = @($items | Where-Object { $_.type -eq 'add_comment' })
 if ($commentItems.Count -eq 0) {
     Write-Output 'No add_comment output item present; nothing to validate.'
@@ -52,6 +65,13 @@ if (-not [string]::IsNullOrWhiteSpace($expectedBaseSha) -and $outBaseSha -ne $ex
     throw "Analyzer output maestro_base_sha '$outBaseSha' does not match dispatched input '$expectedBaseSha' (fail closed)"
 }
 
+$errHash = if ($c.data.PSObject.Properties['error_hash']) { [string]$c.data.error_hash } else { '' }
+$logUrl  = if ($c.data.PSObject.Properties['failing_log_url']) { [string]$c.data.failing_log_url } else { '' }
+# Require a parseable AzDO buildId in failing_log_url for every non-conflict diagnosis (prevents bypassing build binding).
+if ($errHash -notmatch '^conflict:' -and $logUrl -notmatch '^https://dev\.azure\.com/dnceng-public/.+[?&]buildId=(\d+)') {
+    throw "Non-conflict Analyzer output must include a valid dnceng-public failing_log_url with buildId (got '$logUrl')"
+}
+
 if (-not $SkipLiveGitHubChecks) {
     Import-Module (Join-Path $PSScriptRoot 'MaestroAutomationCommon.psm1') -Force
     $eligScript = Join-Path $PSScriptRoot 'Test-MaestroPrEligible.ps1'
@@ -70,14 +90,14 @@ if (-not $SkipLiveGitHubChecks) {
     # Verify the diagnosed merge SHA (or merge conflict state) is still current so base advances during analysis cannot publish stale diagnoses.
     if (-not $ForkTestMode) {
         $livePr = Invoke-GhApiJson -Endpoint "repos/$Repository/pulls/$PrNumber"
-        $errHash = if ($c.data.PSObject.Properties['error_hash']) { [string]$c.data.error_hash } else { '' }
-        $logUrl  = if ($c.data.PSObject.Properties['failing_log_url']) { [string]$c.data.failing_log_url } else { '' }
         if ($errHash -match '^conflict:') {
             if ($livePr.mergeable_state -ne 'dirty' -and $livePr.mergeable -ne $false) {
                 throw "PR #${PrNumber} is no longer conflicting (mergeable_state=$($livePr.mergeable_state)); aborting stale conflict diagnosis"
             }
         } else {
             # Verify the diagnosed build is still the LATEST completed failing msbuild-pr check (blocks obsolete diagnoses after a green rerun!).
+            $null = $logUrl -match '[?&]buildId=(\d+)'
+            $diagBid = $Matches[1]
             $checks = @((Invoke-GhApiJson -Endpoint "repos/$Repository/commits/$ExpectedSha/check-runs?per_page=100").check_runs)
             $msPr = $checks | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq 9426) } | Sort-Object completed_at -Descending | Select-Object -First 1
             if ($null -eq $msPr -or $msPr.status -ne 'completed' -or $msPr.conclusion -notin @('failure', 'timed_out')) {
@@ -88,8 +108,8 @@ if (-not $SkipLiveGitHubChecks) {
                 throw "Could not extract AzDO buildId from latest msbuild-pr check on PR #${PrNumber} (fail closed)"
             }
             $latestBid = $Matches[1]
-            if ($logUrl -match 'buildId=(\d+)' -and $Matches[1] -ne $latestBid) {
-                throw "Diagnosed AzDO build $($Matches[1]) is superseded by newer msbuild-pr build $latestBid; aborting stale diagnosis"
+            if ($diagBid -ne $latestBid) {
+                throw "Diagnosed AzDO build $diagBid is superseded by newer msbuild-pr build $latestBid; aborting stale diagnosis"
             }
             $adoBuild = Invoke-RestMethod -Uri "https://dev.azure.com/dnceng-public/public/_apis/build/builds/${latestBid}?api-version=7.1" -TimeoutSec 20
             if ([string]::IsNullOrWhiteSpace([string]$adoBuild.triggerInfo.'pr.sourceSha') -or $adoBuild.triggerInfo.'pr.sourceSha' -ne $ExpectedSha) {
