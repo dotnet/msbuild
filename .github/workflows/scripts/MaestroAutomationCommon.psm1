@@ -2,6 +2,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
 function Test-MaestroInputFormat {
     [CmdletBinding()]
     param(
@@ -248,11 +251,131 @@ function Get-NormalizedErrorHash {
     return ([System.Convert]::ToHexString($hashBytes)).ToLowerInvariant().Substring(0, 12)
 }
 
+function Read-BoundedTrxFailedTests {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ZipPath,
+        [int]$MaxEntries = 2048,
+        [long]$MaxSingleTrxBytes = 62914560,
+        [long]$MaxTotalUncompressedBytes = 536870912
+    )
+
+    $found = New-Object System.Collections.Generic.HashSet[string]
+    $totalBytes = [long]0
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+        if ($zip.Entries.Count -gt $MaxEntries) {
+            throw "TRX archive entry count $($zip.Entries.Count) exceeds limit $MaxEntries"
+        }
+        foreach ($entry in $zip.Entries) {
+            $name = $entry.FullName -replace '\\', '/'
+            if ([string]::IsNullOrWhiteSpace($name) -or $name.Contains("`0") -or $name.StartsWith('/')) {
+                throw "Suspicious ZIP entry path: '$name'"
+            }
+            $parts = $name -split '/'
+            if ($parts -contains '..' -or ($parts[0].Length -ge 2 -and [char]::IsLetter($parts[0][0]) -and $parts[0][1] -eq ':')) {
+                throw "Path traversal / rooted ZIP entry rejected: '$name'"
+            }
+            $unixMode = ($entry.ExternalAttributes -shr 16) -band 0xFFFF
+            $fileType = $unixMode -band 0xF000
+            if ($fileType -ne 0 -and $fileType -ne 0x8000 -and $fileType -ne 0x4000) {
+                throw "Unsupported POSIX entry type rejected: '$name'"
+            }
+
+            $totalBytes += $entry.Length
+            if ($totalBytes -gt $MaxTotalUncompressedBytes) {
+                throw "Cumulative uncompressed ZIP size $totalBytes exceeds limit $MaxTotalUncompressedBytes"
+            }
+
+            if (-not $name.EndsWith('.trx', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ($entry.Length -gt $MaxSingleTrxBytes) {
+                throw "TRX entry '$name' uncompressed size $($entry.Length) exceeds limit $MaxSingleTrxBytes"
+            }
+
+            $settings = New-Object System.Xml.XmlReaderSettings
+            $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+            $settings.XmlResolver = $null
+            $settings.MaxCharactersInDocument = $MaxSingleTrxBytes
+            $settings.MaxCharactersFromEntities = 0
+
+            $stream = $entry.Open()
+            try {
+                $reader = [System.Xml.XmlReader]::Create($stream, $settings)
+                try {
+                    while ($reader.Read()) {
+                        if ($reader.NodeType -eq [System.Xml.XmlNodeType]::Element -and $reader.LocalName -eq 'UnitTestResult') {
+                            if ($reader.GetAttribute('outcome') -eq 'Failed') {
+                                $tn = [string]$reader.GetAttribute('testName')
+                                if (-not [string]::IsNullOrWhiteSpace($tn)) {
+                                    [void]$found.Add($tn)
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    $reader.Dispose()
+                }
+            } finally {
+                $stream.Dispose()
+            }
+        }
+    } finally {
+        $zip.Dispose()
+    }
+    return @($found)
+}
+
+function Invoke-MaestroClaimedRerequest {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter(Mandatory)][int]$PrNumber,
+        [Parameter(Mandatory)][long]$SuiteId,
+        [Parameter(Mandatory)][hashtable]$Metadata,
+        [Parameter(Mandatory)][string]$ClaimMessage,
+        [Parameter(Mandatory)][string]$ConfirmedMessage,
+        [Parameter(Mandatory)][string]$FailedMessage,
+        [string]$TempDir = $(if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() })
+    )
+
+    function Format-Comment([string]$Msg, [hashtable]$Data) {
+        $json = $Data | ConvertTo-Json -Compress
+        return "$Msg`n`n<details><summary>Structured data</summary>`n`n``````json`n$json`n```````n`n</details>"
+    }
+
+    # Persist durable per-SHA claim BEFORE POST /rerequest (fail closed so crashes cannot double-retry).
+    $claimData = @{} + $Metadata
+    $claimData.status = 'claimed'
+    $claimFile = Join-Path $TempDir "maestro-rerequest-claim-$PrNumber.json"
+    (@{ body = (Format-Comment $ClaimMessage $claimData) } | ConvertTo-Json -Compress) | Set-Content -Path $claimFile -Encoding utf8
+    $created = ((& gh api -X POST "repos/$Repository/issues/$PrNumber/comments" --input $claimFile) -join "`n") | ConvertFrom-Json
+    $commentId = $created.id
+
+    try {
+        & gh api -X POST "repos/$Repository/check-suites/$SuiteId/rerequest"
+        if ($LASTEXITCODE -ne 0) { throw "check-suites/$SuiteId/rerequest failed ($LASTEXITCODE)" }
+        $okData = @{} + $Metadata
+        $okData.status = 'confirmed'
+        $okFile = Join-Path $TempDir "maestro-rerequest-ok-$PrNumber.json"
+        (@{ body = (Format-Comment $ConfirmedMessage $okData) } | ConvertTo-Json -Compress) | Set-Content -Path $okFile -Encoding utf8
+        & gh api -X PATCH "repos/$Repository/issues/comments/$commentId" --input $okFile | Out-Null
+    } catch {
+        $errData = @{} + $Metadata
+        $errData.status = 'request_failed'
+        $errFile = Join-Path $TempDir "maestro-rerequest-err-$PrNumber.json"
+        (@{ body = (Format-Comment $FailedMessage $errData) } | ConvertTo-Json -Compress) | Set-Content -Path $errFile -Encoding utf8
+        try { & gh api -X PATCH "repos/$Repository/issues/comments/$commentId" --input $errFile | Out-Null } catch {}
+        throw
+    }
+}
+
 Export-ModuleMember -Function @(
     'Test-MaestroInputFormat',
     'Invoke-GhApiJson',
     'Invoke-GhApiPagedJson',
     'Get-MaestroUpstreamFromTitle',
     'Get-MaestroBranchProvenance',
-    'Get-NormalizedErrorHash'
+    'Get-NormalizedErrorHash',
+    'Read-BoundedTrxFailedTests',
+    'Invoke-MaestroClaimedRerequest'
 )

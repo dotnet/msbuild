@@ -32,6 +32,7 @@ on:
         path: .maestro-trusted
         persist-credentials: false
         sparse-checkout: |
+          .github/workflows/scripts/MaestroAutomationCommon.psm1
           .github/workflows/scripts/Test-MaestroCleanChecks.ps1
           .github/maestro-branches.json
         sparse-checkout-cone-mode: false
@@ -119,6 +120,7 @@ safe-outputs:
         path: .maestro-trusted-validate
         persist-credentials: false
         sparse-checkout: |
+          .github/workflows/scripts/MaestroAutomationCommon.psm1
           .github/workflows/scripts/Test-MaestroCleanChecks.ps1
           .github/workflows/scripts/Test-MaestroAdvisorOutput.ps1
           .github/maestro-branches.json

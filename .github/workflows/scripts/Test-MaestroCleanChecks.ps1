@@ -17,58 +17,11 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
-if ($Repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw "Invalid repository: '$Repository'" }
-if (-not [string]::IsNullOrWhiteSpace($PrNumber) -and $PrNumber -notmatch '^[1-9][0-9]*$') { throw "Invalid PR number: '$PrNumber'" }
-
-function Invoke-GhJson([string]$Endpoint) {
-    $raw = & gh api $Endpoint
-    if ($LASTEXITCODE -ne 0) { throw "gh api '$Endpoint' failed ($LASTEXITCODE)" }
-    if ([string]::IsNullOrWhiteSpace(($raw -join ''))) { return $null }
-    return ($raw -join "`n") | ConvertFrom-Json
-}
-
-function Invoke-GhPagedJson([string]$Endpoint, [int]$MaxPages = 35) {
-    $sep = if ($Endpoint.Contains('?')) { '&' } else { '?' }
-    $all = New-Object System.Collections.Generic.List[object]
-    for ($page = 1; $page -le $MaxPages; $page++) {
-        $batch = Invoke-GhJson "${Endpoint}${sep}per_page=100&page=$page"
-        if ($null -eq $batch -or @($batch).Count -eq 0) { break }
-        foreach ($item in @($batch)) { $all.Add($item) }
-        if (@($batch).Count -lt 100) { break }
-    }
-    return $all.ToArray()
-}
-
-function Get-Upstream([string]$Title) {
-    if ($Title -match 'Source code updates from ([^\s]+)') { return $Matches[1].ToLowerInvariant() }
-    if ($Title -match 'Update dependencies from ([^\s,]+)') { return $Matches[1].ToLowerInvariant() }
-    return 'unknown'
-}
-
-function Test-PureMaestroProvenance([string]$Repo, [string]$HeadRef, [string]$HeadSha) {
-    if ($HeadRef -notmatch '^darc-[A-Za-z0-9._-]+$') { return 'human_owned' }
-    $refParam = [System.Uri]::EscapeDataString("refs/heads/$HeadRef")
-    $events = @(Invoke-GhPagedJson "repos/$Repo/activity?ref=$refParam" 10)
-    if ($events.Count -eq 0) { return 'api_lag' }
-
-    $chron = @($events)
-    [Array]::Reverse($chron)
-    $startIdx = -1
-    for ($i = $chron.Count - 1; $i -ge 0; $i--) {
-        if ($chron[$i].activity_type -eq 'branch_creation') { $startIdx = $i; break }
-    }
-    if ($startIdx -lt 0) { return 'truncated' }
-
-    $chain = @($chron[$startIdx..($chron.Count - 1)])
-    $prev = $chain[0].after
-    for ($i = 1; $i -lt $chain.Count; $i++) {
-        if ($chain[$i].activity_type -notin @('push', 'force_push', 'branch_creation') -or $chain[$i].before -ne $prev) { return 'truncated' }
-        $prev = $chain[$i].after
-    }
-    if ($prev -ne $HeadSha) { return 'api_lag' }
-    $nonBot = @($chain | Where-Object { $_.actor.login -ne 'dotnet-maestro[bot]' })
-    if ($nonBot.Count -gt 0) { return 'human_owned' }
-    return 'pure_maestro'
+Import-Module (Join-Path $PSScriptRoot 'MaestroAutomationCommon.psm1') -Force
+if ([string]::IsNullOrWhiteSpace($PrNumber)) {
+    Test-MaestroInputFormat -Repository $Repository
+} else {
+    Test-MaestroInputFormat -Repository $Repository -PrNumber $PrNumber
 }
 
 function Test-HasUnresolvedVerdictForSha {
@@ -109,7 +62,7 @@ function Test-HasUnresolvedVerdictForSha {
                     $isLocked = if ($null -ne $LockdownActiveResolver) {
                         [bool](& $LockdownActiveResolver)
                     } else {
-                        $lock = @(Invoke-GhJson "repos/$Repository/rulesets") | Where-Object { $_.id -eq 233430 -and $_.enforcement -eq 'active' } | Select-Object -First 1
+                        $lock = @(Invoke-GhApiJson "repos/$Repository/rulesets") | Where-Object { $_.id -eq 233430 -and $_.enforcement -eq 'active' } | Select-Object -First 1
                         ($null -ne $lock)
                     }
                     if (-not $isLocked) { return $false }
@@ -127,7 +80,7 @@ function Test-HasUnresolvedVerdictForSha {
                         $state = if ($null -ne $IssueStateResolver) {
                             & $IssueStateResolver $Matches[1] $Matches[2]
                         } else {
-                            (Invoke-GhJson "repos/$($Matches[1])/issues/$($Matches[2])").state
+                            (Invoke-GhApiJson "repos/$($Matches[1])/issues/$($Matches[2])").state
                         }
                         if ($state -eq 'open') {
                             $allClosed = $false
@@ -154,7 +107,7 @@ function Test-PrCandidate([object]$Pr, [bool]$IgnoreLabels, [bool]$SkipCi = $fal
         if (@($labels | Where-Object { $_ -in @('do-not-merge', 'blocked', 'merge-when-branch-open') }).Count -gt 0) {
             return $false
         }
-        $reviews = @(Invoke-GhPagedJson "repos/$Repository/pulls/$($Pr.number)/reviews")
+        $reviews = @(Invoke-GhApiPagedJson "repos/$Repository/pulls/$($Pr.number)/reviews")
         $latest = @{}
         foreach ($r in $reviews) {
             if ($r.state -in @('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED')) { $latest[$r.user.login] = $r.state }
@@ -165,15 +118,15 @@ function Test-PrCandidate([object]$Pr, [bool]$IgnoreLabels, [bool]$SkipCi = $fal
             $needed = if ($Pr.base.ref -eq 'main') { 1 } else { 2 }
             if (@($latest.Values | Where-Object { $_ -eq 'APPROVED' }).Count -ge $needed) { return $false }
 
-            $checks = @((Invoke-GhJson "repos/$Repository/commits/$($Pr.head.sha)/check-runs?per_page=100").check_runs)
+            $checks = @((Invoke-GhApiJson "repos/$Repository/commits/$($Pr.head.sha)/check-runs?per_page=100").check_runs)
             $msPr = $checks | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq $AzdoAppId) } | Sort-Object completed_at -Descending | Select-Object -First 1
             if ($null -eq $msPr -or $msPr.status -ne 'completed' -or $msPr.conclusion -ne 'success') { return $false }
 
             # Paginate full comment history before verdict deduplication (including resolved incoming_pr, lifted lockdown & refreshed stale_base).
-            $allComments = @(Invoke-GhPagedJson "repos/$Repository/issues/$($Pr.number)/comments")
+            $allComments = @(Invoke-GhApiPagedJson "repos/$Repository/issues/$($Pr.number)/comments")
             if (Test-HasUnresolvedVerdictForSha -Comments $allComments -HeadSha $Pr.head.sha -BaseRef $Pr.base.ref -CurrentMsPr $msPr) { return $false }
 
-            if ((Test-PureMaestroProvenance $Repository $Pr.head.ref $Pr.head.sha) -ne 'pure_maestro') { return $false }
+            if ((Get-MaestroBranchProvenance -Repository $Repository -HeadRef $Pr.head.ref -ExpectedHeadSha $Pr.head.sha).status -ne 'pure_maestro') { return $false }
         }
     }
     return $true
@@ -182,13 +135,13 @@ function Test-PrCandidate([object]$Pr, [bool]$IgnoreLabels, [bool]$SkipCi = $fal
 # Resolve target PR: explicit -PrNumber (workflow_dispatch) or next eligible green Maestro PR (hourly schedule).
 $pr = $null
 if (-not [string]::IsNullOrWhiteSpace($PrNumber)) {
-    $candidate = Invoke-GhJson "repos/$Repository/pulls/$PrNumber"
+    $candidate = Invoke-GhApiJson "repos/$Repository/pulls/$PrNumber"
     if ($null -eq $candidate -or -not (Test-PrCandidate $candidate ([bool]$IgnoreBlockingLabelsForReplay) ([bool]$SkipCiChecks))) {
         throw "PR #$PrNumber is not an eligible Maestro Advisor candidate"
     }
     $pr = $candidate
 } else {
-    $openPrs = @(Invoke-GhPagedJson "repos/$Repository/pulls?state=open" 5)
+    $openPrs = @(Invoke-GhApiPagedJson "repos/$Repository/pulls?state=open" 5)
     foreach ($c in $openPrs) {
         if (Test-PrCandidate $c $false ([bool]$SkipCiChecks)) { $pr = $c; break }
     }
@@ -206,8 +159,8 @@ if ($CheckCandidateOnly) {
 $prNum    = [int]$pr.number
 $headSha  = [string]$pr.head.sha
 $baseRef  = [string]$pr.base.ref
-$upstream = Get-Upstream $pr.title
-$prFiles  = @(Invoke-GhPagedJson "repos/$Repository/pulls/$prNum/files" 35)
+$upstream = Get-MaestroUpstreamFromTitle $pr.title
+$prFiles  = @(Invoke-GhApiPagedJson "repos/$Repository/pulls/$prNum/files" 35)
 $paths    = @($prFiles | ForEach-Object { $_.filename })
 $holds    = New-Object System.Collections.Generic.List[object]
 
@@ -230,7 +183,7 @@ if ($null -eq $bProp -or $bProp.Value.status -ne 'active') {
 }
 if ($baseRef -eq 'main') {
     try {
-        $lock = @(Invoke-GhJson "repos/$Repository/rulesets") | Where-Object { $_.id -eq 233430 -and $_.enforcement -eq 'active' } | Select-Object -First 1
+        $lock = @(Invoke-GhApiJson "repos/$Repository/rulesets") | Where-Object { $_.id -eq 233430 -and $_.enforcement -eq 'active' } | Select-Object -First 1
         if ($null -ne $lock) { Add-Hold 'lockdown' "Ruleset 'Branch lockdown' (233430) is active on main" @("https://github.com/$Repository/rules/233430") }
     } catch {
         if ($AllowCrossRepoRulesetFallback) {
@@ -241,24 +194,33 @@ if ($baseRef -eq 'main') {
     }
 }
 
-# 2. Sibling Maestro PRs on same base branch with do-not-merge / blocked
+# 2. Sibling Maestro PRs on same base branch with do-not-merge / blocked or active CHANGES_REQUESTED review
 if (-not $IgnoreBlockingLabelsForReplay) {
-    foreach ($sib in @(Invoke-GhPagedJson "repos/$Repository/pulls?state=open&base=$([System.Uri]::EscapeDataString($baseRef))" 5)) {
+    foreach ($sib in @(Invoke-GhApiPagedJson "repos/$Repository/pulls?state=open&base=$([System.Uri]::EscapeDataString($baseRef))" 5)) {
         if ($sib.number -eq $prNum -or $sib.user.login -ne 'dotnet-maestro[bot]') { continue }
         $sl = @($sib.labels | ForEach-Object { $_.name })
         if ($sl -contains 'do-not-merge' -or $sl -contains 'blocked') {
             Add-Hold 'incoming_pr' "Sibling Maestro PR #$($sib.number) on '$baseRef' carries $($sl -join ', ')" @($sib.html_url) @("$Repository#$($sib.number)")
+            continue
+        }
+        $sibRevs = @(Invoke-GhApiPagedJson "repos/$Repository/pulls/$($sib.number)/reviews" 5)
+        $sibLatest = @{}
+        foreach ($sr in $sibRevs) {
+            if ($sr.state -in @('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED')) { $sibLatest[$sr.user.login] = $sr.state }
+        }
+        if (@($sibLatest.Values | Where-Object { $_ -eq 'CHANGES_REQUESTED' }).Count -gt 0) {
+            Add-Hold 'incoming_pr' "Sibling Maestro PR #$($sib.number) on '$baseRef' has active CHANGES_REQUESTED review" @($sib.html_url) @("$Repository#$($sib.number)")
         }
     }
 }
 
 # 3. 30-day merged title-matched Revert PRs touching dependency/SDK manifests for the same upstream (#15534 -> #15525)
 $cutoff = (Get-Date).ToUniversalTime().AddDays(-30).ToString('yyyy-MM-dd')
-$revSearch = Invoke-GhJson "search/issues?q=$([System.Uri]::EscapeDataString("repo:$Repository is:pr is:merged base:$baseRef merged:>=$cutoff Revert in:title"))&per_page=20"
+$revSearch = Invoke-GhApiJson "search/issues?q=$([System.Uri]::EscapeDataString("repo:$Repository is:pr is:merged base:$baseRef merged:>=$cutoff Revert in:title"))&per_page=20"
 $upToken = ($upstream -split '/')[-1]
 foreach ($item in @($revSearch.items)) {
     if ($item.user.login -eq 'dotnet-maestro[bot]' -or $item.title -notmatch '(?i)\brevert\b') { continue }
-    $rPaths = @(Invoke-GhPagedJson "repos/$Repository/pulls/$($item.number)/files" 5 | ForEach-Object { $_.filename })
+    $rPaths = @(Invoke-GhApiPagedJson "repos/$Repository/pulls/$($item.number)/files" 5 | ForEach-Object { $_.filename })
     if (@($rPaths | Where-Object { $_ -match '^eng/Version\.Details\.(xml|props)$|^global\.json$|^eng/Versions\.props$' }).Count -gt 0 -and
         ("$($item.title) $($item.body)" -match [regex]::Escape($upToken) -or "$($item.title) $($item.body)" -match [regex]::Escape($upstream))) {
         Add-Hold 'recent_revert' "Recent revert PR #$($item.number) ('$($item.title)') reverted '$upToken' manifests on '$baseRef'" @($item.html_url) @("$Repository#$($item.number)")
@@ -267,9 +229,9 @@ foreach ($item in @($revSearch.items)) {
 
 # 4. Deterministic post-commit maintainer comments (full paginated comment history!)
 if (-not $IgnoreBlockingLabelsForReplay) {
-    $headCommit = Invoke-GhJson "repos/$Repository/commits/$headSha"
+    $headCommit = Invoke-GhApiJson "repos/$Repository/commits/$headSha"
     $headTime = ([DateTime]$headCommit.commit.committer.date).ToUniversalTime()
-    $allIssueComments = @(Invoke-GhPagedJson "repos/$Repository/issues/$prNum/comments")
+    $allIssueComments = @(Invoke-GhApiPagedJson "repos/$Repository/issues/$prNum/comments")
     $postComments = @($allIssueComments | Where-Object {
         $_.author_association -in @('MEMBER', 'OWNER', 'COLLABORATOR') -and $_.user.type -ne 'Bot' -and (([DateTime]$_.created_at).ToUniversalTime() -gt $headTime)
     })
@@ -279,21 +241,48 @@ if (-not $IgnoreBlockingLabelsForReplay) {
     }
 }
 
-# 5. Major version band jumps or downgrades in Version.Details.xml / global.json
+function Get-ManifestVersionIssues([string]$Filename, [string]$Patch) {
+    $issues = New-Object System.Collections.Generic.List[string]
+    if ([string]::IsNullOrWhiteSpace($Patch)) { return @() }
+
+    $keyPattern = if ($Filename -eq 'eng/Version.Details.xml') {
+        '(?m)^(?<sign>[-+])[^\n]*Name="(?<key>[^"]+)"[^\n]*Version="(?<maj>\d+)\.(?<min>\d+)\.(?<pat>\d+)'
+    } else {
+        '(?m)^(?<sign>[-+])[^\n]*"(?<key>version|dotnet|Microsoft\.DotNet\.Arcade\.Sdk)"\s*:\s*"(?<maj>\d+)\.(?<min>\d+)\.(?<pat>\d+)'
+    }
+
+    $oldByKey = @{}
+    $newByKey = @{}
+    foreach ($m in [regex]::Matches($Patch, $keyPattern)) {
+        $v = @([int]$m.Groups['maj'].Value, [int]$m.Groups['min'].Value, [int]$m.Groups['pat'].Value)
+        $k = $m.Groups['key'].Value
+        if ($m.Groups['sign'].Value -eq '-') { $oldByKey[$k] = $v } else { $newByKey[$k] = $v }
+    }
+
+    foreach ($k in $oldByKey.Keys) {
+        if (-not $newByKey.ContainsKey($k)) { continue }
+        $o = $oldByKey[$k]; $n = $newByKey[$k]
+        if ($n[0] -gt $o[0]) {
+            $issues.Add("Major version jump for '$k' in ${Filename}: $($o -join '.') -> $($n -join '.')")
+        } elseif ($n[0] -lt $o[0] -or ($n[0] -eq $o[0] -and $n[1] -lt $o[1]) -or ($n[0] -eq $o[0] -and $n[1] -eq $o[1] -and $n[2] -lt $o[2])) {
+            $issues.Add("Version downgrade for '$k' in ${Filename}: $($o -join '.') -> $($n -join '.')")
+        }
+    }
+
+    # Fail closed if raw version lines changed in a format that could not be paired by dependency/key.
+    $rawRem = @([regex]::Matches($Patch, '(?m)^-[^\n]*(?:Version="|"(?:version|dotnet|Microsoft\.DotNet\.Arcade\.Sdk)":\s*")\d+\.\d+\.\d+')).Count
+    $rawAdd = @([regex]::Matches($Patch, '(?m)^\+[^\n]*(?:Version="|"(?:version|dotnet|Microsoft\.DotNet\.Arcade\.Sdk)":\s*")\d+\.\d+\.\d+')).Count
+    if (($rawRem -gt $oldByKey.Count -or $rawAdd -gt $newByKey.Count) -and $issues.Count -eq 0) {
+        $issues.Add("Unpairable version diff in $Filename (fail closed)")
+    }
+    return $issues.ToArray()
+}
+
+# 5. Major version band jumps or downgrades in Version.Details.xml / global.json (key-matched)
 foreach ($f in $prFiles) {
     if ($f.filename -notin @('eng/Version.Details.xml', 'global.json') -or [string]::IsNullOrWhiteSpace($f.patch)) { continue }
-    $rem = @([regex]::Matches($f.patch, '(?m)^-[^\n]*(?:Version="|"(?:version|dotnet|Microsoft\.DotNet\.Arcade\.Sdk)":\s*")(?<maj>\d+)\.(?<min>\d+)\.(?<pat>\d+)'))
-    $add = @([regex]::Matches($f.patch, '(?m)^\+[^\n]*(?:Version="|"(?:version|dotnet|Microsoft\.DotNet\.Arcade\.Sdk)":\s*")(?<maj>\d+)\.(?<min>\d+)\.(?<pat>\d+)'))
-    if ($rem.Count -gt 0 -and $rem.Count -eq $add.Count) {
-        for ($i = 0; $i -lt $rem.Count; $i++) {
-            $o = @([int]$rem[$i].Groups['maj'].Value, [int]$rem[$i].Groups['min'].Value, [int]$rem[$i].Groups['pat'].Value)
-            $n = @([int]$add[$i].Groups['maj'].Value, [int]$add[$i].Groups['min'].Value, [int]$add[$i].Groups['pat'].Value)
-            if ($n[0] -gt $o[0]) {
-                Add-Hold 'band_jump' "Major version jump in $($f.filename): $($o -join '.') -> $($n -join '.')" @("https://github.com/$Repository/pull/$prNum/files")
-            } elseif ($n[0] -lt $o[0] -or ($n[0] -eq $o[0] -and $n[1] -lt $o[1]) -or ($n[0] -eq $o[0] -and $n[1] -eq $o[1] -and $n[2] -lt $o[2])) {
-                Add-Hold 'band_jump' "Version downgrade in $($f.filename): $($o -join '.') -> $($n -join '.')" @("https://github.com/$Repository/pull/$prNum/files")
-            }
-        }
+    foreach ($issue in @(Get-ManifestVersionIssues -Filename $f.filename -Patch $f.patch)) {
+        Add-Hold 'band_jump' $issue @("https://github.com/$Repository/pull/$prNum/files")
     }
 }
 
@@ -304,6 +293,20 @@ $unexpected = @(switch ($upstream) {
     'dotnet/dotnet' { @($paths | Where-Object { $_ -notmatch '^eng/Version\.Details\.(xml|props)$' }) }
     default { $paths }
 })
+# Allow provenance-verified, VersionPrefix-only Tier 1 Fixer bump in eng/Versions.props on servicing dotnet/dotnet PRs.
+if ($upstream -eq 'dotnet/dotnet' -and $unexpected -contains 'eng/Versions.props') {
+    $vpEntry = $prFiles | Where-Object { $_.filename -eq 'eng/Versions.props' } | Select-Object -First 1
+    if ($null -ne $vpEntry -and -not [string]::IsNullOrWhiteSpace($vpEntry.patch)) {
+        $hunkChanged = @($vpEntry.patch -split "`r?`n" | Where-Object { ($_ -match '^[+-]') -and ($_ -notmatch '^(\+\+\+|---)') })
+        $versionPrefixOnly = ($hunkChanged.Count -eq 2) -and (@($hunkChanged | Where-Object { $_ -notmatch '<VersionPrefix>\d+\.\d+\.\d+</VersionPrefix>' }).Count -eq 0)
+        if ($versionPrefixOnly) {
+            $vpProv = Get-MaestroBranchProvenance -Repository $Repository -HeadRef $pr.head.ref -ExpectedHeadSha $headSha
+            if ($vpProv.status -eq 'ai_modified' -and $vpProv.fixer_shas.Count -gt 0) {
+                $unexpected = @($unexpected | Where-Object { $_ -ne 'eng/Versions.props' })
+            }
+        }
+    }
+}
 if ($unexpected.Count -gt 0) {
     $ht = if ($upstream -eq 'dotnet/dotnet') { 'vmr_anomaly' } else { 'unexpected_files' }
     Add-Hold $ht "Files outside strict allowlist for '$upstream': $(($unexpected | Select-Object -First 8) -join ', ')" @("https://github.com/$Repository/pull/$prNum/files")
@@ -312,7 +315,7 @@ if ($unexpected.Count -gt 0) {
 # 7. Authoritative CI checks, dual-SHA AzDO staleness (fail closed on null merge_commit_sha!) & base freshness
 $cmp = $null
 if (-not $SkipCiChecks) {
-    $checkRuns = @((Invoke-GhJson "repos/$Repository/commits/$headSha/check-runs?per_page=100").check_runs)
+    $checkRuns = @((Invoke-GhApiJson "repos/$Repository/commits/$headSha/check-runs?per_page=100").check_runs)
     $msPr = $checkRuns | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq $AzdoAppId) } | Sort-Object completed_at -Descending | Select-Object -First 1
     $cla  = $checkRuns | Where-Object { $_.name -eq 'license/cla' } | Sort-Object completed_at -Descending | Select-Object -First 1
     if ($null -eq $msPr -or $msPr.status -ne 'completed' -or $msPr.conclusion -ne 'success') {
@@ -342,7 +345,7 @@ if (-not $SkipCiChecks) {
         $cr = $checkRuns | Where-Object { $_.name -eq $mp } | Sort-Object completed_at -Descending | Select-Object -First 1
         if ($null -ne $cr -and ($cr.status -ne 'completed' -or $cr.conclusion -ne 'success')) { Add-Hold 'band_jump' "Policy '$mp' is $($cr.status)/$($cr.conclusion)" @($pr.html_url) }
     }
-    $cmp = Invoke-GhJson "repos/$Repository/compare/$([System.Uri]::EscapeDataString($baseRef))...$headSha"
+    $cmp = Invoke-GhApiJson "repos/$Repository/compare/$([System.Uri]::EscapeDataString($baseRef))...$headSha"
     if ($null -ne $cmp -and [int]$cmp.behind_by -gt $MaxBehindCommits) {
         Add-Hold 'stale_base' "PR is $($cmp.behind_by) commits behind '$baseRef' (limit $MaxBehindCommits)" @($cmp.html_url)
     }

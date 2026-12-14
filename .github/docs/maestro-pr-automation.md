@@ -36,7 +36,7 @@ flowchart LR
 | `.github/workflows/shared/maestro-ledger.md` | Typed `maestro-resolutions` ledger (`tools.ledger`); weekly compaction generated in `.github/workflows/agentics-maintenance.yml`. |
 | `.github/maestro-branches.json` | Machine-readable companion to `documentation/release.md#maintained-branches` (active branches, `requiresVersionPrefixBump`, `allowedAutoDeps`). |
 | `.github/workflows/scripts/*.ps1`, `MaestroAutomationCommon.psm1` | Deterministic helpers (`Test-MaestroCleanChecks`, `Test-MaestroAdvisorOutput`, `Test-MaestroAnalyzerOutput`, `Test-MaestroPrEligible`, `Invoke-MaestroVersionBump`, `Test-MaestroFlakyFailure`, `Get-MaestroPrFailures`, `Find-MaestroPrecedents`). |
-| `.github/workflows/scripts/tests/*.Tests.ps1` | Offline unit and AST tests (`MaestroAdvisor.Tests.ps1`, `MaestroStage2.Tests.ps1`). |
+| `.github/workflows/scripts/tests/MaestroAutomation.Tests.ps1` | Offline behavioral and PowerShell AST tests. |
 
 ## Security & operational invariants
 
@@ -57,8 +57,7 @@ flowchart LR
 ## Verification & follow-up
 
 ```powershell
-pwsh -NoProfile -File .github/workflows/scripts/tests/MaestroAdvisor.Tests.ps1
-pwsh -NoProfile -File .github/workflows/scripts/tests/MaestroStage2.Tests.ps1
+pwsh -NoProfile -File .github/workflows/scripts/tests/MaestroAutomation.Tests.ps1
 gh aw compile --strict .github/workflows/maestro-pr-advisor.agent.md .github/workflows/maestro-pr-analyzer.agent.md
 ```
 

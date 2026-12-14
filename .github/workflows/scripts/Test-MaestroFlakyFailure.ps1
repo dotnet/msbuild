@@ -9,10 +9,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
-Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-
-if ($Repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw "Invalid repository: '$Repository'" }
+Import-Module (Join-Path $PSScriptRoot 'MaestroAutomationCommon.psm1') -Force
+Test-MaestroInputFormat -Repository $Repository
 if ($BuildId -notmatch '^[0-9]+$') { throw "Invalid BuildId: '$BuildId'" }
 
 function Emit-NoRetry([string]$Kind, [string]$Reason) {
@@ -175,78 +173,6 @@ function Test-JobFlakyOrInfraClassification {
         classification = 'needs_trx'
         reason         = "Failed test-runner task(s): $($testRunnerTasks -join ', ')"
     }
-}
-
-function Read-BoundedTrxFailedTests {
-    param(
-        [Parameter(Mandatory)][string]$ZipPath,
-        [int]$MaxEntries = 2048,
-        [long]$MaxSingleTrxBytes = 62914560,
-        [long]$MaxTotalUncompressedBytes = 536870912
-    )
-    $found = New-Object System.Collections.Generic.HashSet[string]
-    $totalBytes = [long]0
-    $zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
-    try {
-        if ($zip.Entries.Count -gt $MaxEntries) {
-            throw "TRX archive entry count $($zip.Entries.Count) exceeds limit $MaxEntries"
-        }
-        foreach ($entry in $zip.Entries) {
-            $name = $entry.FullName -replace '\\', '/'
-            if ([string]::IsNullOrWhiteSpace($name) -or $name.Contains("`0") -or $name.StartsWith('/')) {
-                throw "Suspicious ZIP entry path: '$name'"
-            }
-            $parts = $name -split '/'
-            if ($parts -contains '..' -or ($parts[0].Length -ge 2 -and [char]::IsLetter($parts[0][0]) -and $parts[0][1] -eq ':')) {
-                throw "Path traversal / rooted ZIP entry rejected: '$name'"
-            }
-            $unixMode = ($entry.ExternalAttributes -shr 16) -band 0xFFFF
-            $fileType = $unixMode -band 0xF000
-            if ($fileType -ne 0 -and $fileType -ne 0x8000 -and $fileType -ne 0x4000) {
-                throw "Unsupported POSIX entry type rejected: '$name'"
-            }
-
-            $totalBytes += $entry.Length
-            if ($totalBytes -gt $MaxTotalUncompressedBytes) {
-                throw "Cumulative uncompressed ZIP size $totalBytes exceeds limit $MaxTotalUncompressedBytes"
-            }
-
-            if (-not $name.EndsWith('.trx', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-            if ($entry.Length -gt $MaxSingleTrxBytes) {
-                throw "TRX entry '$name' uncompressed size $($entry.Length) exceeds limit $MaxSingleTrxBytes"
-            }
-
-            $settings = New-Object System.Xml.XmlReaderSettings
-            $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
-            $settings.XmlResolver = $null
-            $settings.MaxCharactersInDocument = $MaxSingleTrxBytes
-            $settings.MaxCharactersFromEntities = 0
-
-            $stream = $entry.Open()
-            try {
-                $reader = [System.Xml.XmlReader]::Create($stream, $settings)
-                try {
-                    while ($reader.Read()) {
-                        if ($reader.NodeType -eq [System.Xml.XmlNodeType]::Element -and $reader.LocalName -eq 'UnitTestResult') {
-                            if ($reader.GetAttribute('outcome') -eq 'Failed') {
-                                $tn = [string]$reader.GetAttribute('testName')
-                                if (-not [string]::IsNullOrWhiteSpace($tn)) {
-                                    [void]$found.Add($tn)
-                                }
-                            }
-                        }
-                    }
-                } finally {
-                    $reader.Dispose()
-                }
-            } finally {
-                $stream.Dispose()
-            }
-        }
-    } finally {
-        $zip.Dispose()
-    }
-    return @($found)
 }
 
 # Fetch anonymously accessible build artifacts (*test logs* contain .trx files — per Get-FlakyTests.ps1,

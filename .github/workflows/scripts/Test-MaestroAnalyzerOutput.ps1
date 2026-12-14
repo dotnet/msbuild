@@ -53,6 +53,7 @@ if (-not [string]::IsNullOrWhiteSpace($expectedBaseSha) -and $outBaseSha -ne $ex
 }
 
 if (-not $SkipLiveGitHubChecks) {
+    Import-Module (Join-Path $PSScriptRoot 'MaestroAutomationCommon.psm1') -Force
     $eligScript = Join-Path $PSScriptRoot 'Test-MaestroPrEligible.ps1'
     $eligParams = @{
         Repository     = $Repository
@@ -65,6 +66,35 @@ if (-not $SkipLiveGitHubChecks) {
     }
     if ($ForkTestMode) { $eligParams.ForkTestMode = $true }
     & $eligScript @eligParams | Out-Null
+
+    # Verify the diagnosed merge SHA (or merge conflict state) is still current so base advances during analysis cannot publish stale diagnoses.
+    if (-not $ForkTestMode) {
+        $livePr = Invoke-GhApiJson -Endpoint "repos/$Repository/pulls/$PrNumber"
+        $errHash = if ($c.data.PSObject.Properties['error_hash']) { [string]$c.data.error_hash } else { '' }
+        $logUrl  = if ($c.data.PSObject.Properties['failing_log_url']) { [string]$c.data.failing_log_url } else { '' }
+        if ($errHash -match '^conflict:') {
+            if ($livePr.mergeable_state -ne 'dirty' -and $livePr.mergeable -ne $false) {
+                throw "PR #${PrNumber} is no longer conflicting (mergeable_state=$($livePr.mergeable_state)); aborting stale conflict diagnosis"
+            }
+        } else {
+            $bid = if ($logUrl -match 'buildId=(\d+)') { $Matches[1] } else { '' }
+            if ([string]::IsNullOrWhiteSpace($bid)) {
+                $checks = @((Invoke-GhApiJson -Endpoint "repos/$Repository/commits/$ExpectedSha/check-runs?per_page=100").check_runs)
+                $msPr = $checks | Where-Object { $_.name -eq 'msbuild-pr' -and ($_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq 9426) } | Sort-Object completed_at -Descending | Select-Object -First 1
+                if ($null -ne $msPr -and $msPr.details_url -match 'buildId=(\d+)') { $bid = $Matches[1] }
+            }
+            if ([string]::IsNullOrWhiteSpace($bid)) {
+                throw "Could not resolve msbuild-pr AzDO buildId for PR #${PrNumber} @ $ExpectedSha (fail closed)"
+            }
+            $adoBuild = Invoke-RestMethod -Uri "https://dev.azure.com/dnceng-public/public/_apis/build/builds/${bid}?api-version=7.1" -TimeoutSec 20
+            if ([string]::IsNullOrWhiteSpace([string]$adoBuild.triggerInfo.'pr.sourceSha') -or $adoBuild.triggerInfo.'pr.sourceSha' -ne $ExpectedSha) {
+                throw "AzDO build $bid pr.sourceSha mismatch (fail closed)"
+            }
+            if ([string]::IsNullOrWhiteSpace([string]$livePr.merge_commit_sha) -or [string]::IsNullOrWhiteSpace([string]$adoBuild.sourceVersion) -or $adoBuild.sourceVersion -ne $livePr.merge_commit_sha) {
+                throw "Base advanced during analysis: AzDO build $bid sourceVersion='$($adoBuild.sourceVersion)' != live merge_commit_sha='$($livePr.merge_commit_sha)' (fail closed)"
+            }
+        }
+    }
 }
 
 Write-Output "Analyzer output validated: PR #${PrNumber} @ $($ExpectedSha.Substring(0, [Math]::Min(8, $ExpectedSha.Length))) action=$($c.data.action)."

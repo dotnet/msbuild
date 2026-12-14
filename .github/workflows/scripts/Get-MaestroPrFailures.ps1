@@ -299,29 +299,10 @@ try {
             if ($trc -ne 0 -or -not (Test-Path $tz) -or (Get-Item $tz).Length -eq 0) { continue }
             try {
                 [void](Test-SafeZipArchive -ZipPath $tz -MaxUncompressedBytes 536870912)
-                $z = [System.IO.Compression.ZipFile]::OpenRead($tz)
-                try {
-                    foreach ($e in $z.Entries) {
-                        if (-not $e.FullName.EndsWith('.trx', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-                        $settings = New-Object System.Xml.XmlReaderSettings
-                        $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
-                        $settings.XmlResolver = $null
-                        $stream = $e.Open()
-                        $reader = [System.Xml.XmlReader]::Create($stream, $settings)
-                        $doc = New-Object System.Xml.XmlDocument
-                        $doc.XmlResolver = $null
-                        try { $doc.Load($reader) } finally { $reader.Dispose(); $stream.Dispose() }
-                        $nsm = New-Object System.Xml.XmlNamespaceManager($doc.NameTable)
-                        $nsm.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
-                        foreach ($n in $doc.SelectNodes('//t:UnitTestResult[@outcome="Failed"]', $nsm)) {
-                            $tn = [string]$n.GetAttribute('testName')
-                            if (-not [string]::IsNullOrWhiteSpace($tn)) {
-                                $failedTests.Add($tn)
-                                $allSignatures.Add("test:$tn")
-                            }
-                        }
-                    }
-                } finally { $z.Dispose() }
+                foreach ($tn in @(Read-BoundedTrxFailedTests -ZipPath $tz)) {
+                    $failedTests.Add($tn)
+                    $allSignatures.Add("test:$tn")
+                }
             } catch {}
             Remove-Item $tz -Force -ErrorAction SilentlyContinue
         }

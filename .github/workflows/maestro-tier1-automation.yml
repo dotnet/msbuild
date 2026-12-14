@@ -96,65 +96,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
 
-          $isForkTest = ($env:FORK_TEST -eq 'true')
-          $checkName  = if ([string]::IsNullOrWhiteSpace($env:TARGET_CHECK_NAME)) { 'msbuild-pr' } else { $env:TARGET_CHECK_NAME }
-          $fixerLogin = 'msbuild-maestro-fixer[bot]'
+          Import-Module ./.maestro-trusted/.github/workflows/scripts/MaestroAutomationCommon.psm1 -Force
+
+          $isForkTest  = ($env:FORK_TEST -eq 'true')
+          $checkName   = if ([string]::IsNullOrWhiteSpace($env:TARGET_CHECK_NAME)) { 'msbuild-pr' } else { $env:TARGET_CHECK_NAME }
+          $fixerLogin  = 'msbuild-maestro-fixer[bot]'
           $branchesCfg = Get-Content ./.maestro-trusted/.github/maestro-branches.json -Raw | ConvertFrom-Json
 
-          function Invoke-GhJson([string]$Endpoint) {
-            $raw = & gh api $Endpoint
-            if ($LASTEXITCODE -ne 0) { throw "gh api '$Endpoint' failed ($LASTEXITCODE)" }
-            if ([string]::IsNullOrWhiteSpace(($raw -join ''))) { return $null }
-            return ($raw -join "`n") | ConvertFrom-Json
-          }
-
-          function Invoke-GhPagedJson([string]$Endpoint, [int]$MaxPages = 20) {
-            $sep = if ($Endpoint.Contains('?')) { '&' } else { '?' }
-            $all = New-Object System.Collections.Generic.List[object]
-            for ($page = 1; $page -le $MaxPages; $page++) {
-              $batch = Invoke-GhJson "${Endpoint}${sep}per_page=100&page=$page"
-              if ($null -eq $batch -or @($batch).Count -eq 0) { break }
-              foreach ($item in @($batch)) { $all.Add($item) }
-              if (@($batch).Count -lt 100) { break }
-            }
-            return $all.ToArray()
-          }
-
-          function Get-Upstream([string]$Title) {
-            if ($Title -match 'Source code updates from ([^\s]+)') { return $Matches[1].ToLowerInvariant() }
-            if ($Title -match 'Update dependencies from ([^\s,]+)') { return $Matches[1].ToLowerInvariant() }
-            return 'unknown'
-          }
-
-          function Get-BranchProvenance([string]$HeadRef, [string]$HeadSha) {
-            if ($HeadRef -notmatch '^darc-[A-Za-z0-9._-]+$') { return [pscustomobject]@{ status = 'human_owned'; last_actor = $null; fixer_shas = @() } }
-            $refParam = [System.Uri]::EscapeDataString("refs/heads/$HeadRef")
-            $events = @(Invoke-GhPagedJson "repos/$($env:REPO)/activity?ref=$refParam" 10)
-            if ($events.Count -eq 0) { return [pscustomobject]@{ status = 'api_lag'; last_actor = $null; fixer_shas = @() } }
-            $chron = @($events); [Array]::Reverse($chron)
-            $startIdx = -1
-            for ($i = $chron.Count - 1; $i -ge 0; $i--) { if ($chron[$i].activity_type -eq 'branch_creation') { $startIdx = $i; break } }
-            if ($startIdx -lt 0) { return [pscustomobject]@{ status = 'truncated'; last_actor = $chron[-1].actor.login; fixer_shas = @() } }
-            $chain = @($chron[$startIdx..($chron.Count - 1)])
-            $prev = $chain[0].after
-            for ($i = 1; $i -lt $chain.Count; $i++) {
-              if ($chain[$i].activity_type -notin @('push', 'force_push', 'branch_creation') -or $chain[$i].before -ne $prev) {
-                return [pscustomobject]@{ status = 'truncated'; last_actor = $chain[-1].actor.login; fixer_shas = @() }
-              }
-              $prev = $chain[$i].after
-            }
-            if ($prev -ne $HeadSha) { return [pscustomobject]@{ status = 'api_lag'; last_actor = $chain[-1].actor.login; fixer_shas = @() } }
-            $actors = @($chain | ForEach-Object { $_.actor.login } | Select-Object -Unique)
-            $fixerShas = @($chain | Where-Object { $_.actor.login -eq $fixerLogin } | ForEach-Object { $_.after })
-            $nonMaestro = @($actors | Where-Object { $_ -ne 'dotnet-maestro[bot]' })
-            if ($nonMaestro.Count -eq 0) { return [pscustomobject]@{ status = 'pure_maestro'; last_actor = $chain[-1].actor.login; fixer_shas = @() } }
-            if (@($nonMaestro | Where-Object { $_ -ne $fixerLogin }).Count -eq 0 -and $fixerShas.Count -gt 0) {
-              return [pscustomobject]@{ status = 'ai_modified'; last_actor = $chain[-1].actor.login; fixer_shas = $fixerShas }
-            }
-            return [pscustomobject]@{ status = 'human_owned'; last_actor = $chain[-1].actor.login; fixer_shas = $fixerShas }
-          }
-
-          $openPrs = @(Invoke-GhPagedJson "repos/$($env:REPO)/pulls?state=open" 5 | Where-Object {
+          $openPrs = @(Invoke-GhApiPagedJson "repos/$($env:REPO)/pulls?state=open" 5 | Where-Object {
             ($isForkTest -or -not $_.draft) -and
             ($isForkTest -or $_.user.login -eq 'dotnet-maestro[bot]') -and
             $null -ne $_.head.repo -and $_.head.repo.full_name -eq $env:REPO -and
@@ -171,7 +120,7 @@ jobs:
             $headSha  = [string]$pr.head.sha
             $headRef  = [string]$pr.head.ref
             $baseRef  = [string]$pr.base.ref
-            $upstream = Get-Upstream ([string]$pr.title)
+            $upstream = Get-MaestroUpstreamFromTitle ([string]$pr.title)
             $labels   = @($pr.labels | ForEach-Object { $_.name })
 
             if (@($labels | Where-Object { $_ -in @('do-not-merge', 'blocked', 'merge-when-branch-open') }).Count -gt 0) {
@@ -180,7 +129,7 @@ jobs:
             }
 
             # Gate on active CHANGES_REQUESTED reviews (protects #15720/#15442-style holds!).
-            $reviews = @(Invoke-GhPagedJson "repos/$($env:REPO)/pulls/$prNum/reviews" 10)
+            $reviews = @(Invoke-GhApiPagedJson "repos/$($env:REPO)/pulls/$prNum/reviews" 10)
             $latestReviews = @{}
             foreach ($r in $reviews) {
               if ($r.state -in @('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED')) { $latestReviews[$r.user.login] = $r.state }
@@ -193,7 +142,7 @@ jobs:
             $prov = if ($isForkTest) {
               [pscustomobject]@{ status = 'pure_maestro'; last_actor = $pr.user.login; fixer_shas = @() }
             } else {
-              Get-BranchProvenance $headRef $headSha
+              Get-MaestroBranchProvenance -Repository $env:REPO -HeadRef $headRef -ExpectedHeadSha $headSha -FixerActorLogin $fixerLogin
             }
             if ($prov.status -notin @('pure_maestro', 'ai_modified')) {
               Write-Output "PR #${prNum} ($baseRef): provenance=$($prov.status); skipping."
@@ -201,7 +150,7 @@ jobs:
             }
 
             # Paginate full comment history so markers on long threads are never missed.
-            $comments = @(Invoke-GhPagedJson "repos/$($env:REPO)/issues/$prNum/comments" 20)
+            $comments = @(Invoke-GhApiPagedJson "repos/$($env:REPO)/issues/$prNum/comments" 20)
 
             # Skip bumps/retries if an unresolved Advisor HOLD comment exists for this headSha.
             $advisorVerdicts = @($comments | Where-Object {
@@ -228,7 +177,7 @@ jobs:
               }
             }
 
-            $checkRuns = @((Invoke-GhJson "repos/$($env:REPO)/commits/$headSha/check-runs?per_page=100").check_runs)
+            $checkRuns = @((Invoke-GhApiJson "repos/$($env:REPO)/commits/$headSha/check-runs?per_page=100").check_runs)
             $msPr = $checkRuns | Where-Object {
               $_.name -eq $checkName -and ($isForkTest -or $_.app.slug -eq 'azure-pipelines' -or $_.app.id -eq 9426)
             } | Sort-Object completed_at -Descending | Select-Object -First 1
@@ -357,7 +306,7 @@ jobs:
               for ($fi = $prov.fixer_shas.Count - 1; $fi -ge 0; $fi--) {
                 $candSha = [string]$prov.fixer_shas[$fi]
                 try {
-                  $cmp = Invoke-GhJson "repos/$($env:REPO)/compare/${candSha}...${headSha}"
+                  $cmp = Invoke-GhApiJson "repos/$($env:REPO)/compare/${candSha}...${headSha}"
                   if ($null -ne $cmp -and $cmp.status -in @('ahead', 'identical')) {
                     $fixerSha = $candSha
                     break
@@ -377,7 +326,7 @@ jobs:
                   try {
                     $d = $Matches[1] | ConvertFrom-Json
                     if ($d.pushed_sha -ne $fixerSha) { continue }
-                    $run = Invoke-GhJson "repos/$($env:REPO)/actions/runs/$($d.run_id)"
+                    $run = Invoke-GhApiJson "repos/$($env:REPO)/actions/runs/$($d.run_id)"
                     if ($run.path -eq '.github/workflows/maestro-tier1-automation.yml') { $tier1Data = $d; break }
                   } catch {}
                 }
@@ -386,7 +335,7 @@ jobs:
               # Fallback recovery: if the silent state comment was lost after push, reconstruct old/new versions from the audited Fixer commit diff.
               if ($null -eq $tier1Data) {
                 try {
-                  $fc = Invoke-GhJson "repos/$($env:REPO)/commits/$fixerSha"
+                  $fc = Invoke-GhApiJson "repos/$($env:REPO)/commits/$fixerSha"
                   $vpFile = @($fc.files) | Where-Object { $_.filename -eq 'eng/Versions.props' } | Select-Object -First 1
                   if ($null -ne $vpFile -and @($fc.files).Count -eq 1 -and
                       $vpFile.patch -match '(?m)^-[^\n]*<VersionPrefix>([^<]+)</VersionPrefix>' -and
@@ -475,30 +424,14 @@ jobs:
                   if ($env:AUTOMATION_MODE -eq 'shadow' -and -not $isForkTest) {
                     Write-Output "[SHADOW] Would rerequest check suite $suiteId for PR #${prNum} ($($flaky.kind)):`n$detailLines"
                   } else {
-                    # Persist durable per-SHA claim BEFORE POST /rerequest (fail closed so crashes cannot double-retry).
-                    $claimData = (@{ flaky_rerequest_sha = $headSha; build_id = [int]$bid; check_run_key = "$($msPr.id)@$($msPr.completed_at)"; suite_id = [long]$suiteId; kind = $flaky.kind; status = 'claimed' } | ConvertTo-Json -Compress)
-                    $claimBody = "Requesting single ``$checkName`` rerun ($($flaky.kind), zero build errors):`n$detailLines`n`n<details><summary>Structured data</summary>`n`n``````json`n$claimData`n```````n`n</details>"
-                    $claimPayload = (@{ body = $claimBody } | ConvertTo-Json -Compress)
-                    $claimFile = Join-Path $env:RUNNER_TEMP "flaky-claim-$prNum.json"
-                    $claimPayload | Set-Content -Path $claimFile -Encoding utf8
-                    $createdComment = ((& gh api -X POST "repos/$($env:REPO)/issues/$prNum/comments" --input $claimFile) -join "`n") | ConvertFrom-Json
-                    $commentId = $createdComment.id
-
-                    try {
-                      gh api -X POST "repos/$($env:REPO)/check-suites/$suiteId/rerequest"
-                      $okData = (@{ flaky_rerequest_sha = $headSha; build_id = [int]$bid; check_run_key = "$($msPr.id)@$($msPr.completed_at)"; suite_id = [long]$suiteId; kind = $flaky.kind; status = 'confirmed' } | ConvertTo-Json -Compress)
-                      $okBody = "Re-requested ``$checkName`` once ($($flaky.kind), zero build errors):`n$detailLines`n`n<details><summary>Structured data</summary>`n`n``````json`n$okData`n```````n`n</details>"
-                      $okFile = Join-Path $env:RUNNER_TEMP "flaky-ok-$prNum.json"
-                      (@{ body = $okBody } | ConvertTo-Json -Compress) | Set-Content -Path $okFile -Encoding utf8
-                      gh api -X PATCH "repos/$($env:REPO)/issues/comments/$commentId" --input $okFile | Out-Null
-                    } catch {
-                      $errData = (@{ flaky_rerequest_sha = $headSha; build_id = [int]$bid; check_run_key = "$($msPr.id)@$($msPr.completed_at)"; suite_id = [long]$suiteId; kind = $flaky.kind; status = 'request_failed' } | ConvertTo-Json -Compress)
-                      $errBody = "Failed to re-request ``$checkName`` ($($flaky.kind)); per-SHA retry slot consumed (fail closed).`n`n<details><summary>Structured data</summary>`n`n``````json`n$errData`n```````n`n</details>"
-                      $errFile = Join-Path $env:RUNNER_TEMP "flaky-err-$prNum.json"
-                      (@{ body = $errBody } | ConvertTo-Json -Compress) | Set-Content -Path $errFile -Encoding utf8
-                      try { gh api -X PATCH "repos/$($env:REPO)/issues/comments/$commentId" --input $errFile | Out-Null } catch {}
-                      throw
-                    }
+                    Invoke-MaestroClaimedRerequest `
+                      -Repository $env:REPO `
+                      -PrNumber $prNum `
+                      -SuiteId ([long]$suiteId) `
+                      -Metadata @{ flaky_rerequest_sha = $headSha; build_id = [int]$bid; check_run_key = "$($msPr.id)@$($msPr.completed_at)"; suite_id = [long]$suiteId; kind = $flaky.kind } `
+                      -ClaimMessage "Requesting single ``$checkName`` rerun ($($flaky.kind), zero build errors):`n$detailLines" `
+                      -ConfirmedMessage "Re-requested ``$checkName`` once ($($flaky.kind), zero build errors):`n$detailLines" `
+                      -FailedMessage "Failed to re-request ``$checkName`` ($($flaky.kind)); per-SHA retry slot consumed (fail closed)."
                   }
                 }
               }
