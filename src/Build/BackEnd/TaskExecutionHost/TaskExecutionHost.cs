@@ -310,6 +310,15 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         /// <returns>The task requirements and task factory wrapper if the task is found, (null, null) otherwise.</returns>
         public (TaskRequirements? requirements, TaskFactoryWrapper taskFactoryWrapper) FindTask(in TaskHostParameters taskIdentityParameters)
+            => FindTask(taskIdentityParameters, TaskRegistry.TaskRegistrationResolution.NotFound, selectedTaskRegistry: null);
+
+        /// <summary>
+        /// Ask the task host to validate and load a task registration selected without loading its factory.
+        /// </summary>
+        public (TaskRequirements? requirements, TaskFactoryWrapper taskFactoryWrapper) FindTask(
+            in TaskHostParameters taskIdentityParameters,
+            TaskRegistry.TaskRegistrationResolution selectedTaskRegistration,
+            TaskRegistry selectedTaskRegistry)
         {
             if (_taskFactoryWrapper is null)
             {
@@ -318,10 +327,20 @@ namespace Microsoft.Build.BackEnd
                 // registered one when constructing its instance.
                 _registeredTaskFactory = null;
 
+                if (selectedTaskRegistration.ResolvedUnambiguously)
+                {
+                    if (!FeatureSwitches.EnableReflectiveTaskExecution)
+                    {
+                        ProjectErrorUtilities.ThrowInvalidProject(_taskLocation, "ReflectiveTaskExecutionNotSupported", _taskName);
+                        return (null, null);
+                    }
+
+                    _taskFactoryWrapper = FindTaskInRegistry(taskIdentityParameters, selectedTaskRegistration, selectedTaskRegistry);
+                }
                 // A host-registered task (TaskClassRegistry) resolves with no assembly loading or by-name
                 // type resolution, so it runs even when reflective task execution is disabled - the path a
                 // trimmed/AOT host takes. Consult the registry first.
-                if (TryCreateRegisteredTaskFactory(out TaskFactoryWrapper registeredTaskFactoryWrapper))
+                else if (TryCreateRegisteredTaskFactory(out TaskFactoryWrapper registeredTaskFactoryWrapper))
                 {
                     _taskFactoryWrapper = registeredTaskFactoryWrapper;
                 }
@@ -347,7 +366,10 @@ namespace Microsoft.Build.BackEnd
                 }
                 else
                 {
-                    _taskFactoryWrapper = FindTaskInRegistry(taskIdentityParameters);
+                    _taskFactoryWrapper = FindTaskInRegistry(
+                        taskIdentityParameters,
+                        TaskRegistry.TaskRegistrationResolution.NotFound,
+                        selectedTaskRegistry: null);
                 }
             }
 
@@ -1236,8 +1258,35 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         /// <returns>The Type of the task, or null if it was not found.</returns>
         [RequiresUnreferencedCode("Creates and loads a task factory by reflecting over an assembly discovered at runtime, which is incompatible with trimming.")]
-        private TaskFactoryWrapper FindTaskInRegistry(in TaskHostParameters taskIdentityParameters)
+        private TaskFactoryWrapper FindTaskInRegistry(
+            in TaskHostParameters taskIdentityParameters,
+            TaskRegistry.TaskRegistrationResolution selectedTaskRegistration,
+            TaskRegistry selectedTaskRegistry)
         {
+            if (selectedTaskRegistration.ResolvedUnambiguously)
+            {
+                Assumed.NotNull(selectedTaskRegistry);
+                TaskFactoryWrapper selectedTaskFactory = selectedTaskRegistry.GetTaskFactoryWrapperForRegistration(
+                    selectedTaskRegistration,
+                    _taskName,
+                    null,
+                    taskIdentityParameters,
+                    _targetLoggingContext,
+                    _taskLocation,
+                    _buildComponentHost?.BuildParameters?.MultiThreaded ?? false);
+
+                if (selectedTaskFactory == null)
+                {
+                    _targetLoggingContext.LogError(
+                        _taskLocation,
+                        "MissingTaskError",
+                        _taskName,
+                        selectedTaskRegistry.Toolset.ToolsPath);
+                }
+
+                return selectedTaskFactory;
+            }
+
             if (!_intrinsicTasks.TryGetValue(_taskName, out TaskFactoryWrapper returnClass))
             {
                 returnClass = _projectInstance.TaskRegistry.GetRegisteredTask(_taskName, null, taskIdentityParameters, true /* exact match */, _targetLoggingContext, _taskLocation, _buildComponentHost?.BuildParameters?.MultiThreaded ?? false);
