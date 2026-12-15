@@ -17,12 +17,12 @@ using static VerifyXunit.Verifier;
 namespace Microsoft.Build.UnitTests.Evaluation;
 
 /// <summary>
-/// Generates the instance API surface that the property-function receiver policy permits and compares it
-/// with a reviewed snapshot for each runtime.
+/// Lists the public instance members of each receiver type, marks whether a chained property function can
+/// call each one, and compares the result with a reviewed snapshot for each runtime.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The policy permits some receiver types in full, so a runtime or SDK update can add callable members
+/// MSBuild allows all members of some receiver types, so a runtime or SDK update can add callable members
 /// without a change in MSBuild. A snapshot difference shows each added, removed, or changed member.
 /// Review each difference before you accept the new snapshot. To reject a member, change
 /// <see cref="PropertyFunctionReceiver"/> and generate the snapshot again.
@@ -60,33 +60,32 @@ public class PropertyFunctionReceiverSurface_Tests
             .OfType<Type>()
             .ToHashSet();
 
-        PolicyTypes().Where(type => !rootedTypes.Contains(type)).ShouldBeEmpty();
+        ReceiverTypes().Where(type => !rootedTypes.Contains(type)).ShouldBeEmpty();
     }
 
-    private static IEnumerable<Type> PolicyTypes()
+    private static IEnumerable<Type> ReceiverTypes()
         => PropertyFunctionReceiver.AllowedReceiverTypes.Concat(s_memberFilteredReceiverTypes);
 
     private static string GenerateSurface()
     {
         var builder = new StringBuilder();
         builder.AppendLine("# Instance members of property-function receiver types, generated from PropertyFunctionReceiver.");
-        builder.AppendLine("# '+' means that a chained property function can call the member. '-' means that the policy rejects it.");
+        builder.AppendLine("# '+' means that a chained property function can call the member. '-' means that it cannot.");
         builder.AppendLine("# A property line applies to access by property name. Accessor methods such as set_X are listed separately.");
         builder.AppendLine("# Primitive, enum, and array receivers are permitted by rule and are not listed.");
 
-        Dictionary<Type, List<(Type Subtype, bool Bound)>> subtypesByContract = FindSubtypes();
+        Dictionary<Type, List<(Type Subtype, bool UsesReceiverType)>> subtypesByReceiverType = FindSubtypes();
 
-        foreach (Type type in PolicyTypes().OrderBy(type => type.FullName, StringComparer.Ordinal))
+        foreach (Type type in ReceiverTypes().OrderBy(type => type.FullName, StringComparer.Ordinal))
         {
             builder.AppendLine();
             builder.Append("## ").AppendLine(FormatType(type));
 
-            if (subtypesByContract.TryGetValue(type, out List<(Type Subtype, bool Bound)>? subtypes))
+            if (subtypesByReceiverType.TryGetValue(type, out List<(Type Subtype, bool UsesReceiverType)>? subtypes))
             {
-                foreach ((Type subtype, bool bound) in subtypes.OrderBy(entry => entry.Subtype.FullName, StringComparer.Ordinal))
+                foreach ((Type subtype, bool usesReceiverType) in subtypes.OrderBy(entry => entry.Subtype.FullName, StringComparer.Ordinal))
                 {
-                    builder.Append(bound ? "bound" : "rejected")
-                        .Append(subtype.IsVisible ? " public subtype: " : " non-public subtype: ")
+                    builder.Append(usesReceiverType ? "lookup type for subtype: " : "rejected subtype: ")
                         .AppendLine(subtype.FullName);
                 }
             }
@@ -138,50 +137,49 @@ public class PropertyFunctionReceiverSurface_Tests
     }
 
     /// <summary>
-    /// Finds the framework implementations of each policy type that bind through that type, and reports
-    /// any rejected non-public subtypes for review.
+    /// Finds framework subtypes of each receiver type. The result lists subtypes that use the receiver type
+    /// as their lookup type, and non-public subtypes that do not. Other public subtypes are checked as
+    /// receiver types in their own right, so they are not listed.
     /// </summary>
     /// <remarks>
     /// Reference assemblies do not contain every implementation, so the list comes from the runtime.
     /// </remarks>
-    private static Dictionary<Type, List<(Type Subtype, bool Bound)>> FindSubtypes()
+    private static Dictionary<Type, List<(Type Subtype, bool UsesReceiverType)>> FindSubtypes()
     {
-        HashSet<Type> policyTypes = [.. PolicyTypes()];
-        var result = new Dictionary<Type, List<(Type Subtype, bool Bound)>>();
-        foreach (Assembly assembly in policyTypes.Select(type => type.Assembly).Distinct())
+        HashSet<Type> receiverTypes = [.. ReceiverTypes()];
+        var result = new Dictionary<Type, List<(Type Subtype, bool UsesReceiverType)>>();
+        foreach (Assembly assembly in receiverTypes.Select(type => type.Assembly).Distinct())
         {
             foreach (Type candidate in GetLoadableTypes(assembly))
             {
-                if (candidate.IsInterface || candidate.ContainsGenericParameters || policyTypes.Contains(candidate))
+                if (candidate.IsInterface || candidate.ContainsGenericParameters || receiverTypes.Contains(candidate))
                 {
                     continue;
                 }
 
-                Type? policyType = candidate.BaseType;
-                while (policyType is not null && !policyTypes.Contains(policyType))
+                Type? receiverType = candidate.BaseType;
+                while (receiverType is not null && !receiverTypes.Contains(receiverType))
                 {
-                    policyType = policyType.BaseType;
+                    receiverType = receiverType.BaseType;
                 }
 
-                if (policyType is null)
-                {
-                    continue;
-                }
-
-                Type bindingType = PropertyFunctionReceiver.GetBindingType(candidate);
-                bool bound = bindingType != candidate;
-                if (!bound && candidate.IsVisible)
+                if (receiverType is null)
                 {
                     continue;
                 }
 
-                Type contract = bound ? bindingType : policyType;
-                if (!result.TryGetValue(contract, out List<(Type Subtype, bool Bound)>? subtypes))
+                bool usesReceiverType = PropertyFunctionReceiver.GetLookupType(candidate) == receiverType;
+                if (!usesReceiverType && candidate.IsVisible)
                 {
-                    result[contract] = subtypes = [];
+                    continue;
                 }
 
-                subtypes.Add((candidate, bound));
+                if (!result.TryGetValue(receiverType, out List<(Type Subtype, bool UsesReceiverType)>? subtypes))
+                {
+                    result[receiverType] = subtypes = [];
+                }
+
+                subtypes.Add((candidate, usesReceiverType));
             }
         }
 

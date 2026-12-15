@@ -367,13 +367,10 @@ What shipped:
   [`FeatureSwitches`](../../src/Framework/FeatureSwitches.cs). The wide property-function gates now read
   `FeatureSwitches.EnableAllPropertyFunctions` (a `[FeatureGuard]` switch) instead of the old `Traits`
   environment read, so the trimmer can substitute a constant and remove the unbounded branch.
-- The allowlist is a small, static `typeof(...)` set of side-effect-free receivers (`string`, the numeric
-  primitives, `bool`/`char`, `DateTime`/`DateTimeOffset`/`TimeSpan`, `Guid`, `Version`, `CultureInfo`,
-  `Uri`, `OSPlatform`, `Regex`/`Match`/`Group`/`Capture`, their result collections, plus any enum). Directory/file navigation is allowed via a
-  **member** allowlist (`FullName`, `Name`, `Exists`, `Parent`, `Root`, `Extension`, `Length`, `Directory`,
-  `DirectoryName`) that excludes every state-mutating member (`Open*`, `Create*`, `CopyTo`, `MoveTo`,
-  `Delete`, ...), so the common `$([System.IO.Directory]::GetParent($(X)).Parent.FullName)` idiom keeps
-  working while `FileInfo.OpenWrite`/`Delete` become unreachable.
+- The allowed receiver types are a fixed `typeof(...)` set in `PropertyFunctionReceiver`, plus primitives,
+  enums, and arrays. All public instance members of these types can be called. The snapshots described below
+  list every member. `FileInfo` and `DirectoryInfo` allow only read-only metadata and navigation members, so
+  `$([System.IO.Directory]::GetParent($(X)).Parent.FullName)` works but `OpenWrite` and `Delete` do not.
 - `DynamicDependency` entries in [`Constants.cs`](../../src/Build/Resources/Constants.cs) preserve
   the public reflection surface of `FileInfo` and `DirectoryInfo`, including members reached through
   their constructors and `Directory.GetParent`, in trimmed and Native AOT hosts.
@@ -393,27 +390,29 @@ A trimmed/AOT MSBuild **enforces the restriction by default**, and no runtime se
 the `InvokePublicMember` call in [Expander.cs](../../src/Build/Evaluation/Expander.cs), whose
 `DynamicallyAccessedMembers` justification is now honest because only allowlisted receiver types flow to it.
 
-The wave can affect read-only chains too, such as members of unlisted collection or globalization types.
-File and directory enumeration through instance methods is excluded, even when the caller only reads the results.
-The existing `MSBUILDENABLEALLPROPERTYFUNCTIONS=1` escape hatch still bypasses both allowlists in untrimmed hosts
-when the corresponding AppContext switch is unset.
-These allowlists are not a security sandbox: allowed types retain their existing instance surfaces,
-and static functions and MSBuild intrinsics keep their existing permissions.
+The wave can also reject read-only chains, such as members of collection types that are not in the allowlist.
+File and directory enumeration through instance methods is rejected, even when the caller only reads the results.
+In untrimmed hosts, `MSBUILDENABLEALLPROPERTYFUNCTIONS=1` still bypasses the restriction when the corresponding
+AppContext switch is unset. The restriction is not a security sandbox. Static functions and MSBuild intrinsics
+keep their existing permissions.
 
-**Public receiver contracts:** A receiver with a direct policy keeps its runtime type. Otherwise, the restricted
-binder walks the receiver's base types within the same assembly and uses the nearest public type with a receiver
-policy. The policy and the binder use that same type, so implementation-specific members are not exposed.
-For example, sparse regex results bind through `Match`, and framework string comparers bind through
-`StringComparer`; that contract permits its complete public instance surface. A public or rooted type does not
-gain access on that basis alone. `FileInfo` and `DirectoryInfo` still use their separate filesystem metadata policy.
-When the restriction is not active, the engine binds every receiver through its runtime type, as before.
-The snapshots list bound public and non-public implementations, along with rejected non-public subtypes.
+**Lookup type:** The lookup type is the type that MSBuild searches for a chained member. With the receiver
+restriction active, the lookup type is the first allowed receiver type in the receiver's inheritance chain.
+The search starts with the runtime type and stops at the boundary of its assembly. If no type matches, the lookup
+type is the runtime type. For example, sparse regex results use `Match`, and `StringComparer.OrdinalIgnoreCase`
+uses `StringComparer`.
 
-**Audit the permitted surface:** `PropertyFunctionReceiverSurface_Tests` generates the public instance surface of each receiver type.
-It marks each member as permitted (`+`) or rejected (`-`) by the policy and compares the result with a Verify snapshot.
+- The visibility of the runtime type does not matter. Every allowed receiver type is public.
+- Members declared only on the runtime type are not found, but a virtual call still runs the override.
+- The assembly boundary keeps subtypes from other assemblies, such as user types, out of this rule.
+- Without the receiver restriction, the lookup type is always the runtime type.
+
+**Audit the allowed members:** `PropertyFunctionReceiverSurface_Tests` lists the public instance members of each receiver type.
+It marks each member as callable (`+`) or rejected (`-`) and compares the result with a Verify snapshot.
+Each section also lists the framework subtypes that use the type as their lookup type.
 The snapshots are in `src/Build.UnitTests/Snapshots`, with one file for .NET and one file for .NET Framework.
-When a runtime update or a policy change alters the surface, the test fails and Verify writes a `.received.txt` file.
+When a runtime update or an allowlist change alters the members, the test fails and Verify writes a `.received.txt` file.
 To accept the change, review the diff and rename the received file to `.verified.txt`.
-To deny a new member, change `PropertyFunctionReceiver` and regenerate the snapshot.
-A second test makes sure that every receiver type in the policy has a `DynamicDependency` root in `AvailableStaticMethods`.
+To reject a new member, change `PropertyFunctionReceiver` and regenerate the snapshot.
+A second test checks that `AvailableStaticMethods` has a `DynamicDependency` attribute for every receiver type, so trimming preserves its members.
 The .NET Framework snapshot depends on the installed .NET Framework version.

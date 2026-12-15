@@ -101,18 +101,18 @@ public sealed class PropertyFunctionAotTests
             "$([System.Text.RegularExpressions.Regex]::Match('b', '(?<10>b)').Groups[10].Value)"));
         Assert.AreEqual("WINDOWS", EvaluateToValue(
             "$([System.Runtime.InteropServices.OSPlatform]::Windows.ToString())"));
+        Assert.AreEqual("/docs", EvaluateToValue(
+            "$([System.UriBuilder]::new('https://example.com/docs').Uri.AbsolutePath)"));
+        Assert.AreEqual(Environment.OSVersion.Version.ToString(), EvaluateToValue(
+            "$([System.Environment]::OSVersion.Version)"));
+        Assert.AreEqual("-1", EvaluateToValue(
+            "$([System.StringComparer]::OrdinalIgnoreCase.Compare('a', 'B'))"));
 
         using var directory = new TempDirectory();
         InvalidProjectFileException ex = EvaluateExpectingFailure(
             $"$([System.IO.DirectoryInfo]::new('{directory.Path}').Delete())");
         Assert.AreEqual("MSB4185", ex.ErrorCode);
         Assert.IsTrue(Directory.Exists(directory.Path));
-    }
-
-    [TestMethod]
-    public void StringComparerInstances_BindThroughPublicContractUnderAot()
-    {
-        Assert.AreEqual("-1", EvaluateToValue("$([System.StringComparer]::OrdinalIgnoreCase.Compare('a', 'B'))"));
     }
 
     /// <summary>

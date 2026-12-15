@@ -173,14 +173,14 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Default_SparseRegexMatch_BindsThroughPublicMatchContract()
+    public void Default_SparseRegexMatch_UsesMatchAsLookupType()
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
 
         // Sparse group numbers make Regex.Match return the internal MatchSparse subtype.
         Type sparseMatchType = System.Text.RegularExpressions.Regex.Match("b", "(?<10>b)").GetType();
         sparseMatchType.IsVisible.ShouldBeFalse();
-        PropertyFunctionReceiver.GetBindingType(sparseMatchType).ShouldBe(typeof(System.Text.RegularExpressions.Match));
+        PropertyFunctionReceiver.GetLookupType(sparseMatchType).ShouldBe(typeof(System.Text.RegularExpressions.Match));
 
         Evaluate("$([System.Text.RegularExpressions.Regex]::Match('b', '(?<10>b)').Groups[10].Value)").ShouldBe("b");
     }
@@ -222,9 +222,9 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void NonPublicSubtypeOfOtherAllowedType_KeepsItsRuntimeType()
+    public void SubtypeFromOtherAssembly_KeepsItsRuntimeType()
     {
-        PropertyFunctionReceiver.GetBindingType(typeof(TestCulture)).ShouldBe(typeof(TestCulture));
+        PropertyFunctionReceiver.GetLookupType(typeof(TestCulture)).ShouldBe(typeof(TestCulture));
         PropertyFunctionReceiver.IsAllowed(typeof(TestCulture), nameof(System.Globalization.CultureInfo.Name)).ShouldBeFalse();
     }
 
@@ -258,6 +258,24 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
         using (SetSwitch(RestrictSwitch, true))
         {
             Evaluate("$([System.Math]::Max(1, 2))").ShouldBe("2");
+        }
+    }
+
+    [Fact]
+    public void Restricted_UriBuilder_CanReadUri()
+    {
+        using (SetSwitch(RestrictSwitch, true))
+        {
+            Evaluate("$([System.UriBuilder]::new('https://example.com/docs').Uri.AbsolutePath)").ShouldBe("/docs");
+        }
+    }
+
+    [Fact]
+    public void Restricted_EnvironmentOSVersion_CanReadVersion()
+    {
+        using (SetSwitch(RestrictSwitch, true))
+        {
+            Evaluate("$([System.Environment]::OSVersion.Version)").ShouldBe(Environment.OSVersion.Version.ToString());
         }
     }
 

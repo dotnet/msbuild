@@ -4,63 +4,49 @@
 using System;
 using System.Collections.Frozen;
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace Microsoft.Build.Evaluation;
 
 /// <summary>
-/// Decides which instance property-function calls ("dotting in") are permitted under the restricted mode.
+/// Decides which instance members a chained property function can call when the receiver restriction is active.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Used when Change Wave 18.15 or the <c>RestrictPropertyFunctionReceivers</c> feature switch is enabled.
-/// It limits dotting to a curated, bounded set of receiver types so the members reachable by
-/// reflection are predictable and statically known, which keeps the property-function path trim compatible.
+/// Terms:
+/// <list type="bullet">
+/// <item><description><b>Receiver</b>: the value that a chained member is called on, such as the
+/// <c>DirectoryInfo</c> in <c>$([System.IO.Directory]::GetParent(x).FullName)</c>.</description></item>
+/// <item><description><b>Allowed receiver type</b>: a type whose public instance members can all be called.</description></item>
+/// <item><description><b>Lookup type</b>: the type that MSBuild searches for the member.</description></item>
+/// <item><description><b>Receiver restriction</b>: active when Change Wave 18.15 or the
+/// <c>RestrictPropertyFunctionReceivers</c> feature switch is enabled, and the
+/// <c>EnableAllPropertyFunctions</c> escape hatch is not.</description></item>
+/// </list>
 /// </para>
 /// <para>
-/// Common read-only navigation such as <c>$([System.IO.Directory]::GetParent(x).Parent.FullName)</c>
-/// remains available; chains that would otherwise reach an open-ended type graph (for example
-/// <c>$([System.IO.Directory]::GetParent(x).GetFiles().GetValue(0).OpenWrite())</c>) are not permitted.
+/// The restriction keeps the set of members reachable by reflection small and known, so trimmed hosts can preserve them.
+/// It is not a security sandbox.
 /// </para>
 /// </remarks>
 internal static class PropertyFunctionReceiver
 {
-    /// <summary>
-    /// Non-primitive receiver types whose entire public instance surface is permitted. Primitive types
-    /// (the numeric types, <see cref="bool"/>, and <see cref="char"/>) are covered by
-    /// <see cref="Type.IsPrimitive"/> in <see cref="IsAllowed"/> and are intentionally not listed here.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// These are the value-like and text-processing types that common function chains flow through
-    /// (string and decimal operations, date math, globalization, regex results, string comparison).
-    /// </para>
-    /// </remarks>
-    // OSPlatform and the regex collections preserve existing ToString and match-indexing chains.
-    // The collections expose no public methods to modify them; CopyTo writes to its destination array.
+    // Primitives, enums, and arrays are also allowed. IsAllowed checks them with type flags.
+    // UriBuilder setters change only the builder. The regex collections have no public methods that modify them.
     private static readonly FrozenSet<Type> s_allowedReceivers = new[]
     {
         typeof(string), typeof(decimal), typeof(StringComparer),
         typeof(DateTime), typeof(DateTimeOffset), typeof(TimeSpan),
         typeof(Guid), typeof(Version), typeof(CultureInfo),
-        typeof(Uri), typeof(OSPlatform),
+        typeof(Uri), typeof(UriBuilder), typeof(OSPlatform), typeof(System.OperatingSystem),
         typeof(Regex), typeof(Match), typeof(Group), typeof(Capture),
         typeof(MatchCollection), typeof(GroupCollection), typeof(CaptureCollection),
     }.ToFrozenSet();
 
-    /// <summary>
-    /// The members permitted on a <c>FileSystemInfo</c> (<c>DirectoryInfo</c> / <c>FileInfo</c>):
-    /// read-only metadata and navigation.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// This is an allowlist on purpose - enumeration (<c>GetFiles</c>, <c>EnumerateFiles</c>, ...), stream
-    /// creation (<c>Open*</c>, <c>Create*</c>), and the members that change the file system (<c>Delete</c>,
-    /// <c>MoveTo</c>, <c>CopyTo</c>, <c>Replace</c>, ...) are not listed, so the reachable surface stays
-    /// bounded and predictable.
-    /// </para>
-    /// </remarks>
+    // FileInfo and DirectoryInfo allow only read-only metadata and navigation. Enumeration (GetFiles),
+    // stream creation (Open*, Create*), and file-system changes (Delete, MoveTo, CopyTo) are not listed.
     private static readonly FrozenSet<string> s_fileSystemInfoMembers = new[]
     {
         "FullName", "Name", "Exists", "Extension", "Length", "DirectoryName",
@@ -73,87 +59,69 @@ internal static class PropertyFunctionReceiver
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The receiver types whose entire public instance surface is permitted.
+    /// The allowed receiver types. Tests compare their members with snapshots and check that each type is preserved for trimming.
     /// </summary>
-    /// <remarks>
-    /// Tests use this set to generate the reviewed API-surface snapshots and to check the trimming roots.
-    /// </remarks>
     internal static FrozenSet<Type> AllowedReceiverTypes => s_allowedReceivers;
 
     /// <summary>
-    /// Returns <see langword="true"/> for instance members that are rejected outside the
-    /// <c>EnableAllPropertyFunctions</c> escape hatch, regardless of the receiver restriction.
+    /// Returns <see langword="true"/> for members that only the <c>EnableAllPropertyFunctions</c> escape hatch allows.
     /// </summary>
     /// <remarks>
-    /// <c>GetType</c> returns an open-ended <see cref="Type"/>, which would make the reachable member surface unpredictable.
+    /// <c>GetType</c> returns a <see cref="Type"/>, which would make every member of every type reachable.
     /// </remarks>
     internal static bool IsAlwaysExcluded(string methodName)
         => string.Equals("GetType", methodName, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Returns the type to bind instance members against under the restricted mode for a receiver of
-    /// runtime type <paramref name="runtimeType"/>.
+    /// Returns the lookup type for a receiver: the first allowed receiver type in the inheritance chain of
+    /// <paramref name="runtimeType"/>, or <paramref name="runtimeType"/> if no type in the chain is allowed.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Keep a directly supported receiver type. Otherwise, bind through the nearest public base type
-    /// with its own receiver policy, without crossing an assembly boundary. This covers framework
-    /// implementations such as sparse regex matches and string comparers without exposing members
-    /// specific to their runtime types.
+    /// The search starts with <paramref name="runtimeType"/> and stops at the boundary of its assembly.
+    /// For example, a sparse regex match uses <see cref="Match"/>, and
+    /// <c>StringComparer.OrdinalIgnoreCase</c> uses <see cref="StringComparer"/>.
+    /// Members declared only on the runtime type are not found, but a virtual call still runs its override.
+    /// The assembly boundary keeps subtypes from other assemblies, such as user types, out of this rule.
     /// </para>
     /// <para>
-    /// The public contract still determines which members are permitted. Subtyping alone grants
-    /// no access, and reflection roots are not a receiver policy.
+    /// The visibility of <paramref name="runtimeType"/> does not matter. Every allowed receiver type is public.
+    /// This method does not allow anything. <see cref="IsAllowed"/> checks the member on the lookup type.
     /// </para>
     /// </remarks>
-    internal static Type GetBindingType(Type runtimeType)
+    internal static Type GetLookupType(Type runtimeType)
     {
-        if (runtimeType == typeof(string) || runtimeType.IsValueType || runtimeType.IsArray
-            || IsFrameworkContract(runtimeType))
+        Assembly runtimeAssembly = runtimeType.Assembly;
+        for (Type? type = runtimeType; type is not null && type.Assembly == runtimeAssembly; type = type.BaseType)
         {
-            return runtimeType;
-        }
-
-        for (Type? baseType = runtimeType.BaseType; baseType is not null && baseType.Assembly == runtimeType.Assembly; baseType = baseType.BaseType)
-        {
-            if (baseType.IsVisible && IsFrameworkContract(baseType))
+            if (s_allowedReceivers.Contains(type))
             {
-                return baseType;
+                return type;
             }
         }
 
         return runtimeType;
     }
 
-    // FileSystemInfo uses its own restricted member policy on the concrete FileInfo/DirectoryInfo types.
-    private static bool IsFrameworkContract(Type type) => s_allowedReceivers.Contains(type);
-
     /// <summary>
-    /// Returns <see langword="true"/> if an instance member named <paramref name="methodName"/> may
-    /// be invoked on a receiver of type <paramref name="receiverType"/> under the restricted mode.
+    /// Returns <see langword="true"/> if the receiver restriction allows a member named
+    /// <paramref name="methodName"/> on the lookup type <paramref name="receiverType"/>.
     /// </summary>
     internal static bool IsAllowed(Type receiverType, string methodName)
     {
-        // Primitives (the numeric types, bool, char), enums, and arrays are permitted in full. These
-        // are single flag reads, so they run before the set lookup. Array element access
-        // (Array.GetValue) and enum members return values whose runtime type is re-checked at the next
-        // chain hop, so every receiver in the chain is validated.
+        // These checks are cheaper than the set lookup. Each value that a member returns becomes the next
+        // receiver in the chain, so MSBuild checks it again.
         if (receiverType.IsPrimitive || receiverType.IsEnum || receiverType.IsArray)
         {
             return true;
         }
 
-        // Other value/text types whose entire public instance surface is permitted (string, decimal,
-        // date/time, globalization, regex results).
         if (s_allowedReceivers.Contains(receiverType))
         {
             return true;
         }
 
-        // FileSystemInfo (DirectoryInfo / FileInfo): read-only navigation/metadata members only.
-        // The file/directory static functions are registered against the real System.IO types (see
-        // Constants.InitializeAvailableMethods), so receivers reached by dotting in (GetParent, Parent,
-        // Directory, Root, ...) are always System.IO.*; the Microsoft.IO.Redist variants never surface.
+        // Static file and directory functions return System.IO types, not the Microsoft.IO.Redist types.
         if (typeof(System.IO.FileSystemInfo).IsAssignableFrom(receiverType))
         {
             return s_fileSystemInfoMembers.Contains(methodName);
