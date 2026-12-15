@@ -219,13 +219,14 @@ foreach ($pr in $openPrs) {
                 $diagUrl = [string]$latestAnalyzerComment.html_url
                 $priorClaim = Find-BotComment $commentsDesc 'flaky_rerequest_sha' { param($d) [string]$d.flaky_rerequest_sha -eq $headSha }
                 if ($null -ne $priorClaim) {
-                    # If the per-SHA retry slot was already used and completed unsuccessfully (e.g., Tier 1 retry failed), escalate once to @dotnet/kitten.
+                    # Escalate once to @dotnet/kitten without issuing another rerequest if the prior retry already failed OR left an unconfirmed claim.
                     $pKey = Get-RetryRunKey $priorClaim.data $hasBuildId
                     $pSt  = if ($priorClaim.data.PSObject.Properties['status']) { [string]$priorClaim.data.status } else { 'confirmed' }
-                    if ($pSt -eq 'confirmed' -and $pKey -ne $currentRunKey -and
-                        $null -eq (Find-BotComment $commentsDesc 'tier2_escalated_sha' { param($d) [string]$d.tier2_escalated_sha -eq $headSha })) {
+                    $needsEscalation = ($pSt -ne 'confirmed') -or ($pKey -ne $currentRunKey)
+                    if ($needsEscalation -and $null -eq (Find-BotComment $commentsDesc 'tier2_escalated_sha' { param($d) [string]$d.tier2_escalated_sha -eq $headSha })) {
+                        $reasonText = if ($pSt -ne 'confirmed') { "the single per-SHA retry claim on ``$($headSha.Substring(0,8))`` could not be confirmed (status=``$pSt``)" } else { "the single per-SHA retry on ``$($headSha.Substring(0,8))`` already failed" }
                         [void](Publish-MaestroComment -Repository $Repository -PrNumber "$prNum" `
-                            -Message "@dotnet/kitten [Diagnosis]($diagUrl) recommended a flaky rerun for [``$TargetCheckName`` (#$currentRunKey)]($runLink), but the single per-SHA retry on ``$($headSha.Substring(0,8))`` already failed. **Human investigation required.**" `
+                            -Message "@dotnet/kitten [Diagnosis]($diagUrl) recommended a flaky rerun for [``$TargetCheckName`` (#$currentRunKey)]($runLink), but $reasonText. **Human investigation required.**" `
                             -Data ([ordered]@{ tier2_escalated_sha = $headSha; error_hash = $diagErr; build_id = $buildId }) -ShadowMode:$isShadow)
                     }
                     continue

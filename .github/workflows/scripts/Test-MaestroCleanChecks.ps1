@@ -208,9 +208,9 @@ if (-not $SkipCiChecks) {
         }
     }
     if ($null -eq $cla -or $cla.conclusion -ne 'success') { Add-Hold 'stale_base' "Check 'license/cla' is not success" @($pr.html_url) }
-    $checkRuns = @((Invoke-GhApiJson "repos/$Repository/commits/$headSha/check-runs?per_page=100").check_runs)
+    $checkRuns = @(Get-MaestroAllCheckRuns -Repository $Repository -HeadSha $headSha)
     foreach ($grp in @($checkRuns | Where-Object { $_.name -like 'Maestro auto-merge - *' } | Group-Object name)) {
-        $cr = $grp.Group | Sort-Object completed_at -Descending | Select-Object -First 1
+        $cr = $grp.Group | Sort-Object { [long]$_.id } -Descending | Select-Object -First 1
         if ($null -ne $cr -and ($cr.status -ne 'completed' -or $cr.conclusion -ne 'success')) {
             Add-Hold 'band_jump' "Policy '$($cr.name)' is $($cr.status)/$($cr.conclusion)" @($pr.html_url)
         }

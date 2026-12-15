@@ -174,16 +174,32 @@ function Get-MaestroLatestReviews {
     }
 }
 
+function Get-MaestroAllCheckRuns {
+    [CmdletBinding()] param(
+        [Parameter(Mandatory)][string]$Repository, [Parameter(Mandatory)][string]$HeadSha,
+        [string]$CheckName = '', [int]$MaxPages = 10
+    )
+    $qName = if (-not [string]::IsNullOrWhiteSpace($CheckName)) { "check_name=$([System.Uri]::EscapeDataString($CheckName))&" } else { '' }
+    $all = [System.Collections.Generic.List[object]]::new()
+    for ($page = 1; $page -le $MaxPages; $page++) {
+        $resp = Invoke-GhApiJson -Endpoint "repos/$Repository/commits/$HeadSha/check-runs?${qName}filter=all&per_page=100&page=$page"
+        $batch = @(Get-Prop $resp 'check_runs' | Where-Object { $null -ne $_ })
+        if ($batch.Count -eq 0) { break }
+        foreach ($cr in $batch) { $all.Add($cr) }
+        if ($batch.Count -lt 100) { break }
+    }
+    return $all.ToArray()
+}
+
 function Get-MaestroLatestCheckRun {
     [CmdletBinding()] param(
         [Parameter(Mandatory)][string]$Repository, [Parameter(Mandatory)][string]$HeadSha,
         [string]$CheckName = 'msbuild-pr', [int]$AzdoAppId = 9426, [switch]$AnyApp
     )
-    $resp = Invoke-GhApiJson -Endpoint "repos/$Repository/commits/$HeadSha/check-runs?check_name=$([System.Uri]::EscapeDataString($CheckName))&per_page=100"
-    return @(Get-Prop $resp 'check_runs' | Where-Object { $null -ne $_ }) | Where-Object {
+    return @(Get-MaestroAllCheckRuns -Repository $Repository -HeadSha $HeadSha -CheckName $CheckName) | Where-Object {
         $app = Get-Prop $_ 'app'
         $_.name -eq $CheckName -and ($AnyApp -or ((Get-Prop $app 'slug') -eq 'azure-pipelines' -or (Get-Prop $app 'id') -eq $AzdoAppId))
-    } | Sort-Object { Get-Prop $_ 'completed_at' } -Descending | Select-Object -First 1
+    } | Sort-Object { [long](Get-Prop $_ 'id') } -Descending | Select-Object -First 1
 }
 
 function Test-AzdoBuildFreshness {
@@ -641,6 +657,9 @@ function Invoke-MaestroVersionPrefixBump {
     if ($pPat -gt $bPat) {
         return [pscustomobject]@{ action = 'noop'; reason = "PR VersionPrefix ($pMaj.$pMin.$pPat) is already greater than base ($bMaj.$bMin.$bPat)"; old_version = "$bMaj.$bMin.$bPat"; new_version = "$pMaj.$pMin.$pPat" }
     }
+    if ($pPat -lt $bPat) {
+        return [pscustomobject]@{ action = 'noop'; reason = "PR VersionPrefix ($pMaj.$pMin.$pPat) is behind base ($bMaj.$bMin.$bPat); deferring bump until base is merged"; old_version = "$pMaj.$pMin.$pPat"; new_version = "$bMaj.$bMin.$bPat" }
+    }
     $oldVersion = "$pMaj.$pMin.$pPat"; $newVersion = "$pMaj.$pMin.$($bPat + 1)"
     $updated = $vpRegex.Replace($prContent, "<VersionPrefix>$newVersion</VersionPrefix>", 1)
     if (-not $WhatIfBump) { [System.IO.File]::WriteAllText((Resolve-Path -LiteralPath $PrVersionsPropsPath).Path, $updated, [System.Text.UTF8Encoding]::new($false)) }
@@ -650,7 +669,7 @@ function Invoke-MaestroVersionPrefixBump {
 Export-ModuleMember -Function @(
     'Test-MaestroInputFormat', 'Invoke-GhApiJson', 'Invoke-GhApiPagedJson', 'Invoke-AdoGetJson', 'Invoke-AdoGetText',
     'Get-MaestroUpstreamFromTitle', 'Get-MaestroAllowedDeps', 'Get-MaestroBranchProvenance', 'Get-MaestroBlockingLabels',
-    'Get-MaestroLatestReviews', 'Get-MaestroLatestCheckRun', 'Test-AzdoBuildFreshness', 'Assert-MaestroPrEligible',
+    'Get-MaestroLatestReviews', 'Get-MaestroAllCheckRuns', 'Get-MaestroLatestCheckRun', 'Test-AzdoBuildFreshness', 'Assert-MaestroPrEligible',
     'Format-MaestroStructuredComment', 'Publish-MaestroComment', 'Get-MaestroCommentJson', 'Invoke-MaestroClaimedRerequest',
     'Invoke-BoundedDownload', 'Test-SafeZipBounds', 'Copy-BoundedStream', 'Read-BoundedTrxFailedTests',
     'Get-NormalizedErrorHash', 'Test-HasUnresolvedVerdictForSha', 'Get-ManifestVersionIssues',

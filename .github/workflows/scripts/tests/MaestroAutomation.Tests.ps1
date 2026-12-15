@@ -43,6 +43,13 @@ try {
         if ([System.IO.File]::ReadAllText($prV) -ne $xml.Replace('18.9.27', '18.9.28')) { throw 'Inline formatting not preserved byte-for-byte' }
         if ((Invoke-MaestroVersionPrefixBump -BaseVersionsPropsPath $baseV -PrVersionsPropsPath $prV -TargetCiYamlPath $ciY).action -ne 'noop') { throw 'Expected idempotent noop' }
 
+        # PR behind base (18.9.27 < 18.9.28) must defer rather than creating a VersionPrefix merge conflict.
+        [System.IO.File]::WriteAllText($baseV, $xml.Replace('18.9.27', '18.9.28'), [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::WriteAllText($prV, $xml, [System.Text.UTF8Encoding]::new($false))
+        if ((Invoke-MaestroVersionPrefixBump -BaseVersionsPropsPath $baseV -PrVersionsPropsPath $prV -TargetCiYamlPath $ciY).action -ne 'noop') { throw 'Expected behind-base PR to defer (noop)' }
+        if ([System.IO.File]::ReadAllText($prV) -ne $xml) { throw 'Behind-base PR file must not be modified' }
+
+        [System.IO.File]::WriteAllText($baseV, $xml, [System.Text.UTF8Encoding]::new($false))
         Copy-Item $baseV $prV -Force
         '  - job: WindowsFull' | Set-Content $ciY
         if ((Invoke-MaestroVersionPrefixBump -BaseVersionsPropsPath $baseV -PrVersionsPropsPath $prV -TargetCiYamlPath $ciY).action -ne 'noop') { throw 'Expected noop when CI check absent' }
