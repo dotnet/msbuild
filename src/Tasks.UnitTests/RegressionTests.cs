@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using Microsoft.Build.Evaluation;
@@ -103,6 +104,60 @@ namespace Microsoft.Build.Tasks.UnitTests
             ObjectModelHelpers.CreateFileInTempProjectDirectory("Foo.txt", "foo");
             MockLogger logger = new MockLogger(_output);
             ObjectModelHelpers.BuildTempProjectFileExpectSuccess("Myapp.proj", logger);
+        }
+
+        [Theory]
+        [InlineData("Optimize", "true", "false")]
+        [InlineData("CheckForOverflowUnderflow", "true", "false")]
+        [InlineData("RemoveIntegerChecks", "true", "false")]
+        [InlineData("DebugType", "portable", "embedded")]
+        [InlineData("DebugSymbols", "true", "false")]
+        [InlineData("Nullable", "enable", "disable")]
+        [InlineData("FinalDefineConstants", "VALUE=1", "VALUE=2")]
+        [InlineData("OptionStrict", "On", "Off")]
+        [InlineData("RootNamespace", "Example", "example")]
+        [InlineData("PlatformTarget", "x86", "x64")]
+        [InlineData("PublicSign", "true", "false")]
+        public void CompileDependencyCacheTracksCompilerOptions(string property, string firstValue, string secondValue)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            string projectPath = folder.CreateFile("CacheTest.proj", """
+                <Project>
+                  <PropertyGroup>
+                    <IntermediateOutputPath>$(MSBuildProjectDirectory)/</IntermediateOutputPath>
+                  </PropertyGroup>
+                  <Import Project="$(MSBuildToolsPath)/Microsoft.Common.CurrentVersion.targets" />
+                  <PropertyGroup>
+                    <BuildingProject>true</BuildingProject>
+                  </PropertyGroup>
+                  <Target Name="ResolveAssemblyReferences" />
+                  <Target Name="_GenerateCompileInputs" />
+                </Project>
+                """).Path;
+            string cachePath = Path.Combine(folder.Path, "CacheTest.proj.CoreCompileInputs.cache");
+
+            void Build(string value)
+            {
+                using var collection = new ProjectCollection();
+                var project = new Project(projectPath, new Dictionary<string, string> { [property] = value }, null, collection);
+                project.Build(["_GenerateCompileDependencyCache"], [new MockLogger(_output)]).ShouldBeTrue();
+            }
+
+            Build(firstValue);
+            string firstHash = File.ReadAllText(cachePath);
+            DateTime timestamp = DateTime.UtcNow.AddMinutes(-1);
+            File.SetLastWriteTimeUtc(cachePath, timestamp);
+
+            Build(firstValue);
+            File.ReadAllText(cachePath).ShouldBe(firstHash);
+            File.GetLastWriteTimeUtc(cachePath).ShouldBe(timestamp, TimeSpan.FromSeconds(1));
+
+            Build(secondValue);
+            File.ReadAllText(cachePath).ShouldNotBe(firstHash);
+
+            Build(firstValue);
+            File.ReadAllText(cachePath).ShouldBe(firstHash);
         }
 
         /// <summary>
