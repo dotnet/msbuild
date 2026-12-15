@@ -28,6 +28,7 @@ Precompute captures those values as `IntermediateExpansion` instances so the sca
 
 `IntermediateExpansion` itself is documented by its implementation in `Expander.IntermediateExpansion`.
 The precompute graph serializes that representation through `TaskParameter` and later materializes it for the ordinary task-binding path.
+Once the task type is known, `TaskExecutionHost` applies the normal parameter validation, conversion, item handling, and assignment behavior.
 
 ## Target dependencies
 

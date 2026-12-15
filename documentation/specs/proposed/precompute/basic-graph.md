@@ -130,8 +130,7 @@ Tasks execute in order until a task returns `false`, throws, or calls an unsuppo
 A task returning `false` without having logged an error receives an executor-generated failure diagnostic.
 
 The executor will reuse existing MSBuild mechanisms to load and execute the task.
-No expansion of the parameters will need to happen as the graph has the expanded values.
-However, the code to validate the parameters and assign them to the task will be re-used.
+Captured parameters are bound through `TaskExecutionHost` as described in [Precompute](../../../precompute.md#task-parameter-capture).
 Only rudimentary support for runtime/architecture/STA support for a task will be supported right now.
 The task will be executed and if it fails or throws an exception it will be reported as a task failure.
 
