@@ -37,8 +37,8 @@ A target batch contributes a node only when it captures at least one compute-pha
 Item and property groups, conditions, and precompute-phase tasks continue through ordinary target processing.
 Task batching creates a distinct captured invocation for each task batch.
 
-Before an intrinsic task starts a nested build, the request-local builder pauses the current node.
-Nested requests append their work to the shared graph, after which the parent node resumes.
+Before `MSBuild` or `CallTarget` starts nested work, the request-local builder pauses the current node.
+The nested work contributes to the shared graph, after which the parent node resumes in stack order.
 
 For each compute-phase task, `TaskBuilder` captures the selected registration, source location, assembly information, and serialized parameters.
 Unsupported execution-time control or value-propagation constructs fail graph construction rather than being represented incompletely.
