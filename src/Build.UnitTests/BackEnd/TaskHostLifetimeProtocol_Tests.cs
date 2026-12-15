@@ -56,24 +56,28 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(5, false)]
-    [InlineData(6, true)]
-    [InlineData(7, true)]
-    public void Clr4CompletionUsesVersionedLifetimeActions(byte version, bool extended)
+    [InlineData(5, false, false)]
+    [InlineData(6, true, false)]
+    [InlineData(7, true, false)]
+    [InlineData(5, false, true)]
+    [InlineData(6, true, true)]
+    public void FrameworkCompletionUsesVersionedLifetimeActions(byte version, bool extended, bool clr2)
     {
-        FrameworkTaskHostHandshake handshake = new();
+        TaskHostHandshake handshake = clr2
+            ? new Clr2TaskHostHandshake(new(), BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot)
+            : new FrameworkTaskHostHandshake();
         NodePacketTypeExtensions.TryCreateExtendedHeaderType(
             handshake, NodePacketType.NodeBuildComplete, out byte rawType, version).ShouldBe(extended);
         NodePacketTypeExtensions.HasExtendedHeader(rawType).ShouldBe(extended);
         NodePacketTypeExtensions.TryCreateExtendedHeaderType(
             handshake, NodePacketType.TaskHostConfiguration, out _, version).ShouldBeFalse(
-                "CLR4 task configuration keeps its AppDomain-compatible format");
+                "Framework task configuration keeps its AppDomain-compatible format");
     }
 
     [Fact]
     public void NetTaskHostAlwaysUsesExtendedPacketHeaders()
     {
-        NetTaskHostHandshake handshake = new();
+        TaskHostHandshake handshake = new NetTaskHostHandshake();
         NodePacketTypeExtensions.TryCreateExtendedHeaderType(
             handshake, NodePacketType.TaskHostConfiguration, out byte rawType).ShouldBeTrue();
         NodePacketTypeExtensions.HasExtendedHeader(rawType).ShouldBeTrue();
@@ -92,9 +96,12 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
     [Fact]
     public void Clr2TaskHostKeepsItsNegotiatedVersionForPacketsWithoutExtendedHeaders()
     {
-        NodePacketTypeExtensions.GetPacketVersionWithoutExtendedHeader(
-            new Clr2TaskHostHandshake(new(), BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot)).ShouldBeNull();
-        NodePacketTypeExtensions.GetPacketVersionWithoutExtendedHeader(new FrameworkTaskHostHandshake()).ShouldBe((byte)0);
+        TaskHostHandshake clr2 = new Clr2TaskHostHandshake(new(), BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot);
+        TaskHostHandshake framework = new FrameworkTaskHostHandshake();
+        TaskHostHandshake net = new NetTaskHostHandshake();
+        NodePacketTypeExtensions.GetPacketVersionWithoutExtendedHeader(clr2).ShouldBeNull();
+        NodePacketTypeExtensions.GetPacketVersionWithoutExtendedHeader(framework).ShouldBe((byte)0);
+        NodePacketTypeExtensions.GetPacketVersionWithoutExtendedHeader(net).ShouldBe((byte)0);
         NodePacketTypeExtensions.GetPacketVersionWithoutExtendedHeader(new WorkerNodeHandshake()).ShouldBe((byte)0);
     }
 
@@ -116,7 +123,7 @@ public sealed class TaskHostLifetimeProtocol_Tests(ITestOutputHelper output)
     [InlineData(7, true)]
     public void Clr4ConsoleConfigurationCarriesItsNegotiatedVersion(byte version, bool extended)
     {
-        FrameworkTaskHostHandshake handshake = new();
+        TaskHostHandshake handshake = new FrameworkTaskHostHandshake();
         NodePacketTypeExtensions.TryCreateExtendedHeaderType(
             handshake, NodePacketType.TaskHostConsoleConfiguration, out byte rawType, version).ShouldBe(extended);
         NodePacketTypeExtensions.HasExtendedHeader(rawType).ShouldBe(extended);
