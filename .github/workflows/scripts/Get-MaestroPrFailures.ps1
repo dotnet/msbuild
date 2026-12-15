@@ -97,8 +97,23 @@ foreach ($rec in $records) {
     if ($hasBuildError) { break }
 }
 
+function Test-HasErrorIssue([object]$Rec) {
+    foreach ($iss in @(Get-Field $Rec 'issues' @())) {
+        if ((Get-Field $iss 'type' '') -eq 'error') { return $true }
+    }
+    return $false
+}
+
 $failedJobRecs = @($records | Where-Object {
-    $_.type -eq 'Job' -and ((Get-Field $_ 'result') -in @('failed', 'canceled', 'partiallySucceeded', 'abandoned') -or ($build.status -eq 'completed' -and $_.state -ne 'completed'))
+    if ($_.type -ne 'Job') { return $false }
+    $jr = Get-Field $_ 'result'
+    if ($jr -in @('failed', 'canceled', 'abandoned') -or ($build.status -eq 'completed' -and $_.state -ne 'completed')) { return $true }
+    if ($jr -eq 'succeededWithIssues') {
+        $jid = $_.id
+        if (Test-HasErrorIssue $_) { return $true }
+        return (@($records | Where-Object { (Get-Field $_ 'parentId') -eq $jid -and (Test-HasErrorIssue $_) }).Count -gt 0)
+    }
+    return $false
 })
 
 $failedJobs = [System.Collections.Generic.List[object]]::new()
@@ -111,7 +126,10 @@ try {
     foreach ($job in $failedJobRecs) {
         $allChildTasks = @($records | Where-Object { (Get-Field $_ 'parentId') -eq $job.id })
         $failedChildTasks = @($allChildTasks | Where-Object {
-            (Get-Field $_ 'result') -in @('failed', 'partiallySucceeded', 'canceled', 'abandoned') -or ($build.status -eq 'completed' -and $_.state -ne 'completed')
+            $tr = Get-Field $_ 'result'
+            $tr -in @('failed', 'canceled', 'abandoned') -or
+            ($tr -eq 'succeededWithIssues' -and (Test-HasErrorIssue $_)) -or
+            ($build.status -eq 'completed' -and $_.state -ne 'completed')
         })
         $errLines = [System.Collections.Generic.List[string]]::new()
         $taskUrls = [System.Collections.Generic.List[string]]::new()
@@ -126,7 +144,10 @@ try {
                 $logText = Invoke-AdoGetText -Url "${logUrl}?api-version=7.1"
                 if (-not [string]::IsNullOrEmpty($logText)) {
                     $errMatches = @($logText -split "`r?`n" | Where-Object { $_ -match '##\[error\]|\berror (CS|MSB|NU|NETSDK)\d+:|Failed!|Unhandled exception' } | Select-Object -Last 15)
-                    foreach ($m in $errMatches) { $errLines.Add($m); $allSignatures.Add("$($job.name): $m") }
+                    foreach ($m in $errMatches) {
+                        $errLines.Add($m); $allSignatures.Add("$($job.name): $m")
+                        if ($m -match '\berror (CS|MSB|NU|NETSDK)\d+:') { $hasBuildError = $true }
+                    }
                 }
             }
         }

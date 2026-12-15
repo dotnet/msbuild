@@ -142,22 +142,28 @@ if (-not $IgnoreBlockingLabelsForReplay) {
     }
 }
 
-# 5. Major version band jumps or downgrades in Version.Details.xml / global.json (full content; patch fallback; fail closed)
-foreach ($f in ($prFiles | Where-Object { $_.filename -in @('eng/Version.Details.xml', 'global.json') })) {
-    $oldText = Get-RepoFileText -Path $f.filename -Ref $baseRef
-    $newText = Get-RepoFileText -Path $f.filename -Ref $headSha
-    $patch   = [string](Get-Field $f 'patch' '')
-    try {
-        $issues = if (-not [string]::IsNullOrWhiteSpace($oldText) -and -not [string]::IsNullOrWhiteSpace($newText)) {
-            @(Get-ManifestVersionIssues -Filename $f.filename -OldContent $oldText -NewContent $newText)
-        } elseif (-not [string]::IsNullOrWhiteSpace($patch)) {
-            @(Get-ManifestVersionIssues -Filename $f.filename -Patch $patch)
-        } else {
-            @("Could not inspect version changes in $($f.filename): full content and diff patch unavailable (fail closed)")
+# 5. Major version band jumps or downgrades in Version.Details.xml / global.json (compared against PR merge-base so unrelated target advances are not flagged)
+$cmp = $null
+$manifestFiles = @($prFiles | Where-Object { $_.filename -in @('eng/Version.Details.xml', 'global.json') })
+if ($manifestFiles.Count -gt 0) {
+    $cmp = Invoke-GhApiJson "repos/$Repository/compare/$([System.Uri]::EscapeDataString($baseRef))...$headSha"
+    $mergeBaseRef = if ($null -ne $cmp -and $null -ne (Get-Field $cmp 'merge_base_commit')) { [string]$cmp.merge_base_commit.sha } else { '' }
+    foreach ($f in $manifestFiles) {
+        $oldText = if (-not [string]::IsNullOrWhiteSpace($mergeBaseRef)) { Get-RepoFileText -Path $f.filename -Ref $mergeBaseRef } else { $null }
+        $newText = Get-RepoFileText -Path $f.filename -Ref $headSha
+        $patch   = [string](Get-Field $f 'patch' '')
+        try {
+            $issues = if (-not [string]::IsNullOrWhiteSpace($oldText) -and -not [string]::IsNullOrWhiteSpace($newText)) {
+                @(Get-ManifestVersionIssues -Filename $f.filename -OldContent $oldText -NewContent $newText)
+            } elseif (-not [string]::IsNullOrWhiteSpace($patch)) {
+                @(Get-ManifestVersionIssues -Filename $f.filename -Patch $patch)
+            } else {
+                @("Could not inspect version changes in $($f.filename): full content and diff patch unavailable (fail closed)")
+            }
+            foreach ($issue in $issues) { Add-Hold 'band_jump' $issue @($filesUrl) }
+        } catch {
+            Add-Hold 'band_jump' "Failed to parse $($f.filename) for version validation (fail closed): $($_.Exception.Message)" @($filesUrl)
         }
-        foreach ($issue in $issues) { Add-Hold 'band_jump' $issue @($filesUrl) }
-    } catch {
-        Add-Hold 'band_jump' "Failed to parse $($f.filename) for version validation (fail closed): $($_.Exception.Message)" @($filesUrl)
     }
 }
 
@@ -188,7 +194,6 @@ if ($unexpected.Count -gt 0) {
 }
 
 # 7. Authoritative CI checks, dual-SHA AzDO freshness (fail closed on null merge_commit_sha) & base freshness
-$cmp = $null
 if (-not $SkipCiChecks) {
     if ($null -eq $script:msPr) { $script:msPr = Get-MaestroLatestCheckRun -Repository $Repository -HeadSha $headSha -CheckName 'msbuild-pr' -AzdoAppId $AzdoAppId }
     $cla = Get-MaestroLatestCheckRun -Repository $Repository -HeadSha $headSha -CheckName 'license/cla' -AnyApp
@@ -210,7 +215,7 @@ if (-not $SkipCiChecks) {
             Add-Hold 'band_jump' "Policy '$($cr.name)' is $($cr.status)/$($cr.conclusion)" @($pr.html_url)
         }
     }
-    $cmp = Invoke-GhApiJson "repos/$Repository/compare/$([System.Uri]::EscapeDataString($baseRef))...$headSha"
+    if ($null -eq $cmp) { $cmp = Invoke-GhApiJson "repos/$Repository/compare/$([System.Uri]::EscapeDataString($baseRef))...$headSha" }
     if ($null -ne $cmp -and [int]$cmp.behind_by -gt $MaxBehindCommits) {
         Add-Hold 'stale_base' "PR is $($cmp.behind_by) commits behind '$baseRef' (limit $MaxBehindCommits)" @($cmp.html_url)
     }

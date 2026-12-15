@@ -216,8 +216,22 @@ foreach ($pr in $openPrs) {
             $diagErr     = if ($latestAnalyzerData.PSObject.Properties['error_hash']) { [string]$latestAnalyzerData.error_hash } else { '' }
             $diagMatches = $ForkTestMode -or ($isConflict -and $diagErr -match '^conflict:') -or (-not $isConflict -and -not [string]::IsNullOrWhiteSpace($buildId) -and $diagBid -eq $buildId)
             if ($diagMatches -and $latestAnalyzerData.action -eq 'rerequest_flaky' -and -not $isConflict -and $null -ne $msPr) {
+                $diagUrl = [string]$latestAnalyzerComment.html_url
+                $priorClaim = Find-BotComment $commentsDesc 'flaky_rerequest_sha' { param($d) [string]$d.flaky_rerequest_sha -eq $headSha }
+                if ($null -ne $priorClaim) {
+                    # If the per-SHA retry slot was already used and completed unsuccessfully (e.g., Tier 1 retry failed), escalate once to @dotnet/kitten.
+                    $pKey = Get-RetryRunKey $priorClaim.data $hasBuildId
+                    $pSt  = if ($priorClaim.data.PSObject.Properties['status']) { [string]$priorClaim.data.status } else { 'confirmed' }
+                    if ($pSt -eq 'confirmed' -and $pKey -ne $currentRunKey -and
+                        $null -eq (Find-BotComment $commentsDesc 'tier2_escalated_sha' { param($d) [string]$d.tier2_escalated_sha -eq $headSha })) {
+                        [void](Publish-MaestroComment -Repository $Repository -PrNumber "$prNum" `
+                            -Message "@dotnet/kitten [Diagnosis]($diagUrl) recommended a flaky rerun for [``$TargetCheckName`` (#$currentRunKey)]($runLink), but the single per-SHA retry on ``$($headSha.Substring(0,8))`` already failed. **Human investigation required.**" `
+                            -Data ([ordered]@{ tier2_escalated_sha = $headSha; error_hash = $diagErr; build_id = $buildId }) -ShadowMode:$isShadow)
+                    }
+                    continue
+                }
                 if (Test-CanRerequestFlaky $prNum $headSha $baseRef $buildId $mergeCommitSha $comments $commentsDesc $msPr) {
-                    $suiteId = [long]$msPr.check_suite.id; $diagUrl = [string]$latestAnalyzerComment.html_url
+                    $suiteId = [long]$msPr.check_suite.id
                     Invoke-MaestroClaimedRerequest -Repository $Repository -PrNumber "$prNum" -SuiteId $suiteId `
                         -Metadata ([ordered]@{ flaky_rerequest_sha = $headSha; build_id = $buildId; check_run_key = $currentRunKey; suite_id = $suiteId; kind = 'agent_flaky'; analysis_url = $diagUrl }) `
                         -ClaimMessage "Requesting single ``$TargetCheckName`` rerun after [diagnosis]($diagUrl) identified an unrelated flaky failure." `
