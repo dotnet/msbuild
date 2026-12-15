@@ -1051,7 +1051,7 @@ namespace Microsoft.Build.Engine.UnitTests
             error.Message.ShouldNotBeNull();
             error.Message.ShouldContain("-mt:false");
             error.Message.ShouldContain("Directory.Build.rsp");
-            error.Message.ShouldContain("multithreaded-msbuild.md#custom-task-factories");
+            error.Message.ShouldContain("https://aka.ms/msbuild/MSB4291");
         }
 
         [Fact]

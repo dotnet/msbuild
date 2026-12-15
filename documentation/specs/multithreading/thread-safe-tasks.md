@@ -123,7 +123,7 @@ still required; the engine injects the environment after construction.
 > `[MSBuildMultiThreadableTask]` applies only to built-in task factories
 > (`AssemblyTaskFactory` and `RoslynCodeTaskFactory`). Custom `ITaskFactory`
 > implementations are not supported in `-mt` mode (`MSB4291`); see
-> [Custom task factories](multithreaded-msbuild.md#custom-task-factories).
+> [Custom task factories](custom-task-factories.md).
 
 ### Registered task objects
 

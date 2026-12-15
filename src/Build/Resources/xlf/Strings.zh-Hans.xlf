@@ -519,8 +519,8 @@
         <note>The message is emitted on successful loading of the custom check rule in process.</note>
       </trans-unit>
       <trans-unit id="CustomTaskFactoryMultiThreadedNotSupported">
-        <source>MSB4291: Custom TaskFactory "{0}" for task "{1}" is not supported in multithreaded mode. Add "-mt:false" to a Directory.Build.rsp file to disable multithreaded mode for this build. For more information and other options, see https://github.com/dotnet/msbuild/blob/main/documentation/specs/multithreading/multithreaded-msbuild.md#custom-task-factories</source>
-        <target state="new">MSB4291: Custom TaskFactory "{0}" for task "{1}" is not supported in multithreaded mode. Add "-mt:false" to a Directory.Build.rsp file to disable multithreaded mode for this build. For more information and other options, see https://github.com/dotnet/msbuild/blob/main/documentation/specs/multithreading/multithreaded-msbuild.md#custom-task-factories</target>
+        <source>MSB4291: Custom TaskFactory "{0}" for task "{1}" is not supported in multithreaded mode. Add "-mt:false" to a Directory.Build.rsp file to disable multithreaded mode for this build. See https://aka.ms/msbuild/MSB4291 for further details.</source>
+        <target state="new">MSB4291: Custom TaskFactory "{0}" for task "{1}" is not supported in multithreaded mode. Add "-mt:false" to a Directory.Build.rsp file to disable multithreaded mode for this build. See https://aka.ms/msbuild/MSB4291 for further details.</target>
         <note>{StrBegin="MSB4291: "}{0} is the custom TaskFactory name. {1} is the task name. Do not localize "TaskFactory", "-mt:false", "Directory.Build.rsp", or the URL.</note>
       </trans-unit>
       <trans-unit id="CustomTaskFactoryOutOfProcNotSupported">

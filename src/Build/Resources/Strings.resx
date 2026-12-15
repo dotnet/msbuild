@@ -2579,7 +2579,7 @@ Utilization:          {0} Average Utilization: {1:###.0}</value>
     <comment>{0} whole number</comment>
   </data>
   <data name="CustomTaskFactoryMultiThreadedNotSupported" xml:space="preserve">
-    <value>MSB4291: Custom TaskFactory "{0}" for task "{1}" is not supported in multithreaded mode. Add "-mt:false" to a Directory.Build.rsp file to disable multithreaded mode for this build. For more information and other options, see https://github.com/dotnet/msbuild/blob/main/documentation/specs/multithreading/multithreaded-msbuild.md#custom-task-factories</value>
+    <value>MSB4291: Custom TaskFactory "{0}" for task "{1}" is not supported in multithreaded mode. Add "-mt:false" to a Directory.Build.rsp file to disable multithreaded mode for this build. See https://aka.ms/msbuild/MSB4291 for further details.</value>
     <comment>{StrBegin="MSB4291: "}{0} is the custom TaskFactory name. {1} is the task name. Do not localize "TaskFactory", "-mt:false", "Directory.Build.rsp", or the URL.</comment>
   </data>
   <data name="CustomTaskFactoryOutOfProcNotSupported" xml:space="preserve">

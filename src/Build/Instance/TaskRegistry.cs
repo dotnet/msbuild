@@ -1102,7 +1102,7 @@ namespace Microsoft.Build.Execution
                 if (foundInCache)
                 {
                     if (creatableByFactory != null &&
-                        _taskFactoryWrapperInstance?.TaskFactory is not BackEnd.AssemblyTaskFactory and not IOutOfProcTaskFactory)
+                        !TaskFactoryWrapper.IsSupportedInMultiThreadedMode(_taskFactoryWrapperInstance?.TaskFactory?.GetType()))
                     {
                         ThrowIfUnsupportedCustomTaskFactory(elementLocation, isMultiThreadedBuild);
                     }
@@ -1110,7 +1110,7 @@ namespace Microsoft.Build.Execution
                     return creatableByFactory != null;
                 }
 
-                // Preserve the name check in TaskFactoryWrapper.IsCreatableByFactory before rejecting a candidate.
+                // Skip a custom factory registered under a short name before initializing it for a qualified task name.
                 if ((isMultiThreadedBuild || Traits.Instance.ForceTaskFactoryOutOfProc) &&
                     !String.Equals(TaskFactoryAttributeName, AssemblyTaskFactory, StringComparison.OrdinalIgnoreCase) &&
                     !String.Equals(TaskFactoryAttributeName, TaskHostFactory, StringComparison.OrdinalIgnoreCase) &&
@@ -1320,7 +1320,7 @@ namespace Microsoft.Build.Execution
                             }
 
                             // Reject unsupported custom task factories before constructing the factory or invoking Initialize().
-                            if (!typeof(IOutOfProcTaskFactory).IsAssignableFrom(loadedType.Type))
+                            if (!TaskFactoryWrapper.IsSupportedInMultiThreadedMode(loadedType.Type))
                             {
                                 ThrowIfUnsupportedCustomTaskFactory(elementLocation, isMultiThreadedBuild);
                             }
@@ -1437,7 +1437,7 @@ namespace Microsoft.Build.Execution
 
                     _taskFactoryWrapperInstance = new TaskFactoryWrapper(factory, loadedType, RegisteredName, TaskFactoryParameters, Statistics);
                 }
-                else if (_taskFactoryWrapperInstance.TaskFactory is not BackEnd.AssemblyTaskFactory and not IOutOfProcTaskFactory)
+                else if (!TaskFactoryWrapper.IsSupportedInMultiThreadedMode(_taskFactoryWrapperInstance.TaskFactory.GetType()))
                 {
                     ThrowIfUnsupportedCustomTaskFactory(elementLocation, isMultiThreadedBuild);
                 }
