@@ -2,6 +2,8 @@
 
 > **Note:** Precompute mode is currently in development and experimental. It may be shipped/implemented in future releases or it may be scrapped.
 
+The portions of precompute mode that are implemented are described in [Precompute](../../../precompute.md).
+
 Precompute mode separates the creation of a build graph, called the precompute phase, from the execution of that build graph, called the compute phase, and uses that foundation to improve the reliability and performance of the build.
 
 This is a fundamentally different approach to graph construction than [static graph](../../static-graph.md) (i.e. `/graph`).

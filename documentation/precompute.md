@@ -1,0 +1,17 @@
+# Precompute
+
+> **Note:** Precompute mode is experimental and currently has no CLI entry point.
+
+Precompute separates graph construction from graph execution.
+During graph construction, MSBuild evaluates projects, immediately executes precompute-phase work, and captures compute-phase work in a serializable graph.
+
+This page provides a high-level overview of the implemented behavior and links to deeper precompute-specific documentation.
+Longer-term goals remain in the [precompute vision](specs/proposed/precompute/precompute.md) and [basic graph proposal](specs/proposed/precompute/basic-graph.md).
+
+## Task parameter capture
+
+Graph construction expands compute-phase task parameters before the task implementation is loaded and before the destination parameter type is known.
+Precompute captures those values as `IntermediateExpansion` instances so the scalar-versus-item decision can be deferred until task binding.
+
+`IntermediateExpansion` itself is documented by its implementation in `Expander.IntermediateExpansion`.
+The precompute graph serializes that representation through `TaskParameter` and later materializes it for the ordinary task-binding path.
