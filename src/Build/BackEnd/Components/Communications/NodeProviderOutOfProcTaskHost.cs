@@ -717,7 +717,7 @@ namespace Microsoft.Build.BackEnd
         /// <summary>
         /// Given a task-host request, returns the name of the executable we should be searching for.
         /// </summary>
-        internal static string GetTaskHostNameFromHostContext(TaskHostRequest request)
+        internal static string GetTaskHostExecutableName(TaskHostRequest request)
             => request switch
             {
                 Clr2TaskHostRequest => TaskHostNameForClr2TaskHost,
@@ -727,7 +727,7 @@ namespace Microsoft.Build.BackEnd
         /// <summary>
         /// Given a .NET Framework task-host request, returns the name of the executable we should be searching for.
         /// </summary>
-        private static string GetTaskHostNameFromHostContext(ClrTaskHostRequest request)
+        private static string GetTaskHostExecutableName(ClrTaskHostRequest request)
             => request switch
             {
                 Clr2TaskHostRequest => TaskHostNameForClr2TaskHost,
@@ -761,7 +761,7 @@ namespace Microsoft.Build.BackEnd
         /// </returns>
         internal static string GetMSBuildExecutablePathForNonNETRuntimes(ClrTaskHostRequest request)
         {
-            string toolName = GetTaskHostNameFromHostContext(request);
+            string toolName = GetTaskHostExecutableName(request);
             switch (request)
             {
                 case Clr2TaskHostRequest clr2Request:

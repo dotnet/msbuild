@@ -944,7 +944,7 @@ namespace Microsoft.Build.BackEnd
                 // 32-bit machine.  At least give them the exe name to look for, though ...
                 (requiredRequest is Clr2TaskHostRequest
                 ? "MSBuildTaskHost.exe"
-                : NodeProviderOutOfProcTaskHost.GetTaskHostNameFromHostContext(requiredRequest));
+                : NodeProviderOutOfProcTaskHost.GetTaskHostExecutableName(requiredRequest));
 
             if (e == null)
             {
