@@ -289,6 +289,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
 
                 // CLR2 task hosts do not support node reuse.
                 TaskHostRuntime.Clr2 => TaskHost | Clr2 | ArchitectureBits(architectureValue) | administrator,
+                _ => throw new ArgumentOutOfRangeException(nameof(runtime)),
             };
 
             request.HandshakeOptions.ShouldBe((HandshakeOptions)expectedRequest);
