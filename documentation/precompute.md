@@ -36,3 +36,18 @@ Once the task type is known, `TaskExecutionHost` applies the normal parameter va
 
 Precompute derives target dependencies from expanded `Inputs` and `Outputs` without using file timestamps.
 `TargetUpToDateChecker.CalculateDependencies` preserves the existing empty-input and empty-output skip results and otherwise captures the normalized paths for graph construction.
+
+## Graph construction
+
+One graph-building session collects configurations and compute nodes from all participating build requests.
+Each target batch that captures compute-phase work contributes a node containing its dependencies and ordered task invocations.
+Nested requests contribute to the same graph.
+
+`BuildManager.EndBuild` finalizes the graph and validates graph-wide output ownership.
+See [Graph construction](precompute/graph-construction.md) for the graph lifecycle and model.
+
+## Current support
+
+The graph model, task registration, captured parameters, and task binding are covered by component and graph round-trip tests.
+A production graph executor and scheduler are not yet implemented.
+The remaining design is tracked in the [basic graph proposal](specs/proposed/precompute/basic-graph.md).
