@@ -8,6 +8,14 @@ During graph construction, MSBuild evaluates projects, immediately executes prec
 This page provides a high-level overview of the implemented behavior and links to deeper precompute-specific documentation.
 Longer-term goals remain in the [precompute vision](specs/proposed/precompute/precompute.md) and [basic graph proposal](specs/proposed/precompute/basic-graph.md).
 
+## Task phases
+
+A `UsingTask` registration can set `DefaultPhase`, and a task invocation can override it with the reserved `MSBuildPhase` attribute.
+Both are ordinary MSBuild expressions whose final value must select `Precompute` or `Compute`.
+
+Precompute-phase tasks execute immediately through the ordinary task path.
+Compute-phase tasks are captured in the graph.
+
 ## Task parameter capture
 
 Graph construction expands compute-phase task parameters before the task implementation is loaded and before the destination parameter type is known.
