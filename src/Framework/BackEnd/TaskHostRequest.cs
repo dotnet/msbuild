@@ -6,11 +6,34 @@ namespace Microsoft.Build.Internal;
 /// <summary>
 /// A runtime-specific request, before the task host's installation identity is resolved.
 /// </summary>
+/// <remarks>
+/// Union declarations do not generate equality members. Task-host node keys compare requests,
+/// so explicit equality avoids reflection-based <see cref="System.ValueType.Equals(object)"/>
+/// and boxing the union for each comparison.
+/// </remarks>
 internal union TaskHostRequest(
     NetTaskHostRequest,
     FrameworkTaskHostRequest,
-    Clr2TaskHostRequest)
+    Clr2TaskHostRequest) : System.IEquatable<TaskHostRequest>
 {
+    public bool Equals(TaskHostRequest other) => this switch
+    {
+        NetTaskHostRequest request => other is NetTaskHostRequest otherRequest && request.Equals(otherRequest),
+        FrameworkTaskHostRequest request => other is FrameworkTaskHostRequest otherRequest && request.Equals(otherRequest),
+        Clr2TaskHostRequest request => other is Clr2TaskHostRequest otherRequest && request.Equals(otherRequest),
+        _ => other.Value is null,
+    };
+
+    public override bool Equals(object? obj) => obj is TaskHostRequest other && Equals(other);
+
+    public override int GetHashCode() => this switch
+    {
+        NetTaskHostRequest request => request.GetHashCode(),
+        FrameworkTaskHostRequest request => request.GetHashCode(),
+        Clr2TaskHostRequest request => request.GetHashCode(),
+        _ => 0,
+    };
+
     internal TaskHostHandshakeOptions Options => this switch
     {
         NetTaskHostRequest request => request.Options,

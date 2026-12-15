@@ -51,6 +51,57 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         }
 
         [Fact]
+        public void TaskHostNodeKey_Equality_DifferentRequestKindsWithSameOptions_AreNotEqual()
+        {
+            TaskHostHandshakeOptions options = new(TaskHostArchitecture.X64, NodeReuse: true);
+            TaskHostNodeKey net = new(new NetTaskHostRequest(options), 1);
+            TaskHostNodeKey framework = new(new FrameworkTaskHostRequest(options), 1);
+            TaskHostNodeKey clr2 = new(new Clr2TaskHostRequest(options), 1);
+
+            net.ShouldNotBe(framework);
+            framework.ShouldNotBe(clr2);
+            clr2.ShouldNotBe(net);
+        }
+
+        [Theory]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.clr4)]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.clr2)]
+        public void TaskHostNodeKey_Equality_DifferentArchitectures_AreNotEqual(string runtime)
+        {
+            TaskHostNodeKey x64 = new(CommunicationsUtilities.GetTaskHostRequest(new(runtime, XMakeAttributes.MSBuildArchitectureValues.x64)), 1);
+            TaskHostNodeKey arm64 = new(CommunicationsUtilities.GetTaskHostRequest(new(runtime, XMakeAttributes.MSBuildArchitectureValues.arm64)), 1);
+            TaskHostNodeKey x86 = new(CommunicationsUtilities.GetTaskHostRequest(new(runtime, XMakeAttributes.MSBuildArchitectureValues.x86)), 1);
+
+            x64.ShouldNotBe(arm64);
+            arm64.ShouldNotBe(x86);
+            x86.ShouldNotBe(x64);
+        }
+
+        [Theory]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.net)]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.clr4)]
+        public void TaskHostNodeKey_Equality_DifferentNodeReuse_AreNotEqual(string runtime)
+        {
+            TaskHostParameters parameters = new(runtime, XMakeAttributes.MSBuildArchitectureValues.x64);
+            TaskHostNodeKey reusable = new(CommunicationsUtilities.GetTaskHostRequest(parameters, nodeReuse: true), 1);
+            TaskHostNodeKey singleUse = new(CommunicationsUtilities.GetTaskHostRequest(parameters, nodeReuse: false), 1);
+
+            reusable.ShouldNotBe(singleUse);
+        }
+
+        [Fact]
+        public void TaskHostRequest_DefaultValuesAreEqual()
+        {
+            TaskHostRequest first = default;
+            TaskHostRequest second = default;
+
+            first.Equals(second).ShouldBeTrue();
+            first.GetHashCode().ShouldBe(second.GetHashCode());
+            first.Equals((TaskHostRequest)s_netRequest).ShouldBeFalse();
+            ((TaskHostRequest)s_netRequest).Equals(first).ShouldBeFalse();
+        }
+
+        [Fact]
         public void TaskHostNodeKey_Equality_DifferentConsoleForwarding_AreNotEqual()
         {
             var key1 = new TaskHostNodeKey(s_netRequest, 1, forwardConsoleOutput: false);
