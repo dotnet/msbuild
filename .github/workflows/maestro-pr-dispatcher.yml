@@ -50,7 +50,7 @@ jobs:
       )
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ inputs.pr_number && format('maestro-pr-sweep-{0}', inputs.pr_number) || 'maestro-pr-sweep' }}
+      group: maestro-pr-sweep
       cancel-in-progress: false
     permissions:
       contents: read
@@ -114,7 +114,7 @@ jobs:
       )
     runs-on: ubuntu-latest
     concurrency:
-      group: ${{ inputs.pr_number && format('maestro-pr-sweep-{0}', inputs.pr_number) || 'maestro-pr-sweep' }}
+      group: maestro-pr-sweep
       cancel-in-progress: false
     permissions:
       actions: write

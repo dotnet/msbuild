@@ -52,13 +52,13 @@ function Get-RetryRunKey([object]$RetryData, [bool]$UseBuildId) {
 function Test-CanRerequestFlaky([int]$PrNum, [string]$HeadSha, [string]$BaseRef, [string]$BuildId, [string]$MergeCommitSha, [object[]]$Comments, [object[]]$CommentsDesc, [object]$MsPr) {
     if ($null -ne (Find-BotComment $CommentsDesc 'flaky_rerequest_sha' { param($d) [string]$d.flaky_rerequest_sha -eq $HeadSha })) { return $false }
     if (Test-HasUnresolvedVerdictForSha -Repository $Repository -Comments $Comments -HeadSha $HeadSha -BaseRef $BaseRef -CurrentMsPr $MsPr -HoldOnly) {
-        Write-Output "PR #${PrNum}: unresolved Advisor HOLD for $HeadSha; skipping flaky rerequest."; return $false
+        Write-Host "PR #${PrNum}: unresolved Advisor HOLD for $HeadSha; skipping flaky rerequest."; return $false
     }
     if (-not $ForkTestMode) {
         $nonCi = (& (Join-Path $ScriptsDir 'Test-MaestroCleanChecks.ps1') -Repository $Repository -PrNumber "$PrNum" -BranchesConfigPath $BranchesConfigPath -SkipCiChecks) | ConvertFrom-Json
         if ($nonCi.deterministic_verdict -ne 'CLEAR') {
             $holdSummary = (@($nonCi.holds) | ForEach-Object { "$($_.hold_type): $($_.reason)" }) -join '; '
-            Write-Output "PR #${PrNum}: non-CI hold(s) ($holdSummary); skipping flaky rerequest."; return $false
+            Write-Host "PR #${PrNum}: non-CI hold(s) ($holdSummary); skipping flaky rerequest."; return $false
         }
         if ([string]::IsNullOrWhiteSpace($BuildId)) { Write-Warning "PR #${PrNum}: missing AzDO buildId; skipping flaky rerequest."; return $false }
         try { [void](Test-AzdoBuildFreshness -BuildId $BuildId -ExpectedHeadSha $HeadSha -ExpectedMergeCommitSha $MergeCommitSha -PrNumber "$PrNum") }
