@@ -285,11 +285,8 @@ namespace Microsoft.Build.BackEnd
                     out _,
                     out List<string> targetOutputItemSpecs);
 
-                if (specificationResult.HasValue)
-                {
-                    result = specificationResult.Value;
-                }
-                else
+                result = specificationResult ?? DependencyAnalysisResult.FullBuild;
+                if (result is DependencyAnalysisResult.FullBuild or DependencyAnalysisResult.IncrementalBuild)
                 {
                     List<string> targetInputItemSpecs = GetItemSpecsFromItemVectors(itemVectorsInTargetInputs);
                     targetInputItemSpecs.AddRange(GetItemSpecsFromItemVectors(itemVectorTransformsInTargetInputs));

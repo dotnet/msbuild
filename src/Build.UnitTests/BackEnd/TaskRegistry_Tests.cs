@@ -2079,6 +2079,22 @@ namespace Microsoft.Build.UnitTests.BackEnd
             loadFreeTester.GetTaskFactoryWrapper(resolution, TestTaskName).ShouldBeNull();
         }
 
+        [Fact]
+        public void ExistingRegistryCanSwitchToLoadFreeResolution()
+        {
+            TaskRegistryTester tester = CreateTaskRegistryTesterBuilder()
+                .AddTask(TestTaskName, assemblyFile: _testTaskLocation, taskFactory: typeof(RejectingTaskFactory).FullName)
+                .AddTask(TestTaskName, assemblyFile: _testTaskLocation)
+                .Create(useLoadFreeResolution: false);
+
+            TaskRegistry.RegisteredTaskRecord ordinaryRecord = tester.Resolve(TestTaskName).Record;
+            tester.UseLoadFreeResolution = true;
+            TaskRegistry.TaskRegistrationResolution loadFreeResolution = tester.Resolve(TestTaskName);
+
+            ordinaryRecord.TaskFactoryAttributeName.ShouldBe(TaskRegistry.RegisteredTaskRecord.AssemblyTaskFactory);
+            loadFreeResolution.Record.TaskFactoryAttributeName.ShouldBe(typeof(RejectingTaskFactory).FullName);
+        }
+
         private TaskRegistryTester.Builder CreateTaskRegistryTesterBuilder() =>
             new(_targetLoggingContext, _elementLocation);
 
@@ -2117,6 +2133,11 @@ namespace Microsoft.Build.UnitTests.BackEnd
                     _targetLoggingContext,
                     _elementLocation,
                     isMultiThreadedBuild: false);
+
+            internal bool UseLoadFreeResolution
+            {
+                set => _registry.UseLoadFreeResolution = value;
+            }
 
             internal sealed class Builder
             {

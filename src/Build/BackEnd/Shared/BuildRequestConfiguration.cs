@@ -612,6 +612,8 @@ namespace Microsoft.Build.BackEnd
                 _project.LateInitialize(buildParameters.ProjectRootElementCache, buildParameters.HostServices);
             }
 
+            Project.TaskRegistry.UseLoadFreeResolution = buildParameters.Precompute;
+
             Assumed.True(IsLoaded, $"This {nameof(BuildRequestConfiguration)} must be loaded at the end of this method");
         }
 
