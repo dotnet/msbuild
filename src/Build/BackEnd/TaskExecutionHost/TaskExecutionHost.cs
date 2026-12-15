@@ -550,11 +550,52 @@ namespace Microsoft.Build.BackEnd
         }
 
         /// <summary>
-        /// Sets all of the specified parameters on the task.
+        /// We can set task parameters using either expressions or intermediate expansions for precompute.
+        /// </summary>
+        private readonly struct TaskParameterValue
+        {
+            internal TaskParameterValue(string expression, ElementLocation location)
+            {
+                Expression = expression;
+                IntermediateExpansion = null;
+                Location = location;
+            }
+
+            internal TaskParameterValue(IntermediateExpansion intermediateExpansion, ElementLocation location)
+            {
+                ArgumentNullException.ThrowIfNull(intermediateExpansion);
+                Expression = null;
+                IntermediateExpansion = intermediateExpansion;
+                Location = location;
+            }
+
+            internal string Expression { get; }
+            internal IntermediateExpansion IntermediateExpansion { get; }
+            internal ElementLocation Location { get; }
+        }
+
+        /// <summary>
+        /// Sets parameters using expressions that still need expansion.
         /// </summary>
         /// <param name="parameters">The name/value pairs for the parameters.</param>
         /// <returns>True if the parameters were set correctly, false otherwise.</returns>
         public bool SetTaskParameters(IDictionary<string, (string, ElementLocation)> parameters)
+            => SetTaskParameters(parameters?.Select(parameter => new KeyValuePair<string, TaskParameterValue>(
+                parameter.Key,
+                new TaskParameterValue(parameter.Value.Item1, parameter.Value.Item2))));
+
+        /// <summary>
+        /// Sets parameters using intermediate expansions that were expanded earlier (i.e. precomputed).
+        /// </summary>
+        internal bool SetTaskParameters(IEnumerable<KeyValuePair<string, (IntermediateExpansion Value, ElementLocation Location)>> parameters) =>
+            SetTaskParameters(parameters?.Select(parameter => new KeyValuePair<string, TaskParameterValue>(
+                parameter.Key,
+                new TaskParameterValue(parameter.Value.Value, parameter.Value.Location))));
+
+        /// <summary>
+        /// Sets all of the specified parameters on the task.
+        /// </summary>
+        private bool SetTaskParameters(IEnumerable<KeyValuePair<string, TaskParameterValue>> parameters)
         {
             if (_registeredTaskFactory is null && _taskFactoryWrapper.TaskFactory is not IntrinsicTaskFactory && !FeatureSwitches.EnableReflectiveTaskExecution)
             {
@@ -576,14 +617,14 @@ namespace Microsoft.Build.BackEnd
             IReadOnlyDictionary<string, string> requiredParameters = GetNamesOfPropertiesWithRequiredAttribute();
 
             // look through all the attributes of the task element
-            foreach (KeyValuePair<string, (string, ElementLocation)> parameter in parameters)
+            foreach (KeyValuePair<string, TaskParameterValue> parameter in parameters)
             {
                 bool taskParameterSet = false;  // Did we actually call the setter on this task parameter?
                 bool success;
 
                 try
                 {
-                    success = SetTaskParameter(parameter.Key, parameter.Value.Item1, parameter.Value.Item2, requiredParameters.ContainsKey(parameter.Key), out taskParameterSet);
+                    success = SetTaskParameter(parameter.Key, parameter.Value, requiredParameters.ContainsKey(parameter.Key), out taskParameterSet);
                 }
                 catch (Exception e) when (!ExceptionHandling.NotExpectedReflectionException(e))
                 {
@@ -1379,8 +1420,7 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private bool SetTaskParameter(
             string parameterName,
-            string parameterValue,
-            ElementLocation parameterLocation,
+            TaskParameterValue value,
             bool isRequired,
             out bool parameterSet)
         {
@@ -1452,7 +1492,7 @@ namespace Microsoft.Build.BackEnd
                     if (parameterType is null)
                     {
                         ProjectErrorUtilities.ThrowInvalidProject(
-                            parameterLocation,
+                            value.Location,
                             "UnsupportedTaskParameterTypeError",
                             GetTaskParameterTypeName(parameter),
                             parameter.Name,
@@ -1465,8 +1505,7 @@ namespace Microsoft.Build.BackEnd
                         success = InitializeTaskScalarParameter(
                             parameter,
                             parameterType,
-                            parameterValue,
-                            parameterLocation,
+                            value,
                             requiresConversionCapableHost,
                             out parameterSet);
                     }
@@ -1475,8 +1514,7 @@ namespace Microsoft.Build.BackEnd
                         success = InitializeTaskVectorParameter(
                             parameter,
                             parameterType,
-                            parameterValue,
-                            parameterLocation,
+                            value,
                             isRequired,
                             requiresConversionCapableHost,
                             hostConversionType,
@@ -1485,7 +1523,7 @@ namespace Microsoft.Build.BackEnd
                     else
                     {
                         _taskLoggingContext.LogError(
-                            parameterLocation,
+                            value.Location,
                             "UnsupportedTaskParameterTypeError",
                             GetTaskParameterTypeName(parameter),
                             parameter.Name,
@@ -1496,10 +1534,10 @@ namespace Microsoft.Build.BackEnd
                     {
                         // flag an error if the parameter could not be set
                         _taskLoggingContext.LogError(
-                            parameterLocation,
+                            value.Location,
                             "InvalidTaskAttributeError",
                             parameterName,
-                            parameterValue,
+                            GetParameterValueForError(value),
                             _taskName);
                     }
                 }
@@ -1507,7 +1545,7 @@ namespace Microsoft.Build.BackEnd
                 {
                     // flag an error if we find a parameter that has no .NET property equivalent
                     _taskLoggingContext.LogError(
-                        parameterLocation,
+                        value.Location,
                         "UnexpectedTaskAttribute",
                         parameterName,
                         _taskName,
@@ -1518,7 +1556,7 @@ namespace Microsoft.Build.BackEnd
             catch (AmbiguousMatchException)
             {
                 _taskLoggingContext.LogError(
-                    parameterLocation,
+                    value.Location,
                     "AmbiguousTaskParameterError",
                     _taskName,
                     parameterName);
@@ -1526,7 +1564,7 @@ namespace Microsoft.Build.BackEnd
             catch (ArgumentException)
             {
                 ProjectErrorUtilities.ThrowInvalidProject(
-                    parameterLocation,
+                    value.Location,
                     "SetAccessorNotAvailableOnTaskParameter",
                     parameterName,
                     _taskName);
@@ -1622,14 +1660,31 @@ namespace Microsoft.Build.BackEnd
                 ? reflectableParameter.DeclaredTypeName ?? "<unresolved>"
                 : parameter.PropertyType.FullName;
 
+        private string ExpandIntoStringAndUnescape(TaskParameterValue value) =>
+            value.IntermediateExpansion == null
+                ? _batchBucket.Expander.ExpandIntoStringAndUnescape(value.Expression, ExpanderOptions.ExpandAll, value.Location)
+                : EscapingUtilities.UnescapeAll(_batchBucket.Expander.ExpandIntoStringLeaveEscaped(value.IntermediateExpansion));
+
+        /// <summary>
+        /// For errors we report the original expression unless we have an intermediate expansion where we can just give the value.
+        /// </summary>
+        private string GetParameterValueForError(TaskParameterValue value) =>
+            value.IntermediateExpansion == null
+                ? value.Expression
+                : ExpandIntoStringAndUnescape(value);
+
+        private IList<TaskItem> ExpandIntoTaskItemsLeaveEscaped(TaskParameterValue value) =>
+            value.IntermediateExpansion == null
+                ? _batchBucket.Expander.ExpandIntoTaskItemsLeaveEscaped(value.Expression, ExpanderOptions.ExpandAll, value.Location)
+                : _batchBucket.Expander.ExpandIntoTaskItemsLeaveEscaped(value.IntermediateExpansion);
+
         /// <summary>
         /// Given an instantiated task, this helper method sets the specified scalar parameter based on its type.
         /// </summary>
         private bool InitializeTaskScalarParameter(
             TaskPropertyInfo parameter,
             Type parameterType,
-            string parameterValue,
-            ElementLocation parameterLocation,
+            TaskParameterValue value,
             bool requiresConversionCapableHost,
             out bool taskParameterSet)
         {
@@ -1644,7 +1699,7 @@ namespace Microsoft.Build.BackEnd
                 {
                     // We don't know how many items we're going to end up with, but we'll
                     // keep adding them to this arraylist as we find them.
-                    IList<TaskItem> finalTaskItems = _batchBucket.Expander.ExpandIntoTaskItemsLeaveEscaped(parameterValue, ExpanderOptions.ExpandAll, parameterLocation);
+                    IList<TaskItem> finalTaskItems = ExpandIntoTaskItemsLeaveEscaped(value);
 
                     if (finalTaskItems.Count == 0)
                     {
@@ -1658,15 +1713,15 @@ namespace Microsoft.Build.BackEnd
 
                             // Some of the computation (expansion) here is expensive, so don't switch to VerifyThrowInvalidProject.
                             ProjectErrorUtilities.ThrowInvalidProject(
-                                parameterLocation,
+                                value.Location,
                                 "CannotPassMultipleItemsIntoScalarParameter",
-                                _batchBucket.Expander.ExpandIntoStringAndUnescape(parameterValue, ExpanderOptions.ExpandAll, parameterLocation),
+                                ExpandIntoStringAndUnescape(value),
                                 parameter.Name,
                                 parameterType.FullName,
                                 _taskName);
                         }
 
-                        RecordTaskHostParameterConversionRequirement(requiresConversionCapableHost, parameter, parameterLocation);
+                        RecordTaskHostParameterConversionRequirement(requiresConversionCapableHost, parameter, value.Location);
                         RecordItemForDisconnectIfNecessary(finalTaskItems[0]);
 
                         if (isSupportedTypedTaskItem)
@@ -1685,7 +1740,7 @@ namespace Microsoft.Build.BackEnd
                 else
                 {
                     // Expand out all the metadata, properties, and item vectors in the string.
-                    string expandedParameterValue = _batchBucket.Expander.ExpandIntoStringAndUnescape(parameterValue, ExpanderOptions.ExpandAll, parameterLocation);
+                    string expandedParameterValue = ExpandIntoStringAndUnescape(value);
 
                     if (expandedParameterValue.Length == 0)
                     {
@@ -1693,7 +1748,7 @@ namespace Microsoft.Build.BackEnd
                     }
                     else
                     {
-                        RecordTaskHostParameterConversionRequirement(requiresConversionCapableHost, parameter, parameterLocation);
+                        RecordTaskHostParameterConversionRequirement(requiresConversionCapableHost, parameter, value.Location);
                         success = SetValueParameter(parameter, parameterType, expandedParameterValue);
                         taskParameterSet = true;
                     }
@@ -1707,9 +1762,9 @@ namespace Microsoft.Build.BackEnd
                     ex is OverflowException) // overflow when converting string representation of a numerical type
                 {
                     ProjectErrorUtilities.ThrowInvalidProject(
-                        parameterLocation,
+                        value.Location,
                         "InvalidTaskParameterValueError",
-                        _batchBucket.Expander.ExpandIntoStringAndUnescape(parameterValue, ExpanderOptions.ExpandAll, parameterLocation),
+                        ExpandIntoStringAndUnescape(value),
                         parameter.Name,
                         parameterType.FullName,
                         _taskName);
@@ -1768,18 +1823,15 @@ namespace Microsoft.Build.BackEnd
         private bool InitializeTaskVectorParameter(
             TaskPropertyInfo parameter,
             Type parameterType,
-            string parameterValue,
-            ElementLocation parameterLocation,
+            TaskParameterValue value,
             bool isRequired,
             bool requiresConversionCapableHost,
             Type hostConversionType,
             out bool taskParameterSet)
         {
-            Assumed.NotNull(parameterValue, "Didn't expect null parameterValue in InitializeTaskVectorParameter");
-
             taskParameterSet = false;
             bool success;
-            IList<TaskItem> finalTaskItems = _batchBucket.Expander.ExpandIntoTaskItemsLeaveEscaped(parameterValue, ExpanderOptions.ExpandAll, parameterLocation);
+            IList<TaskItem> finalTaskItems = ExpandIntoTaskItemsLeaveEscaped(value);
 
             // If there were no items, don't change the parameter's value.  EXCEPT if it's marked as a required
             // parameter, in which case we made an explicit decision to pass in an empty array.  This is
@@ -1796,12 +1848,12 @@ namespace Microsoft.Build.BackEnd
                     && IsEnumArray(parameterType)
                     && parameterType.GetArrayRank() == 1;
                 bool useHostConversion = requiresConversionCapableHost && !isRequiredEmptyEnumArray;
-                RecordTaskHostParameterConversionRequirement(useHostConversion, parameter, parameterLocation);
+                RecordTaskHostParameterConversionRequirement(useHostConversion, parameter, value.Location);
                 success = SetParameterArray(
                     parameter,
                     useHostConversion ? hostConversionType ?? typeof(string[]) : parameterType,
                     finalTaskItems,
-                    parameterLocation);
+                    value.Location);
                 taskParameterSet = true;
             }
             else
