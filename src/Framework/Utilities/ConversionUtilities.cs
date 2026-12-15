@@ -2,7 +2,9 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 #if !NET
 using System.Text;
 #endif
@@ -18,37 +20,196 @@ namespace Microsoft.Build.Shared
     internal static class ConversionUtilities
     {
         /// <summary>
-        /// Converts a string to a bool.  We consider "true/false", "on/off", and
-        /// "yes/no" to be valid boolean representations in the XML.
+        ///  Converts <paramref name="parameterValue"/> to a <see langword="bool"/> using MSBuild
+        ///  boolean conventions (<c>true</c>/<c>false</c>, <c>on</c>/<c>off</c>, <c>yes</c>/<c>no</c>,
+        ///  and <c>!</c>-negated forms).
         /// </summary>
         /// <param name="parameterValue">The string to convert.</param>
-        /// <returns>Boolean true or false, corresponding to the string.</returns>
+        /// <returns>
+        ///  The converted <see langword="bool"/> value.
+        /// </returns>
+        /// <exception cref="ArgumentException">
+        ///  <paramref name="parameterValue"/> is not a valid MSBuild boolean representation.
+        /// </exception>
         internal static bool ConvertStringToBool(string parameterValue)
         {
-            if (ValidBooleanTrue(parameterValue))
-            {
-                return true;
-            }
-            else if (ValidBooleanFalse(parameterValue))
-            {
-                return false;
-            }
-            else
-            {
-                // Unsupported boolean representation.
-                throw new ArgumentException(SR.FormatCannotConvertStringToBool(parameterValue));
-            }
+            return TryConvertStringToBool(parameterValue, out bool result)
+                ? result
+                : ThrowArgumentException(parameterValue);
+
+            [DoesNotReturn]
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            static bool ThrowArgumentException(string parameterValue)
+                => throw new ArgumentException(SR.FormatCannotConvertStringToBool(parameterValue));
         }
 
+        /// <summary>
+        ///  Converts <paramref name="parameterValue"/> to a <see langword="bool"/> using MSBuild
+        ///  boolean conventions, optionally treating <see langword="null"/> or whitespace as
+        ///  <see langword="false"/>.
+        /// </summary>
+        /// <param name="parameterValue">The string to convert.</param>
+        /// <param name="nullOrWhitespaceIsFalse">
+        ///  <see langword="true"/> to return <see langword="false"/> when <paramref name="parameterValue"/>
+        ///  is <see langword="null"/>, empty, or whitespace; otherwise, <see langword="false"/>.
+        /// </param>
+        /// <returns>
+        ///  The converted <see langword="bool"/> value, or <see langword="false"/> when
+        ///  <paramref name="nullOrWhitespaceIsFalse"/> is <see langword="true"/> and
+        ///  <paramref name="parameterValue"/> is <see langword="null"/> or whitespace.
+        /// </returns>
+        /// <exception cref="ArgumentException">
+        ///  <paramref name="parameterValue"/> is not a valid MSBuild boolean representation and was not
+        ///  handled by <paramref name="nullOrWhitespaceIsFalse"/>.
+        /// </exception>
         internal static bool ConvertStringToBool(string parameterValue, bool nullOrWhitespaceIsFalse)
+            => (!nullOrWhitespaceIsFalse || !string.IsNullOrWhiteSpace(parameterValue))
+            && ConvertStringToBool(parameterValue);
+
+        /// <summary>
+        ///  Attempts to convert <paramref name="parameterValue"/> to a <see langword="bool"/> using
+        ///  MSBuild boolean conventions.
+        /// </summary>
+        /// <param name="parameterValue">The string to convert.</param>
+        /// <param name="boolValue">
+        ///  When this method returns, contains the converted boolean value if conversion succeeded;
+        ///  otherwise, <see langword="false"/>.
+        /// </param>
+        /// <returns>
+        ///  <see langword="true"/> if <paramref name="parameterValue"/> was converted successfully;
+        ///  otherwise, <see langword="false"/>.
+        /// </returns>
+        internal static bool TryConvertStringToBool(string parameterValue, out bool boolValue)
         {
-            if (nullOrWhitespaceIsFalse && string.IsNullOrWhiteSpace(parameterValue))
+            if (parameterValue is null)
             {
+                boolValue = false;
                 return false;
             }
 
-            return ConvertStringToBool(parameterValue);
+            switch (parameterValue.Length)
+            {
+                case 2:
+                    if (string.Equals(parameterValue, "on", StringComparison.OrdinalIgnoreCase))
+                    {
+                        boolValue = true;
+                        return true;
+                    }
+
+                    if (string.Equals(parameterValue, "no", StringComparison.OrdinalIgnoreCase))
+                    {
+                        boolValue = false;
+                        return true;
+                    }
+
+                    break;
+
+                case 3:
+                    if (string.Equals(parameterValue, "yes", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(parameterValue, "!no", StringComparison.OrdinalIgnoreCase))
+                    {
+                        boolValue = true;
+                        return true;
+                    }
+
+                    if (string.Equals(parameterValue, "off", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(parameterValue, "!on", StringComparison.OrdinalIgnoreCase))
+                    {
+                        boolValue = false;
+                        return true;
+                    }
+
+                    break;
+
+                case 4:
+                    if (string.Equals(parameterValue, "true", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(parameterValue, "!off", StringComparison.OrdinalIgnoreCase))
+                    {
+                        boolValue = true;
+                        return true;
+                    }
+
+                    if (string.Equals(parameterValue, "!yes", StringComparison.OrdinalIgnoreCase))
+                    {
+                        boolValue = false;
+                        return true;
+                    }
+
+                    break;
+
+                case 5:
+                    if (string.Equals(parameterValue, "false", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(parameterValue, "!true", StringComparison.OrdinalIgnoreCase))
+                    {
+                        boolValue = false;
+                        return true;
+                    }
+
+                    break;
+
+                case 6:
+                    if (string.Equals(parameterValue, "!false", StringComparison.OrdinalIgnoreCase))
+                    {
+                        boolValue = true;
+                        return true;
+                    }
+
+                    break;
+            }
+
+            boolValue = false;
+            return false;
         }
+
+        /// <summary>
+        ///  Determines whether <paramref name="parameterValue"/> represents a valid MSBuild boolean
+        ///  <see langword="true"/> value (<c>true</c>, <c>on</c>, <c>yes</c>, <c>!false</c>, <c>!off</c>, or <c>!no</c>).
+        /// </summary>
+        /// <param name="parameterValue">The string to check.</param>
+        /// <returns>
+        ///  <see langword="true"/> if <paramref name="parameterValue"/> is a recognized case-insensitive
+        ///  MSBuild boolean <see langword="true"/> value; otherwise, <see langword="false"/>.
+        /// </returns>
+        internal static bool ValidBooleanTrue(string parameterValue)
+            => parameterValue is not null && parameterValue.Length switch
+            {
+                2 => string.Equals(parameterValue, "on", StringComparison.OrdinalIgnoreCase),
+
+                3 => string.Equals(parameterValue, "yes", StringComparison.OrdinalIgnoreCase)
+                  || string.Equals(parameterValue, "!no", StringComparison.OrdinalIgnoreCase),
+
+                4 => string.Equals(parameterValue, "true", StringComparison.OrdinalIgnoreCase)
+                  || string.Equals(parameterValue, "!off", StringComparison.OrdinalIgnoreCase),
+
+                6 => string.Equals(parameterValue, "!false", StringComparison.OrdinalIgnoreCase),
+
+                _ => false,
+            };
+
+        /// <summary>
+        ///  Determines whether <paramref name="parameterValue"/> represents a valid MSBuild boolean
+        ///  <see langword="false"/> value (<c>false</c>, <c>off</c>, <c>no</c>, <c>!true</c>, <c>!on</c>, or <c>!yes</c>).
+        /// </summary>
+        /// <param name="parameterValue">The string to check.</param>
+        /// <returns>
+        ///  <see langword="true"/> if <paramref name="parameterValue"/> is a recognized case-insensitive
+        ///  MSBuild boolean <see langword="false"/> value; otherwise, <see langword="false"/>.
+        /// </returns>
+        internal static bool ValidBooleanFalse(string parameterValue)
+            => parameterValue is not null && parameterValue.Length switch
+            {
+                2 => string.Equals(parameterValue, "no", StringComparison.OrdinalIgnoreCase),
+
+                3 => string.Equals(parameterValue, "off", StringComparison.OrdinalIgnoreCase)
+                  || string.Equals(parameterValue, "!on", StringComparison.OrdinalIgnoreCase),
+
+                4 => string.Equals(parameterValue, "!yes", StringComparison.OrdinalIgnoreCase),
+
+                5 => string.Equals(parameterValue, "false", StringComparison.OrdinalIgnoreCase)
+                  || string.Equals(parameterValue, "!true", StringComparison.OrdinalIgnoreCase),
+
+                _ => false,
+            };
 
         /// <summary>
         /// Returns a hex representation of a byte array.
@@ -68,58 +229,6 @@ namespace Microsoft.Build.Shared
 
             return sb.ToString();
 #endif
-        }
-
-        internal static bool TryConvertStringToBool(string parameterValue, out bool boolValue)
-        {
-            boolValue = false;
-            if (ValidBooleanTrue(parameterValue))
-            {
-                boolValue = true;
-                return true;
-            }
-            else if (ValidBooleanFalse(parameterValue))
-            {
-                return true;
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// Returns true if the string can be successfully converted to a bool,
-        /// such as "on" or "yes"
-        /// </summary>
-        internal static bool CanConvertStringToBool(string parameterValue)
-        {
-            return ValidBooleanTrue(parameterValue) || ValidBooleanFalse(parameterValue);
-        }
-
-        /// <summary>
-        /// Returns true if the string represents a valid MSBuild boolean true value,
-        /// such as "on", "!false", "yes"
-        /// </summary>
-        internal static bool ValidBooleanTrue(string parameterValue)
-        {
-            return String.Equals(parameterValue, "true", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "on", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "yes", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "!false", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "!off", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "!no", StringComparison.OrdinalIgnoreCase);
-        }
-
-        /// <summary>
-        /// Returns true if the string represents a valid MSBuild boolean false value,
-        /// such as "!on" "off" "no" "!true"
-        /// </summary>
-        internal static bool ValidBooleanFalse(string parameterValue)
-        {
-            return String.Equals(parameterValue, "false", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "off", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "no", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "!true", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "!on", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "!yes", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

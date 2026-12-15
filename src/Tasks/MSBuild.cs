@@ -672,8 +672,9 @@ namespace Microsoft.Build.Tasks
             }
             else
             {
-                ErrorUtilities.VerifyThrowArgument(ConversionUtilities.CanConvertStringToBool(value), "MSBuild.InvalidSkipNonexistentProjectValue");
-                bool originalSkipValue = ConversionUtilities.ConvertStringToBool(value);
+                ErrorUtilities.VerifyThrowArgument(
+                    ConversionUtilities.TryConvertStringToBool(value, out bool originalSkipValue),
+                    "MSBuild.InvalidSkipNonexistentProjectValue");
                 behavior = originalSkipValue ? SkipNonExistentProjectsBehavior.Skip : SkipNonExistentProjectsBehavior.Error;
             }
 
