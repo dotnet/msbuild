@@ -33,6 +33,22 @@ namespace Microsoft.Build.UnitTests.BackEnd
             _output = output;
         }
 
+        [Fact]
+        public void ProcessesToIgnoreKey_DistinguishesHandshakesForTheSameProcess()
+        {
+            const int processId = 1234;
+            TaskHostHandshake x86 = new FrameworkTaskHostHandshake(new(TaskHostArchitecture.X86));
+            TaskHostHandshake x64 = new FrameworkTaskHostHandshake(new(TaskHostArchitecture.X64));
+
+            string x86Key = NodeProviderOutOfProcBase.GetProcessesToIgnoreKey(x86, processId);
+
+            // A process rejected for an x64 request must remain a candidate for an x86 request.
+            x86Key.ShouldNotBe(NodeProviderOutOfProcBase.GetProcessesToIgnoreKey(x64, processId));
+            x86Key.ShouldBe(NodeProviderOutOfProcBase.GetProcessesToIgnoreKey(
+                new FrameworkTaskHostHandshake(new(TaskHostArchitecture.X86)), processId));
+            x86Key.ShouldNotBe(NodeProviderOutOfProcBase.GetProcessesToIgnoreKey(x86, processId + 1));
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]

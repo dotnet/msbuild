@@ -88,6 +88,9 @@ This refactoring does not change the wire format.
 All protocols still send seven big-endian integers and the existing end marker.
 Task hosts retain their packet-version negotiation and legacy version-one fallback.
 Node reuse and task-host connection lifetimes retain their existing rules.
+When MSBuild probes existing processes for reuse, it skips a process only for the handshake that already probed or launched it.
+The skip key includes the handshake identity, as originally intended, so a process rejected for one task-host request remains a candidate for a different request.
+An earlier refactoring had reduced that key to the process ID.
 The refactoring changes internal APIs only, so it does not require a ChangeWave.
 
 `NodeEndpointOutOfProcBase` combines queued logging packet frames into pipe writes up to a configurable byte budget. `MSBUILDLOGPACKETBATCHSIZE` sets that budget in bytes: the default is 64 KiB, zero disables batching, and values from zero through 1 MiB are accepted inclusively. Invalid values use the default. Each packet is serialized independently with its existing type, length, payload, and negotiated version; batching does not change the wire format or binary log contents. Pending frames are written when the queue drains, before control packets, and before shutdown, without waiting for more packets. Frames at least as large as a configured positive limit bypass the batch buffer. This setting controls user-space logging writes independently of `MSBUILDNODECONNECTIONBUFFERSIZE`, which controls the kernel pipe buffer size.

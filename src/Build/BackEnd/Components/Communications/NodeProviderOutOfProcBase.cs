@@ -752,10 +752,14 @@ namespace Microsoft.Build.BackEnd
         }
 
         /// <summary>
-        /// Generate a string from task host context and the remote process to be used as key to lookup processes we have already
-        /// attempted to connect to or are already connected to
+        /// Generate a string from the handshake and the remote process to be used as key to lookup processes we have already
+        /// attempted to connect to or are already connected to.
         /// </summary>
-        private protected string GetProcessesToIgnoreKey<THandshake>(THandshake hostHandshake, int nodeProcessId)
+        /// <remarks>
+        /// The key includes the handshake's identity, so a process rejected for one handshake can still be probed for
+        /// another. A process that refuses an x64 task-host handshake can still serve a later x86 request.
+        /// </remarks>
+        internal static string GetProcessesToIgnoreKey<THandshake>(THandshake hostHandshake, int nodeProcessId)
             where THandshake : INodeHandshake =>
 #if NET
             string.Create(CultureInfo.InvariantCulture, $"{hostHandshake.GetKey()}|{nodeProcessId}");
