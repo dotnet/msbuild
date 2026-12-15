@@ -120,6 +120,8 @@ tools:
   github:
     mode: gh-proxy
     toolsets: [repos, pull_requests, issues]
+    min-integrity: none
+    allowed-repos: public
 
 safe-outputs:
   runs-on: ubuntu-latest

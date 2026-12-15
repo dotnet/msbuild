@@ -91,6 +91,8 @@ tools:
   github:
     mode: gh-proxy
     toolsets: [repos, pull_requests, issues]
+    min-integrity: none
+    allowed-repos: public
 
 safe-outputs:
   github-token: ${{ secrets.GITHUB_TOKEN }}
