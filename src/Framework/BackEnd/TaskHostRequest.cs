@@ -65,20 +65,7 @@ internal union TaskHostRequest(
 /// </summary>
 internal union ClrTaskHostRequest(
     FrameworkTaskHostRequest,
-    Clr2TaskHostRequest)
-{
-    internal TaskHostArchitecture Architecture => this switch
-    {
-        FrameworkTaskHostRequest request => request.Options.Architecture,
-        Clr2TaskHostRequest request => request.Options.Architecture,
-    };
-
-    internal HandshakeOptions HandshakeOptions => this switch
-    {
-        FrameworkTaskHostRequest request => request.HandshakeOptions,
-        Clr2TaskHostRequest request => request.HandshakeOptions,
-    };
-}
+    Clr2TaskHostRequest);
 
 // Both paths affect reuse decisions, even when a Framework host does not use them to launch.
 internal readonly record struct TaskHostLaunchPaths(string? MSBuildAssemblyPath = null, string? DotnetHostPath = null);

@@ -218,12 +218,7 @@ internal readonly record struct TaskHostHandshakeOptions(
 internal sealed class WorkerNodeHandshake : NodeHandshake, ILaunchableNodeHandshake
 {
     internal WorkerNodeHandshake(bool nodeReuse = false, bool lowPriority = false)
-        : this(new CommunicationsUtilities.WorkerNodeHandshakeConfiguration(nodeReuse, lowPriority))
-    {
-    }
-
-    internal WorkerNodeHandshake(CommunicationsUtilities.WorkerNodeHandshakeConfiguration configuration)
-        : base(configuration.HandshakeOptions, includeSessionId: true, toolsDirectory: null)
+        : base(CommunicationsUtilities.GetWorkerNodeHandshakeOptions(nodeReuse, lowPriority), includeSessionId: true, toolsDirectory: null)
     {
     }
 

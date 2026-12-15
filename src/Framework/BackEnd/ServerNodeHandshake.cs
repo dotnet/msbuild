@@ -17,7 +17,6 @@ internal enum ServerHandshakeOptions
     NodeReuse = HandshakeOptions.NodeReuse,
     LowPriority = HandshakeOptions.LowPriority,
     Administrator = HandshakeOptions.Administrator,
-    NET = HandshakeOptions.NET,
     Arm64 = HandshakeOptions.Arm64,
 }
 

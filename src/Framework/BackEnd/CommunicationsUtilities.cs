@@ -562,20 +562,11 @@ internal static class CommunicationsUtilities
         return true;
     }
 
-    internal readonly struct WorkerNodeHandshakeConfiguration
-    {
-        internal WorkerNodeHandshakeConfiguration(bool nodeReuse, bool lowPriority)
-        {
-            HandshakeOptions = ProcessHandshakeSettings.ForCurrentArchitecture(nodeReuse, lowPriority).ToHandshakeOptions();
-        }
-
-        internal HandshakeOptions HandshakeOptions { get; }
-
-        internal WorkerNodeHandshake CreateHandshake() => new(this);
-    }
-
     internal static WorkerNodeHandshake GetWorkerNodeHandshake(bool nodeReuse = false, bool lowPriority = false)
-        => new WorkerNodeHandshakeConfiguration(nodeReuse, lowPriority).CreateHandshake();
+        => new(nodeReuse, lowPriority);
+
+    internal static HandshakeOptions GetWorkerNodeHandshakeOptions(bool nodeReuse, bool lowPriority)
+        => ProcessHandshakeSettings.ForCurrentArchitecture(nodeReuse, lowPriority).ToHandshakeOptions();
 
     internal static ServerNodeHandshake GetServerNodeHandshake(string? instanceId = null, bool nodeReuse = false, bool lowPriority = false)
         => new(ProcessHandshakeSettings.ForCurrentArchitecture(nodeReuse, lowPriority).ToServerHandshakeOptions(), instanceId);
