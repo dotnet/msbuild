@@ -56,6 +56,9 @@ function Test-CanRerequestFlaky([int]$PrNum, [string]$HeadSha, [string]$BaseRef,
     }
     if (-not $ForkTestMode) {
         $nonCi = (& (Join-Path $ScriptsDir 'Test-MaestroCleanChecks.ps1') -Repository $Repository -PrNumber "$PrNum" -BranchesConfigPath $BranchesConfigPath -SkipCiChecks) | ConvertFrom-Json
+        if ([string]$nonCi.head_sha -ne $HeadSha) {
+            Write-Host "PR #${PrNum}: head moved mid-sweep ($HeadSha -> $($nonCi.head_sha)); skipping flaky rerequest."; return $false
+        }
         if ($nonCi.deterministic_verdict -ne 'CLEAR') {
             $holdSummary = (@($nonCi.holds) | ForEach-Object { "$($_.hold_type): $($_.reason)" }) -join '; '
             Write-Host "PR #${PrNum}: non-CI hold(s) ($holdSummary); skipping flaky rerequest."; return $false
