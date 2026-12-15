@@ -573,12 +573,26 @@ internal static class CommunicationsUtilities
 
     internal static ServerNodeHandshake GetRarNodeHandshake() => new(ServerHandshakeOptions.None);
 
+    /// <summary>
+    /// Creates the handshake that a .NET task host sends to its parent.
+    /// </summary>
+    /// <remarks>
+    /// The child includes its architecture bits because deployed parents expect them. Parents create
+    /// requests with <see cref="GetNetTaskHostRequest"/>, which omits them.
+    /// </remarks>
     internal static NetTaskHostHandshake GetCurrentNetTaskHostHandshake(bool nodeReuse = false, bool lowPriority = false)
         => new(ProcessHandshakeSettings.ForCurrentArchitecture(nodeReuse, lowPriority).ToTaskHostOptions());
 
     internal static FrameworkTaskHostHandshake GetCurrentFrameworkTaskHostHandshake(bool nodeReuse = false, bool lowPriority = false)
         => new(ProcessHandshakeSettings.ForCurrentArchitecture(nodeReuse, lowPriority).ToTaskHostOptions());
 
+    /// <summary>
+    /// Creates a parent's request for a .NET task host.
+    /// </summary>
+    /// <remarks>
+    /// The request omits architecture bits because the parent cannot determine the architecture of the
+    /// SDK task host. The .NET task-host handshake accepts this difference.
+    /// </remarks>
     internal static NetTaskHostRequest GetNetTaskHostRequest(bool nodeReuse = false, bool lowPriority = false, TaskHostLaunchPaths launchPaths = default)
         => new(GetTaskHostOptions(architecture: null, nodeReuse, lowPriority), launchPaths);
 
