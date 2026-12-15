@@ -318,7 +318,9 @@
     <Compile Include="BackEnd\Components\Caching\IResultsCache.cs" />
     <Compile Include="BackEnd\Components\Communications\TranslatorExtensions.cs" />
     <Compile Include="BackEnd\Components\Communications\WorkerNodeProviderOutOfProc.cs" />
+    <Compile Include="BackEnd\Components\Communications\NodeConnection.cs" />
     <Compile Include="BackEnd\Components\Communications\NodeProviderOutOfProcBase.cs" />
+    <Compile Include="BackEnd\Components\Communications\TaskHostNodeKey.cs" />
     <Compile Include="BackEnd\Components\Communications\NodeProviderOutOfProcTaskHost.cs" />
     <Compile Include="BackEnd\Components\RequestBuilder\BatchingEngine.cs" />
     <Compile Include="BackEnd\BuildManager\BuildRequestData.cs" />
