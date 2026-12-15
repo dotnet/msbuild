@@ -133,6 +133,25 @@ namespace Microsoft.Build.UnitTests.BackEnd
         }
 
         /// <summary>
+        /// A positive MSBUILDNODECREATIONTIMEOUT overrides the time to wait for a new node, other values are ignored.
+        /// The provider is created before the variable is set because the variable must be read when a node is
+        /// launched: the provider can outlive a build, e.g. in a reused node or the MSBuild server.
+        /// </summary>
+        [Theory]
+        [InlineData("120000", 120000)]
+        [InlineData("0", 30000)]
+        [InlineData("-1", 30000)]
+        [InlineData("invalid", 30000)]
+        public void TimeoutForNewNodeCreation_UsesPositiveValueFromEnvironment(string value, int expectedTimeout)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TestableNodeProviderOutOfProcBase provider = new(systemWideNodeCount: 0);
+            env.SetEnvironmentVariable("MSBUILDNODECREATIONTIMEOUT", value);
+
+            provider.TestTimeoutForNewNodeCreation.ShouldBe(expectedTimeout);
+        }
+
+        /// <summary>
         /// The test listener waits for a client up to the node connection timeout (15 minutes by default),
         /// and disposing the listener waits for that wait to end. Make the wait short, so that cleanup
         /// cannot hang when the handshake fails.
@@ -352,6 +371,8 @@ namespace Microsoft.Build.UnitTests.BackEnd
             {
                 return GetNodeReuseThreshold();
             }
+
+            public int TestTimeoutForNewNodeCreation => TimeoutForNewNodeCreation;
         }
 
         [Fact]
