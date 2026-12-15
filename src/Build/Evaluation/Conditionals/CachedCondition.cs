@@ -45,7 +45,7 @@ internal sealed class CachedCondition
             return existing;
         }
 
-        conditionParser.LogWarnings(condition, loggingContext);
+        conditionParser.LogWarnings(loggingContext);
         return parsed;
     }
 }
