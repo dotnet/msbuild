@@ -15,3 +15,8 @@ Precompute captures those values as `IntermediateExpansion` instances so the sca
 
 `IntermediateExpansion` itself is documented by its implementation in `Expander.IntermediateExpansion`.
 The precompute graph serializes that representation through `TaskParameter` and later materializes it for the ordinary task-binding path.
+
+## Target dependencies
+
+Precompute derives target dependencies from expanded `Inputs` and `Outputs` without using file timestamps.
+`TargetUpToDateChecker.CalculateDependencies` preserves the existing empty-input and empty-output skip results and otherwise captures the normalized paths for graph construction.
