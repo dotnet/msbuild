@@ -23,7 +23,7 @@ namespace Microsoft.Build.BackEnd
     /// The provider for out-of-proc nodes.  This manages the lifetime of external MSBuild.exe processes
     /// which act as child nodes for the build system.
     /// </summary>
-    internal class NodeProviderOutOfProcTaskHost : NodeProviderOutOfProcBase<TaskHostHandshake>, INodeProvider, INodePacketFactory, INodePacketHandler
+    internal partial class NodeProviderOutOfProcTaskHost : NodeProviderOutOfProcBase<TaskHostHandshake>, INodeProvider, INodePacketFactory, INodePacketHandler
     {
         /// <summary>
         /// The provider used by a worker node, whose lifetime is the process rather than the build.
@@ -1183,7 +1183,7 @@ namespace Microsoft.Build.BackEnd
 
         private NodeLaunchData<TaskHostHandshake> ResolveFrameworkTaskHostLaunchConfiguration(FrameworkTaskHostRequest request)
         {
-            return NodeLaunchData.ForFrameworkTaskHost(
+            return CreateFrameworkLaunchData(
                 request,
                 GetMSBuildExecutablePathForNonNETRuntimes(request));
         }
@@ -1196,7 +1196,7 @@ namespace Microsoft.Build.BackEnd
 #else
             string toolsDirectory = BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot;
 #endif
-            return NodeLaunchData.ForClr2TaskHost(request, msbuildLocation, toolsDirectory);
+            return CreateClr2LaunchData(request, msbuildLocation, toolsDirectory);
         }
 
         private static TaskHostLaunchIdentity CreateLaunchIdentity(NodeLaunchData<TaskHostHandshake> launchData, string dotnetHostPath)
@@ -1250,13 +1250,13 @@ namespace Microsoft.Build.BackEnd
             {
                 CommunicationsUtilities.Trace($"For a host context of {hostContext}, using app host from {launchPath}.");
 
-                return NodeLaunchData.ForNetTaskHostAppHost(
+                return CreateNetAppHostLaunchData(
                     request,
                     launchPath,
                     toolsDirectory);
             }
 
-            NodeLaunchData<TaskHostHandshake> launch = NodeLaunchData.ForNetTaskHostDll(
+            NodeLaunchData<TaskHostHandshake> launch = CreateNetDllLaunchData(
                 request,
                 launchPath,
                 toolsDirectory);

@@ -345,7 +345,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
         [InlineData(true, true)]
         public void WorkerLaunch_UsesTheSameOptionsForHandshakeAndArguments(bool nodeReuse, bool lowPriority)
         {
-            NodeLaunchData<WorkerNodeHandshake> launch = NodeLaunchData.ForWorker(nodeReuse, lowPriority);
+            NodeLaunchData<WorkerNodeHandshake> launch = WorkerNodeProviderOutOfProc.CreateLaunchData(nodeReuse, lowPriority);
 
             launch.ExpectedNodeMode.ShouldBe(NodeMode.OutOfProcNode);
             NodeModeHelper.ExtractFromCommandLine(launch.CommandLineArgs).ShouldBe(launch.ExpectedNodeMode);

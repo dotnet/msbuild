@@ -62,13 +62,13 @@ namespace Microsoft.Build.UnitTests.BackEnd
             Clr2TaskHostRequest clr2Request = new(TaskHostHandshakeOptions.None);
             string dllPath = Path.Combine("sdk path", "MSBuild.dll");
 
-            NodeLaunchData<TaskHostHandshake> appHost = NodeLaunchData.ForNetTaskHostAppHost(
+            NodeLaunchData<TaskHostHandshake> appHost = NodeProviderOutOfProcTaskHost.CreateNetAppHostLaunchData(
                 netRequest, "apphost", toolsDirectory: null);
-            NodeLaunchData<TaskHostHandshake> dll = NodeLaunchData.ForNetTaskHostDll(
+            NodeLaunchData<TaskHostHandshake> dll = NodeProviderOutOfProcTaskHost.CreateNetDllLaunchData(
                 netRequest, dllPath, toolsDirectory: null);
-            NodeLaunchData<TaskHostHandshake> framework = NodeLaunchData.ForFrameworkTaskHost(
+            NodeLaunchData<TaskHostHandshake> framework = NodeProviderOutOfProcTaskHost.CreateFrameworkLaunchData(
                 frameworkRequest, "msbuild");
-            NodeLaunchData<TaskHostHandshake> clr2 = NodeLaunchData.ForClr2TaskHost(
+            NodeLaunchData<TaskHostHandshake> clr2 = NodeProviderOutOfProcTaskHost.CreateClr2LaunchData(
                 clr2Request, "legacy-task-host", "legacy-directory");
 
             (appHost.Handshake is NetTaskHostHandshake).ShouldBeTrue();

@@ -94,7 +94,7 @@ namespace Microsoft.Build.BackEnd
             // want to start up just a standard MSBuild out-of-proc node.
             // Note: We need to always pass /nodeReuse to ensure the value for /nodeReuse from msbuild.rsp
             // (next to msbuild.exe) is ignored.
-            NodeLaunchData<WorkerNodeHandshake> nodeLaunchData = NodeLaunchData.ForWorker(
+            NodeLaunchData<WorkerNodeHandshake> nodeLaunchData = CreateLaunchData(
                 ComponentHost.BuildParameters.EnableNodeReuse,
                 ComponentHost.BuildParameters.LowPriority);
 
@@ -225,5 +225,21 @@ namespace Microsoft.Build.BackEnd
         {
             return _nodeContexts.Values.Select(context => context.Process);
         }
+
+        internal static NodeLaunchData<WorkerNodeHandshake> CreateLaunchData(
+            bool nodeReuse,
+            bool lowPriority)
+        {
+            WorkerNodeHandshake handshake = CommunicationsUtilities.GetWorkerNodeHandshake(nodeReuse, lowPriority);
+
+            return new(
+                msBuildLocation: null,
+                commandLineArgs: GetWorkerCommandLineArgs(handshake),
+                handshake,
+                DotnetHostEnvironmentHelper.CreateDotnetRootEnvironmentOverrides());
+        }
+
+        private static string GetWorkerCommandLineArgs(WorkerNodeHandshake handshake)
+            => $"/noautoresponse /nologo {NodeLaunchData.GetNodeModeCommandLineArgument(handshake)} /nodeReuse:{handshake.NodeReuse.ToString().ToLowerInvariant()} /low:{handshake.LowPriority.ToString().ToLowerInvariant()}";
     }
 }
