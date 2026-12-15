@@ -1290,6 +1290,8 @@ namespace Microsoft.Build.BackEnd
 
             internal byte NegotiatedPacketVersion => _negotiatedPacketVersion;
 
+            internal THandshake Handshake => _handshake;
+
             internal bool WaitForSendCompletion(int millisecondsTimeout) => _drainPacketQueueThread.Join(millisecondsTimeout);
 
             /// <summary>

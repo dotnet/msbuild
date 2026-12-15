@@ -273,47 +273,24 @@ namespace Microsoft.Build.BackEnd
         /// not establish ownership.
         /// </remarks>
         protected override bool DoesConnectionPersistAcrossBuilds(TaskHostHandshake handshake, byte negotiatedVersion)
-            => SupportsSidecarLifetime(ExistsOnlyForCompatibility(handshake), negotiatedVersion)
+            => SupportsSidecarLifetime(handshake, negotiatedVersion)
                 && handshake.NodeReuse;
 
-        private static bool SupportsSidecarLifetime(TaskHostRequest request, byte negotiatedVersion)
-            => SupportsSidecarLifetime(ExistsOnlyForCompatibility(request), negotiatedVersion);
-
-        private static bool SupportsSidecarLifetime(bool existsOnlyForCompatibility, byte negotiatedVersion)
+        private static bool SupportsSidecarLifetime(TaskHostHandshake handshake, byte negotiatedVersion)
             => ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_12)
                 && negotiatedVersion >= NodePacketTypeExtensions.TaskHostOwnershipMinVersion
-                && !existsOnlyForCompatibility;
+                && !ExistsOnlyForCompatibility(handshake);
 
         /// <summary>
         /// Determines whether the connected task host exists only because this process cannot run
         /// the task itself, rather than to keep a task out of this process.
         /// </summary>
-        /// <remarks>
-        /// Uses the shared compatibility policy also applied to requests before launching a host,
-        /// so pooling and launch decisions remain consistent.
-        /// </remarks>
         private static bool ExistsOnlyForCompatibility(TaskHostHandshake handshake)
             => handshake switch
             {
                 NetTaskHostHandshake => NetTaskHostExistsOnlyForCompatibility,
                 FrameworkTaskHostHandshake frameworkHandshake => ArchitectureDiffersFromCurrentProcess(frameworkHandshake.Options.Architecture),
                 Clr2TaskHostHandshake => true,
-            };
-
-        /// <summary>
-        /// Determines whether the requested task host is needed only for runtime or architecture
-        /// compatibility with this process.
-        /// </summary>
-        /// <remarks>
-        /// The request and handshake are separate typed unions. Both overloads apply the same
-        /// per-runtime rules, so pooling and launch decisions remain consistent.
-        /// </remarks>
-        private static bool ExistsOnlyForCompatibility(TaskHostRequest request)
-            => request switch
-            {
-                NetTaskHostRequest => NetTaskHostExistsOnlyForCompatibility,
-                FrameworkTaskHostRequest frameworkRequest => ArchitectureDiffersFromCurrentProcess(frameworkRequest.Options.Architecture),
-                Clr2TaskHostRequest => true,
             };
 
         /// <summary>
@@ -374,12 +351,12 @@ namespace Microsoft.Build.BackEnd
             {
                 foreach (NodeContext<TaskHostHandshake> context in contextsToShutDown)
                 {
-                    if (!_nodeIdToNodeKey.TryGetValue(context.NodeId, out TaskHostNodeKey nodeKey))
+                    if (!_nodeIdToNodeKey.ContainsKey(context.NodeId))
                     {
                         continue;
                     }
 
-                    if (!enableReuse && SupportsSidecarLifetime(nodeKey.Request, context.NegotiatedPacketVersion))
+                    if (!enableReuse && SupportsSidecarLifetime(context.Handshake, context.NegotiatedPacketVersion))
                     {
                         RetireNode(context.NodeId);
                     }
