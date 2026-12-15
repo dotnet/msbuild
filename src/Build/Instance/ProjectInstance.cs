@@ -3313,7 +3313,7 @@ namespace Microsoft.Build.Execution
             }
 
             // Create a task registry which will fall back on the toolset task registry if necessary.
-            this.TaskRegistry = new TaskRegistry(this.Toolset, ProjectRootElementCache);
+            this.TaskRegistry = new TaskRegistry(this.Toolset, ProjectRootElementCache, buildParameters.Precompute);
 
             if (globalProperties != null)
             {

@@ -1284,7 +1284,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
         }
 
         [Fact]
-        public void CaptureDependenciesPreservesSkipNoInputs()
+        public void CaptureDependenciesDoesNotCapturePathsWhenTargetWillNotBuild()
         {
             DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
                 .Create(

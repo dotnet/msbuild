@@ -21,6 +21,7 @@ namespace Microsoft.Build.Engine.UnitTests.TestComparers
             {
                 Assert.Equal(x.Toolset, y.Toolset, new ToolsetComparer());
                 Assert.Equal(x.NextRegistrationOrderId, y.NextRegistrationOrderId);
+                Assert.Equal(x.UseLoadFreeResolution, y.UseLoadFreeResolution);
 
                 Helpers.AssertDictionariesEqual(
                     x.TaskRegistrations,

@@ -2596,9 +2596,53 @@ Utilization:          {0} Average Utilization: {1:###.0}</value>
     <value>MSB4280: The environment variable DOTNET_HOST_PATH is set to a directory ("{0}") instead of a path to the dotnet executable. This can lead to build errors in tasks that use this variable such as the Roslyn compiler. Either unset the variable or update it to point to the dotnet executable directly (e.g. "C:\Program Files\dotnet\dotnet.exe").</value>
     <comment>{StrBegin="MSB4280: "}UE: This warning is shown when the DOTNET_HOST_PATH environment variable is set to a directory path rather than a file path. The variable should point to the dotnet executable, not a directory containing it.</comment>
   </data>
+  <data name="InvalidPrecomputePhase" xml:space="preserve">
+    <value>MSBPC0001: The task "{0}" has phase "{1}". The supported phases are "Precompute" and "Compute".</value>
+    <comment>{StrBegin="MSBPC0001: "}UE: {0} is the task name. {1} is the invalid evaluated MSBuildPhase or DefaultPhase value.</comment>
+  </data>
+  <data name="MissingPrecomputePhase" xml:space="preserve">
+    <value>MSBPC0002: The task "{0}" does not specify MSBuildPhase and its selected UsingTask declaration does not specify DefaultPhase.</value>
+    <comment>{StrBegin="MSBPC0002: "}UE: {0} is the task name.</comment>
+  </data>
+  <data name="PrecomputeTaskRegistrationNotFound" xml:space="preserve">
+    <value>MSBPC0003: The compute-phase task "{0}" could not be matched to a UsingTask declaration without loading a task assembly.</value>
+    <comment>{StrBegin="MSBPC0003: "}UE: {0} is the task name.</comment>
+  </data>
+  <data name="AmbiguousPrecomputeTaskRegistration" xml:space="preserve">
+    <value>MSBPC0004: The compute-phase task "{0}" matches multiple UsingTask declarations: {1}. Use a fully qualified task name to select one declaration.</value>
+    <comment>{StrBegin="MSBPC0004: "}UE: {0} is the invoked task name. {1} is the list of matching registered task names.</comment>
+  </data>
+  <data name="UnsupportedPrecomputeTaskFactory" xml:space="preserve">
+    <value>MSBPC0005: The compute-phase task "{0}" uses task factory "{1}". Initial precompute graph construction supports only AssemblyTaskFactory tasks.</value>
+    <comment>{StrBegin="MSBPC0005: "}UE: {0} is the task name. {1} is the selected task factory.</comment>
+  </data>
+  <data name="ComputeTaskOutputsUnsupported" xml:space="preserve">
+    <value>MSBPC0006: The compute-phase task "{0}" has Output elements. Compute-phase task outputs are not supported during initial graph construction.</value>
+    <comment>{StrBegin="MSBPC0006: "}UE: {0} is the task name.</comment>
+  </data>
+  <data name="PrecomputeDuplicateOutput" xml:space="preserve">
+    <value>MSBPC0007: The output "{0}" is produced by both "{1}" and "{2}". Each output must have exactly one producer.</value>
+    <comment>{StrBegin="MSBPC0007: "}UE: {0} is a normalized output path. {1} and {2} identify the producing target batches.</comment>
+  </data>
   <data name="InvalidPrecomputePath" xml:space="preserve">
     <value>MSBPC0008: The {0} path "{1}" on target "{2}" could not be normalized. {3}</value>
     <comment>{StrBegin="MSBPC0008: "}UE: {0} is "input" or "output". {1} is the evaluated path. {2} is the target name. {3} is the path exception message.</comment>
+  </data>
+  <data name="ComputePhaseIntrinsicTaskUnsupported" xml:space="preserve">
+    <value>MSBPC0009: The intrinsic task "{0}" is precompute-only and cannot use MSBuildPhase="Compute".</value>
+    <comment>{StrBegin="MSBPC0009: "}UE: {0} is MSBuild or CallTarget.</comment>
+  </data>
+  <data name="PrecomputeRequiresSingleNode" xml:space="preserve">
+    <value>MSBPC0010: Precompute graph construction currently requires BuildParameters.MaxNodeCount to be 1 and DisableInProcNode to be false so the build runs on the in-proc node.</value>
+    <comment>{StrBegin="MSBPC0010: "}UE: This error is shown when the internal precompute request path is configured to use multiple nodes or disables the in-process node.</comment>
+  </data>
+  <data name="ComputeTaskContinueOnErrorUnsupported" xml:space="preserve">
+    <value>MSBPC0011: The compute-phase task "{0}" cannot specify ContinueOnError.</value>
+    <comment>{StrBegin="MSBPC0011: "}UE: {0} is the task name.</comment>
+  </data>
+  <data name="ComputeTargetOnErrorUnsupported" xml:space="preserve">
+    <value>MSBPC0012: The target containing compute-phase task "{0}" cannot specify OnError.</value>
+    <comment>{StrBegin="MSBPC0012: "}UE: {0} is the task name.</comment>
   </data>
   <data name="BuildAborted" xml:space="preserve">
     <value>MSB4188: Build was canceled.</value>
