@@ -119,6 +119,7 @@ $failedJobRecs = @($records | Where-Object {
 $failedJobs = [System.Collections.Generic.List[object]]::new()
 $allSignatures = [System.Collections.Generic.List[string]]::new()
 $failedTests = [System.Collections.Generic.List[string]]::new()
+$failedTestDetails = [System.Collections.Generic.List[object]]::new()
 
 $trxTmp = Join-Path ([System.IO.Path]::GetTempPath()) "maestro-fail-trx-$BuildId-$PID"
 if ($failedJobRecs.Count -gt 0 -and $testLogArts.Count -gt 0) { New-Item -ItemType Directory -Force -Path $trxTmp | Out-Null }
@@ -168,9 +169,19 @@ try {
             $tz = Join-Path $trxTmp "t_$(($matchingArt.name -replace '[^A-Za-z0-9._-]','_')).zip"
             try {
                 if (Invoke-BoundedDownload -Url $artDlUrl -OutFile $tz -MaxBytes 268435456 -TimeoutSec 180 -Retries 3) {
-                    $jobFailedTests = [string[]]@(Read-BoundedTrxFailedTests -ZipPath $tz)
+                    $trxDetails = @(Read-BoundedTrxFailedTests -ZipPath $tz -IncludeDetails)
+                    $jobFailedTests = [string[]]@($trxDetails | ForEach-Object { [string]$_.test })
                     $trxOk = $true
-                    foreach ($tn in $jobFailedTests) { $failedTests.Add($tn); $allSignatures.Add("test:$tn") }
+                    foreach ($td in $trxDetails) {
+                        $tn = [string]$td.test
+                        $failedTests.Add($tn); $allSignatures.Add("test:$tn")
+                        if ($failedTestDetails.Count -lt 25) {
+                            $failedTestDetails.Add([ordered]@{
+                                job = [string]$job.name; test = $tn
+                                message = [string]$td.message; stack_trace = [string]$td.stack_trace; stdout_tail = [string]$td.stdout_tail
+                            })
+                        }
+                    }
                 }
             } catch { $trxOk = $false; $jobFailedTests = [string[]]@() }
             finally { Remove-Item -LiteralPath $tz -Force -ErrorAction SilentlyContinue }
@@ -254,6 +265,7 @@ Write-Bundle ([ordered]@{
     error_hash = (Get-NormalizedErrorHash -Signatures @($allSignatures)); has_build_error = $hasBuildError
     version_bump_only = ($failedJobs.Count -eq 1 -and $failedJobs[0].name -eq 'Check Version Bump On Release Branches')
     failed_jobs = $failedJobs.ToArray(); failed_tests = @($failedTests | Select-Object -Unique)
+    failed_test_details = $failedTestDetails.ToArray()
     binlogs = $stagedBinlogs.ToArray(); partial_binlog_legs = $partialLegs.ToArray()
 })
 exit 0

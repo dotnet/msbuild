@@ -348,10 +348,12 @@ function Copy-BoundedStream {
 function Read-BoundedTrxFailedTests {
     [CmdletBinding()] param(
         [Parameter(Mandatory)][string]$ZipPath, [int]$MaxEntries = 2048,
-        [long]$MaxSingleTrxBytes = 62914560, [long]$MaxTotalUncompressedBytes = 536870912
+        [long]$MaxSingleTrxBytes = 62914560, [long]$MaxTotalUncompressedBytes = 536870912,
+        [switch]$IncludeDetails, [int]$MaxDetailEntries = 20
     )
     [void](Test-SafeZipBounds -ZipPath $ZipPath -MaxEntries $MaxEntries -MaxUncompressedBytes $MaxTotalUncompressedBytes)
     $found = [System.Collections.Generic.HashSet[string]]::new()
+    $details = [System.Collections.Generic.List[object]]::new()
     $settings = [System.Xml.XmlReaderSettings]@{ DtdProcessing = 'Prohibit'; XmlResolver = $null; MaxCharactersInDocument = $MaxSingleTrxBytes; MaxCharactersFromEntities = 0 }
     $zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
     try {
@@ -366,13 +368,39 @@ function Read-BoundedTrxFailedTests {
                     while ($reader.Read()) {
                         if ($reader.NodeType -eq [System.Xml.XmlNodeType]::Element -and $reader.LocalName -eq 'UnitTestResult' -and $reader.GetAttribute('outcome') -eq 'Failed') {
                             $tn = [string]$reader.GetAttribute('testName')
-                            if (-not [string]::IsNullOrWhiteSpace($tn)) { [void]$found.Add($tn) }
+                            if ([string]::IsNullOrWhiteSpace($tn)) { continue }
+                            $added = $found.Add($tn)
+                            if ($IncludeDetails -and $added -and $details.Count -lt $MaxDetailEntries) {
+                                $msg = ''; $stack = ''; $stdout = ''
+                                if (-not $reader.IsEmptyElement) {
+                                    $sub = $reader.ReadSubtree()
+                                    try {
+                                        $cur = ''
+                                        while ($sub.Read()) {
+                                            if ($sub.NodeType -eq [System.Xml.XmlNodeType]::Element) {
+                                                $cur = if ($sub.IsEmptyElement) { '' } else { $sub.LocalName }
+                                            } elseif ($sub.NodeType -eq [System.Xml.XmlNodeType]::EndElement) {
+                                                $cur = ''
+                                            } elseif ($sub.NodeType -in @([System.Xml.XmlNodeType]::Text, [System.Xml.XmlNodeType]::CDATA, [System.Xml.XmlNodeType]::SignificantWhitespace)) {
+                                                if ($cur -eq 'Message' -and $msg.Length -lt 1600) { $msg += $sub.Value }
+                                                elseif ($cur -eq 'StackTrace' -and $stack.Length -lt 2100) { $stack += $sub.Value }
+                                                elseif ($cur -eq 'StdOut' -and $stdout.Length -lt 4000) { $stdout += $sub.Value }
+                                            }
+                                        }
+                                    } finally { $sub.Dispose() }
+                                }
+                                if ($msg.Length -gt 1500) { $msg = $msg.Substring(0, 1500) + '...' }
+                                if ($stack.Length -gt 2000) { $stack = $stack.Substring(0, 2000) + '...' }
+                                if ($stdout.Length -gt 1000) { $stdout = '...' + $stdout.Substring($stdout.Length - 1000) }
+                                $details.Add([ordered]@{ test = $tn; message = $msg; stack_trace = $stack; stdout_tail = $stdout })
+                            }
                         }
                     }
                 } finally { $reader.Dispose() }
             } finally { $stream.Dispose() }
         }
     } finally { $zip.Dispose() }
+    if ($IncludeDetails) { return $details.ToArray() }
     return @($found)
 }
 

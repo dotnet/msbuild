@@ -109,13 +109,15 @@ try {
             $za = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create)
             try {
                 $sw = New-Object System.IO.StreamWriter(($za.CreateEntry('results/sample.trx')).Open())
-                try { $sw.Write('<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results><UnitTestResult testName="NS.Pass" outcome="Passed" /><UnitTestResult testName="NS.Flaky" outcome="Failed" /></Results></TestRun>') }
+                try { $sw.Write('<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results><UnitTestResult testName="NS.Pass" outcome="Passed" /><UnitTestResult testName="NS.Flaky" outcome="Failed"><Output><ErrorInfo><Message>Expected true</Message><StackTrace>at NS.Flaky() line 42</StackTrace></ErrorInfo></Output></UnitTestResult></Results></TestRun>') }
                 finally { $sw.Dispose() }
             } finally { $za.Dispose() }
         } finally { $fs.Dispose() }
 
         $res = @(Read-BoundedTrxFailedTests -ZipPath $okZip)
         if ($res.Count -ne 1 -or $res[0] -ne 'NS.Flaky') { throw "Unexpected TRX result: $($res -join ',')" }
+        $det = @(Read-BoundedTrxFailedTests -ZipPath $okZip -IncludeDetails)
+        if ($det.Count -ne 1 -or $det[0].message -ne 'Expected true' -or $det[0].stack_trace -notmatch 'line 42') { throw 'Missing TRX assertion message/stack_trace details' }
         $threw = $false; try { Read-BoundedTrxFailedTests -ZipPath $okZip -MaxSingleTrxBytes 50 | Out-Null } catch { $threw = ($_.Exception.Message -match 'exceeds') }
         if (-not $threw) { throw 'Expected oversized TRX to be rejected' }
 
