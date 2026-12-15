@@ -656,60 +656,10 @@ internal static class CommunicationsUtilities
             => new(Architecture, NodeReuse, LowPriority, Administrator);
 
         internal HandshakeOptions ToHandshakeOptions()
-        {
-            // x86 has no architecture bit.
-            HandshakeOptions options = Architecture switch
-            {
-                TaskHostArchitecture.X64 => HandshakeOptions.X64,
-                TaskHostArchitecture.Arm64 => HandshakeOptions.Arm64,
-                _ => HandshakeOptions.None,
-            };
+            => HandshakeOptionsEncoding.Encode(Architecture, NodeReuse, LowPriority, Administrator, sidecarTaskHost: false);
 
-            if (NodeReuse)
-            {
-                options |= HandshakeOptions.NodeReuse;
-            }
-
-            if (LowPriority)
-            {
-                options |= HandshakeOptions.LowPriority;
-            }
-
-            if (Administrator)
-            {
-                options |= HandshakeOptions.Administrator;
-            }
-
-            return options;
-        }
-
-        internal ServerHandshakeOptions ToServerHandshakeOptions()
-        {
-            // x86 has no architecture bit.
-            ServerHandshakeOptions options = Architecture switch
-            {
-                TaskHostArchitecture.X64 => ServerHandshakeOptions.X64,
-                TaskHostArchitecture.Arm64 => ServerHandshakeOptions.Arm64,
-                _ => ServerHandshakeOptions.None,
-            };
-
-            if (NodeReuse)
-            {
-                options |= ServerHandshakeOptions.NodeReuse;
-            }
-
-            if (LowPriority)
-            {
-                options |= ServerHandshakeOptions.LowPriority;
-            }
-
-            if (Administrator)
-            {
-                options |= ServerHandshakeOptions.Administrator;
-            }
-
-            return options;
-        }
+        // Every server flag has the same value as the matching handshake flag.
+        internal ServerHandshakeOptions ToServerHandshakeOptions() => (ServerHandshakeOptions)ToHandshakeOptions();
 
         private static TaskHostArchitecture ParseArchitecture(string? architecture)
             => string.Equals(architecture, XMakeAttributes.MSBuildArchitectureValues.x86, StringComparison.OrdinalIgnoreCase) ? TaskHostArchitecture.X86 :

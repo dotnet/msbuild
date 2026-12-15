@@ -166,6 +166,52 @@ internal enum TaskHostArchitecture
 }
 
 /// <summary>
+/// Encodes process settings as handshake flags. Every handshake kind uses this method, so each
+/// setting maps to the same wire bit for worker nodes, servers, and task hosts.
+/// </summary>
+internal static class HandshakeOptionsEncoding
+{
+    internal static HandshakeOptions Encode(
+        TaskHostArchitecture architecture,
+        bool nodeReuse,
+        bool lowPriority,
+        bool administrator,
+        bool sidecarTaskHost)
+    {
+        // x86 has no architecture bit.
+        HandshakeOptions options = architecture switch
+        {
+            TaskHostArchitecture.Unspecified or TaskHostArchitecture.X86 => HandshakeOptions.None,
+            TaskHostArchitecture.X64 => HandshakeOptions.X64,
+            TaskHostArchitecture.Arm64 => HandshakeOptions.Arm64,
+            _ => Assumed.Unreachable<HandshakeOptions>("Unsupported architecture."),
+        };
+
+        if (nodeReuse)
+        {
+            options |= HandshakeOptions.NodeReuse;
+        }
+
+        if (lowPriority)
+        {
+            options |= HandshakeOptions.LowPriority;
+        }
+
+        if (administrator)
+        {
+            options |= HandshakeOptions.Administrator;
+        }
+
+        if (sidecarTaskHost)
+        {
+            options |= HandshakeOptions.SidecarTaskHost;
+        }
+
+        return options;
+    }
+}
+
+/// <summary>
 /// Task-host options before they are encoded as handshake flags.
 /// </summary>
 /// <remarks>
@@ -182,32 +228,8 @@ internal readonly record struct TaskHostHandshakeOptions(
     internal static TaskHostHandshakeOptions None => default;
 
     internal HandshakeOptions ToWireOptions()
-    {
-        HandshakeOptions options = Architecture switch
-        {
-            TaskHostArchitecture.Unspecified or TaskHostArchitecture.X86 => HandshakeOptions.None,
-            TaskHostArchitecture.X64 => HandshakeOptions.X64,
-            TaskHostArchitecture.Arm64 => HandshakeOptions.Arm64,
-            _ => Assumed.Unreachable<HandshakeOptions>("Unsupported task-host architecture."),
-        };
-
-        if (NodeReuse)
-        {
-            options |= HandshakeOptions.NodeReuse;
-        }
-
-        if (Administrator)
-        {
-            options |= HandshakeOptions.Administrator;
-        }
-
-        if (SidecarTaskHost)
-        {
-            options |= HandshakeOptions.SidecarTaskHost;
-        }
-
-        return options;
-    }
+        // Task hosts do not report launch priority in the handshake.
+        => HandshakeOptionsEncoding.Encode(Architecture, NodeReuse, lowPriority: false, Administrator, SidecarTaskHost);
 
     // Unspecified and x86 have the same wire identity and must share reusable hosts.
     public bool Equals(TaskHostHandshakeOptions other) => ToWireOptions() == other.ToWireOptions();
