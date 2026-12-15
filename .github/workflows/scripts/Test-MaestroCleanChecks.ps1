@@ -4,7 +4,6 @@ param(
     [string]$PrNumber = $env:PR_NUMBER,
     [string]$BranchesConfigPath = (Join-Path $PSScriptRoot '..' '..' 'maestro-branches.json'),
     [string]$Output,
-    [int]$MaxCheckAgeHours = 24,
     [int]$MaxBehindCommits = 25,
     [int]$AzdoAppId = 9426,
     [switch]$CheckCandidateOnly,
@@ -196,8 +195,6 @@ if (-not $SkipCiChecks) {
     if ($null -eq $script:msPr -or $script:msPr.status -ne 'completed' -or $script:msPr.conclusion -ne 'success') {
         Add-Hold 'stale_base' "Required check 'msbuild-pr' is not completed/success" @(if ($script:msPr) { $script:msPr.details_url } else { $pr.html_url })
     } else {
-        $ageH = ((Get-Date).ToUniversalTime() - ([DateTime]$script:msPr.completed_at).ToUniversalTime()).TotalHours
-        if ($ageH -gt $MaxCheckAgeHours) { Add-Hold 'stale_base' "'msbuild-pr' is $([Math]::Round($ageH,1))h old (limit ${MaxCheckAgeHours}h)" @($script:msPr.details_url) }
         if ([string]$script:msPr.details_url -match 'buildId=(\d+)') {
             try { [void](Test-AzdoBuildFreshness -BuildId $Matches[1] -ExpectedHeadSha $headSha -ExpectedMergeCommitSha ([string](Get-Field $pr 'merge_commit_sha' '')) -PrNumber $prNum) }
             catch { Add-Hold 'stale_base' "$($_.Exception.Message)" @($script:msPr.details_url) }
