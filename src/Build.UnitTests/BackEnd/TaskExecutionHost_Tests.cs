@@ -20,6 +20,7 @@ using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.Debugging;
+using Microsoft.Build.Shared.FileSystem;
 using Microsoft.Build.Utilities;
 using Shouldly;
 using Xunit;
@@ -1871,6 +1872,67 @@ namespace Microsoft.Build.UnitTests.BackEnd
                     "CustomTaskFactoryOutOfProcNotSupported",
                     factory.FactoryName,
                     nameof(AttributedFactoryTask)));
+        }
+
+        [Fact]
+        public void FindTaskCanLoadPreselectedRegistration()
+        {
+            const string taskName = nameof(TaskBuilderTestTask);
+            var targetContext = new TargetLoggingContext(
+                _loggingService,
+                new BuildEventContext(1, 1, BuildEventContext.InvalidProjectContextId, 1));
+            ProjectRootElement registryProject = ProjectRootElement.Create();
+            ProjectUsingTaskElement usingTask = registryProject.AddUsingTask(
+                taskName,
+                typeof(TaskBuilderTestTask).Assembly.Location,
+                assemblyName: null);
+            var selectedRegistry = new TaskRegistry(
+                ProjectCollection.GlobalProjectCollection.ProjectRootElementCache,
+                useLoadFreeResolution: true);
+            TaskRegistry.InitializeTaskRegistryFromUsingTaskElements(
+                targetContext,
+                [(usingTask, Directory.GetCurrentDirectory())],
+                selectedRegistry,
+                new Expander<ProjectPropertyInstance, ProjectItemInstance>(
+                    new PropertyDictionary<ProjectPropertyInstance>(),
+                    new ItemDictionary<ProjectItemInstance>(),
+                    FileSystems.Default,
+                    targetContext),
+                ExpanderOptions.ExpandPropertiesAndItems,
+                FileSystems.Default);
+            TaskRegistry.TaskRegistrationResolution selectedRegistration = selectedRegistry.ResolveTaskRegistration(
+                taskName,
+                taskProjectFile: null,
+                TaskHostParameters.Empty,
+                exactMatchRequired: false,
+                targetContext,
+                ElementLocation.Create("selected.proj", 1, 1),
+                isMultiThreadedBuild: false);
+            using var host = new TaskExecutionHost();
+            host.InitializeForTask(
+                this,
+                targetContext,
+                CreateTestProject(),
+                taskName,
+                ElementLocation.Create("selected.proj", 1, 1),
+                this,
+                false,
+                projectFile: "selected.proj",
+#if FEATURE_APPDOMAIN
+                null,
+#endif
+                null,
+                false,
+                CancellationToken.None,
+                TaskEnvironmentHelper.CreateForTest());
+
+            (_, TaskFactoryWrapper taskFactoryWrapper) = host.FindTask(
+                TaskHostParameters.Empty,
+                selectedRegistration,
+                selectedRegistry);
+
+            selectedRegistration.ResolvedUnambiguously.ShouldBeTrue();
+            taskFactoryWrapper.ShouldNotBeNull();
         }
 
         [MSBuildMultiThreadableTask]
