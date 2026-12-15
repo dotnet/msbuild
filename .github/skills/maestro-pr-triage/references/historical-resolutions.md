@@ -1,16 +1,14 @@
-# Historical Maestro PR Resolution Handbook (2019–2026)
+# Historical Maestro PR Resolution Handbook
 
-Distilled from an exhaustive audit of all **1,263** `dotnet-maestro[bot]` PRs created in `dotnet/msbuild` (1,117 dependency/codeflow PRs; 92 substantive-fix PRs; 267 servicing version-bump PRs; 173 closed-unmerged PRs).
+Curated failure resolution patterns and hold precedents for `dotnet-maestro[bot]` PRs in `dotnet/msbuild`.
 
 ---
 
 ## Failure Categories (A–I)
 
 ### Category A — Servicing `VersionPrefix` Bump Missing
-- **Symptoms:** `msbuild-pr (Check Version Bump On Release Branches)` fails with `eng/Versions.props(6,): error : Hello! I noticed that you're targeting one of our servicing branches. You need to increase the revision version number (the last part) of 'VersionPrefix' in eng/Versions.props.`
-- **Scope:** Applies **only** to branches where `.vsts-dotnet-ci.yml` defines `CheckVersionBumpOnReleaseBranches` AND `eng/Versions.props` has `<DotNetFinalVersionKind>release</DotNetFinalVersionKind>` (`vs17.14`, `vs18.0`, `vs18.9`). Does **not** apply to `vs18.10+` or `main`.
-- **Resolution:** Increment patch segment strictly above target branch tip while preserving inline `<DotNetFinalVersionKind>release</DotNetFinalVersionKind><!-- Keep next to VersionPrefix to create a conflict in forward-flow -->` byte-for-byte.
-- **Precedents:** `#15720`, `#15718`, `#15716`, `#15392`, `#15250`. Counter-examples: `#15489` (`vs18.12`, reverted unnecessary bump), `#13051` (`vs18.3` unreleased), `#12575` (`vs18.0` pre-GA).
+- Handled deterministically by the `bump` job in `maestro-pr-dispatcher.yml` (branches with `CheckVersionBumpOnReleaseBranches` in `.vsts-dotnet-ci.yml` and `<DotNetFinalVersionKind>release</DotNetFinalVersionKind>` in `eng/Versions.props`, e.g., `#15720`, `#15718`, `#15716`).
+- Never bump `vs18.10+`, `main`, or unreleased branches (counter-examples: `#15489`, `#13051`, `#12575`).
 
 ### Category B — SDK / `global.json` / `BootstrapSdkVersion` / Arcade Band Mismatch & NuGet Feeds
 - **Symptoms:** Stage 2 self-build fails with framework-not-found (`Microsoft.NETCore.App` version mismatch), `BootstrapSdkVersion` mismatch against `global.json`, or missing `.NET 12` runtime/ILLink packages (`NU1102`).
@@ -46,7 +44,7 @@ Distilled from an exhaustive audit of all **1,263** `dotnet-maestro[bot]` PRs cr
 
 ### Category H — Unrelated CI Infra / Runner Image / Flaky Tests
 - **Symptoms:**
-  - Known flaky unit test matching an open `[ActiveIssue]` or `flaky-test` issue (zero compile/restore errors) → Tier 1b single check-suite `rerequest` (never skip/mute tests!).
+  - Known flaky unit test matching an open `[ActiveIssue]` or `flaky-test` issue (zero compile/restore errors) → Tier 1 single check-suite `rerequest` (never skip/mute tests!).
   - Servicing branch fails on an OS/image change already fixed on `main` (e.g., Ubuntu 26.04 `libxml2` in `#15397` backported to `#15396`/`#15391`/`#15390`; decommissioned image swap in `#13278`/`#13277`/`#13227`/`#13226`) → Tier 2 cherry-pick of the verified merged `main` commit.
   - Novel platform test regression (`#15392` macOS `CanShutdownServerProcess`) → Tier 3 escalate.
 

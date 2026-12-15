@@ -1,61 +1,46 @@
 # Maestro PR Automation
 
-Automated hold/readiness triage, deterministic servicing maintenance, flaky CI retries, and read-only failure analysis for `dotnet-maestro[bot]` pull requests (`#15746`).
+Automated hold/readiness triage, deterministic servicing `VersionPrefix` bumps, flaky CI retries, and read-only failure diagnosis for `dotnet-maestro[bot]` pull requests (`#15746`).
 
-**Owners:** `@dotnet/kitten`  
-**Policy boundary:** Human maintainer approval is **always required**. Neither AI workflow has `contents: write` or `tools.edit` — AI code pushes and bot approvals do not exist in this design.
+**Owners:** `@dotnet/kitten` | **Policy:** Human approval is **always required**. Both AI workflows are strictly read-only (no `contents: write`, no `tools.edit`, no ledger, no `python3`, no `agentics-maintenance.yml`, no `case-catalog.jsonl`).
 
-For failure categories (`A`–`I`), hold patterns (`1`–`7`), and historical precedents from the 1,263-PR corpus, see [`.github/skills/maestro-pr-triage/references/historical-resolutions.md`](../skills/maestro-pr-triage/references/historical-resolutions.md). For the agent decision procedure and guardrails, see [`.github/skills/maestro-pr-triage/SKILL.md`](../skills/maestro-pr-triage/SKILL.md).
+See [`.github/skills/maestro-pr-triage/SKILL.md`](../skills/maestro-pr-triage/SKILL.md) for the agent playbook and [`.github/skills/maestro-pr-triage/references/historical-resolutions.md`](../skills/maestro-pr-triage/references/historical-resolutions.md) for failure categories (`A`–`I`) and hold patterns (`1`–`7`).
 
-## Architecture at a glance
+## Architecture
 
-```mermaid
-flowchart LR
-    CR["pull_request_target / check_run (msbuild-pr)<br/>workflow_run (Analyzer) / 6h fallback"] --> O["maestro-pr-dispatcher.yml (group: maestro-pr-sweep)"]
-    O --> T1["Job 1: tier1 (Zero LLM, env: maestro-fixer)<br/>• Non-CI hold gate + atomic --force-with-lease VersionPrefix bump<br/>• Known-flaky / infra 1x claimed rerequest + CI report"]
-    T1 --> D["Job 2: dispatch (needs: tier1)"]
-    D -->|green & mergeable| A["maestro-pr-advisor.agent.md<br/>(read-only, zero custom labels)"]
-    A -->|CLEAR| R["Silent status note<br/>(human approves)"]
-    A -->|HOLD| H["Proof-linked @dotnet/kitten comment<br/>(Test-MaestroAdvisorOutput.ps1 gate)"]
-    D -->|failure or merge conflict| F["maestro-pr-analyzer.agent.md<br/>(read-only + binlog-mcp + ledger)"]
-    F -->|suggest_fix / escalated| S["@dotnet/kitten diagnosis + diff<br/>(Test-MaestroAnalyzerOutput.ps1 gate)"]
-    F -->|rerequest_flaky| RR["dispatch: hold check -> 1x claimed rerequest<br/>-> report outcome (green -> Advisor)"]
-```
+`maestro-pr-dispatcher.yml` serializes work with job-level concurrency (`maestro-pr-sweep`, filtered to `darc-*` branches) across two privilege-split jobs:
+1. **`bump` (zero LLM, isolated `maestro-fixer` env):** Runs `Invoke-MaestroBump.ps1` to perform ONLY non-CI-gated servicing `VersionPrefix` bumps (`--force-with-lease`).
+2. **`sweep` (secret-free, `needs: bump`):** Runs `Invoke-MaestroSweep.ps1` for flaky reruns, post-bump reporting (from the Fixer commit diff), post-rerun reporting, and dispatching green PRs to **Advisor** (`CLEAR` / `HOLD`) or failing/conflicting PRs to **Analyzer** (`suggest_fix` / `rerequest_flaky` / `escalated` via `binlog-mcp`).
 
 ## Code organization
 
 | Path | Role |
 |---|---|
-| `.github/workflows/maestro-pr-dispatcher.yml` | Unified serialized orchestrator (`tier1` → `dispatch` under `maestro-pr-sweep`). Job `tier1` (isolated `maestro-fixer` env, zero LLM) handles non-CI-gated `VersionPrefix` bumps (`--force-with-lease`) and known-flaky reruns + reporting; job `dispatch` enforces Activity API provenance, live mergeability, caps, routes green PRs to Advisor and failing/conflicting PRs to Analyzer, executes 1× claimed agent flaky reruns, and reports completion. |
-| `.github/workflows/maestro-pr-advisor.agent.{md,lock.yml}` | Read-only Readiness & Hold Advisor (`gh-aw` v1.4.0). Runs `Test-MaestroCleanChecks.ps1` + LLM semantic hold checks; `Test-MaestroAdvisorOutput.ps1` enforces `MAESTRO_AUTOMATION_MODE != 'off'`, target PR binding, live SHA, and non-overridable deterministic `HOLD`s. |
-| `.github/workflows/maestro-pr-analyzer.agent.{md,lock.yml}` | Read-only Failure Analyzer (`gh-aw` v1.4.0). Checks out PR head under `pr-head/` (`data-only: true`), pre-exports `ledger.db` to `/tmp/gh-aw/maestro/ledger-state.json`, queries ZIP64-validated `.binlog`s via containerized `binlog-mcp`, and runs `Test-MaestroAnalyzerOutput.ps1` (strips ledger writes in shadow mode, enforces live SHA/`merge_commit_sha`/latest failing build). |
-| `.github/workflows/shared/maestro-copilot-auth.md` | Reuses `shared/pat_pool.md` (`copilot-pat-pool`, `COPILOT_PAT_0..9`), adding model overrides (`gpt-6.1-sol`), GPT-6 Responses wire API, synced `threat-detection.engine`, and `validate_copilot_pat` pre-job. |
-| `.github/workflows/shared/maestro-ledger.md` | Typed `maestro-resolutions` ledger (`tools.ledger`); weekly compaction generated in `.github/workflows/agentics-maintenance.yml`. |
-| `.github/maestro-branches.json` | Machine-readable companion to `documentation/release.md#maintained-branches` (active branches, `requiresVersionPrefixBump`, `allowedAutoDeps`). |
-| `.github/workflows/scripts/*.ps1`, `MaestroAutomationCommon.psm1` | Deterministic helpers (`Test-MaestroCleanChecks`, `Test-MaestroAdvisorOutput`, `Test-MaestroAnalyzerOutput`, `Test-MaestroPrEligible`, `Invoke-MaestroVersionBump`, `Test-MaestroFlakyFailure`, `Get-MaestroPrFailures`, `Find-MaestroPrecedents`). |
-| `.github/workflows/scripts/tests/MaestroAutomation.Tests.ps1` | Offline behavioral and PowerShell AST tests. |
+| `.github/workflows/maestro-pr-dispatcher.yml` | Privilege-split orchestrator (`bump` → `sweep`, job-level concurrency `maestro-pr-sweep`, `darc-*` filter). |
+| `.github/workflows/maestro-pr-advisor.agent.{md,lock.yml}` | Read-only Readiness & Hold Advisor (`gh-aw`, zero ledger/labels); gated by `Test-MaestroAgentOutput.ps1`. |
+| `.github/workflows/maestro-pr-analyzer.agent.{md,lock.yml}` | Read-only Failure Analyzer (`gh-aw`, `binlog-mcp`, zero ledger/python3); gated by `Test-MaestroAgentOutput.ps1`. |
+| `.github/workflows/shared/maestro-copilot-auth.md` | Shared `copilot-pat-pool` auth, model overrides, Responses wire API, and PAT validation. |
+| `.github/workflows/maestro-automation-tests.yml` | CI workflow running offline unit and AST tests for Maestro automation scripts. |
+| `.github/maestro-branches.json` | Active branches and allowed upstream deps (companion to `documentation/release.md#maintained-branches`). |
+| `.github/workflows/scripts/MaestroAutomationCommon.psm1` | Consolidated GitHub, AzDO, provenance, eligibility, comment, rerun, bounded ZIP/TRX, flaky, and bump helpers. |
+| `.github/workflows/scripts/Invoke-MaestroBump.ps1` | Job 1 `bump` driver: non-CI hold gate + atomic servicing `VersionPrefix` bump (`--force-with-lease`). |
+| `.github/workflows/scripts/Invoke-MaestroSweep.ps1` | Job 2 `sweep` driver: flaky reruns, Fixer-commit post-bump/post-rerun reporting, and agent dispatch. |
+| `.github/workflows/scripts/Test-MaestroCleanChecks.ps1` | Deterministic hold, branch/upstream allowlist, revert, file-allowlist, and AzDO freshness checks. |
+| `.github/workflows/scripts/Get-MaestroPrFailures.ps1` | Bounded ZIP64 `.binlog` download + streaming `.trx`/timeline/conflict extractor (`failures.json`). |
+| `.github/workflows/scripts/Test-MaestroAgentOutput.ps1` | Unified pre-publish validator for Advisor and Analyzer (kill switch, PR/SHA binding, deterministic holds). |
+| `.github/workflows/scripts/tests/MaestroAutomation.Tests.ps1` | Offline behavioral and PowerShell AST test suite. |
 
 ## Security & operational invariants
 
-- **Zero AI writes:** Both `.agent.md` workflows have `contents: read` only (no `tools.edit`, no `push-to-pull-request-branch`). Only the zero-LLM `tier1` job in `maestro-pr-dispatcher.yml` pushes 1-line `eng/Versions.props` bumps (`--force-with-lease`) when `msbuild-maestro-fixer` App credentials are configured.
-- **Server-audited provenance:** Validates `refs/heads/darc-*` via GitHub's Repository Activity API (unbroken chain from `branch_creation` to `head.sha`) rather than unsigned git commit metadata.
-- **Fail-closed bounds & TOCTOU guards:** Bounded ZIP64 `.binlog` and streaming `XmlReader` `.trx` parsing (60 MB per TRX, 512 MB total); pre-analysis `failures.json.head_sha == expected_head_sha` and pre-publish live eligibility/SHA validation; durable `status: "claimed"` comment persisted before `POST /check-suites/{id}/rerequest`.
-- **Per-SHA deduplication without custom labels:** Uses collapsed structured JSON comments (`hide-older-comments: true`). Automatically invalidates `incoming_pr` holds once referenced PRs close, `lockdown` holds once ruleset `233430` is lifted, and `stale_base` holds once a newer `msbuild-pr` completes; `recent_revert` holds stay deduplicated.
-- **Kill switch & shadow mode:** Set repo variable `MAESTRO_AUTOMATION_MODE=off` to halt all workflows immediately (checked in Dispatcher, Tier 1, Advisor, and Analyzer pre-activation + pre-publish), or `shadow` to stage comments without posting. Fork runs stay staged unless `fork_test_mode=true` is explicitly dispatched on a fork.
+- **Privilege split & zero AI writes:** Only the zero-LLM `bump` job (`maestro-fixer` env) can push 1-line `eng/Versions.props` bumps; `sweep`, Advisor, and Analyzer are secret-free / `contents: read`.
+- **Audited provenance & TOCTOU guards:** Validates `refs/heads/darc-*` via GitHub's Repository Activity API, bounds ZIP64/`.trx` parsing, verifies live SHA/`merge_commit_sha` before publishing, and persists a `status: "claimed"` comment before `POST /check-suites/{id}/rerequest`.
+- **Per-SHA deduplication & controls:** Uses collapsed structured JSON comments (`hide-older-comments: true`, zero custom labels), auto-invalidating resolved holds. Set repo variable `MAESTRO_AUTOMATION_MODE=off` to halt immediately or `shadow` to stage without posting; forks stay staged unless `fork_test_mode=true`.
 
-## Required setup
+## Setup & verification
 
-- **Immediate (zero extra secrets):** Dispatcher, Advisor, Analyzer (`binlog-mcp` + `maestro-resolutions` ledger), and Tier 1 flaky reruns work out of the box using the existing `copilot-pat-pool` environment (`COPILOT_PAT_0..9`).
-- **Optional (enables live Tier 1 servicing `VersionPrefix` pushes; safe dry-run until configured):**
-  1. Create `msbuild-maestro-fixer` GitHub App (`Contents: Read & write`, `Pull requests: Read-only`, `Metadata: Read-only`).
-  2. Create protected environment `maestro-fixer` (`main` branch only) with secret `MAESTRO_FIXER_APP_PRIVATE_KEY` and repo variable `MAESTRO_FIXER_APP_CLIENT_ID`.
-  3. Add a `refs/heads/darc-*` push-restriction ruleset bypassing `dotnet-maestro`, `msbuild-maestro-fixer`, and `@dotnet/kitten`.
-
-## Verification & follow-up
+- **Works out of the box** with existing `copilot-pat-pool` (`COPILOT_PAT_0..9`). For live `bump` pushes, configure the `msbuild-maestro-fixer` GitHub App (`Contents: Read & write`, `Pull requests/Metadata: Read-only`), protected `maestro-fixer` env (`main` only) with `MAESTRO_FIXER_APP_PRIVATE_KEY` + repo var `MAESTRO_FIXER_APP_CLIENT_ID`, and a `refs/heads/darc-*` push ruleset.
 
 ```powershell
 pwsh -NoProfile -File .github/workflows/scripts/tests/MaestroAutomation.Tests.ps1
 gh aw compile --strict .github/workflows/maestro-pr-advisor.agent.md .github/workflows/maestro-pr-analyzer.agent.md
 ```
-
-- **Follow-up (Stage 3):** Weekly history curator (`maestro-history-curator.agent.md`) to compare recorded verdicts/suggestions against maintainer merges/overrides and open ≤1 PR/week refining `.github/skills/maestro-pr-triage/`.
