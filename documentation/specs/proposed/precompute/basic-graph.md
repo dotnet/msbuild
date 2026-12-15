@@ -65,10 +65,8 @@ In particular, `$(MSBuildLastTaskResult)` cannot be consumed after a compute-pha
 If the task is annotated to run in the precompute phase, it is executed immediately with ordinary MSBuild behavior, including its `<Output />` elements.
 
 If the task is marked to run in the compute phase, first the task must resolve to an `AssemblyTaskFactory` registration without loading the task assembly.
-Exact registrations use normal registration precedence.
-A partial task-name match is supported only when exactly one compatible registration exists; otherwise precompute fails with an ambiguity error.
+That load-free selection is implemented as described in [Precompute](../../../precompute.md#task-registration).
 Custom and inline task factories are unsupported.
-This supports the most common scenario where a task is registered with an assembly and can be resolved without ambiguity.
 
 Assembly loading, task-type validation, and parameter validation will be done when the compute node is executed.
 
