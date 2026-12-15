@@ -40,7 +40,6 @@ namespace Microsoft.Build.Execution
     /// UseLoadFreeResolution indicates that the registry should pick the appropriate registration without
     /// loading the factory and/or inspecting the task type. This is important for precompute scenarios where the
     /// task may not exist during precompute and thus we cannot inspect it.
-    /// All TaskRegistries must have UseLoadFreeResolution set to the same value when composed together (i.e. from the Toolset).
     /// </remarks>
     /// <example>
     /// &lt;UsingTask TaskName="Microsoft.Build.Tasks.Csc"                     ==> look for the "Csc" task in the
@@ -196,7 +195,21 @@ namespace Microsoft.Build.Execution
 
         internal bool IsLoaded => RootElementCache != null;
 
-        internal bool UseLoadFreeResolution => _useLoadFreeResolution;
+        internal bool UseLoadFreeResolution
+        {
+            get => _useLoadFreeResolution;
+            set
+            {
+                if (_useLoadFreeResolution == value)
+                {
+                    return;
+                }
+
+                _useLoadFreeResolution = value;
+                _cachedTaskResolutionsWithExactMatch.Clear();
+                _cachedTaskResolutionsWithFuzzyMatch.Clear();
+            }
+        }
 
         internal readonly struct TaskRegistrationResolution
         {
@@ -374,8 +387,29 @@ namespace Microsoft.Build.Execution
             TargetLoggingContext targetLoggingContext,
             ElementLocation elementLocation,
             bool isMultiThreadedBuild)
+            => ResolveTaskRegistration(
+                taskName,
+                taskProjectFile,
+                taskIdentityParameters,
+                exactMatchRequired,
+                targetLoggingContext,
+                elementLocation,
+                isMultiThreadedBuild,
+                _useLoadFreeResolution);
+
+        [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Factory validation is used only by the factory-validated registry mode.")]
+        private TaskRegistrationResolution ResolveTaskRegistration(
+            string taskName,
+            string taskProjectFile,
+            in TaskHostParameters taskIdentityParameters,
+            bool exactMatchRequired,
+            TargetLoggingContext targetLoggingContext,
+            ElementLocation elementLocation,
+            bool isMultiThreadedBuild,
+            bool useLoadFreeResolution)
         {
             RegisteredTaskIdentity taskIdentity = new(taskName, taskIdentityParameters);
+            bool useResolutionCache = useLoadFreeResolution == _useLoadFreeResolution;
 
             // Project-level override tasks are keyed by task name (unqualified).
             // Because Foo.Bar and Baz.Bar are both valid, they are stored
@@ -400,9 +434,8 @@ namespace Microsoft.Build.Execution
             if (_toolset != null)
             {
                 TaskRegistry toolsetRegistry = _toolset.GetOverrideTaskRegistry(targetLoggingContext, RootElementCache);
-                Assumed.Equal(_useLoadFreeResolution, toolsetRegistry._useLoadFreeResolution);
 
-                resolution = toolsetRegistry.ResolveTaskRegistration(taskName, taskProjectFile, taskIdentityParameters, exactMatchRequired, targetLoggingContext, elementLocation, isMultiThreadedBuild);
+                resolution = toolsetRegistry.ResolveTaskRegistration(taskName, taskProjectFile, taskIdentityParameters, exactMatchRequired, targetLoggingContext, elementLocation, isMultiThreadedBuild, useLoadFreeResolution);
             }
 
             // Try the current task registry
@@ -410,14 +443,14 @@ namespace Microsoft.Build.Execution
             {
                 if (exactMatchRequired)
                 {
-                    if (_cachedTaskResolutionsWithExactMatch.TryGetValue(taskIdentity, out TaskRegistrationResolution cachedResolution))
+                    if (useResolutionCache && _cachedTaskResolutionsWithExactMatch.TryGetValue(taskIdentity, out TaskRegistrationResolution cachedResolution))
                     {
                         return cachedResolution.FromCache();
                     }
                 }
                 else
                 {
-                    if (_cachedTaskResolutionsWithFuzzyMatch.TryGetValue(taskIdentity.Name, out ConcurrentDictionary<RegisteredTaskIdentity, TaskRegistrationResolution> cachedResolutions))
+                    if (useResolutionCache && _cachedTaskResolutionsWithFuzzyMatch.TryGetValue(taskIdentity.Name, out ConcurrentDictionary<RegisteredTaskIdentity, TaskRegistrationResolution> cachedResolutions))
                     {
                         // if we've looked up this exact one before, just grab it and return
                         if (cachedResolutions.TryGetValue(taskIdentity, out TaskRegistrationResolution cachedResolution))
@@ -426,7 +459,7 @@ namespace Microsoft.Build.Execution
                         }
 
                         // Load-free resolution cannot ask factories whether they support a fuzzy task-name match.
-                        if (!_useLoadFreeResolution)
+                        if (!useLoadFreeResolution)
                         {
                             // otherwise, check the "short list" of everything else included here to see if one of them matches
                             foreach (TaskRegistrationResolution candidate in cachedResolutions.Values)
@@ -451,7 +484,7 @@ namespace Microsoft.Build.Execution
 
                 IEnumerable<RegisteredTaskRecord> registrations = GetRelevantOrderedRegistrations(taskIdentity, exactMatchRequired);
 
-                if (_useLoadFreeResolution)
+                if (useLoadFreeResolution)
                 {
                     resolution = GetMatchingRegistrationLoadFree(taskName, registrations);
                 }
@@ -468,12 +501,11 @@ namespace Microsoft.Build.Execution
             if (resolution.IsNotFound && _toolset != null)
             {
                 TaskRegistry toolsetRegistry = _toolset.GetTaskRegistry(targetLoggingContext, RootElementCache);
-                Assumed.Equal(_useLoadFreeResolution, toolsetRegistry._useLoadFreeResolution);
 
-                resolution = toolsetRegistry.ResolveTaskRegistration(taskName, taskProjectFile, taskIdentityParameters, exactMatchRequired, targetLoggingContext, elementLocation, isMultiThreadedBuild);
+                resolution = toolsetRegistry.ResolveTaskRegistration(taskName, taskProjectFile, taskIdentityParameters, exactMatchRequired, targetLoggingContext, elementLocation, isMultiThreadedBuild, useLoadFreeResolution);
             }
 
-            if (!resolution.IsAmbiguous)
+            if (useResolutionCache && !resolution.IsAmbiguous)
             {
                 if (exactMatchRequired)
                 {

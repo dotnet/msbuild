@@ -7,6 +7,11 @@
         <target state="translated">Es wird versucht, den Buildvorgang abzubrechen...</target>
         <note />
       </trans-unit>
+      <trans-unit id="AmbiguousPrecomputeTaskRegistration">
+        <source>MSBPC0004: The compute-phase task "{0}" matches multiple UsingTask declarations: {1}. Use a fully qualified task name to select one declaration.</source>
+        <target state="new">MSBPC0004: The compute-phase task "{0}" matches multiple UsingTask declarations: {1}. Use a fully qualified task name to select one declaration.</target>
+        <note>{StrBegin="MSBPC0004: "}UE: {0} is the invoked task name. {1} is the list of matching registered task names.</note>
+      </trans-unit>
       <trans-unit id="AmbiguousTaskParameterError">
         <source>MSB4001: The "{0}" task has more than one parameter called "{1}".</source>
         <target state="translated">MSB4001: Die {0}-Aufgabe enthält mehrere Parameter mit dem Namen "{1}".</target>
@@ -451,6 +456,26 @@
         <note>{StrBegin="MSB4006: "}UE: This message is shown when the build engine detects a target referenced in a circular manner -- a project cannot
     request a target to build itself (perhaps via a chain of other targets).</note>
       </trans-unit>
+      <trans-unit id="ComputePhaseIntrinsicTaskUnsupported">
+        <source>MSBPC0009: The intrinsic task "{0}" is precompute-only and cannot use MSBuildPhase="Compute".</source>
+        <target state="new">MSBPC0009: The intrinsic task "{0}" is precompute-only and cannot use MSBuildPhase="Compute".</target>
+        <note>{StrBegin="MSBPC0009: "}UE: {0} is MSBuild or CallTarget.</note>
+      </trans-unit>
+      <trans-unit id="ComputeTargetOnErrorUnsupported">
+        <source>MSBPC0012: The target containing compute-phase task "{0}" cannot specify OnError.</source>
+        <target state="new">MSBPC0012: The target containing compute-phase task "{0}" cannot specify OnError.</target>
+        <note>{StrBegin="MSBPC0012: "}UE: {0} is the task name.</note>
+      </trans-unit>
+      <trans-unit id="ComputeTaskContinueOnErrorUnsupported">
+        <source>MSBPC0011: The compute-phase task "{0}" cannot specify ContinueOnError.</source>
+        <target state="new">MSBPC0011: The compute-phase task "{0}" cannot specify ContinueOnError.</target>
+        <note>{StrBegin="MSBPC0011: "}UE: {0} is the task name.</note>
+      </trans-unit>
+      <trans-unit id="ComputeTaskOutputsUnsupported">
+        <source>MSBPC0006: The compute-phase task "{0}" has Output elements. Compute-phase task outputs are not supported during initial graph construction.</source>
+        <target state="new">MSBPC0006: The compute-phase task "{0}" has Output elements. Compute-phase task outputs are not supported during initial graph construction.</target>
+        <note>{StrBegin="MSBPC0006: "}UE: {0} is the task name.</note>
+      </trans-unit>
       <trans-unit id="CoordinatorFailedToConnect">
         <source>Failed to connect to the build coordinator. The build will proceed without node coordination.</source>
         <target state="translated">Verbindung mit dem Buildkoordinator konnte nicht hergestellt werden. Der Build wird ohne Knotenkoordination fortgesetzt.</target>
@@ -637,6 +662,11 @@
         <target state="new">MSBPC0008: The {0} path "{1}" on target "{2}" could not be normalized. {3}</target>
         <note>{StrBegin="MSBPC0008: "}UE: {0} is "input" or "output". {1} is the evaluated path. {2} is the target name. {3} is the path exception message.</note>
       </trans-unit>
+      <trans-unit id="InvalidPrecomputePhase">
+        <source>MSBPC0001: The task "{0}" has phase "{1}". The supported phases are "Precompute" and "Compute".</source>
+        <target state="new">MSBPC0001: The task "{0}" has phase "{1}". The supported phases are "Precompute" and "Compute".</target>
+        <note>{StrBegin="MSBPC0001: "}UE: {0} is the task name. {1} is the invalid evaluated MSBuildPhase or DefaultPhase value.</note>
+      </trans-unit>
       <trans-unit id="InvalidVersionFormat">
         <source>Version string was not in a correct format.</source>
         <target state="translated">Die Versionszeichenfolge liegt nicht im richtigen Format vor.</target>
@@ -688,6 +718,11 @@
         <source>Metaproject "{0}" generated.</source>
         <target state="translated">Das Metaprojekt "{0}" wurde generiert.</target>
         <note />
+      </trans-unit>
+      <trans-unit id="MissingPrecomputePhase">
+        <source>MSBPC0002: The task "{0}" does not specify MSBuildPhase and its selected UsingTask declaration does not specify DefaultPhase.</source>
+        <target state="new">MSBPC0002: The task "{0}" does not specify MSBuildPhase and its selected UsingTask declaration does not specify DefaultPhase.</target>
+        <note>{StrBegin="MSBPC0002: "}UE: {0} is the task name.</note>
       </trans-unit>
       <trans-unit id="MultiThreadedStrictModeAlreadyActive">
         <source>MSB4289: Another multi-threaded strict build is already active in this process. Finish it before starting another build, use a separate process, or set MSBUILDDISABLEFEATURESFROMVERSION=18.12 before starting the process to disable strict checks.</source>
@@ -823,6 +858,21 @@
         <source>Created an override using task: {0} at {1}</source>
         <target state="translated">Außerkraftsetzung mit Task erstellt: {0} bei {1}</target>
         <note />
+      </trans-unit>
+      <trans-unit id="PrecomputeDuplicateOutput">
+        <source>MSBPC0007: The output "{0}" is produced by both "{1}" and "{2}". Each output must have exactly one producer.</source>
+        <target state="new">MSBPC0007: The output "{0}" is produced by both "{1}" and "{2}". Each output must have exactly one producer.</target>
+        <note>{StrBegin="MSBPC0007: "}UE: {0} is a normalized output path. {1} and {2} identify the producing target batches.</note>
+      </trans-unit>
+      <trans-unit id="PrecomputeRequiresSingleNode">
+        <source>MSBPC0010: Precompute graph construction currently requires BuildParameters.MaxNodeCount to be 1 and DisableInProcNode to be false so the build runs on the in-proc node.</source>
+        <target state="new">MSBPC0010: Precompute graph construction currently requires BuildParameters.MaxNodeCount to be 1 and DisableInProcNode to be false so the build runs on the in-proc node.</target>
+        <note>{StrBegin="MSBPC0010: "}UE: This error is shown when the internal precompute request path is configured to use multiple nodes or disables the in-process node.</note>
+      </trans-unit>
+      <trans-unit id="PrecomputeTaskRegistrationNotFound">
+        <source>MSBPC0003: The compute-phase task "{0}" could not be matched to a UsingTask declaration without loading a task assembly.</source>
+        <target state="new">MSBPC0003: The compute-phase task "{0}" could not be matched to a UsingTask declaration without loading a task assembly.</target>
+        <note>{StrBegin="MSBPC0003: "}UE: {0} is the task name.</note>
       </trans-unit>
       <trans-unit id="ProjectCacheEndBuild">
         <source>Shutting down project cache plugin.</source>
@@ -1301,6 +1351,11 @@ Fehler: {3}</target>
         <source>Logging type {0} is not understood by {1}.</source>
         <target state="translated">Der Protokollierungstyp {0} wird von {1} nicht erkannt.</target>
         <note />
+      </trans-unit>
+      <trans-unit id="UnsupportedPrecomputeTaskFactory">
+        <source>MSBPC0005: The compute-phase task "{0}" uses task factory "{1}". Initial precompute graph construction supports only AssemblyTaskFactory tasks.</source>
+        <target state="new">MSBPC0005: The compute-phase task "{0}" uses task factory "{1}". Initial precompute graph construction supports only AssemblyTaskFactory tasks.</target>
+        <note>{StrBegin="MSBPC0005: "}UE: {0} is the task name. {1} is the selected task factory.</note>
       </trans-unit>
       <trans-unit id="UsingInputCaches">
         <source>Using input build results caches: {0}</source>

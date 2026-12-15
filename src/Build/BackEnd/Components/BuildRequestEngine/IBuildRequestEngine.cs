@@ -143,7 +143,8 @@ namespace Microsoft.Build.BackEnd
         /// The engine must be in the Idle state, and not already be initialized.
         /// </summary>
         /// <param name="loggingContext">The logging context for the node.</param>
-        void InitializeForBuild(NodeLoggingContext loggingContext);
+        /// <param name="precomputeGraphBuilder">The build-global graph builder, if precompute mode is enabled.</param>
+        void InitializeForBuild(NodeLoggingContext loggingContext, GraphBuilder precomputeGraphBuilder = null);
 
         /// <summary>
         /// Cleans up after a build but leaves the engine thread running.  Aborts

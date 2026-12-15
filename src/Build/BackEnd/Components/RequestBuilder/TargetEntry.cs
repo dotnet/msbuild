@@ -488,7 +488,22 @@ namespace Microsoft.Build.BackEnd
                         // UNDONE: (Refactor) Refactor TargetUpToDateChecker to take a logging context, not a logging service.
                         MSBuildEventSource.Log.TargetUpToDateStart();
                         TargetUpToDateChecker dependencyAnalyzer = new TargetUpToDateChecker(requestEntry.RequestConfiguration.Project, _target, targetLoggingContext.LoggingService, targetLoggingContext.BuildEventContext);
-                        DependencyAnalysisResult dependencyResult = dependencyAnalyzer.PerformDependencyAnalysis(bucket, _host.BuildParameters.Question, out changedTargetInputs, out upToDateTargetInputs);
+                        HashSet<AbsolutePath> precomputeInputs = null;
+                        HashSet<AbsolutePath> precomputeOutputs = null;
+                        DependencyAnalysisResult dependencyResult;
+                        if (!requestEntry.IsPrecompute)
+                        {
+                            dependencyResult = dependencyAnalyzer.PerformDependencyAnalysis(bucket, _host.BuildParameters.Question, out changedTargetInputs, out upToDateTargetInputs);
+                        }
+                        else
+                        {
+                            precomputeInputs = [];
+                            precomputeOutputs = [];
+                            dependencyResult = dependencyAnalyzer.CalculateDependencies(bucket, precomputeInputs, precomputeOutputs);
+                            changedTargetInputs = null;
+                            upToDateTargetInputs = null;
+                        }
+
                         MSBuildEventSource.Log.TargetUpToDateStop((int)dependencyResult);
 
                         switch (dependencyResult)
@@ -500,7 +515,7 @@ namespace Microsoft.Build.BackEnd
                                 anyBucketUpToDate |= dependencyResult == DependencyAnalysisResult.SkipUpToDate;
                                 anyBucketOutOfDate |= dependencyResult != DependencyAnalysisResult.SkipUpToDate;
 
-                                if (dependencyResult != DependencyAnalysisResult.SkipUpToDate && _host.BuildParameters.Question && !string.IsNullOrEmpty(_target.Inputs) && !string.IsNullOrEmpty(_target.Outputs))
+                                if (!requestEntry.IsPrecompute && dependencyResult != DependencyAnalysisResult.SkipUpToDate && _host.BuildParameters.Question && !string.IsNullOrEmpty(_target.Inputs) && !string.IsNullOrEmpty(_target.Outputs))
                                 {
                                     targetSuccess = false;
                                     aggregateResult = aggregateResult.AggregateResult(new WorkUnitResult(WorkUnitResultCode.Canceled, WorkUnitActionCode.Stop, null));
@@ -543,7 +558,7 @@ namespace Microsoft.Build.BackEnd
                                 }
 
                                 // We either have some work to do or at least we need to infer outputs from inputs.
-                                WorkUnitResult bucketResult = await ProcessBucket(taskBuilder, targetLoggingContext, GetTaskExecutionMode(dependencyResult), lookupForInference, lookupForExecution);
+                                WorkUnitResult bucketResult = await ProcessBucket(taskBuilder, targetLoggingContext, GetTaskExecutionMode(dependencyResult), lookupForInference, lookupForExecution, precomputeInputs, precomputeOutputs, i);
 
                                 // Now aggregate the result with the existing known results.  There are four rules, assuming the target was not
                                 // skipped due to being up-to-date:
@@ -837,45 +852,79 @@ namespace Microsoft.Build.BackEnd
         /// <returns>
         /// The result of the tasks, based on the last task which ran.
         /// </returns>
-        private async ValueTask<WorkUnitResult> ProcessBucket(ITaskBuilder taskBuilder, TargetLoggingContext targetLoggingContext, TaskExecutionMode mode, Lookup lookupForInference, Lookup lookupForExecution)
+        private async ValueTask<WorkUnitResult> ProcessBucket(
+            ITaskBuilder taskBuilder,
+            TargetLoggingContext targetLoggingContext,
+            TaskExecutionMode mode,
+            Lookup lookupForInference,
+            Lookup lookupForExecution,
+            HashSet<AbsolutePath> precomputeInputs,
+            HashSet<AbsolutePath> precomputeOutputs,
+            int targetBatchIndex)
         {
             WorkUnitResultCode aggregatedTaskResult = WorkUnitResultCode.Success;
             WorkUnitActionCode finalActionCode = WorkUnitActionCode.Continue;
             WorkUnitResult lastResult = new WorkUnitResult(WorkUnitResultCode.Success, WorkUnitActionCode.Continue, null);
+            bool nodeStarted = false;
+            bool nodeSucceeded = false;
 
-            int currentTask = 0;
-
-            // Walk through all of the tasks and execute them in order.
-            for (; (currentTask < _target.Children.Count) && !_cancellationToken.IsCancellationRequested; ++currentTask)
+            try
             {
-                ProjectTargetInstanceChild targetChildInstance = _target.Children[currentTask];
-
-                // Execute the task.
-                lastResult = await taskBuilder.ExecuteTask(targetLoggingContext, _requestEntry, _targetBuilderCallback, targetChildInstance, mode, lookupForInference, lookupForExecution, _cancellationToken);
-
-                if (lastResult.ResultCode == WorkUnitResultCode.Failed)
+                if (_requestEntry.IsPrecompute)
                 {
-                    aggregatedTaskResult = WorkUnitResultCode.Failed;
-                }
-                else if (lastResult.ResultCode == WorkUnitResultCode.Success && aggregatedTaskResult != WorkUnitResultCode.Failed)
-                {
-                    aggregatedTaskResult = WorkUnitResultCode.Success;
+                    _requestEntry.PrecomputeGraphRequestBuilder.StartNode(
+                        Name,
+                        targetBatchIndex,
+                        _target.Location,
+                        _target.OnErrorChildren.Count > 0 ? _target.OnErrorChildren[0].Location : null,
+                        _requestEntry.ProjectRootDirectory,
+                        precomputeInputs.Select(path => path.Value),
+                        precomputeOutputs.Select(path => path.Value));
+                    nodeStarted = true;
                 }
 
-                if (lastResult.ActionCode == WorkUnitActionCode.Stop)
+                int currentTask = 0;
+
+                // Walk through all of the tasks and execute them in order.
+                for (; (currentTask < _target.Children.Count) && !_cancellationToken.IsCancellationRequested; ++currentTask)
+                {
+                    ProjectTargetInstanceChild targetChildInstance = _target.Children[currentTask];
+
+                    // Execute the task.
+                    lastResult = await taskBuilder.ExecuteTask(targetLoggingContext, _requestEntry, _targetBuilderCallback, targetChildInstance, mode, lookupForInference, lookupForExecution, _cancellationToken);
+
+                    if (lastResult.ResultCode == WorkUnitResultCode.Failed)
+                    {
+                        aggregatedTaskResult = WorkUnitResultCode.Failed;
+                    }
+                    else if (lastResult.ResultCode == WorkUnitResultCode.Success && aggregatedTaskResult != WorkUnitResultCode.Failed)
+                    {
+                        aggregatedTaskResult = WorkUnitResultCode.Success;
+                    }
+
+                    if (lastResult.ActionCode == WorkUnitActionCode.Stop)
+                    {
+                        finalActionCode = WorkUnitActionCode.Stop;
+                        break;
+                    }
+                }
+
+                if (_cancellationToken.IsCancellationRequested)
                 {
                     finalActionCode = WorkUnitActionCode.Stop;
-                    break;
+                    aggregatedTaskResult = WorkUnitResultCode.Canceled;
+                }
+
+                nodeSucceeded = aggregatedTaskResult is WorkUnitResultCode.Success or WorkUnitResultCode.Skipped;
+                return new WorkUnitResult(aggregatedTaskResult, finalActionCode, lastResult.Exception);
+            }
+            finally
+            {
+                if (nodeStarted)
+                {
+                    _requestEntry.PrecomputeGraphRequestBuilder.EndNode(nodeSucceeded);
                 }
             }
-
-            if (_cancellationToken.IsCancellationRequested)
-            {
-                aggregatedTaskResult = WorkUnitResultCode.Canceled;
-                finalActionCode = WorkUnitActionCode.Stop;
-            }
-
-            return new WorkUnitResult(aggregatedTaskResult, finalActionCode, lastResult.Exception);
         }
 
         /// <summary>

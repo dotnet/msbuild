@@ -115,18 +115,34 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private string _projectRootDirectory;
 
+        internal GraphRequestBuilder PrecomputeGraphRequestBuilder { get; }
+        internal bool IsPrecompute => PrecomputeGraphRequestBuilder is not null;
+
+        internal TaskRegistry TaskRegistry => RequestConfiguration.Project.TaskRegistry;
+
         /// <summary>
         /// Creates a build request entry from a build request.
         /// </summary>
         /// <param name="request">The originating build request.</param>
         /// <param name="requestConfiguration">The build request configuration.</param>
         /// <param name="taskEnvironment">Task environment information that would be passed to tasks executing for the build request.</param>
-        internal BuildRequestEntry(BuildRequest request, BuildRequestConfiguration requestConfiguration, TaskEnvironment taskEnvironment)
+        /// <param name="precomputeGraphBuilder">The node-global precompute graph builder, if precompute mode is enabled.</param>
+        internal BuildRequestEntry(BuildRequest request, BuildRequestConfiguration requestConfiguration, TaskEnvironment taskEnvironment, GraphBuilder precomputeGraphBuilder = null)
         {
             ArgumentNullException.ThrowIfNull(request);
             ArgumentNullException.ThrowIfNull(requestConfiguration);
             ArgumentNullException.ThrowIfNull(taskEnvironment);
             Assumed.Equal(requestConfiguration.ConfigurationId, request.ConfigurationId, "Configuration id mismatch");
+
+            if (requestConfiguration.Project is not null)
+            {
+                requestConfiguration.Project.TaskRegistry.UseLoadFreeResolution = precomputeGraphBuilder is not null;
+            }
+
+            if (precomputeGraphBuilder != null)
+            {
+                PrecomputeGraphRequestBuilder = new GraphRequestBuilder(precomputeGraphBuilder, new ConfigurationMetadata(requestConfiguration));
+            }
 
             GlobalLock = new LockType();
             Request = request;

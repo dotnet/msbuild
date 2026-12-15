@@ -411,6 +411,12 @@ namespace Microsoft.Build.Execution
         /// <returns>The build parameters.</returns>
         BuildParameters? IBuildComponentHost.BuildParameters => _buildParameters;
 
+        private Microsoft.Build.BackEnd.GraphBuilder? _precomputeGraphBuilder;
+        private Precompute.Graph? _precomputeGraph;
+
+        internal Microsoft.Build.BackEnd.GraphBuilder? PrecomputeGraphBuilder => _precomputeGraphBuilder;
+        internal Precompute.Graph? PrecomputeGraph => _precomputeGraph;
+
         /// <summary>
         /// Retrieves the LegacyThreadingData associated with a particular build manager
         /// </summary>
@@ -647,6 +653,15 @@ namespace Microsoft.Build.Execution
 
                 // Clone off the build parameters.
                 _buildParameters = parameters?.Clone() ?? new BuildParameters();
+
+                if (_buildParameters.Precompute && (_buildParameters.MaxNodeCount != 1 || _buildParameters.DisableInProcNode))
+                {
+                    throw new InvalidOperationException(ResourceUtilities.GetResourceString("PrecomputeRequiresSingleNode"));
+                }
+
+                _precomputeGraphBuilder = _buildParameters.Precompute ? new Microsoft.Build.BackEnd.GraphBuilder() : null;
+                _precomputeGraph = _precomputeGraphBuilder?.Graph;
+
                 bool strictMode = _buildParameters.MultiThreaded
                     && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_12);
                 var buildEntryDirectory = strictMode
@@ -1238,6 +1253,19 @@ namespace Microsoft.Build.Execution
                 Assumed.Zero(_buildSubmissions.Count, "All submissions not yet complete.");
                 Assumed.Zero(_activeNodes.Count, "All nodes not yet shut down.");
 
+                if (_precomputeGraphBuilder is not null)
+                {
+                    try
+                    {
+                        _precomputeGraphBuilder.Validate();
+                    }
+                    catch (InvalidProjectFileException e)
+                    {
+                        ((IBuildComponentHost)this).LoggingService.LogInvalidProjectFileError(BuildEventContext.Invalid, e);
+                        throw;
+                    }
+                }
+
                 if (_multiThreadedStrictModeScope is not null && _overallBuildSuccess)
                 {
                     // Normal node shutdown also cancels the execution token. Check otherwise-successful builds,
@@ -1444,6 +1472,7 @@ namespace Microsoft.Build.Execution
                     }
 
                     Reset();
+                    _precomputeGraphBuilder = null;
                     _buildManagerState = BuildManagerState.Idle;
 
                     MSBuildEventSource.Log.BuildStop();

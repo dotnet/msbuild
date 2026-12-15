@@ -120,6 +120,8 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private NodeLoggingContext _nodeLoggingContext;
 
+        private GraphBuilder _precomputeGraphBuilder;
+
         /// <summary>
         /// Flag indicating if we should trace.
         /// </summary>
@@ -214,14 +216,17 @@ namespace Microsoft.Build.BackEnd
         /// Prepares the build request engine to run a build.
         /// </summary>
         /// <param name="loggingContext">The logging context to use.</param>
+        /// <param name="precomputeGraphBuilder">The build-global graph builder, if precompute mode is enabled.</param>
         /// <remarks>
         /// Called by the Node.  Non-overlapping with other calls from the Node.</remarks>
-        public void InitializeForBuild(NodeLoggingContext loggingContext)
+        public void InitializeForBuild(NodeLoggingContext loggingContext, GraphBuilder precomputeGraphBuilder = null)
         {
             Assumed.NotNull(_componentHost, "BuildRequestEngine not initialized by component host.");
             Assumed.Equal(_status, BuildRequestEngineStatus.Uninitialized, $"Engine must be in the Uninitiailzed state, but is {_status}");
 
             _nodeLoggingContext = loggingContext;
+            _precomputeGraphBuilder = precomputeGraphBuilder;
+            Assumed.Equal(_componentHost.BuildParameters.Precompute, _precomputeGraphBuilder is not null);
 
             // Create a per-BuildRequestEngine telemetry collector via the provider.
             // Each BuildRequestEngine owns its collector — no cross-engine sharing, no singleton contention.
@@ -347,6 +352,7 @@ namespace Microsoft.Build.BackEnd
                 _unsubmittedRequests.Clear();
                 _unresolvedConfigurationsById.Clear();
                 _unresolvedConfigurationsByMetadata.Clear();
+                _precomputeGraphBuilder = null;
                 Strings.ClearCachedStrings();
 
                 ChangeStatus(BuildRequestEngineStatus.Uninitialized);
@@ -424,7 +430,7 @@ namespace Microsoft.Build.BackEnd
                             taskEnvironment = TaskEnvironment.Fallback;
                         }
 
-                        BuildRequestEntry entry = new BuildRequestEntry(request, config, taskEnvironment);
+                        BuildRequestEntry entry = new BuildRequestEntry(request, config, taskEnvironment, _precomputeGraphBuilder);
 
                         entry.OnStateChanged += BuildRequestEntry_StateChanged;
 

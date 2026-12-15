@@ -57,6 +57,8 @@ namespace Microsoft.Build.UnitTests.BackEnd
             private AutoResetEvent _continueEvent;
             private AutoResetEvent _cancelEvent;
 
+            public BuildRequestEntry Entry => _entry;
+
             public MockRequestBuilder()
             {
                 ThrowExceptionOnRequest = false;
@@ -499,6 +501,26 @@ namespace Microsoft.Build.UnitTests.BackEnd
         [Fact]
         public void TestShutdown()
         {
+        }
+
+        [Fact]
+        public void BuildManagerGraphBuilderIsPassedToRequestEntry()
+        {
+            _host.BuildParameters.Precompute = true;
+            var graphBuilder = new GraphBuilder();
+            BuildRequestData data = new("TestFile", new Dictionary<string, string>(), "TestToolsVersion", Array.Empty<string>(), null);
+            BuildRequestConfiguration config = new(1, data, "2.0");
+            _cache.AddConfiguration(config);
+            BuildRequest request = CreateNewBuildRequest(1, ["target"]);
+
+            _engine.InitializeForBuild(new NodeLoggingContext(_host.LoggingService, 0, false), graphBuilder);
+            _engine.SubmitBuildRequest(request);
+
+            WaitForEvent(_requestCompleteEvent, "RequestComplete");
+
+            BuildRequestEntry entry = ((MockRequestBuilder)_host.RequestBuilder).Entry;
+            Assert.NotNull(entry.PrecomputeGraphRequestBuilder);
+            Assert.Same(graphBuilder.Graph, entry.PrecomputeGraphRequestBuilder.Graph);
         }
 
         private BuildRequest CreateNewBuildRequest(int configurationId, string[] targets)

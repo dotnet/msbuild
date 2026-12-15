@@ -516,7 +516,7 @@ namespace Microsoft.Build.BackEnd
                 throw exception;
             }
 
-            _buildRequestEngine.InitializeForBuild(_loggingContext);
+            _buildRequestEngine.InitializeForBuild(_loggingContext, (_componentHost as BuildManager)?.PrecomputeGraphBuilder);
         }
 
         /// <summary>

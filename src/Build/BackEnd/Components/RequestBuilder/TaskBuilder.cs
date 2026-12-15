@@ -443,9 +443,98 @@ namespace Microsoft.Build.BackEnd
 
                 if (howToExecuteTask == TaskExecutionMode.ExecuteTaskAndGatherOutputs)
                 {
-                    // We need to find the task before logging the task started event so that the using task statement comes before the task started event
                     TaskHostParameters taskIdentityParameters = GatherTaskIdentityParameters(bucket.Expander);
-                    (TaskRequirements? requirements, TaskFactoryWrapper taskFactoryWrapper) = _taskExecutionHost.FindTask(taskIdentityParameters);
+                    TaskRegistry.TaskRegistrationResolution selectedRegistrationResolution = TaskRegistry.TaskRegistrationResolution.NotFound;
+                    TaskRegistry.RegisteredTaskRecord selectedRegistration = null;
+                    GraphRequestBuilder graphRequestBuilder = _buildRequestEntry.PrecomputeGraphRequestBuilder;
+                    if (_buildRequestEntry.IsPrecompute)
+                    {
+                        TaskRegistry taskRegistry = _buildRequestEntry.TaskRegistry;
+                        TaskRegistry.TaskRegistrationResolution registrationResolution = taskRegistry.ResolveTaskRegistration(
+                            _taskNode.Name,
+                            _projectFullPath,
+                            taskIdentityParameters,
+                            exactMatchRequired: false,
+                            _targetLoggingContext,
+                            _taskNode.Location,
+                            _componentHost.BuildParameters.MultiThreaded);
+                        if (registrationResolution.IsAmbiguous)
+                        {
+                            ProjectErrorUtilities.ThrowInvalidProject(
+                                _taskNode.Location,
+                                "AmbiguousPrecomputeTaskRegistration",
+                                _taskNode.Name,
+                                string.Join(", ", registrationResolution.AmbiguousRegisteredNames));
+                        }
+
+                        selectedRegistrationResolution = registrationResolution;
+                        selectedRegistration = registrationResolution.Record;
+
+                        TaskRegistry.IntrinsicTaskType intrinsicTaskType =
+                            selectedRegistration?.GetIntrinsicTaskType() ?? TaskRegistry.IntrinsicTaskType.None;
+                        bool isPrecomputeOnlyIntrinsic = intrinsicTaskType != TaskRegistry.IntrinsicTaskType.None;
+                        if (isPrecomputeOnlyIntrinsic)
+                        {
+                            selectedRegistrationResolution = TaskRegistry.TaskRegistrationResolution.NotFound;
+                            selectedRegistration = null;
+                        }
+
+                        string phase = bucket.Expander.ExpandIntoStringAndUnescape(_taskNode.MSBuildPhase, ExpanderOptions.ExpandAll, _taskNode.MSBuildPhaseLocation ?? _taskNode.Location);
+
+                        if (string.IsNullOrWhiteSpace(phase) && !isPrecomputeOnlyIntrinsic)
+                        {
+                            if (selectedRegistration == null)
+                            {
+                                ProjectErrorUtilities.ThrowInvalidProject(_taskNode.Location, "PrecomputeTaskRegistrationNotFound", _taskNode.Name);
+                            }
+
+                            phase = selectedRegistration.DefaultPhase;
+                            if (string.IsNullOrWhiteSpace(phase))
+                            {
+                                ProjectErrorUtilities.ThrowInvalidProject(_taskNode.Location, "MissingPrecomputePhase", _taskNode.Name);
+                            }
+                        }
+
+                        phase = phase?.Trim();
+                        bool isPrecomputePhase = string.Equals(phase, XMakeAttributes.TaskPhaseValues.precompute, StringComparison.OrdinalIgnoreCase);
+                        bool isComputePhase = string.Equals(phase, XMakeAttributes.TaskPhaseValues.compute, StringComparison.OrdinalIgnoreCase);
+                        if (isPrecomputeOnlyIntrinsic)
+                        {
+                            if (isComputePhase)
+                            {
+                                ProjectErrorUtilities.ThrowInvalidProject(_taskNode.MSBuildPhaseLocation ?? _taskNode.Location, "ComputePhaseIntrinsicTaskUnsupported", intrinsicTaskType);
+                            }
+
+                            if (phase?.Length > 0 && !isPrecomputePhase)
+                            {
+                                ProjectErrorUtilities.ThrowInvalidProject(_taskNode.MSBuildPhaseLocation ?? _taskNode.Location, "InvalidPrecomputePhase", _taskNode.Name, phase);
+                            }
+                        }
+                        else
+                        {
+                            if (!isPrecomputePhase && !isComputePhase)
+                            {
+                                ProjectErrorUtilities.ThrowInvalidProject(_taskNode.MSBuildPhaseLocation ?? selectedRegistration?.DefaultPhaseLocation ?? _taskNode.Location, "InvalidPrecomputePhase", _taskNode.Name, phase);
+                            }
+
+                            if (isComputePhase)
+                            {
+                                if (selectedRegistration == null)
+                                {
+                                    ProjectErrorUtilities.ThrowInvalidProject(_taskNode.Location, "PrecomputeTaskRegistrationNotFound", _taskNode.Name);
+                                }
+
+                                CaptureComputeTask(bucket, graphRequestBuilder, selectedRegistration);
+                                return new WorkUnitResult(WorkUnitResultCode.Success, WorkUnitActionCode.Continue, null);
+                            }
+                        }
+                    }
+
+                    // We need to find the task before logging the task started event so that the using task statement comes before the task started event
+                    (TaskRequirements? requirements, TaskFactoryWrapper taskFactoryWrapper) = _taskExecutionHost.FindTask(
+                        taskIdentityParameters,
+                        selectedRegistrationResolution,
+                        _buildRequestEntry.TaskRegistry);
                     string taskAssemblyLocation = taskFactoryWrapper?.TaskFactoryLoadedType?.Path;
                     IntrinsicTaskFactory intrinsicTaskFactory = taskFactoryWrapper?.TaskFactory as IntrinsicTaskFactory;
 
@@ -613,6 +702,39 @@ namespace Microsoft.Build.BackEnd
             }
 
             return TaskHostParameters.Empty;
+        }
+
+        private void CaptureComputeTask(ItemBucket bucket, GraphRequestBuilder graphRequestBuilder, TaskRegistry.RegisteredTaskRecord registration)
+        {
+            if (_taskNode.ContinueOnErrorLocation != null)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(_taskNode.ContinueOnErrorLocation, "ComputeTaskContinueOnErrorUnsupported", _taskNode.Name);
+            }
+
+            if (graphRequestBuilder.CurrentNode.OnErrorLocation != null)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(graphRequestBuilder.CurrentNode.OnErrorLocation, "ComputeTargetOnErrorUnsupported", _taskNode.Name);
+            }
+
+            if (!string.Equals(registration.TaskFactoryAttributeName, TaskRegistry.RegisteredTaskRecord.AssemblyTaskFactory, StringComparison.OrdinalIgnoreCase))
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(_taskNode.Location, "UnsupportedPrecomputeTaskFactory", _taskNode.Name, registration.TaskFactoryAttributeName);
+            }
+
+            if (_taskNode.Outputs.Count > 0)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(_taskNode.Location, "ComputeTaskOutputsUnsupported", _taskNode.Name);
+            }
+
+            var parameters = new Dictionary<string, Precompute.TaskParameter>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, (string, ElementLocation)> parameter in _taskNode.ParametersForBuild)
+            {
+                parameters.Add(parameter.Key, graphRequestBuilder.CaptureParameter(parameter.Value.Item1, bucket.Expander, parameter.Value.Item2));
+            }
+
+            AssemblyLoadInfo assemblyLoadInfo = registration.TaskFactoryAssemblyLoadInfo;
+            graphRequestBuilder.CurrentNode.Tasks.Add(new Precompute.TaskInvocation(_taskNode.Name, registration.RegisteredName, registration.TaskFactoryAttributeName, assemblyLoadInfo.AssemblyFile,
+                assemblyLoadInfo.AssemblyName, _taskNode.Location, parameters));
         }
 
 #if FEATURE_APARTMENT_STATE
@@ -882,7 +1004,23 @@ namespace Microsoft.Build.BackEnd
                     }
                     else if (taskExecutionHost.TaskInstance is CallTarget callTargetTask)
                     {
-                        taskResult = await callTargetTask.ExecuteInternal();
+                        NodeBuilder pausedNode = null;
+                        if (_buildRequestEntry.IsPrecompute && _buildRequestEntry.PrecomputeGraphRequestBuilder.CurrentNode != null)
+                        {
+                            pausedNode = _buildRequestEntry.PrecomputeGraphRequestBuilder.PauseNode();
+                        }
+
+                        try
+                        {
+                            taskResult = await callTargetTask.ExecuteInternal();
+                        }
+                        finally
+                        {
+                            if (pausedNode != null)
+                            {
+                                _buildRequestEntry.PrecomputeGraphRequestBuilder.ResumeNode(pausedNode);
+                            }
+                        }
                     }
                     else
                     {

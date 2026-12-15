@@ -9,7 +9,6 @@ using System.Linq;
 #endif
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Build.BackEnd.Logging;
@@ -445,27 +444,9 @@ namespace Microsoft.Build.Evaluation
                 StringHashingAlgorithm.Fnv1a32bitFast => FowlerNollVo1aHash.ComputeHash32Fast(toHash),
                 StringHashingAlgorithm.Fnv1a64bit => FowlerNollVo1aHash.ComputeHash64(toHash),
                 StringHashingAlgorithm.Fnv1a64bitFast => FowlerNollVo1aHash.ComputeHash64Fast(toHash),
-                StringHashingAlgorithm.Sha256 => CalculateSha256(toHash),
+                StringHashingAlgorithm.Sha256 => HashUtilities.ComputeSha256(toHash),
                 _ => throw new ArgumentOutOfRangeException(nameof(algo), algo, null)
             };
-
-        private static string CalculateSha256(string toHash)
-        {
-#if NET
-            Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
-            SHA256.HashData(Encoding.UTF8.GetBytes(toHash), hash);
-            return Convert.ToHexStringLower(hash);
-#else
-            using var sha = SHA256.Create();
-            var hashResult = new StringBuilder();
-            foreach (byte theByte in sha.ComputeHash(Encoding.UTF8.GetBytes(toHash)))
-            {
-                hashResult.Append(theByte.ToString("x2"));
-            }
-
-            return hashResult.ToString();
-#endif
-        }
 
         /// <summary>
         /// Returns true if a task host exists that can service the requested runtime and architecture
