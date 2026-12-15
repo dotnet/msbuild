@@ -1078,7 +1078,20 @@ namespace Microsoft.Build.Execution
                 get { return (_directMetadata == null) ? 0 : _directMetadata.Count; }
             }
 
-            private ImmutableDictionary<string, string> DirectMetadata
+            /// <summary>
+            /// Gets the item definitions which contribute metadata to this item.
+            /// </summary>
+            internal IEnumerable<ProjectItemDefinitionInstance> ItemDefinitions => _itemDefinitions ?? [];
+
+            /// <summary>
+            /// Gets the escaped path of the file which defined this item.
+            /// </summary>
+            internal string DefiningFileEscaped => _definingFileEscaped;
+
+            /// <summary>
+            /// Gets the metadata stored directly on this item, excluding item-definition metadata.
+            /// </summary>
+            internal ImmutableDictionary<string, string> DirectMetadata
             {
                 get
                 {

@@ -278,6 +278,41 @@ namespace Microsoft.Build.UnitTests.BackEnd
             Assert.Equal(BuildRequestEntryState.Waiting, entry.State);
         }
 
+        [Fact]
+        public void ConstructorCreatesRequestStateForSharedPrecomputeGraph()
+        {
+            BuildRequest request = CreateNewBuildRequest(1, Array.Empty<string>());
+            BuildRequestData data = new("foo", new Dictionary<string, string?>(), "foo", Array.Empty<string>(), null);
+            BuildRequestConfiguration config = new(1, data, "2.0");
+            var graphBuilder = new GraphBuilder();
+
+            BuildRequestEntry entry = new(request, config, CreateStubTaskEnvironment(), graphBuilder);
+
+            Assert.True(entry.IsPrecompute);
+            Assert.NotNull(entry.PrecomputeGraphRequestBuilder);
+            Assert.Same(graphBuilder.Graph, entry.PrecomputeGraphRequestBuilder.Graph);
+        }
+
+        [Fact]
+        public void PrecomputeRequestUsesProjectTaskRegistry()
+        {
+            BuildRequest request = CreateNewBuildRequest(1, Array.Empty<string>());
+            BuildRequestData data = new("foo", new Dictionary<string, string?>(), "foo", Array.Empty<string>(), null);
+            BuildRequestConfiguration config = new(1, data, "2.0")
+            {
+                Project = ProjectHelpers.CreateEmptyProjectInstance()
+            };
+
+            BuildRequestEntry ordinaryEntry = new(request, config, CreateStubTaskEnvironment());
+            BuildRequestEntry precomputeEntry = new(request, config, CreateStubTaskEnvironment(), new GraphBuilder());
+
+            Assert.False(ordinaryEntry.IsPrecompute);
+            Assert.True(precomputeEntry.IsPrecompute);
+            Assert.Same(config.Project.TaskRegistry, ordinaryEntry.TaskRegistry);
+            Assert.Same(config.Project.TaskRegistry, precomputeEntry.TaskRegistry);
+            Assert.True(precomputeEntry.TaskRegistry.UseLoadFreeResolution);
+        }
+
         private BuildRequest CreateNewBuildRequest(int configurationId, string[] targets)
         {
             return new BuildRequest(1 /* submissionId */, _nodeRequestId++, configurationId, targets, null, BuildEventContext.Invalid, null);

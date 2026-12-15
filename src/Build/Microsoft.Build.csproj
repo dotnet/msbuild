@@ -193,6 +193,7 @@
     <Compile Include="Logging\InProcessConsoleConfiguration.cs" />
     <Compile Include="Logging\TargetConsoleConfiguration.cs" />
     <Compile Include="Utilities\ImmutableCollectionsExtensions.cs" />
+    <Compile Include="Utilities\HashUtilities.cs" />
     <Compile Include="Utilities\NuGetFrameworkWrapper.cs" />
     <Compile Include="Utilities\NuGetFrameworkWrapper.Reflection.cs" Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'" />
     <Compile Include="Utilities\NuGetFrameworkWrapper.Direct.cs" Condition="'$(TargetFrameworkIdentifier)' != '.NETFramework'" />
@@ -263,6 +264,8 @@
     <Compile Include="BackEnd\Components\SdkResolution\SdkResultFactory.cs" />
     <Compile Include="BackEnd\Node\LoggingNodeConfiguration.cs" />
     <Compile Include="BackEnd\Shared\ConfigurationMetadata.cs" />
+    <Compile Include="BackEnd\Shared\GraphBuilder.cs" />
+    <Compile Include="BackEnd\Shared\GraphRequestBuilder.cs" />
     <Compile Include="Construction\ImplicitImportLocation.cs" />
     <Compile Include="Construction\ProjectSdkElement.cs" />
     <Compile Include="Definition\ProjectOptions.cs" />
@@ -517,6 +520,13 @@
     <Compile Include="Globbing\MSBuildGlob.cs" />
     <Compile Include="Globbing\IMSBuildGlob.cs" />
     <Compile Include="Globbing\Visitor\ParsedGlobCollector.cs" />
+    <Compile Include="Precompute\Configuration.cs" />
+    <Compile Include="Precompute\Graph.cs" />
+    <Compile Include="Precompute\Item.cs" />
+    <Compile Include="Precompute\ItemDefinition.cs" />
+    <Compile Include="Precompute\Node.cs" />
+    <Compile Include="Precompute\TaskParameter.cs" />
+    <Compile Include="Precompute\TaskInvocation.cs" />
     <!-- #### INSTANCE MODEL ### -->
     <Compile Include="Instance\IImmutableInstanceProvider.cs" />
     <Compile Include="Instance\ImmutableProjectCollections\ImmutableElementCollectionConverter.cs" />

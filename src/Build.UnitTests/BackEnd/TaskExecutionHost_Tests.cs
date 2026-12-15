@@ -20,7 +20,6 @@ using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.Debugging;
-using Microsoft.Build.Shared.FileSystem;
 using Microsoft.Build.Utilities;
 using Shouldly;
 using Xunit;
@@ -1878,29 +1877,17 @@ namespace Microsoft.Build.UnitTests.BackEnd
         public void FindTaskCanLoadPreselectedRegistration()
         {
             const string taskName = nameof(TaskBuilderTestTask);
+            using ProjectFromString selectedProjectSource = new(ObjectModelHelpers.CleanupFileContents($"""
+                <Project>
+                  <UsingTask TaskName="{taskName}" AssemblyFile="{typeof(TaskBuilderTestTask).Assembly.Location}" />
+                </Project>
+                """));
+            ProjectInstance selectedProject = selectedProjectSource.Project.CreateProjectInstance();
+            selectedProject.TaskRegistry.UseLoadFreeResolution = true;
             var targetContext = new TargetLoggingContext(
                 _loggingService,
                 new BuildEventContext(1, 1, BuildEventContext.InvalidProjectContextId, 1));
-            ProjectRootElement registryProject = ProjectRootElement.Create();
-            ProjectUsingTaskElement usingTask = registryProject.AddUsingTask(
-                taskName,
-                typeof(TaskBuilderTestTask).Assembly.Location,
-                assemblyName: null);
-            var selectedRegistry = new TaskRegistry(
-                ProjectCollection.GlobalProjectCollection.ProjectRootElementCache,
-                useLoadFreeResolution: true);
-            TaskRegistry.InitializeTaskRegistryFromUsingTaskElements(
-                targetContext,
-                [(usingTask, Directory.GetCurrentDirectory())],
-                selectedRegistry,
-                new Expander<ProjectPropertyInstance, ProjectItemInstance>(
-                    new PropertyDictionary<ProjectPropertyInstance>(),
-                    new ItemDictionary<ProjectItemInstance>(),
-                    FileSystems.Default,
-                    targetContext),
-                ExpanderOptions.ExpandPropertiesAndItems,
-                FileSystems.Default);
-            TaskRegistry.TaskRegistrationResolution selectedRegistration = selectedRegistry.ResolveTaskRegistration(
+            TaskRegistry.TaskRegistrationResolution selectedRegistration = selectedProject.TaskRegistry.ResolveTaskRegistration(
                 taskName,
                 taskProjectFile: null,
                 TaskHostParameters.Empty,
@@ -1929,7 +1916,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
             (_, TaskFactoryWrapper taskFactoryWrapper) = host.FindTask(
                 TaskHostParameters.Empty,
                 selectedRegistration,
-                selectedRegistry);
+                selectedProject.TaskRegistry);
 
             selectedRegistration.ResolvedUnambiguously.ShouldBeTrue();
             taskFactoryWrapper.ShouldNotBeNull();
@@ -2187,6 +2174,34 @@ namespace Microsoft.Build.UnitTests.BackEnd
             _parametersSetOnTask["ExecuteReturnParam"].ShouldBe(true);
             _parametersSetOnTask["EnumArrayParam"].ShouldBe(
                 new[] { TaskBuilderTestTask.TestTaskEnum.First, TaskBuilderTestTask.TestTaskEnum.Second });
+        }
+
+        [Fact]
+        public void MaterializedCapturedValuesUseTheExistingParameterBinder()
+        {
+            ElementLocation location = ElementLocation.Create("foo.proj");
+            var configuration = new Precompute.Configuration(0, "foo.proj", "Current", new Dictionary<string, string>(), []);
+            var directMetadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Kind"] = "Source" };
+            var graphItem = new Precompute.Item("captured.cs", "captured.cs", directMetadata, [], definingFileEscaped: null);
+            var boolExpansion = new IntermediateExpansion(location);
+            boolExpansion.AddLiteral("true");
+            var itemExpansion = new IntermediateExpansion(location);
+            itemExpansion.AddItemVector("@(Captured)", [new TaskItem("captured.cs", definingFileEscaped: null)]);
+            var parameters = new Dictionary<string, Precompute.TaskParameter>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["ExecuteReturnParam"] = new Precompute.TaskParameter(boolExpansion, location, _ => graphItem),
+                ["ItemArrayParam"] = new Precompute.TaskParameter(itemExpansion, location, _ => graphItem),
+            };
+
+            _host.SetTaskParameters(
+                parameters.Select(parameter => new KeyValuePair<string, (IntermediateExpansion, ElementLocation)>(
+                    parameter.Key,
+                    (parameter.Value.Materialize(configuration), parameter.Value.Location)))).ShouldBeTrue();
+
+            _parametersSetOnTask["ExecuteReturnParam"].ShouldBe(true);
+            ITaskItem capturedItem = ((ITaskItem[])_parametersSetOnTask["ItemArrayParam"]).ShouldHaveSingleItem();
+            capturedItem.ItemSpec.ShouldBe("captured.cs");
+            capturedItem.GetMetadata("Kind").ShouldBe("Source");
         }
 
         #endregion

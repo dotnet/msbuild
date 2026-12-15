@@ -78,6 +78,12 @@ namespace Microsoft.Build.Shared
             internal const string warnAndContinue = "WarnAndContinue";
         }
 
+        internal struct TaskPhaseValues
+        {
+            internal const string precompute = "Precompute";
+            internal const string compute = "Compute";
+        }
+
         internal struct MSBuildRuntimeValues
         {
             internal const string clr2 = "CLR2";
