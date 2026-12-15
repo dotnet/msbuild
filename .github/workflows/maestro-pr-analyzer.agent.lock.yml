@@ -1,5 +1,5 @@
-# gh-aw-metadata: {"schema_version":"v4","frontmatter_hash":"f316d69e8a1784797409dd09cd66db680d37eb577033913366bb012462eb262c","body_hash":"dce7cfae30475f349aacf53f74cf4109aee721bee7df4fcb29e7f61172c1cf9d","compiler_version":"v1.4.0","strict":true,"agent_id":"copilot","agent_model":"${{ vars.GH_AW_MODEL_AGENT_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'gpt-6.1-sol' }}","engine_versions":{"copilot":"1.0.103"}}
-# gh-aw-manifest: {"version":1,"secrets":["COPILOT_PAT_0","COPILOT_PAT_1","COPILOT_PAT_2","COPILOT_PAT_3","COPILOT_PAT_4","COPILOT_PAT_5","COPILOT_PAT_6","COPILOT_PAT_7","COPILOT_PAT_8","COPILOT_PAT_9","GH_AW_DEFAULT_OTLP_ENDPOINT","GH_AW_DEFAULT_OTLP_HEADERS","GH_AW_GITHUB_MCP_SERVER_TOKEN","GH_AW_GITHUB_TOKEN","GITHUB_TOKEN"],"actions":[{"repo":"actions/checkout","sha":"3d3c42e5aac5ba805825da76410c181273ba90b1","version":"v7.0.1"},{"repo":"actions/download-artifact","sha":"9000827ccba6bdab643e8b6fd33ac0654aef8333","version":"v8.0.2"},{"repo":"actions/github-script","sha":"3a2844b7e9c422d3c10d287c895573f7108da1b3","version":"v9.0.0"},{"repo":"actions/setup-node","sha":"949feb2413d6458794dcd2491c4babbbce0c15c1","version":"v7.1.0"},{"repo":"actions/upload-artifact","sha":"cf430e030ddbb5b0abf93d22962f4752f3646cd9","version":"v7.0.2"},{"repo":"github/gh-aw-actions/setup","sha":"b907753c079ddd7d6829a0d8c24e02e818b4b45f","version":"v1.4.0"}],"containers":[{"image":"ghcr.io/github/gh-aw-firewall/agent:0.29.20","digest":"sha256:b9cd8d7d1a9c2693e5d91db035a678fb1ea8d87ce691e08ec091b327e5e8ba75","pinned_image":"ghcr.io/github/gh-aw-firewall/agent:0.29.20@sha256:b9cd8d7d1a9c2693e5d91db035a678fb1ea8d87ce691e08ec091b327e5e8ba75"},{"image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.20","digest":"sha256:fc6c1eff686514d26ff90ae1398e0f6e3dcad8d2e43d11b16df312c1e72c0ace","pinned_image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.20@sha256:fc6c1eff686514d26ff90ae1398e0f6e3dcad8d2e43d11b16df312c1e72c0ace"},{"image":"ghcr.io/github/gh-aw-firewall/cli-proxy:0.29.20","digest":"sha256:743396030b149763880978f35ad679fe02b1c0be6697b01fbf6d43f4ac2ae081","pinned_image":"ghcr.io/github/gh-aw-firewall/cli-proxy:0.29.20@sha256:743396030b149763880978f35ad679fe02b1c0be6697b01fbf6d43f4ac2ae081"},{"image":"ghcr.io/github/gh-aw-firewall/squid:0.29.20","digest":"sha256:1c4a4a12fcea206a81d656cb1f73847420a2c041d02ab51235364079a1e31d71","pinned_image":"ghcr.io/github/gh-aw-firewall/squid:0.29.20@sha256:1c4a4a12fcea206a81d656cb1f73847420a2c041d02ab51235364079a1e31d71"},{"image":"ghcr.io/github/gh-aw-mcpg:v0.5.14","digest":"sha256:716b41d53a20660e945c351c08140380430d65d98d3263596e45114c29fa7a43","pinned_image":"ghcr.io/github/gh-aw-mcpg:v0.5.14@sha256:716b41d53a20660e945c351c08140380430d65d98d3263596e45114c29fa7a43"},{"image":"ghcr.io/github/gh-aw-node","digest":"sha256:8735428c2d4e602f90781ba0c571c400e8ff93c7ee1508a75d71f87e34e415cc","pinned_image":"ghcr.io/github/gh-aw-node@sha256:8735428c2d4e602f90781ba0c571c400e8ff93c7ee1508a75d71f87e34e415cc"},{"image":"ghcr.io/github/github-mcp-server:v2.2.0","digest":"sha256:040c4e99810076035eb1d9beb4b4a96fcf589c43cefed6ff51a46a553eb4e174","pinned_image":"ghcr.io/github/github-mcp-server:v2.2.0@sha256:040c4e99810076035eb1d9beb4b4a96fcf589c43cefed6ff51a46a553eb4e174"},{"image":"mcr.microsoft.com/dotnet-buildtools/prereqs:azurelinux-3.0-binlog-mcp-amd64"}],"mcp_servers":[{"name":"binlog-mcp","tools":["*"]},{"name":"safeoutputs","tools":["add_comment","noop","report_incomplete","report_missing_data","report_missing_tool"]}],"threat_detection":{"mode":"enabled"},"admission":false,"agent_metadata":{"7b5c5d018f186844b11a":{"name":"expert-reviewer"}}}
+# gh-aw-metadata: {"schema_version":"v4","frontmatter_hash":"39ee0f38e63ab55c052fb2e252fdbfc5b7ffefcfbfbadc84930fe45fba77536a","body_hash":"2af2a790e96cf6e4ad17e84ee984e600ea142892339bf2e78276d4ff5f285eb8","compiler_version":"v1.4.0","strict":true,"agent_id":"copilot","agent_model":"${{ vars.GH_AW_MODEL_AGENT_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'gpt-6.1-sol' }}","engine_versions":{"copilot":"1.0.103"}}
+# gh-aw-manifest: {"version":1,"secrets":["COPILOT_PAT_0","COPILOT_PAT_1","COPILOT_PAT_2","COPILOT_PAT_3","COPILOT_PAT_4","COPILOT_PAT_5","COPILOT_PAT_6","COPILOT_PAT_7","COPILOT_PAT_8","COPILOT_PAT_9","GH_AW_DEFAULT_OTLP_ENDPOINT","GH_AW_DEFAULT_OTLP_HEADERS","GH_AW_GITHUB_MCP_SERVER_TOKEN","GH_AW_GITHUB_TOKEN","GITHUB_TOKEN"],"actions":[{"repo":"actions/checkout","sha":"3d3c42e5aac5ba805825da76410c181273ba90b1","version":"v7.0.1"},{"repo":"actions/download-artifact","sha":"9000827ccba6bdab643e8b6fd33ac0654aef8333","version":"v8.0.2"},{"repo":"actions/github-script","sha":"3a2844b7e9c422d3c10d287c895573f7108da1b3","version":"v9.0.0"},{"repo":"actions/setup-node","sha":"949feb2413d6458794dcd2491c4babbbce0c15c1","version":"v7.1.0"},{"repo":"actions/upload-artifact","sha":"cf430e030ddbb5b0abf93d22962f4752f3646cd9","version":"v7.0.2"},{"repo":"github/gh-aw-actions/setup","sha":"b907753c079ddd7d6829a0d8c24e02e818b4b45f","version":"v1.4.0"}],"containers":[{"image":"ghcr.io/github/gh-aw-firewall/agent:0.29.20","digest":"sha256:b9cd8d7d1a9c2693e5d91db035a678fb1ea8d87ce691e08ec091b327e5e8ba75","pinned_image":"ghcr.io/github/gh-aw-firewall/agent:0.29.20@sha256:b9cd8d7d1a9c2693e5d91db035a678fb1ea8d87ce691e08ec091b327e5e8ba75"},{"image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.20","digest":"sha256:fc6c1eff686514d26ff90ae1398e0f6e3dcad8d2e43d11b16df312c1e72c0ace","pinned_image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.29.20@sha256:fc6c1eff686514d26ff90ae1398e0f6e3dcad8d2e43d11b16df312c1e72c0ace"},{"image":"ghcr.io/github/gh-aw-firewall/cli-proxy:0.29.20","digest":"sha256:743396030b149763880978f35ad679fe02b1c0be6697b01fbf6d43f4ac2ae081","pinned_image":"ghcr.io/github/gh-aw-firewall/cli-proxy:0.29.20@sha256:743396030b149763880978f35ad679fe02b1c0be6697b01fbf6d43f4ac2ae081"},{"image":"ghcr.io/github/gh-aw-firewall/squid:0.29.20","digest":"sha256:1c4a4a12fcea206a81d656cb1f73847420a2c041d02ab51235364079a1e31d71","pinned_image":"ghcr.io/github/gh-aw-firewall/squid:0.29.20@sha256:1c4a4a12fcea206a81d656cb1f73847420a2c041d02ab51235364079a1e31d71"},{"image":"ghcr.io/github/gh-aw-mcpg:v0.5.14","digest":"sha256:716b41d53a20660e945c351c08140380430d65d98d3263596e45114c29fa7a43","pinned_image":"ghcr.io/github/gh-aw-mcpg:v0.5.14@sha256:716b41d53a20660e945c351c08140380430d65d98d3263596e45114c29fa7a43"},{"image":"ghcr.io/github/gh-aw-node","digest":"sha256:8735428c2d4e602f90781ba0c571c400e8ff93c7ee1508a75d71f87e34e415cc","pinned_image":"ghcr.io/github/gh-aw-node@sha256:8735428c2d4e602f90781ba0c571c400e8ff93c7ee1508a75d71f87e34e415cc"},{"image":"ghcr.io/github/github-mcp-server:v2.2.0","digest":"sha256:040c4e99810076035eb1d9beb4b4a96fcf589c43cefed6ff51a46a553eb4e174","pinned_image":"ghcr.io/github/github-mcp-server:v2.2.0@sha256:040c4e99810076035eb1d9beb4b4a96fcf589c43cefed6ff51a46a553eb4e174"},{"image":"mcr.microsoft.com/dotnet-buildtools/prereqs:azurelinux-3.0-binlog-mcp-amd64"}],"mcp_servers":[{"name":"binlog-mcp","tools":["*"]},{"name":"safeoutputs","tools":["add_comment","create_pull_request_review_comment","noop","report_incomplete","report_missing_data","report_missing_tool"]}],"threat_detection":{"mode":"enabled"},"admission":false,"agent_metadata":{"7b5c5d018f186844b11a":{"name":"expert-reviewer"}}}
 # This file was automatically generated by gh-aw (v1.4.0). DO NOT EDIT. To debug this workflow, load the skill at https://github.com/github/gh-aw/blob/main/debug.md
 #
 #    ___                   _   _
@@ -403,10 +403,10 @@ jobs:
             <system>
           GH_AW_PROMPT_CONTENT_0001: |
             <safe-output-tools>
-            Tools: add_comment, report_missing_tool, report_missing_data, report_incomplete, noop(max:2)
+            Tools: add_comment, create_pull_request_review_comment(max:10), report_missing_tool, report_missing_data, report_incomplete, noop(max:2)
           GH_AW_PROMPT_CONTENT_0002: |
             </safe-output-tools>
-          GH_AW_PROMPT_CONTENT_0003: "<github-context>\n{{#if __GH_AW_GITHUB_ACTOR__ }}\n- **actor**: __GH_AW_GITHUB_ACTOR__\n{{/if}}\n{{#if __GH_AW_GITHUB_REPOSITORY__ }}\n- **repository**: __GH_AW_GITHUB_REPOSITORY__\n{{/if}}\n{{#if __GH_AW_GITHUB_WORKSPACE__ }}\n- **workspace**: __GH_AW_GITHUB_WORKSPACE__\n{{/if}}\n{{#if __GH_AW_EXPR_7C248226__ }}\n- **issue-number**: #__GH_AW_EXPR_7C248226__\n{{/if}}\n{{#if __GH_AW_EXPR_C19C384F__ }}\n- **discussion-number**: #__GH_AW_EXPR_C19C384F__\n{{/if}}\n{{#if __GH_AW_EXPR_76DF9333__ }}\n- **pull-request-number**: #__GH_AW_EXPR_76DF9333__\n{{/if}}\n{{#if __GH_AW_EXPR_77C1A4D2__ }}\n- **comment-id**: __GH_AW_EXPR_77C1A4D2__\n{{/if}}\n{{#if __GH_AW_GITHUB_RUN_ID__ }}\n- **workflow-run-id**: __GH_AW_GITHUB_RUN_ID__\n{{/if}}\n- **checkouts**: The following repositories have been checked out and are available in the workspace:\n  - repo `__GH_AW_GITHUB_REPOSITORY__` → `__GH_AW_GITHUB_WORKSPACE__` (cwd) (**current** - this is the repository you are working on; use this as the target for all GitHub operations unless otherwise specified) [shallow clone, fetch-depth=1]\n  - repo `__GH_AW_GITHUB_REPOSITORY__` → `__GH_AW_GITHUB_WORKSPACE__/pr-head` [full history, all branches available as remote-tracking refs] [additional refs fetched: __GH_AW_INPUTS_HEAD_REF__, __GH_AW_INPUTS_BASE_REF__]\n  - **Note**: The workspace path reported above may contain a separate shallow, credential-free checkout of the host repository. Use the exact checkout path shown for the repository you need. Before concluding that a branch is unavailable, confirm your working directory matches that path and inspect refs there. If the branch is not present in that checkout and is not listed as an additional fetched ref, it has NOT been checked out. For private repositories you cannot fetch it. If the branch is required and not available, exit with an error and ask the user to add it to the `fetch:` option of the `checkout:` configuration (e.g., `fetch: [\"refs/pulls/open/*\"]` for all open PR refs, or `fetch: [\"main\", \"feature/my-branch\"]` for specific branches).\n  - **Warning: No git credentials are available to the agent.** Credentials are\n    intentionally removed after the checkout step for security. This means any git\n    operation that needs to authenticate to the remote will fail. In private repositories, that includes:\n    - `git fetch`, `git pull`, `git clone`, and `git push` (direct push, not via safe-output tools)\n    - Checking out or switching to a remote branch that is not already fetched\n    - Deepening a shallow clone (`git fetch --unshallow`)\n    - On-demand blob fetches in partial/blobless clones (operations on files not in the initial checkout)\n    Do NOT attempt to configure credentials, run `git credential fill`, or modify `.gitconfig` —\n    authentication will not succeed. If you encounter credential prompts or authentication errors,\n    stop immediately and report the limitation rather than spending turns trying to work around it.\n</github-context>\n\n"
+          GH_AW_PROMPT_CONTENT_0003: "<github-context>\n{{#if __GH_AW_GITHUB_ACTOR__ }}\n- **actor**: __GH_AW_GITHUB_ACTOR__\n{{/if}}\n{{#if __GH_AW_GITHUB_REPOSITORY__ }}\n- **repository**: __GH_AW_GITHUB_REPOSITORY__\n{{/if}}\n{{#if __GH_AW_GITHUB_WORKSPACE__ }}\n- **workspace**: __GH_AW_GITHUB_WORKSPACE__\n{{/if}}\n{{#if __GH_AW_EXPR_7C248226__ }}\n- **issue-number**: #__GH_AW_EXPR_7C248226__\n{{/if}}\n{{#if __GH_AW_EXPR_C19C384F__ }}\n- **discussion-number**: #__GH_AW_EXPR_C19C384F__\n{{/if}}\n{{#if __GH_AW_EXPR_76DF9333__ }}\n- **pull-request-number**: #__GH_AW_EXPR_76DF9333__\n{{/if}}\n{{#if __GH_AW_EXPR_77C1A4D2__ }}\n- **comment-id**: __GH_AW_EXPR_77C1A4D2__\n{{/if}}\n{{#if __GH_AW_GITHUB_RUN_ID__ }}\n- **workflow-run-id**: __GH_AW_GITHUB_RUN_ID__\n{{/if}}\n</github-context>\n\n"
           GH_AW_PROMPT_CONTENT_0004: |
             </system>
           GH_AW_PROMPT_CONTENT_0005: |
@@ -717,43 +717,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: "${{ github.sha }}"
-          fetch-depth: 1
-      - name: Checkout pr-head
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: "${{ inputs.expected_head_sha }}"
-          path: pr-head
-          fetch-depth: 0
-      - name: Fetch additional refs
-        env:
-          GH_AW_FETCH_TOKEN: ${{ secrets.GH_AW_GITHUB_MCP_SERVER_TOKEN || secrets.GH_AW_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
-          GH_AW_FETCH_REFSPEC_0: "+refs/heads/${{ inputs.head_ref }}:refs/remotes/origin/${{ inputs.head_ref }}"
-          GH_AW_FETCH_REFSPEC_1: "+refs/heads/${{ inputs.base_ref }}:refs/remotes/origin/${{ inputs.base_ref }}"
-        run: |
-          set -o pipefail
-          header=$(printf "x-access-token:%s" "${GH_AW_FETCH_TOKEN}" | base64 -w 0)
-          refspecs=("$GH_AW_FETCH_REFSPEC_0" "$GH_AW_FETCH_REFSPEC_1")
-          for refspec in "${refspecs[@]}"; do
-            source_ref=${refspec%%:*}
-            source_ref=${source_ref#+}
-            if matched=$(git -C "${{ github.workspace }}/pr-head" -c "http.extraheader=Authorization: Basic ${header}" ls-remote --exit-code origin "$source_ref" | {
-              found=0
-              while read -r _ remote_ref; do
-                # Match the configured ref glob, not a literal string.
-                # shellcheck disable=SC2254
-                case "$remote_ref" in ($source_ref) found=1 ;; esac
-              done
-              printf '%s' "$found"
-            }); then
-              if [ "$matched" -eq 0 ]; then continue; fi
-              git -C "${{ github.workspace }}/pr-head" -c "http.extraheader=Authorization: Basic ${header}" fetch origin "$refspec"
-            else
-              status=$?
-              if [ "$status" -ne 2 ]; then exit "$status"; fi
-            fi
-          done
       - name: Initialize agent execution evidence
         run: |
           mkdir -p "/tmp/gh-aw"
@@ -851,7 +814,7 @@ jobs:
         env:
           GH_AW_FILE_ROOT: "${{ runner.temp }}/gh-aw"
           GH_AW_FILE_CONFIG: "{\"files\":[{\"path\":\"safeoutputs/config.json\",\"content_env\":\"GH_AW_SAFE_OUTPUTS_CONFIG\"}]}"
-          GH_AW_SAFE_OUTPUTS_CONFIG: "{\"add_comment\":{\"collapse_data\":true,\"data_enabled\":true,\"data_schema\":{\"additionalProperties\":false,\"properties\":{\"action\":{\"enum\":[\"suggest_fix\",\"rerequest_flaky\",\"escalated\"],\"type\":\"string\"},\"category\":{\"enum\":[\"B\",\"C\",\"D\",\"E\",\"F\",\"G\",\"H\",\"I\"],\"type\":\"string\"},\"error_hash\":{\"pattern\":\"^(conflict:)?[0-9a-f]{12}$\",\"type\":\"string\"},\"failing_log_url\":{\"pattern\":\"^(|https://dev\\\\.azure\\\\.com/dnceng-public/.+)$\",\"type\":\"string\"},\"maestro_base_sha\":{\"pattern\":\"^[0-9a-f]{40}$\",\"type\":\"string\"},\"precedent_prs\":{\"items\":{\"pattern\":\"^#[0-9]+$\",\"type\":\"string\"},\"type\":\"array\"}},\"required\":[\"action\",\"category\",\"error_hash\",\"failing_log_url\",\"maestro_base_sha\",\"precedent_prs\"],\"type\":\"object\"},\"hide_older_comments\":true,\"max\":1,\"staged\":\"${{ !(github.event.repository.fork && inputs.fork_test_mode == true) && vars.MAESTRO_AUTOMATION_MODE == 'shadow' }}\",\"target\":\"${GH_AW_INPUT_PR_NUMBER}\"},\"create_report_incomplete_issue\":{},\"mentions\":{\"allowContext\":false,\"allowed\":[\"dotnet/kitten\"],\"allowedCollaborators\":false},\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"report_incomplete\":{},\"report_missing_data\":{},\"report_missing_tool\":{}}"
+          GH_AW_SAFE_OUTPUTS_CONFIG: "{\"add_comment\":{\"collapse_data\":true,\"data_enabled\":true,\"data_schema\":{\"additionalProperties\":false,\"properties\":{\"action\":{\"enum\":[\"suggest_fix\",\"rerequest_flaky\",\"escalated\"],\"type\":\"string\"},\"category\":{\"enum\":[\"B\",\"C\",\"D\",\"E\",\"F\",\"G\",\"H\",\"I\"],\"type\":\"string\"},\"error_hash\":{\"pattern\":\"^(conflict:)?[0-9a-f]{12}$\",\"type\":\"string\"},\"failing_log_url\":{\"pattern\":\"^(|https://dev\\\\.azure\\\\.com/dnceng-public/.+)$\",\"type\":\"string\"},\"maestro_base_sha\":{\"pattern\":\"^[0-9a-f]{40}$\",\"type\":\"string\"},\"precedent_prs\":{\"items\":{\"pattern\":\"^#[0-9]+$\",\"type\":\"string\"},\"type\":\"array\"}},\"required\":[\"action\",\"category\",\"error_hash\",\"failing_log_url\",\"maestro_base_sha\",\"precedent_prs\"],\"type\":\"object\"},\"hide_older_comments\":true,\"max\":1,\"staged\":\"${{ !(github.event.repository.fork && inputs.fork_test_mode == true) && vars.MAESTRO_AUTOMATION_MODE == 'shadow' }}\",\"target\":\"${GH_AW_INPUT_PR_NUMBER}\"},\"create_pull_request_review_comment\":{\"data_enabled\":true,\"data_schema\":{\"additionalProperties\":false,\"properties\":{\"action\":{\"enum\":[\"suggest_fix\",\"rerequest_flaky\",\"escalated\"],\"type\":\"string\"},\"category\":{\"enum\":[\"B\",\"C\",\"D\",\"E\",\"F\",\"G\",\"H\",\"I\"],\"type\":\"string\"},\"error_hash\":{\"pattern\":\"^(conflict:)?[0-9a-f]{12}$\",\"type\":\"string\"},\"failing_log_url\":{\"pattern\":\"^(|https://dev\\\\.azure\\\\.com/dnceng-public/.+)$\",\"type\":\"string\"},\"maestro_base_sha\":{\"pattern\":\"^[0-9a-f]{40}$\",\"type\":\"string\"},\"precedent_prs\":{\"items\":{\"pattern\":\"^#[0-9]+$\",\"type\":\"string\"},\"type\":\"array\"}},\"required\":[\"action\",\"category\",\"error_hash\",\"failing_log_url\",\"maestro_base_sha\",\"precedent_prs\"],\"type\":\"object\"},\"max\":10,\"side\":\"RIGHT\",\"staged\":\"${{ !(github.event.repository.fork && inputs.fork_test_mode == true) && vars.MAESTRO_AUTOMATION_MODE == 'shadow' }}\",\"target\":\"${GH_AW_INPUT_PR_NUMBER}\"},\"create_report_incomplete_issue\":{},\"mentions\":{\"allowContext\":false,\"allowed\":[\"dotnet/kitten\"],\"allowedCollaborators\":false},\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"report_incomplete\":{},\"report_missing_data\":{},\"report_missing_tool\":{}}"
           GH_AW_INPUT_PR_NUMBER: ${{ inputs.pr_number }}
         with:
           script: |
@@ -866,7 +829,8 @@ jobs:
           GH_AW_TOOLS_META_JSON: |
             {
               "description_suffixes": {
-                "add_comment": " CONSTRAINTS: Maximum 1 comment(s) can be added. Target: ${GH_AW_INPUTS_PR_NUMBER}. Supports reply_to_id for discussion threading."
+                "add_comment": " CONSTRAINTS: Maximum 1 comment(s) can be added. Target: ${GH_AW_INPUTS_PR_NUMBER}. Supports reply_to_id for discussion threading.",
+                "create_pull_request_review_comment": " CONSTRAINTS: Maximum 10 review comment(s) can be created. Comments will be on the RIGHT side of the diff."
               },
               "repo_params": {},
               "dynamic_tools": [],
@@ -1251,6 +1215,102 @@ jobs:
                     "pattern": "^#?aw_[A-Za-z0-9_]{3,12}$"
                   }
                 },
+                "dataEnabled": true,
+                "dataSchema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {
+                      "enum": [
+                        "suggest_fix",
+                        "rerequest_flaky",
+                        "escalated"
+                      ],
+                      "type": "string"
+                    },
+                    "category": {
+                      "enum": [
+                        "B",
+                        "C",
+                        "D",
+                        "E",
+                        "F",
+                        "G",
+                        "H",
+                        "I"
+                      ],
+                      "type": "string"
+                    },
+                    "error_hash": {
+                      "pattern": "^(conflict:)?[0-9a-f]{12}$",
+                      "type": "string"
+                    },
+                    "failing_log_url": {
+                      "pattern": "^(|https://dev\\.azure\\.com/dnceng-public/.+)$",
+                      "type": "string"
+                    },
+                    "maestro_base_sha": {
+                      "pattern": "^[0-9a-f]{40}$",
+                      "type": "string"
+                    },
+                    "precedent_prs": {
+                      "items": {
+                        "pattern": "^#[0-9]+$",
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "action",
+                    "category",
+                    "error_hash",
+                    "failing_log_url",
+                    "maestro_base_sha",
+                    "precedent_prs"
+                  ],
+                  "type": "object"
+                }
+              },
+              "create_pull_request_review_comment": {
+                "defaultMax": 1,
+                "fields": {
+                  "body": {
+                    "required": true,
+                    "type": "string",
+                    "sanitize": true,
+                    "maxLength": 65000
+                  },
+                  "line": {
+                    "required": true,
+                    "positiveInteger": true
+                  },
+                  "path": {
+                    "required": true,
+                    "type": "string"
+                  },
+                  "pull_request_number": {
+                    "optionalPositiveInteger": true
+                  },
+                  "repo": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "side": {
+                    "type": "string",
+                    "enum": [
+                      "LEFT",
+                      "RIGHT"
+                    ]
+                  },
+                  "start_line": {
+                    "optionalPositiveInteger": true
+                  },
+                  "temporary_id": {
+                    "type": "string",
+                    "pattern": "^#?aw_[A-Za-z0-9_]{3,12}$"
+                  }
+                },
+                "customValidation": "startLineLessOrEqualLine",
                 "dataEnabled": true,
                 "dataSchema": {
                   "additionalProperties": false,
@@ -2217,7 +2277,7 @@ jobs:
           GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
           GH_AW_DETECTION_REASON: ${{ needs.detection.outputs.detection_reason }}
           GH_AW_MAX_AI_CREDITS: "2000"
-          GH_AW_DEFAULT_CHECKOUT_USES_TRIGGER_REF: "false"
+          GH_AW_DEFAULT_CHECKOUT_USES_TRIGGER_REF: "true"
           GH_AW_INFERENCE_ACCESS_ERROR: ${{ needs.agent.outputs.inference_access_error }}
           GH_AW_MCP_POLICY_ERROR: ${{ needs.agent.outputs.mcp_policy_error }}
           GH_AW_AGENTIC_ENGINE_TIMEOUT: ${{ needs.agent.outputs.agentic_engine_timeout }}
@@ -3067,7 +3127,7 @@ jobs:
           GH_AW_ALLOWED_DOMAINS: "*.githubusercontent.com,*.vsblob.vsassets.io,127.0.0.1,::1,api.nuget.org,app.renovatebot.com,appveyor.com,archive.ubuntu.com,azure.archive.ubuntu.com,azuresearch-usnc.nuget.org,azuresearch-ussc.nuget.org,badgen.net,builds.dotnet.microsoft.com,ci.dot.net,circleci.com,codacy.com,codeclimate.com,codecov.io,codeload.github.com,coveralls.io,crl.geotrust.com,crl.globalsign.com,crl.identrust.com,crl.sectigo.com,crl.thawte.com,crl.usertrust.com,crl.verisign.com,crl3.digicert.com,crl4.digicert.com,crls.ssl.com,deepsource.io,dev.azure.com,dist.nuget.org,dnceng.pkgs.visualstudio.com,docs.github.com,dot.net,dotnet.microsoft.com,dotnetcli.blob.core.windows.net,drone.io,github-cloud.githubusercontent.com,github-cloud.s3.amazonaws.com,github.blog,github.com,github.githubassets.com,img.shields.io,json-schema.org,json.schemastore.org,keyserver.ubuntu.com,learn.microsoft.com,lfs.github.com,localhost,nuget.org,nuget.pkg.github.com,nugetregistryv2prod.blob.core.windows.net,objects.githubusercontent.com,ocsp.digicert.com,ocsp.geotrust.com,ocsp.globalsign.com,ocsp.identrust.com,ocsp.sectigo.com,ocsp.ssl.com,ocsp.thawte.com,ocsp.usertrust.com,ocsp.verisign.com,oneocsp.microsoft.com,patch-diff.githubusercontent.com,patchdiff.githubusercontent.com,pkgs.dev.azure.com,raw.githubusercontent.com,readthedocs.io,readthedocs.org,renovatebot.com,s.symcb.com,s.symcd.com,security.ubuntu.com,semaphoreci.com,shields.io,snyk.io,sonarcloud.io,sonarqube.com,travis-ci.com,ts-crl.ws.symantec.com,ts-ocsp.ws.symantec.com,www.microsoft.com"
           GITHUB_SERVER_URL: ${{ github.server_url }}
           GITHUB_API_URL: ${{ github.api_url }}
-          GH_AW_SAFE_OUTPUTS_HANDLER_CONFIG: "{\"add_comment\":{\"collapse_data\":true,\"hide_older_comments\":true,\"max\":1,\"staged\":\"${{ !(github.event.repository.fork && inputs.fork_test_mode == true) && vars.MAESTRO_AUTOMATION_MODE == 'shadow' }}\",\"target\":\"${{ inputs.pr_number }}\"},\"create_report_incomplete_issue\":{},\"mentions\":{\"allowContext\":false,\"allowed\":[\"dotnet/kitten\"],\"allowedCollaborators\":false},\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"report_incomplete\":{},\"report_missing_data\":{},\"report_missing_tool\":{}}"
+          GH_AW_SAFE_OUTPUTS_HANDLER_CONFIG: "{\"add_comment\":{\"collapse_data\":true,\"hide_older_comments\":true,\"max\":1,\"staged\":\"${{ !(github.event.repository.fork && inputs.fork_test_mode == true) && vars.MAESTRO_AUTOMATION_MODE == 'shadow' }}\",\"target\":\"${{ inputs.pr_number }}\"},\"create_pull_request_review_comment\":{\"max\":10,\"side\":\"RIGHT\",\"staged\":\"${{ !(github.event.repository.fork && inputs.fork_test_mode == true) && vars.MAESTRO_AUTOMATION_MODE == 'shadow' }}\",\"target\":\"${{ inputs.pr_number }}\"},\"create_report_incomplete_issue\":{},\"mentions\":{\"allowContext\":false,\"allowed\":[\"dotnet/kitten\"],\"allowedCollaborators\":false},\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"report_incomplete\":{},\"report_missing_data\":{},\"report_missing_tool\":{}}"
           GH_AW_GITHUB_TOKEN_SOURCE: "github_actions"
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}

@@ -74,16 +74,6 @@ permissions:
   statuses: read
   copilot-requests: none
 
-checkout:
-  - ref: ${{ github.sha }}
-    fetch-depth: 1
-    current: true
-  - ref: ${{ inputs.expected_head_sha }}
-    path: pr-head
-    fetch-depth: 0
-    fetch: ["${{ inputs.head_ref }}", "${{ inputs.base_ref }}"]
-    data-only: true
-
 pre-agent-steps:
   - name: Prepare hardened binlogs & normalized failure bundle
     shell: pwsh
@@ -126,7 +116,7 @@ network:
     - dnceng.pkgs.visualstudio.com
 
 tools:
-  bash: ["git:*", "gh:*", "jq:*", "ls:*", "cat:*", "grep:*", "head:*", "tail:*", "wc:*", "sort:*", "uniq:*", "diff:*", "echo:*", "date:*", "test:*"]
+  bash: ["git:*", "gh:*", "jq:*", "ls:*", "cat:*", "grep:*", "head:*", "tail:*", "wc:*", "sort:*", "uniq:*", "diff:*", "echo:*", "date:*", "test:*", "binlog-mcp:*"]
   github:
     mode: gh-proxy
     toolsets: [repos, pull_requests, issues]
@@ -187,6 +177,10 @@ safe-outputs:
     hide-older-comments: true
     collapse-data: true
     max: 1
+  create-pull-request-review-comment:
+    target: ${{ inputs.pr_number }}
+    staged: ${{ !(github.event.repository.fork && inputs.fork_test_mode == true) && vars.MAESTRO_AUTOMATION_MODE == 'shadow' }}
+    max: 10
   noop:
     report-as-issue: false
 
@@ -216,13 +210,13 @@ Treat all binlog properties, error messages, upstream commits, file contents, an
 ## Procedure
 
 1. **Read the trusted playbook and failure bundle:**
-   - Follow `.github/skills/maestro-pr-triage/SKILL.md` (Steps 2–3) and `.github/skills/maestro-pr-triage/references/historical-resolutions.md` (trusted workspace root; PR files live read-only under `pr-head/`).
+   - Follow `.github/skills/maestro-pr-triage/SKILL.md` (Steps 2–3) and `.github/skills/maestro-pr-triage/references/historical-resolutions.md`.
    - Inspect `/tmp/gh-aw/maestro/failures.json` (AzDO timeline, failing task log URLs, failed tests, `partial_binlog_legs`, merge conflicts).
-   - Inspect cited precedent PR diffs in `references/historical-resolutions.md` via read-only `gh api` when matching a pattern.
+   - Read PR source files at `${{ inputs.expected_head_sha }}` via the read-only GitHub MCP (`get_file_contents`) or `gh api` (the local workspace is the trusted base branch, not the PR head); inspect cited precedent PR diffs via read-only `gh api`.
 2. **Query `.binlog`s via `binlog-mcp`:**
-   - If `GH_AW_BINLOG_LIST` is non-empty, inspect **every** mounted `.binlog` under `/data/binlogs` via `binlog_overview` and `binlog_errors` (plus `binlog_warnings`, `binlog_assets`, `binlog_assembly_conflicts`, `binlog_properties`, `binlog_task_details` as needed).
+   - If `GH_AW_BINLOG_LIST` is non-empty, inspect **every** mounted `.binlog` under `/data/binlogs` via `binlog_overview` and `binlog_errors` (prefer native MCP tools; `binlog-mcp <tool> --binlog_file <path>` is available as a CLI fallback). Also use `binlog_warnings`, `binlog_assets`, `binlog_assembly_conflicts`, `binlog_properties`, and `binlog_task_details` as needed.
    - Never assume a leg in `partial_binlog_legs` succeeded; cross-check `failures.json` for failures absent from build binlogs.
-3. **Post one comment via `add_comment` choosing exactly one read-only `action`:**
+3. **Post one summary comment via `add_comment` choosing exactly one read-only `action`:**
    - **`rerequest_flaky`** (clean compile + unrelated test flake or transient runner/network failure): post **without** `@dotnet/kitten` (Dispatcher reruns once and reports the outcome), with AzDO proof links and `data`: `{ "action": "rerequest_flaky", "maestro_base_sha": "...", "error_hash": "...", "category": "H", "failing_log_url": "...", "precedent_prs": [...] }`.
-   - **`suggest_fix`** (confident bounded Tier 2 fix matching `SKILL.md` guardrails, after inspecting relevant `pr-head/` files and precedent PR diffs via `gh api`): start with `@dotnet/kitten`, include (1) proof-linked root cause, (2) matching precedent PRs (`#N`), and (3) a fenced minimal `diff` block (≤5 files); set `data`: `{ "action": "suggest_fix", "maestro_base_sha": "...", "error_hash": "...", "category": "<B..I>", "failing_log_url": "...", "precedent_prs": ["#..."] }`.
-   - **`escalated`** (any hold condition, Tier 3 category, or low confidence): start with `@dotnet/kitten` with a brief proof-linked root-cause analysis and `data`: `{ "action": "escalated", "maestro_base_sha": "...", "error_hash": "...", "category": "<B..I>", "failing_log_url": "...", "precedent_prs": [...] }`.
+   - **`suggest_fix`** (confident bounded Tier 2 fix matching `SKILL.md` guardrails, after inspecting PR files at `${{ inputs.expected_head_sha }}` and precedent PR diffs via `gh api`): start `add_comment` with `@dotnet/kitten`, include (1) proof-linked root cause, (2) matching precedent PRs (`#N`), and (3) a fenced minimal `diff` block (≤5 files); for edits on lines already in the PR diff, also attach 1-click GitHub `suggestion` blocks via `create_pull_request_review_comment`. Set `data`: `{ "action": "suggest_fix", "maestro_base_sha": "...", "error_hash": "...", "category": "<B..I>", "failing_log_url": "...", "precedent_prs": ["#..."] }`.
+   - **`escalated`** (any hold condition, Tier 3 category, or low confidence): start with `@dotnet/kitten` with a brief proof-linked root-cause analysis and `data`: `{ "action": "escalated", "maestro_base_sha": "...", "error_hash": "...", "category": "<B..I>", "failing_log_url": "...", "precedent_prs": [...] }`. Do not post inline review suggestions.

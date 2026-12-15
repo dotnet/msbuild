@@ -33,8 +33,16 @@ if ($AutomationMode -eq 'off') { throw "MAESTRO_AUTOMATION_MODE is off; aborting
 if (-not (Test-Path -LiteralPath $AgentOutputPath)) { throw "Agent output file not found at '$AgentOutputPath' (fail closed)" }
 
 $agentOut = Get-Content -LiteralPath $AgentOutputPath -Raw | ConvertFrom-Json
-$commentItems = @(Get-Field $agentOut 'items' @() | Where-Object { (Get-Field $_ 'type' '') -eq 'add_comment' })
-if ($commentItems.Count -eq 0) { Write-Output 'No add_comment output item present; nothing to validate.'; exit 0 }
+$allItems = @(Get-Field $agentOut 'items' @())
+$commentItems = @($allItems | Where-Object { (Get-Field $_ 'type' '') -eq 'add_comment' })
+$reviewCommentItems = @($allItems | Where-Object { (Get-Field $_ 'type' '') -eq 'create_pull_request_review_comment' })
+if ($commentItems.Count -eq 0) {
+    if ($reviewCommentItems.Count -gt 0) {
+        throw 'create_pull_request_review_comment items without a validated add_comment are rejected (fail closed)'
+    }
+    Write-Output 'No add_comment output item present; nothing to validate.'
+    exit 0
+}
 if ($commentItems.Count -gt 1) { throw "Expected at most 1 add_comment item, found $($commentItems.Count)" }
 
 $c = $commentItems[0]
@@ -75,6 +83,18 @@ if ($Kind -eq 'advisor') {
 # Analyzer validation
 if (-not [string]::IsNullOrWhiteSpace($itemNum) -and -not [string]::IsNullOrWhiteSpace($PrNumber) -and $itemNum -ne $PrNumber) {
     throw "add_comment target PR #$itemNum does not match dispatched PR #$PrNumber (fail closed)"
+}
+$action = [string](Get-Field $data 'action' '')
+if ($reviewCommentItems.Count -gt 0) {
+    if ($action -ne 'suggest_fix') {
+        throw "Inline review suggestions are only permitted when action is 'suggest_fix' (got '$action')"
+    }
+    foreach ($rc in $reviewCommentItems) {
+        $rcNum = [string](Get-Field $rc 'item_number' '')
+        if (-not [string]::IsNullOrWhiteSpace($rcNum) -and -not [string]::IsNullOrWhiteSpace($PrNumber) -and $rcNum -ne $PrNumber) {
+            throw "Review comment target PR #$rcNum does not match dispatched PR #$PrNumber (fail closed)"
+        }
+    }
 }
 $expectedBaseSha = if (-not [string]::IsNullOrWhiteSpace($MaestroBaseSha)) { $MaestroBaseSha } else { $ExpectedSha }
 $outBaseSha = [string](Get-Field $data 'maestro_base_sha' '')

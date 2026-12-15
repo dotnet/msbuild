@@ -18,8 +18,8 @@ See [`.github/skills/maestro-pr-triage/SKILL.md`](../skills/maestro-pr-triage/SK
 |---|---|
 | `.github/workflows/maestro-pr-dispatcher.yml` | Privilege-split orchestrator (`bump` → `sweep`, job-level concurrency `maestro-pr-sweep`, `darc-*` filter). |
 | `.github/workflows/maestro-pr-advisor.agent.{md,lock.yml}` | Read-only Readiness & Hold Advisor (`gh-aw`, zero ledger/labels); gated by `Test-MaestroAgentOutput.ps1`. |
-| `.github/workflows/maestro-pr-analyzer.agent.{md,lock.yml}` | Read-only Failure Analyzer (`gh-aw`, `binlog-mcp`, zero ledger/python3); gated by `Test-MaestroAgentOutput.ps1`. |
-| `.github/workflows/shared/maestro-copilot-auth.md` | Shared `copilot-pat-pool` auth, model overrides, Responses wire API, and PAT validation. |
+| `.github/workflows/maestro-pr-analyzer.agent.{md,lock.yml}` | Read-only Failure Analyzer (`gh-aw`, `binlog-mcp`, GitHub MCP reads, inline `suggestion` comments); gated by `Test-MaestroAgentOutput.ps1`. |
+| `.github/workflows/shared/maestro-copilot-auth.md` | Shared `copilot-pat-pool` auth, model overrides, Responses wire API, and per-PR concurrency. |
 | `.github/workflows/maestro-automation-tests.yml` | CI workflow running offline unit and AST tests for Maestro automation scripts. |
 | `.github/maestro-branches.json` | Active branches and allowed upstream deps (companion to `documentation/release.md#maintained-branches`). |
 | `.github/workflows/scripts/MaestroAutomationCommon.psm1` | Consolidated GitHub, AzDO, provenance, eligibility, comment, rerun, bounded ZIP/TRX, flaky, and bump helpers. |

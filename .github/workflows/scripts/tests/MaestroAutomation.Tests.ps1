@@ -153,15 +153,22 @@ try {
 
         $anAo = Join-Path $tmp 'an.json'
         $validUrl = 'https://dev.azure.com/dnceng-public/public/_build/results?buildId=1727076&view=logs'
-        @{ items = @(@{ type = 'add_comment'; body = 'ok'; data = @{ action = 'escalated'; maestro_base_sha = $sha; error_hash = 'abcdef012345'; category = 'H'; failing_log_url = $validUrl; precedent_prs = @() } }) } | ConvertTo-Json -Depth 6 | Set-Content $anAo
+        @{ items = @(
+            @{ type = 'add_comment'; body = 'ok'; data = @{ action = 'suggest_fix'; maestro_base_sha = $sha; error_hash = 'abcdef012345'; category = 'D'; failing_log_url = $validUrl; precedent_prs = @('#15643') } },
+            @{ type = 'create_pull_request_review_comment'; item_number = 15875; path = 'eng/Versions.props'; line = 10; body = "``````suggestion`n<Foo />`n``````" }
+        ) } | ConvertTo-Json -Depth 6 | Set-Content $anAo
         & $agentOutScript -Kind analyzer -ExpectedPrNumber '15875' -ExpectedSha $sha -MaestroBaseSha $sha -AgentOutputPath $anAo -SkipLiveGitHubChecks | Out-Null
+
+        $anOrphanRev = Join-Path $tmp 'an_orphan_rev.json'
+        @{ items = @(@{ type = 'create_pull_request_review_comment'; path = 'eng/Versions.props'; line = 10; body = 'orphan' }) } | ConvertTo-Json -Depth 6 | Set-Content $anOrphanRev
+        $orphanRev = $false; try { & $agentOutScript -Kind analyzer -ExpectedPrNumber '15875' -ExpectedSha $sha -MaestroBaseSha $sha -AgentOutputPath $anOrphanRev -SkipLiveGitHubChecks | Out-Null } catch { $orphanRev = $true }
 
         $anNoUrl = Join-Path $tmp 'an_nourl.json'
         @{ items = @(@{ type = 'add_comment'; body = 'ok'; data = @{ action = 'escalated'; maestro_base_sha = $sha; error_hash = 'abcdef012345'; category = 'H'; failing_log_url = ''; precedent_prs = @() } }) } | ConvertTo-Json -Depth 6 | Set-Content $anNoUrl
         $emptyUrl = $false; try { & $agentOutScript -Kind analyzer -ExpectedPrNumber '15875' -ExpectedSha $sha -MaestroBaseSha $sha -AgentOutputPath $anNoUrl -SkipLiveGitHubChecks | Out-Null } catch { $emptyUrl = $true }
         $badSha   = $false; try { & $agentOutScript -Kind analyzer -ExpectedPrNumber '15875' -ExpectedSha $shaB -MaestroBaseSha $shaB -AgentOutputPath $anAo -SkipLiveGitHubChecks | Out-Null } catch { $badSha = $true }
         $anOff    = $false; try { & $agentOutScript -Kind analyzer -ExpectedPrNumber '15875' -ExpectedSha $sha -MaestroBaseSha $sha -AgentOutputPath $anAo -AutomationMode 'off' -SkipLiveGitHubChecks | Out-Null } catch { $anOff = $true }
-        if (-not $emptyUrl -or -not $badSha -or -not $anOff) { throw "Expected Analyzer emptyUrl ($emptyUrl), badSha ($badSha), and mode=off ($anOff) to fail closed" }
+        if (-not $orphanRev -or -not $emptyUrl -or -not $badSha -or -not $anOff) { throw "Expected Analyzer orphanRev ($orphanRev), emptyUrl ($emptyUrl), badSha ($badSha), and mode=off ($anOff) to fail closed" }
     }
 
     Assert-Test 'All Maestro PowerShell scripts parse with zero AST errors' {
