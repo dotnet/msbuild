@@ -796,30 +796,23 @@ namespace Microsoft.Build.Server
                     return false;
                 }
 
-                if (result is NodeConnectionResult.Failed failed)
+                switch (result)
                 {
-                    if (failed.Status is not HandshakeStatus.Timeout && sw.ElapsedMilliseconds < timeoutMilliseconds)
-                    {
+                    case NodeConnectionResult.Connected:
+                        return true;
+
+                    case NodeConnectionResult.Failed { Status: not HandshakeStatus.Timeout } when sw.ElapsedMilliseconds < timeoutMilliseconds:
                         CommunicationsUtilities.Trace($"Retrying to connect to server after {sw.ElapsedMilliseconds} ms");
                         // This solves race condition for time in which server started but have not yet listen on pipe or
                         // when it just finished build request and is recycling pipe.
                         tryAgain = true;
                         CreateNodePipeStream();
-                    }
-                    else
-                    {
+                        break;
+
+                    case NodeConnectionResult.Failed failed:
                         LogConnectFailureDiagnostics(timeoutMilliseconds, isTimeout: failed.Status is HandshakeStatus.Timeout, errorMessage: failed.ErrorMessage);
                         _exitResult.MSBuildClientExitType = MSBuildClientExitType.UnableToConnect;
                         return false;
-                    }
-                }
-                else if (result is NodeConnectionResult.Connected)
-                {
-                    return true;
-                }
-                else
-                {
-                    return Assumed.Unreachable<bool>("Unexpected node connection result.");
                 }
             }
 
