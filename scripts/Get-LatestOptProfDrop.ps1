@@ -56,7 +56,7 @@ $ErrorActionPreference = 'Stop'
 
 $DevDivOrg = 'https://dev.azure.com/devdiv'
 $DevDivProject = "$DevDivOrg/DevDiv"
-$AzureDevOpsResource = 'https://app.vssps.visualstudio.com/'
+$AzureDevOpsResource = '499b84ac-1321-427f-aa17-267ca6975798'
 
 function Write-Info($msg) { Write-Host $msg -ForegroundColor Cyan }
 
