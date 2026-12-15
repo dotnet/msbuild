@@ -4,6 +4,8 @@
 using System;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
@@ -122,6 +124,149 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
                 options.HasFlag(HandshakeOptions.X64).ShouldBeFalse();
                 options.HasFlag(HandshakeOptions.Arm64).ShouldBeFalse();
             }
+        }
+
+        public enum HandshakeFactory
+        {
+            Worker,
+            Server,
+            Rar,
+            CurrentNetTaskHost,
+            CurrentFrameworkTaskHost,
+            TaskHostRequest,
+        }
+
+        public static TheoryData<HandshakeFactory, string?, string?, bool, bool> ProductionHandshakeFactories
+        {
+            get
+            {
+                TheoryData<HandshakeFactory, string?, string?, bool, bool> data = new()
+                {
+                    { HandshakeFactory.Rar, null, null, false, false },
+                };
+
+                foreach (bool nodeReuse in (bool[])[false, true])
+                {
+                    foreach (bool lowPriority in (bool[])[false, true])
+                    {
+                        data.Add(HandshakeFactory.Worker, null, null, nodeReuse, lowPriority);
+                        data.Add(HandshakeFactory.Server, null, null, nodeReuse, lowPriority);
+                        data.Add(HandshakeFactory.CurrentNetTaskHost, null, null, nodeReuse, lowPriority);
+                        data.Add(HandshakeFactory.CurrentFrameworkTaskHost, null, null, nodeReuse, lowPriority);
+
+                        // No runtime means the current runtime, as a task-host child computes its own handshake.
+                        data.Add(HandshakeFactory.TaskHostRequest, null, null, nodeReuse, lowPriority);
+                        foreach (string runtime in (string[])[XMakeAttributes.MSBuildRuntimeValues.net, XMakeAttributes.MSBuildRuntimeValues.clr4, XMakeAttributes.MSBuildRuntimeValues.clr2])
+                        {
+                            foreach (string architecture in (string[])[XMakeAttributes.MSBuildArchitectureValues.x86, XMakeAttributes.MSBuildArchitectureValues.x64, XMakeAttributes.MSBuildArchitectureValues.arm64])
+                            {
+                                data.Add(HandshakeFactory.TaskHostRequest, runtime, architecture, nodeReuse, lowPriority);
+                            }
+                        }
+                    }
+                }
+
+                return data;
+            }
+        }
+
+        /// <summary>
+        /// Pins the exact option bits that each production factory sends on the wire.
+        /// </summary>
+        /// <remarks>
+        /// Already-deployed peers compare these bits, so a stray bit breaks connections even when this
+        /// repository's parent and child change together. The expected values use literal bit values and
+        /// compute architecture and elevation independently of the code under test.
+        /// </remarks>
+        [Theory]
+        [MemberData(nameof(ProductionHandshakeFactories))]
+        public void ProductionHandshakeFactories_SendShippedWireOptions(
+            HandshakeFactory factory, string? runtime, string? architecture, bool nodeReuse, bool lowPriority)
+        {
+            const int TaskHost = 1, Clr2 = 2, X64 = 4, NodeReuse = 8, LowPriority = 16, Administrator = 32, Net = 64, Arm64 = 128;
+
+            int processArchitecture = ArchitectureBits(RuntimeInformation.ProcessArchitecture switch
+            {
+                Architecture.X64 => XMakeAttributes.MSBuildArchitectureValues.x64,
+                Architecture.Arm64 => XMakeAttributes.MSBuildArchitectureValues.arm64,
+                _ => XMakeAttributes.MSBuildArchitectureValues.x86,
+            });
+            int administrator = IsAdministrator() ? Administrator : 0;
+            int reuse = nodeReuse ? NodeReuse : 0;
+            int priority = lowPriority ? LowPriority : 0;
+
+            (INodeHandshake Handshake, int Expected) result = factory switch
+            {
+                HandshakeFactory.Worker => (CommunicationsUtilities.GetWorkerNodeHandshake(nodeReuse, lowPriority),
+                    processArchitecture | reuse | priority | administrator),
+                HandshakeFactory.Server => (CommunicationsUtilities.GetServerNodeHandshake(nodeReuse: nodeReuse, lowPriority: lowPriority),
+                    processArchitecture | reuse | priority | administrator),
+                HandshakeFactory.Rar => (CommunicationsUtilities.GetRarNodeHandshake(), 0),
+
+                // Existing task hosts do not report launch priority.
+                HandshakeFactory.CurrentNetTaskHost => (CommunicationsUtilities.GetCurrentNetTaskHostHandshake(nodeReuse, lowPriority),
+                    TaskHost | Net | processArchitecture | reuse | administrator),
+                HandshakeFactory.CurrentFrameworkTaskHost => (CommunicationsUtilities.GetCurrentFrameworkTaskHostHandshake(nodeReuse, lowPriority),
+                    TaskHost | processArchitecture | reuse | administrator),
+                HandshakeFactory.TaskHostRequest => CreateRequestHandshake(),
+                _ => throw new ArgumentOutOfRangeException(nameof(factory)),
+            };
+
+            result.Handshake.HandshakeOptions.ShouldBe((HandshakeOptions)result.Expected);
+            result.Handshake.RetrieveHandshakeComponents().Options.ShouldBe(
+                CommunicationsUtilities.AvoidEndOfHandshakeSignal(result.Expected | (CommunicationsUtilities.handshakeVersion << 24)));
+
+            (INodeHandshake, int) CreateRequestHandshake()
+            {
+                TaskHostParameters parameters = runtime is null ? TaskHostParameters.Empty : new(runtime, architecture);
+                TaskHostRequest request = CommunicationsUtilities.GetTaskHostRequest(parameters, nodeReuse, lowPriority);
+                int expectedRequest = runtime switch
+                {
+#if NET
+                    // A .NET child keeps its architecture bit so already-deployed parents can connect.
+                    null => TaskHost | Net | processArchitecture | reuse | administrator,
+#else
+                    null => TaskHost | processArchitecture | reuse | administrator,
+#endif
+
+                    // The parent cannot know the SDK task host's architecture.
+                    XMakeAttributes.MSBuildRuntimeValues.net => TaskHost | Net | reuse | administrator,
+                    XMakeAttributes.MSBuildRuntimeValues.clr4 => TaskHost | ArchitectureBits(architecture) | reuse | administrator,
+
+                    // CLR2 task hosts do not support node reuse.
+                    XMakeAttributes.MSBuildRuntimeValues.clr2 => TaskHost | Clr2 | ArchitectureBits(architecture) | administrator,
+                    _ => throw new ArgumentOutOfRangeException(nameof(runtime)),
+                };
+
+                request.HandshakeOptions.ShouldBe((HandshakeOptions)expectedRequest);
+                INodeHandshake requestHandshake = request switch
+                {
+                    NetTaskHostRequest netRequest => netRequest.CreateHandshake(),
+                    FrameworkTaskHostRequest frameworkRequest => frameworkRequest.CreateHandshake(),
+                    Clr2TaskHostRequest clr2Request => clr2Request.CreateHandshake(BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot),
+                };
+
+                return (requestHandshake, expectedRequest);
+            }
+
+            static int ArchitectureBits(string? value) => value switch
+            {
+                XMakeAttributes.MSBuildArchitectureValues.x64 => X64,
+                XMakeAttributes.MSBuildArchitectureValues.arm64 => Arm64,
+                _ => 0,
+            };
+        }
+
+        private static bool IsAdministrator()
+        {
+#if NET
+            if (!OperatingSystem.IsWindows())
+            {
+                return false;
+            }
+#endif
+            using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
         }
 
         [Theory]

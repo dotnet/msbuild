@@ -94,6 +94,7 @@ public class TaskHostEnvironment_E2E_Tests(ITestOutputHelper output)
               <Target Name="Build">
                 <ReadEnvironmentVariableTask VariableName="PATH">
                   <Output TaskParameter="Pid" PropertyName="TaskPid" />
+                  <Output TaskParameter="PriorityClass" PropertyName="TaskPriority" />
                 </ReadEnvironmentVariableTask>
               </Target>
             </Project>
@@ -118,6 +119,9 @@ public class TaskHostEnvironment_E2E_Tests(ITestOutputHelper output)
         int taskPid = int.Parse(state.GetPropertyValue("TaskPid"), CultureInfo.InvariantCulture);
         using Process currentProcess = Process.GetCurrentProcess();
         taskPid.ShouldNotBe(currentProcess.Id);
+
+        // The task host lowers its own priority only when the parent passes /low on its command line.
+        state.GetPropertyValue("TaskPriority").ShouldBe(nameof(ProcessPriorityClass.BelowNormal));
         env.WithTransientProcess(taskPid);
     }
 
