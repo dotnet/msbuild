@@ -20,6 +20,8 @@ Compute-phase tasks are captured in the graph.
 
 Graph construction selects the task registration needed for a compute-phase invocation without loading the task implementation.
 `TaskRegistry.ResolveTaskRegistration` is the authority for that load-free selection behavior.
+The selected registration provides the default task phase.
+Precompute-phase tasks continue through ordinary immediate loading and execution, while compute-phase tasks capture the selected registration for later loading and validation by `TaskExecutionHost`.
 
 ## Task parameter capture
 
