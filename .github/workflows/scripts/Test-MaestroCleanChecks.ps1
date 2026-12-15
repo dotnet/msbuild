@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Repository = $(if ($env:MAESTRO_TARGET_REPO) { $env:MAESTRO_TARGET_REPO } elseif ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { 'dotnet/msbuild' }),
-    [Parameter(Mandatory)][string]$PrNumber,
+    [string]$PrNumber = $env:PR_NUMBER,
     [string]$BranchesConfigPath = (Join-Path $PSScriptRoot '..' '..' 'maestro-branches.json'),
     [string]$Output,
     [int]$MaxCheckAgeHours = 24,
