@@ -638,7 +638,7 @@ internal static class CommunicationsUtilities
     /// setting are computed in one place.
     /// </remarks>
     private readonly record struct ProcessHandshakeSettings(
-        TaskHostArchitecture Architecture,
+        NodeArchitecture Architecture,
         bool NodeReuse,
         bool LowPriority,
         bool Administrator)
@@ -661,11 +661,11 @@ internal static class CommunicationsUtilities
         // Every server flag has the same value as the matching handshake flag.
         internal ServerHandshakeOptions ToServerHandshakeOptions() => (ServerHandshakeOptions)ToHandshakeOptions();
 
-        private static TaskHostArchitecture ParseArchitecture(string? architecture)
-            => string.Equals(architecture, XMakeAttributes.MSBuildArchitectureValues.x86, StringComparison.OrdinalIgnoreCase) ? TaskHostArchitecture.X86 :
-               string.Equals(architecture, XMakeAttributes.MSBuildArchitectureValues.x64, StringComparison.OrdinalIgnoreCase) ? TaskHostArchitecture.X64 :
-               string.Equals(architecture, XMakeAttributes.MSBuildArchitectureValues.arm64, StringComparison.OrdinalIgnoreCase) ? TaskHostArchitecture.Arm64 :
-               TaskHostArchitecture.Unspecified;
+        private static NodeArchitecture ParseArchitecture(string? architecture)
+            => string.Equals(architecture, XMakeAttributes.MSBuildArchitectureValues.x86, StringComparison.OrdinalIgnoreCase) ? NodeArchitecture.X86 :
+               string.Equals(architecture, XMakeAttributes.MSBuildArchitectureValues.x64, StringComparison.OrdinalIgnoreCase) ? NodeArchitecture.X64 :
+               string.Equals(architecture, XMakeAttributes.MSBuildArchitectureValues.arm64, StringComparison.OrdinalIgnoreCase) ? NodeArchitecture.Arm64 :
+               NodeArchitecture.Unspecified;
 
         /// <summary>
         /// If we are running in elevated privs, we will only accept a handshake from an elevated process as well.

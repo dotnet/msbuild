@@ -69,15 +69,15 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         }
 
         [Theory]
-        [InlineData("x86", (int)TaskHostArchitecture.X86, 0)]
-        [InlineData("x64", (int)TaskHostArchitecture.X64, (int)HandshakeOptions.X64)]
-        [InlineData("ARM64", (int)TaskHostArchitecture.Arm64, (int)HandshakeOptions.Arm64)]
-        [InlineData("unknown", (int)TaskHostArchitecture.Unspecified, 0)]
+        [InlineData("x86", (int)NodeArchitecture.X86, 0)]
+        [InlineData("x64", (int)NodeArchitecture.X64, (int)HandshakeOptions.X64)]
+        [InlineData("ARM64", (int)NodeArchitecture.Arm64, (int)HandshakeOptions.Arm64)]
+        [InlineData("unknown", (int)NodeArchitecture.Unspecified, 0)]
         public void FrameworkTaskHostRequest_EncodesOneArchitecture(string architecture, int expectedArchitecture, int expectedWireBits)
         {
             FrameworkTaskHostRequest request = CommunicationsUtilities.GetFrameworkTaskHostRequest(architecture);
 
-            request.Options.Architecture.ShouldBe((TaskHostArchitecture)expectedArchitecture);
+            request.Options.Architecture.ShouldBe((NodeArchitecture)expectedArchitecture);
             (request.HandshakeOptions & (HandshakeOptions.X64 | HandshakeOptions.Arm64)).ShouldBe((HandshakeOptions)expectedWireBits);
         }
 
@@ -85,7 +85,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         public void TaskHostOptions_ExcludeLaunchPriorityFromWireFlags()
         {
             TaskHostHandshakeOptions options = new(
-                TaskHostArchitecture.Arm64,
+                NodeArchitecture.Arm64,
                 NodeReuse: true,
                 LowPriority: true,
                 Administrator: true,

@@ -124,16 +124,16 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         /// host may take the change wave into account.
         /// </summary>
         [Theory]
-        [InlineData(XMakeAttributes.MSBuildRuntimeValues.clr2, (int)TaskHostArchitecture.Unspecified, false)]
-        [InlineData(XMakeAttributes.MSBuildRuntimeValues.net, (int)TaskHostArchitecture.Unspecified, false)]
-        [InlineData(XMakeAttributes.MSBuildRuntimeValues.net, (int)TaskHostArchitecture.X64, false)]
-        [InlineData(XMakeAttributes.MSBuildRuntimeValues.net, (int)TaskHostArchitecture.Unspecified, true)]
-        [InlineData(XMakeAttributes.MSBuildRuntimeValues.clr4, (int)TaskHostArchitecture.Unspecified, false)]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.clr2, (int)NodeArchitecture.Unspecified, false)]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.net, (int)NodeArchitecture.Unspecified, false)]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.net, (int)NodeArchitecture.X64, false)]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.net, (int)NodeArchitecture.Unspecified, true)]
+        [InlineData(XMakeAttributes.MSBuildRuntimeValues.clr4, (int)NodeArchitecture.Unspecified, false)]
         public void TaskHostHandshakeIgnoresChangeWave(string runtime, int architecture, bool sidecar)
         {
             using TestEnvironment env = TestEnvironment.Create(_output);
 
-            TaskHostHandshakeOptions options = new((TaskHostArchitecture)architecture, SidecarTaskHost: sidecar);
+            TaskHostHandshakeOptions options = new((NodeArchitecture)architecture, SidecarTaskHost: sidecar);
             Func<Handshake> createHandshake = runtime switch
             {
                 XMakeAttributes.MSBuildRuntimeValues.clr2 => () => new Clr2TaskHostHandshake(options, BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot),
@@ -151,7 +151,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         [Fact]
         public void TaskHostRequestAndHandshakeExposeTypedOptions()
         {
-            TaskHostHandshakeOptions options = new(TaskHostArchitecture.Arm64, NodeReuse: true);
+            TaskHostHandshakeOptions options = new(NodeArchitecture.Arm64, NodeReuse: true);
             string toolsDirectory = BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot;
 
             TaskHostRequest netRequest = new NetTaskHostRequest(options);
@@ -172,7 +172,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             void AssertRequestOptions(TaskHostRequest request, bool isNet, bool isClr2)
             {
                 request.Options.ShouldBe(options);
-                request.Architecture.ShouldBe(TaskHostArchitecture.Arm64);
+                request.Architecture.ShouldBe(NodeArchitecture.Arm64);
                 request.NodeReuse.ShouldBeTrue();
                 (request is NetTaskHostRequest).ShouldBe(isNet);
                 (request is Clr2TaskHostRequest).ShouldBe(isClr2);
@@ -181,7 +181,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             void AssertHandshakeOptions(TaskHostHandshake handshake, bool isNet, bool isClr2)
             {
                 handshake.Options.ShouldBe(options);
-                handshake.Architecture.ShouldBe(TaskHostArchitecture.Arm64);
+                handshake.Architecture.ShouldBe(NodeArchitecture.Arm64);
                 handshake.NodeReuse.ShouldBeTrue();
                 (handshake is NetTaskHostHandshake).ShouldBe(isNet);
                 (handshake is Clr2TaskHostHandshake).ShouldBe(isClr2);
@@ -197,7 +197,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             (worker is WorkerNodeHandshake).ShouldBeTrue();
 
             TaskHostHandshake clr2Handshake = new Clr2TaskHostHandshake(
-                new(TaskHostArchitecture.X64, NodeReuse: true),
+                new(NodeArchitecture.X64, NodeReuse: true),
                 BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot);
             Handshake clr2 = Handshake.From(clr2Handshake);
             clr2.NodeReuse.ShouldBeTrue();
@@ -244,7 +244,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
 
             await VerifyConnection(workerHandshake, workerOptions, nodeSalt, localVersion, sessionId);
             await VerifyConnection(CommunicationsUtilities.GetServerNodeHandshake(nodeReuse: true, lowPriority: true), workerOptions, nodeSalt, localVersion, 0);
-            TaskHostHandshakeOptions x64Options = new(TaskHostArchitecture.X64);
+            TaskHostHandshakeOptions x64Options = new(NodeArchitecture.X64);
             TaskHostHandshake netHost = new NetTaskHostHandshake(x64Options, taskHostDirectory);
             await VerifyConnection(netHost, HandshakeOptions.TaskHost | HandshakeOptions.NET | HandshakeOptions.X64, taskSalt, new Version(99, 99, 99, 99), sessionId);
             await VerifyConnection(new FrameworkTaskHostHandshake(x64Options),

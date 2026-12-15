@@ -311,14 +311,14 @@ namespace Microsoft.Build.BackEnd
         /// <summary>
         /// Determines whether a .NET Framework task host runs a different architecture than this process.
         /// </summary>
-        private static bool ArchitectureDiffersFromCurrentProcess(TaskHostArchitecture architecture)
+        private static bool ArchitectureDiffersFromCurrentProcess(NodeArchitecture architecture)
         {
             // The handshake encodes only x64 and arm64, so no bit means x86 -- which differs from
             // this process unless this process is itself x86.
             string requestedArchitecture = architecture switch
             {
-                TaskHostArchitecture.X64 => XMakeAttributes.MSBuildArchitectureValues.x64,
-                TaskHostArchitecture.Arm64 => XMakeAttributes.MSBuildArchitectureValues.arm64,
+                NodeArchitecture.X64 => XMakeAttributes.MSBuildArchitectureValues.x64,
+                NodeArchitecture.Arm64 => XMakeAttributes.MSBuildArchitectureValues.arm64,
                 _ => XMakeAttributes.MSBuildArchitectureValues.x86,
             };
 
@@ -765,17 +765,17 @@ namespace Microsoft.Build.BackEnd
             switch (request)
             {
                 case Clr2TaskHostRequest clr2Request:
-                    Assumed.False(clr2Request.Options.Architecture == TaskHostArchitecture.Arm64, "ARM64 CLR2 task hosts are not supported.");
+                    Assumed.False(clr2Request.Options.Architecture == NodeArchitecture.Arm64, "ARM64 CLR2 task hosts are not supported.");
 
-                    return clr2Request.Options.Architecture == TaskHostArchitecture.X64
+                    return clr2Request.Options.Architecture == NodeArchitecture.X64
                         ? Path.Combine(GetOrInitializeX64Clr2Path(toolName, GetBaseTaskHostPath64()), toolName)
                         : Path.Combine(GetOrInitializeX32Clr2Path(toolName, GetBaseTaskHostPath()), toolName);
 
                 case FrameworkTaskHostRequest frameworkRequest:
                     return frameworkRequest.Options.Architecture switch
                     {
-                        TaskHostArchitecture.X64 => Path.Combine(s_pathToX64Clr4 ??= GetBaseTaskHostPath64(), toolName),
-                        TaskHostArchitecture.Arm64 => Path.Combine(s_pathToArm64Clr4 ??= GetBaseTaskHostPathArm64(), toolName),
+                        NodeArchitecture.X64 => Path.Combine(s_pathToX64Clr4 ??= GetBaseTaskHostPath64(), toolName),
+                        NodeArchitecture.Arm64 => Path.Combine(s_pathToArm64Clr4 ??= GetBaseTaskHostPathArm64(), toolName),
                         _ => Path.Combine(s_pathToX32Clr4 ??= GetBaseTaskHostPath(), toolName),
                     };
 

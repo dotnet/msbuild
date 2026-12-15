@@ -123,7 +123,7 @@ internal union TaskHostHandshake(
         Clr2TaskHostHandshake handshake => handshake.Options,
     };
 
-    internal TaskHostArchitecture Architecture => Options.Architecture;
+    internal NodeArchitecture Architecture => Options.Architecture;
 
     private INodeHandshake Protocol => this switch
     {
@@ -157,7 +157,7 @@ internal union TaskHostHandshake(
     };
 }
 
-internal enum TaskHostArchitecture
+internal enum NodeArchitecture
 {
     Unspecified,
     X86,
@@ -172,7 +172,7 @@ internal enum TaskHostArchitecture
 internal static class HandshakeOptionsEncoding
 {
     internal static HandshakeOptions Encode(
-        TaskHostArchitecture architecture,
+        NodeArchitecture architecture,
         bool nodeReuse,
         bool lowPriority,
         bool administrator,
@@ -181,9 +181,9 @@ internal static class HandshakeOptionsEncoding
         // x86 has no architecture bit.
         HandshakeOptions options = architecture switch
         {
-            TaskHostArchitecture.Unspecified or TaskHostArchitecture.X86 => HandshakeOptions.None,
-            TaskHostArchitecture.X64 => HandshakeOptions.X64,
-            TaskHostArchitecture.Arm64 => HandshakeOptions.Arm64,
+            NodeArchitecture.Unspecified or NodeArchitecture.X86 => HandshakeOptions.None,
+            NodeArchitecture.X64 => HandshakeOptions.X64,
+            NodeArchitecture.Arm64 => HandshakeOptions.Arm64,
             _ => Assumed.Unreachable<HandshakeOptions>("Unsupported architecture."),
         };
 
@@ -219,7 +219,7 @@ internal static class HandshakeOptionsEncoding
 /// process launch only and is not part of the handshake identity.
 /// </remarks>
 internal readonly record struct TaskHostHandshakeOptions(
-    TaskHostArchitecture Architecture = TaskHostArchitecture.Unspecified,
+    NodeArchitecture Architecture = NodeArchitecture.Unspecified,
     bool NodeReuse = false,
     bool LowPriority = false,
     bool Administrator = false,

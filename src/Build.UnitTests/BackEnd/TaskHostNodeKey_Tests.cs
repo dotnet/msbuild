@@ -16,7 +16,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
     public class TaskHostNodeKey_Tests
     {
         private static readonly NetTaskHostRequest s_netRequest = new(TaskHostHandshakeOptions.None);
-        private static readonly FrameworkTaskHostRequest s_frameworkRequest = new(new(TaskHostArchitecture.X64));
+        private static readonly FrameworkTaskHostRequest s_frameworkRequest = new(new(NodeArchitecture.X64));
 
         [Fact]
         public void TaskHostNodeKey_Equality_SameValues_AreEqual()
@@ -53,7 +53,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         [Fact]
         public void TaskHostNodeKey_Equality_DifferentRequestKindsWithSameOptions_AreNotEqual()
         {
-            TaskHostHandshakeOptions options = new(TaskHostArchitecture.X64, NodeReuse: true);
+            TaskHostHandshakeOptions options = new(NodeArchitecture.X64, NodeReuse: true);
             TaskHostNodeKey net = new(new NetTaskHostRequest(options), 1);
             TaskHostNodeKey framework = new(new FrameworkTaskHostRequest(options), 1);
             TaskHostNodeKey clr2 = new(new Clr2TaskHostRequest(options), 1);
@@ -148,8 +148,8 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         [Fact]
         public void TaskHostNodeKey_Equality_UnspecifiedAndX86ShareWireIdentity()
         {
-            FrameworkTaskHostRequest unspecified = new(new(TaskHostArchitecture.Unspecified));
-            FrameworkTaskHostRequest x86 = new(new(TaskHostArchitecture.X86));
+            FrameworkTaskHostRequest unspecified = new(new(NodeArchitecture.Unspecified));
+            FrameworkTaskHostRequest x86 = new(new(NodeArchitecture.X86));
             TaskHostNodeKey unspecifiedKey = new(unspecified, 1);
             TaskHostNodeKey x86Key = new(x86, 1);
 
@@ -251,7 +251,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
                 s_frameworkRequest,
                 new NetTaskHostRequest(new(NodeReuse: true)),
                 new Clr2TaskHostRequest(TaskHostHandshakeOptions.None),
-                new FrameworkTaskHostRequest(new(TaskHostArchitecture.Arm64))
+                new FrameworkTaskHostRequest(new(NodeArchitecture.Arm64))
             ];
 
             foreach (TaskHostRequest request in requests)

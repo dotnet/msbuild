@@ -41,7 +41,7 @@ internal union TaskHostRequest(
         Clr2TaskHostRequest request => request.Options,
     };
 
-    internal TaskHostArchitecture Architecture => Options.Architecture;
+    internal NodeArchitecture Architecture => Options.Architecture;
     internal bool NodeReuse => Options.NodeReuse;
 
     internal HandshakeOptions HandshakeOptions => this switch

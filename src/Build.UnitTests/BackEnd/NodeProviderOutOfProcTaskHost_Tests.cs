@@ -37,15 +37,15 @@ namespace Microsoft.Build.UnitTests.BackEnd
         public void ProcessesToIgnoreKey_DistinguishesHandshakesForTheSameProcess()
         {
             const int processId = 1234;
-            TaskHostHandshake x86 = new FrameworkTaskHostHandshake(new(TaskHostArchitecture.X86));
-            TaskHostHandshake x64 = new FrameworkTaskHostHandshake(new(TaskHostArchitecture.X64));
+            TaskHostHandshake x86 = new FrameworkTaskHostHandshake(new(NodeArchitecture.X86));
+            TaskHostHandshake x64 = new FrameworkTaskHostHandshake(new(NodeArchitecture.X64));
 
             string x86Key = NodeProviderOutOfProcBase.GetProcessesToIgnoreKey(x86, processId);
 
             // A process rejected for an x64 request must remain a candidate for an x86 request.
             x86Key.ShouldNotBe(NodeProviderOutOfProcBase.GetProcessesToIgnoreKey(x64, processId));
             x86Key.ShouldBe(NodeProviderOutOfProcBase.GetProcessesToIgnoreKey(
-                new FrameworkTaskHostHandshake(new(TaskHostArchitecture.X86)), processId));
+                new FrameworkTaskHostHandshake(new(NodeArchitecture.X86)), processId));
             x86Key.ShouldNotBe(NodeProviderOutOfProcBase.GetProcessesToIgnoreKey(x86, processId + 1));
         }
 
@@ -151,7 +151,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
         {
             NodeProviderOutOfProcTaskHost provider = (NodeProviderOutOfProcTaskHost)NodeProviderOutOfProcTaskHost.CreateComponent(BuildComponentType.OutOfProcTaskHostNodeProvider);
 
-            TaskHostArchitecture sameArchitecture = CommunicationsUtilities
+            NodeArchitecture sameArchitecture = CommunicationsUtilities
                 .GetFrameworkTaskHostRequest(XMakeAttributes.GetCurrentMSBuildArchitecture())
                 .Options.Architecture;
 
@@ -189,12 +189,12 @@ namespace Microsoft.Build.UnitTests.BackEnd
         public void CrossArchitectureTaskHostsStayPooled()
         {
             NodeProviderOutOfProcTaskHost provider = (NodeProviderOutOfProcTaskHost)NodeProviderOutOfProcTaskHost.CreateComponent(BuildComponentType.OutOfProcTaskHostNodeProvider);
-            TaskHostArchitecture currentArchitecture = CommunicationsUtilities
+            NodeArchitecture currentArchitecture = CommunicationsUtilities
                 .GetFrameworkTaskHostRequest(XMakeAttributes.GetCurrentMSBuildArchitecture())
                 .Options.Architecture;
-            TaskHostArchitecture differentArchitecture = currentArchitecture == TaskHostArchitecture.X64
-                ? TaskHostArchitecture.X86
-                : TaskHostArchitecture.X64;
+            NodeArchitecture differentArchitecture = currentArchitecture == NodeArchitecture.X64
+                ? NodeArchitecture.X86
+                : NodeArchitecture.X64;
 
             provider.ConnectionPersists(new FrameworkTaskHostHandshake(new(differentArchitecture, NodeReuse: true))).ShouldBeFalse(
                 "a task host of another architecture is useful to every process that needs that architecture");
