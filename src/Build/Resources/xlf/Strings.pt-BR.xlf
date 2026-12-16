@@ -609,7 +609,7 @@
       </trans-unit>
       <trans-unit id="IllFormedItemMetadataCloseParenthesisInCondition">
         <source>MSB4291: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the closing parenthesis?</source>
-        <target state="new">MSB4291: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the closing parenthesis?</target>
+        <target state="translated">MSB4291: Referência de metadados de item esperada na posição {1} da condição "{0}". Você se esqueceu de inserir o parêntese de fechamento?</target>
         <note>{StrBegin="MSB4291: "}{0} is the condition expression; {1} is the error position.</note>
       </trans-unit>
       <trans-unit id="IllFormedItemMetadataOpenParenthesisInCondition">
