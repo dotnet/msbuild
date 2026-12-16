@@ -1,8 +1,7 @@
 <Project>
   <ItemGroup>
-    <!-- Do not include VS setup insertion files when the Vsix generation targets are not imported (same condition as in Arcade),
-         since this file is not populated to VisualStudioSetupInsertionPath then. -->
-    <ItemsToSign Include="$(VisualStudioSetupInsertionPath)Microsoft.Build.UnGAC.exe" Condition="'$(MSBuildRuntimeType)' != 'Core' or '$(UsingToolDotnetVSSDK)' == 'true'" />
+    <!-- VS setup insertion files are only produced on Windows. -->
+    <ItemsToSign Include="$(VisualStudioSetupInsertionPath)Microsoft.Build.UnGAC.exe" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
 
     <ItemsToSign Include="$(ArtifactsDir)\xsd\Update-MSBuildXsds.ps1" />
 
