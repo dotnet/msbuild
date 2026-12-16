@@ -17,7 +17,6 @@ namespace MSBuild.Benchmarks;
 ///  than first-use item-spec modifier computation.
 /// </remarks>
 [BenchmarkCategory("Expansion", "MixedExpansion")]
-[MemoryDiagnoser]
 public class MixedExpansionBenchmark
 {
     private const int ItemCount = 100;

@@ -17,7 +17,6 @@ namespace MSBuild.Benchmarks;
 ///  than first-use item-spec modifier computation.
 /// </remarks>
 [BenchmarkCategory("Expansion", "ItemExpansion")]
-[MemoryDiagnoser]
 public class ItemExpansionBenchmark
 {
     private const string Literal = "This is a plain string with no item expansion tokens.";

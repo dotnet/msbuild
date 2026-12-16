@@ -62,6 +62,7 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
     private readonly List<string> _benchmarkErrors = [];
     private readonly Stopwatch _buildStopwatch = new();
     private readonly Stopwatch _runStopwatch = new();
+    private readonly bool _twoPass;
     private readonly bool _useAnsi;
     private readonly string? _originalConsoleTitle;
 
@@ -89,8 +90,10 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
     /// <summary>
     ///  Initializes a new terminal display instance.
     /// </summary>
-    public BenchmarkTerminalDisplay()
+    /// <param name="twoPass">Whether to label each benchmark with its timing or allocation pass.</param>
+    public BenchmarkTerminalDisplay(bool twoPass)
     {
+        _twoPass = twoPass;
         TryEnableUtf8Output();
         (bool acceptAnsiColorCodes, bool outputIsScreen, uint? originalConsoleMode) =
             NativeMethods.QueryIsScreenAndTryEnableAnsiColorCodes();
@@ -638,13 +641,12 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
             return;
         }
 
-        string typeName = _currentBenchmark.Descriptor.Type.Name;
-        string methodLabel = FormatBenchmarkMethodLabel(_currentBenchmark);
+        string methodLabel = FormatBenchmarkMethodLabel(_currentBenchmark, includeType: true);
 
         StringBuilder header = new();
         header.Append(Colorize(AnsiCyan, "▶"));
         header.Append(' ');
-        header.Append(Colorize(AnsiBold, $"{typeName}.{methodLabel}"));
+        header.Append(Colorize(AnsiBold, methodLabel));
 
         if (_actualIterations > 0)
         {
@@ -950,15 +952,20 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
     private string Colorize(string ansiCode, string text)
         => _useAnsi ? $"{ansiCode}{text}{AnsiReset}" : text;
 
-    private static string FormatBenchmarkMethodLabel(BenchmarkCase benchmarkCase)
+    private string FormatBenchmarkMethodLabel(BenchmarkCase benchmarkCase, bool includeType = false)
     {
         string method = benchmarkCase.Descriptor.WorkloadMethodDisplayInfo;
-        if (!benchmarkCase.HasParameters)
+        if (includeType)
         {
-            return method;
+            method = $"{benchmarkCase.Descriptor.Type.Name}.{method}";
         }
 
-        return $"{method} [{benchmarkCase.Parameters.DisplayInfo}]";
+        if (_twoPass)
+        {
+            method = $"[{benchmarkCase.Job.Id}] {method}";
+        }
+
+        return benchmarkCase.HasParameters ? $"{method} [{benchmarkCase.Parameters.DisplayInfo}]" : method;
     }
 
     private static string GetShortTypeName(Type type)

@@ -12,7 +12,6 @@ namespace MSBuild.Benchmarks;
 ///  Measures property-reference scaling and representative multi-reference composition shapes.
 /// </summary>
 [BenchmarkCategory("Expansion", "PropertyExpansionScaling", "Scaling")]
-[MemoryDiagnoser]
 public class PropertyExpansionScalingBenchmark
 {
     private const int MaximumReferenceCount = 16;

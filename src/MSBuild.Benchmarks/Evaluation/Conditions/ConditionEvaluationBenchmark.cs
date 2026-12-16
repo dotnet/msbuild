@@ -19,7 +19,6 @@ namespace MSBuild.Benchmarks;
 ///  existence checks independent of the host file system.
 /// </remarks>
 [BenchmarkCategory("Conditions", "ConditionEvaluation")]
-[MemoryDiagnoser]
 public class ConditionEvaluationBenchmark
 {
     private Expander<ProjectPropertyInstance, ProjectItemInstance> _expander = null!;

@@ -16,7 +16,6 @@ namespace MSBuild.Benchmarks;
 ///  benchmark.
 /// </remarks>
 [BenchmarkCategory("Expansion", "PropertyExpansionScaling", "PropertyBagCardinality", "Scaling")]
-[MemoryDiagnoser]
 public class PropertyBagCardinalityBenchmark
 {
     private const string Literal = "prefix-suffix";

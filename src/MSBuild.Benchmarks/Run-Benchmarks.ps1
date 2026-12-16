@@ -28,7 +28,9 @@
     The BenchmarkDotNet job to run, such as short or dry.
 
 .PARAMETER LaunchCount
-    Number of independent benchmark process launches. If omitted, BenchmarkDotNet uses its default.
+    Number of independent benchmark process launches. TimingOnly and TwoPass default to three
+    timing launches; Default uses BenchmarkDotNet's default. In TwoPass mode, this does not
+    change the allocation job's single launch.
 
 .PARAMETER EnforcePowerPlan
     Allows BenchmarkDotNet to temporarily select the High Performance power plan on Windows.
@@ -42,6 +44,11 @@
 
 .PARAMETER DisableInlining
     Disables JIT inlining.
+
+.PARAMETER Mode
+    Default runs one job with timing and memory diagnostics. TimingOnly runs one job without memory
+    diagnostics. TwoPass runs a timing job followed by an allocation job for each benchmark case,
+    using one runner per target framework. The allocation job always uses one launch.
 
 .PARAMETER ArtifactsPath
     The root directory for BenchmarkDotNet artifacts. Defaults to artifacts/BenchmarkDotNet at
@@ -64,6 +71,9 @@
 .EXAMPLE
     .\Run-Benchmarks.ps1 -Filter '*PropertyExpansionBenchmark*' `
         -Framework net11.0 -LaunchCount 3
+
+.EXAMPLE
+    .\Run-Benchmarks.ps1 -Set PropertyExpansion -Mode TwoPass
 
 .EXAMPLE
     .\Run-Benchmarks.ps1 -All
@@ -124,6 +134,9 @@ param(
     [switch]$DisableNGen,
 
     [switch]$DisableInlining,
+
+    [ValidateSet('Default', 'TimingOnly', 'TwoPass')]
+    [string]$Mode = 'Default',
 
     [ValidateNotNullOrEmpty()]
     [string]$ArtifactsPath,
@@ -239,7 +252,15 @@ $scriptArguments = @{
     '--filter' = '-Filter'
     '--job' = '-Job'
     '--launchCount' = '-LaunchCount'
+    '--no-memory' = '-Mode TimingOnly'
+    '--two-pass' = '-Mode TwoPass'
     '--verbose' = '-Verbose'
+}
+
+if ($Mode -ne 'Default')
+{
+    $scriptArguments['--memory'] = '-Mode'
+    $scriptArguments['-m'] = '-Mode'
 }
 
 foreach ($scriptArgument in $scriptArguments.GetEnumerator())
@@ -308,6 +329,10 @@ try
         {
             $dotnetArguments += @('--launchCount', $LaunchCount)
         }
+        elseif ($Mode -eq 'TimingOnly')
+        {
+            $dotnetArguments += @('--launchCount', 3)
+        }
 
         if ($EnforcePowerPlan)
         {
@@ -327,6 +352,12 @@ try
         if ($DisableInlining)
         {
             $dotnetArguments += '--disable-inlining'
+        }
+
+        switch ($Mode)
+        {
+            'TimingOnly' { $dotnetArguments += '--no-memory' }
+            'TwoPass' { $dotnetArguments += '--two-pass' }
         }
 
         if ($PSBoundParameters.ContainsKey('Verbose') -and [bool]$PSBoundParameters['Verbose'])
