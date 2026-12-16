@@ -14,7 +14,8 @@ All command lines should be executed from a `Developer Command Prompt for VS 202
 
 1. Clone the repo: `git clone https://github.com/dotnet/msbuild`
 2. Build on the command line: `.\build.cmd`
-   1. If you encounter errors, see [Something's wrong in my build](Something's-wrong-in-my-build.md).
+   1. This builds with .NET MSBuild. To build with the Visual Studio MSBuild instead, use `.\build.cmd -msbuildEngine vs`. Either way, Visual Studio is required: the .NET Framework bootstrap copies its MSBuild extensions from the latest installed Visual Studio.
+   2. If you encounter errors, see [Something's wrong in my build](Something's-wrong-in-my-build.md).
 3. Open the solution file in Visual Studio (`MSBuild.Dev.slnf`).
 
 ## Running Unit Tests

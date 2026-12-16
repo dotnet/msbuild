@@ -23,6 +23,7 @@
     <UsingToolVisualStudioIbcTraining Condition="'$(DotNetBuild)' != 'true'">true</UsingToolVisualStudioIbcTraining>
     <UsingToolSymbolUploader>true</UsingToolSymbolUploader>
     <UsingToolVSSDK>true</UsingToolVSSDK>
+    <UsingToolDotnetVSSDK>true</UsingToolDotnetVSSDK>
     <UsingToolNuGetRepack>true</UsingToolNuGetRepack>
 
     <!-- Tools.csproj's SwixBuild PackageReference reads this exact property name; MicroBuildPluginsSwixBuildVersion (no Microsoft/VisualStudioEng prefix) is a different, unused property. -->

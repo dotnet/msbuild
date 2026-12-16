@@ -58,13 +58,8 @@ function CreateVSShortcut {
     return
   }
 
-  # Read and parse the JSON file
-  $jsonContent = Get-Content (Join-Path $RepoRoot 'global.json') | ConvertFrom-Json
-  $vsVersion = $jsonContent.tools.vs.version
-
-  # If you want just the major version like the existing code does:
-  $vsMajorVersion = "$(($vsVersion.Split('.'))[0]).0"
-  $devenvPath = (& "$installerPath\vswhere.exe" -all -prerelease -latest -version $vsMajorVersion -find Common7\IDE\devenv.exe) | Select-Object -First 1
+  # Same instance as LocateVisualStudioTask, which provides the VS extensions for the netfx bootstrap.
+  $devenvPath = (& "$installerPath\vswhere.exe" -all -prerelease -latest -find Common7\IDE\devenv.exe) | Select-Object -First 1
   if (-Not $devenvPath) {
     return
   }

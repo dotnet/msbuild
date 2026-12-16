@@ -4,17 +4,10 @@
     <TargetFramework>net45</TargetFramework>
     <!-- Set as an exe because this project publishes its own output. -->
     <OutputType>Exe</OutputType>
-    <!-- Forcing the 'vsix' output to be json output. Workaround for https://github.com/dotnet/arcade/issues/6120 -->
-    <TargetVsixContainerName>Microsoft.Build.UnGAC.exe</TargetVsixContainerName>
     <!-- VS Insertion -->
     <VisualStudioInsertionComponent>Microsoft.Build.UnGAC</VisualStudioInsertionComponent>
+    <TargetVsixContainerType>Exe</TargetVsixContainerType>
   </PropertyGroup>
-
-  <ItemGroup>
-    <_SwixArgs Include="PackageType=manifest"/>
-    <!-- If we don't set TargetExt to .json, arcade defaults to generating a .vsix -->
-    <_SwixArgs Include="TargetExt=.json"/>
-  </ItemGroup>
 
   <!-- SwrProperty is an arcade concept. -->
   <ItemGroup>
