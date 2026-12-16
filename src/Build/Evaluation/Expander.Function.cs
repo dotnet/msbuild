@@ -1191,20 +1191,22 @@ internal partial class Expander<P, I>
         /// </summary>
         private static bool IsInstanceMethodAvailable(Type receiverType, string methodName)
         {
+            // Disabling Wave 18.15 does not restore GetType. Only the escape hatch allows it.
             if (PropertyFunctionReceiver.IsAlwaysExcluded(methodName))
             {
                 return FeatureSwitches.EnableAllPropertyFunctions;
             }
 
-            // Check the allowlist first, because the escape-hatch switch can read an environment variable.
+            // Skip the allowlist lookup for strings. Allowed calls need not check the escape hatch,
+            // which can read an environment variable.
             if (receiverType == typeof(string) || PropertyFunctionReceiver.IsAllowed(receiverType, methodName))
             {
                 return true;
             }
 
-            // Without the receiver restriction, all public members are available. Trimming sets
-            // RestrictPropertyFunctionReceivers to true and EnableAllPropertyFunctions to false, so the
-            // trimmer removes this path even if Change Wave 18.15 is disabled at run time.
+            // Disabling Wave 18.15 restores legacy behavior in untrimmed builds unless the restriction
+            // switch is on. The trimmer sets that switch to true and the escape hatch to false,
+            // removing both paths to unrestricted calls.
             return (!FeatureSwitches.RestrictPropertyFunctionReceivers && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
                 || FeatureSwitches.EnableAllPropertyFunctions;
         }
@@ -1215,6 +1217,7 @@ internal partial class Expander<P, I>
         private static Type GetReceiverLookupType(Type runtimeType)
         {
             Type lookupType = PropertyFunctionReceiver.GetLookupType(runtimeType);
+            // Skip the switch checks when the type is unchanged, since the escape hatch can read the environment.
             if (lookupType == runtimeType)
             {
                 return runtimeType;
