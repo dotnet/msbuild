@@ -67,6 +67,10 @@
 
 .EXAMPLE
     .\Run-Benchmarks.ps1 -All
+
+.NOTES
+    Pass PowerShell's built-in -Verbose switch to use BenchmarkDotNet's full console output instead
+    of the compact in-place terminal UI.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Filtered')]
 param(
@@ -235,6 +239,7 @@ $scriptArguments = @{
     '--filter' = '-Filter'
     '--job' = '-Job'
     '--launchCount' = '-LaunchCount'
+    '--verbose' = '-Verbose'
 }
 
 foreach ($scriptArgument in $scriptArguments.GetEnumerator())
@@ -322,6 +327,11 @@ try
         if ($DisableInlining)
         {
             $dotnetArguments += '--disable-inlining'
+        }
+
+        if ($PSBoundParameters.ContainsKey('Verbose') -and [bool]$PSBoundParameters['Verbose'])
+        {
+            $dotnetArguments += '--verbose'
         }
 
         $dotnetArguments += $BenchmarkDotNetArguments

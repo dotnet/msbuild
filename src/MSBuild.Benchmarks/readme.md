@@ -53,8 +53,9 @@ Common BenchmarkDotNet options are exposed directly:
 .\Run-Benchmarks.ps1 -Filter "*MetadataExpansionBenchmark*" -LaunchCount 3
 ```
 
-Use `-CollectEtw`, `-DisableInlining`, or `-EnforcePowerPlan` for the other custom options.
-Less common BenchmarkDotNet arguments can still be passed with `-BenchmarkDotNetArguments`.
+Use `-CollectEtw`, `-DisableInlining`, `-EnforcePowerPlan`, or `-Verbose` for the
+other custom options. Less common BenchmarkDotNet arguments can still be passed with
+`-BenchmarkDotNetArguments`.
 
 Use `-All` to explicitly run every benchmark, or `-Framework` to override the target frameworks:
 
@@ -115,6 +116,7 @@ dotnet run -c Release -f net11.0 -- --filter "*ItemSpecModifiersBenchmark.Includ
 - `--disable-ngen` - Disable NGEN/ReadyToRun to measure pure JIT performance
 - `--disable-inlining` - Disable JIT inlining for more accurate method-level profiling
 - `--enforce-power-plan` - Allow BenchmarkDotNet to select High Performance on Windows
+- `--verbose` - Use BenchmarkDotNet's full console output instead of the compact in-place terminal UI
 
 These custom options can be combined with any BenchmarkDotNet options:
 

@@ -5,7 +5,9 @@ using System.Diagnostics;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Diagnostics.Windows;
 using BenchmarkDotNet.Jobs;
+using BenchmarkDotNet.Loggers;
 using BenchmarkDotNet.Running;
+using MSBuild.Benchmarks;
 using static MSBuild.Benchmarks.Extensions;
 
 var argList = new List<string>(args);
@@ -14,24 +16,37 @@ ParseAndRemoveBooleanParameter(argList, "--collect-etw", out bool collectEtw);
 ParseAndRemoveBooleanParameter(argList, "--disable-ngen", out bool disableNGen);
 ParseAndRemoveBooleanParameter(argList, "--disable-inlining", out bool disableJitInlining);
 ParseAndRemoveBooleanParameter(argList, "--enforce-power-plan", out bool enforcePowerPlan);
+ParseAndRemoveBooleanParameter(argList, "--verbose", out bool verbose);
+
+bool useTerminalUi = !verbose
+    && !Debugger.IsAttached
+    && !Console.IsOutputRedirected
+    && !HasInformationalArguments(argList);
+
+using BenchmarkTerminalDisplay? terminalDisplay = useTerminalUi
+    ? new BenchmarkTerminalDisplay()
+    : null;
 
 return BenchmarkSwitcher
     .FromAssembly(typeof(Program).Assembly)
-    .Run([.. argList], GetConfig(collectEtw, disableNGen, disableJitInlining, enforcePowerPlan))
+    .Run([.. argList], GetConfig(collectEtw, disableNGen, disableJitInlining, enforcePowerPlan, terminalDisplay))
     .ToExitCode();
 
 static IConfig GetConfig(
     bool collectEtw,
     bool disableNGen,
     bool disableJitInlining,
-    bool enforcePowerPlan)
+    bool enforcePowerPlan,
+    BenchmarkTerminalDisplay? terminalDisplay)
 {
     if (Debugger.IsAttached)
     {
         return new DebugInProcessConfig();
     }
 
-    IConfig config = DefaultConfig.Instance;
+    IConfig config = terminalDisplay is not null
+        ? CreateTerminalUiConfig(terminalDisplay)
+        : DefaultConfig.Instance;
 
     if (collectEtw)
     {
@@ -72,6 +87,59 @@ static IConfig GetConfig(
     config = config.AddJob(overrides.AsMutator());
 
     return config;
+}
+
+static ManualConfig CreateTerminalUiConfig(BenchmarkTerminalDisplay terminalDisplay)
+{
+    IConfig defaultConfig = DefaultConfig.Instance;
+    ManualConfig config = ManualConfig.CreateEmpty();
+
+    config.AddColumnProvider([.. defaultConfig.GetColumnProviders()]);
+    config.AddExporter([.. defaultConfig.GetExporters()]);
+    config.AddAnalyser([.. defaultConfig.GetAnalysers()]);
+    config.AddValidator([.. defaultConfig.GetValidators()]);
+    config.AddLogger([.. defaultConfig.GetLoggers().Where(logger => logger is not ConsoleLogger)]);
+    config.AddDiagnoser([.. defaultConfig.GetDiagnosers()]);
+    config.AddJob([.. defaultConfig.GetJobs()]);
+    config.AddHardwareCounters([.. defaultConfig.GetHardwareCounters()]);
+    config.AddFilter([.. defaultConfig.GetFilters()]);
+    config.AddLogicalGroupRules([.. defaultConfig.GetLogicalGroupRules()]);
+    config.AddEventProcessor([.. defaultConfig.GetEventProcessors()]);
+    config.WithOptions(defaultConfig.Options);
+    config.WithUnionRule(defaultConfig.UnionRule);
+
+    if (defaultConfig.Orderer is not null)
+    {
+        config.WithOrderer(defaultConfig.Orderer);
+    }
+
+    if (defaultConfig.CategoryDiscoverer is not null)
+    {
+        config.WithCategoryDiscoverer(defaultConfig.CategoryDiscoverer);
+    }
+
+    if (defaultConfig.SummaryStyle is not null)
+    {
+        config.WithSummaryStyle(defaultConfig.SummaryStyle);
+    }
+
+    config.AddLogger(terminalDisplay);
+    config.AddEventProcessor(terminalDisplay.EventProcessor);
+
+    return config;
+}
+
+static bool HasInformationalArguments(List<string> argsList)
+{
+    foreach (string arg in argsList)
+    {
+        if (arg is "--help" or "-h" or "--list" or "--info" or "--version")
+        {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 static void ParseAndRemoveBooleanParameter(List<string> argsList, string parameter, out bool parameterValue)
