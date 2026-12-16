@@ -23,7 +23,7 @@ namespace Microsoft.Build.Tasks
                 .Select(p =>
                 {
                     var hasSingleTargetFrameworkString = p.GetMetadata("HasSingleTargetFramework");
-                    if (!ConversionUtilities.ValidBooleanFalse(hasSingleTargetFrameworkString))
+                    if (!ConversionUtilities.IsFalse(hasSingleTargetFrameworkString))
                     {
                         // No change to item, it should already have a single-valued IsRidAgnostic value
                         return p;

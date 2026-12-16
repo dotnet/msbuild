@@ -85,103 +85,103 @@ public class ConversionUtilities_Tests
 
     [Theory]
     [MemberData(nameof(ValidTrueValues))]
-    public void ValidBooleanTrue_ReturnsTrue_ForValidTrueValues(string value)
-        => ConversionUtilities.ValidBooleanTrue(value).ShouldBeTrue();
+    public void IsTrue_ReturnsTrue_ForValidTrueValues(string value)
+        => ConversionUtilities.IsTrue(value).ShouldBeTrue();
 
     [Theory]
     [MemberData(nameof(ValidFalseValues))]
     [MemberData(nameof(InvalidBooleanValues))]
-    public void ValidBooleanTrue_ReturnsFalse_ForFalseAndInvalidValues(string? value)
-        => ConversionUtilities.ValidBooleanTrue(value).ShouldBeFalse();
+    public void IsTrue_ReturnsFalse_ForFalseAndInvalidValues(string? value)
+        => ConversionUtilities.IsTrue(value).ShouldBeFalse();
 
     [Theory]
     [MemberData(nameof(ValidFalseValues))]
-    public void ValidBooleanFalse_ReturnsTrue_ForValidFalseValues(string value)
-        => ConversionUtilities.ValidBooleanFalse(value).ShouldBeTrue();
+    public void IsFalse_ReturnsTrue_ForValidFalseValues(string value)
+        => ConversionUtilities.IsFalse(value).ShouldBeTrue();
 
     [Theory]
     [MemberData(nameof(ValidTrueValues))]
     [MemberData(nameof(InvalidBooleanValues))]
-    public void ValidBooleanFalse_ReturnsFalse_ForTrueAndInvalidValues(string? value)
-        => ConversionUtilities.ValidBooleanFalse(value).ShouldBeFalse();
+    public void IsFalse_ReturnsFalse_ForTrueAndInvalidValues(string? value)
+        => ConversionUtilities.IsFalse(value).ShouldBeFalse();
 
     [Theory]
     [MemberData(nameof(ValidTrueValues))]
-    public void TryConvertStringToBool_ReturnsTrueAndTrueValue_ForValidTrueValues(string value)
+    public void TryConvertToBoolean_ReturnsTrueAndTrueValue_ForValidTrueValues(string value)
     {
-        ConversionUtilities.TryConvertStringToBool(value, out bool result).ShouldBeTrue();
+        ConversionUtilities.TryConvertToBoolean(value, out bool result).ShouldBeTrue();
         result.ShouldBeTrue();
     }
 
     [Theory]
     [MemberData(nameof(ValidFalseValues))]
-    public void TryConvertStringToBool_ReturnsTrueAndFalseValue_ForValidFalseValues(string value)
+    public void TryConvertToBoolean_ReturnsTrueAndFalseValue_ForValidFalseValues(string value)
     {
-        ConversionUtilities.TryConvertStringToBool(value, out bool result).ShouldBeTrue();
+        ConversionUtilities.TryConvertToBoolean(value, out bool result).ShouldBeTrue();
         result.ShouldBeFalse();
     }
 
     [Theory]
     [MemberData(nameof(InvalidBooleanValues))]
-    public void TryConvertStringToBool_ReturnsFalseAndFalseValue_ForInvalidValues(string? value)
+    public void TryConvertToBoolean_ReturnsFalseAndFalseValue_ForInvalidValues(string? value)
     {
-        ConversionUtilities.TryConvertStringToBool(value, out bool result).ShouldBeFalse();
+        ConversionUtilities.TryConvertToBoolean(value, out bool result).ShouldBeFalse();
         result.ShouldBeFalse();
     }
 
     [Theory]
     [MemberData(nameof(ValidTrueValues))]
-    public void ConvertStringToBool_ReturnsTrue_ForValidTrueValues(string value)
-        => ConversionUtilities.ConvertStringToBool(value).ShouldBeTrue();
+    public void ConvertToBoolean_ReturnsTrue_ForValidTrueValues(string value)
+        => ConversionUtilities.ConvertToBoolean(value).ShouldBeTrue();
 
     [Theory]
     [MemberData(nameof(ValidFalseValues))]
-    public void ConvertStringToBool_ReturnsFalse_ForValidFalseValues(string value)
-        => ConversionUtilities.ConvertStringToBool(value).ShouldBeFalse();
+    public void ConvertToBoolean_ReturnsFalse_ForValidFalseValues(string value)
+        => ConversionUtilities.ConvertToBoolean(value).ShouldBeFalse();
 
     [Theory]
     [MemberData(nameof(InvalidBooleanValues))]
-    public void ConvertStringToBool_ThrowsArgumentException_ForInvalidValues(string? value)
-        => Should.Throw<ArgumentException>(() => ConversionUtilities.ConvertStringToBool(value));
+    public void ConvertToBoolean_ThrowsArgumentException_ForInvalidValues(string? value)
+        => Should.Throw<ArgumentException>(() => ConversionUtilities.ConvertToBoolean(value));
 
     [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData(" ")]
     [InlineData("\t\r\n")]
-    public void ConvertStringToBool_NullOrWhitespaceIsFalse_ReturnsFalse(string? value)
-        => ConversionUtilities.ConvertStringToBool(value, nullOrWhitespaceIsFalse: true).ShouldBeFalse();
+    public void ConvertToBoolean_NullOrWhitespaceIsFalse_ReturnsFalse(string? value)
+        => ConversionUtilities.ConvertToBoolean(value, nullOrWhitespaceIsFalse: true).ShouldBeFalse();
 
     [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData(" ")]
     [InlineData("\t\r\n")]
-    public void ConvertStringToBool_NullOrWhitespaceIsNotFalse_ThrowsArgumentException(string? value)
-        => Should.Throw<ArgumentException>(() => ConversionUtilities.ConvertStringToBool(value, nullOrWhitespaceIsFalse: false));
+    public void ConvertToBoolean_NullOrWhitespaceIsNotFalse_ThrowsArgumentException(string? value)
+        => Should.Throw<ArgumentException>(() => ConversionUtilities.ConvertToBoolean(value, nullOrWhitespaceIsFalse: false));
 
     [Theory]
     [MemberData(nameof(ValidTrueValues))]
-    public void ConvertStringToBool_WithNullOrWhitespaceFlag_ReturnsTrue_ForValidTrueValues(string value)
+    public void ConvertToBoolean_WithNullOrWhitespaceFlag_ReturnsTrue_ForValidTrueValues(string value)
     {
-        ConversionUtilities.ConvertStringToBool(value, nullOrWhitespaceIsFalse: true).ShouldBeTrue();
-        ConversionUtilities.ConvertStringToBool(value, nullOrWhitespaceIsFalse: false).ShouldBeTrue();
+        ConversionUtilities.ConvertToBoolean(value, nullOrWhitespaceIsFalse: true).ShouldBeTrue();
+        ConversionUtilities.ConvertToBoolean(value, nullOrWhitespaceIsFalse: false).ShouldBeTrue();
     }
 
     [Theory]
     [MemberData(nameof(ValidFalseValues))]
-    public void ConvertStringToBool_WithNullOrWhitespaceFlag_ReturnsFalse_ForValidFalseValues(string value)
+    public void ConvertToBoolean_WithNullOrWhitespaceFlag_ReturnsFalse_ForValidFalseValues(string value)
     {
-        ConversionUtilities.ConvertStringToBool(value, nullOrWhitespaceIsFalse: true).ShouldBeFalse();
-        ConversionUtilities.ConvertStringToBool(value, nullOrWhitespaceIsFalse: false).ShouldBeFalse();
+        ConversionUtilities.ConvertToBoolean(value, nullOrWhitespaceIsFalse: true).ShouldBeFalse();
+        ConversionUtilities.ConvertToBoolean(value, nullOrWhitespaceIsFalse: false).ShouldBeFalse();
     }
 
     [Theory]
     [InlineData("foo")]
     [InlineData(" true ")]
     [InlineData("1")]
-    public void ConvertStringToBool_NullOrWhitespaceIsFalse_StillThrowsForNonWhitespaceInvalidValues(string value)
-        => Should.Throw<ArgumentException>(() => ConversionUtilities.ConvertStringToBool(value, nullOrWhitespaceIsFalse: true));
+    public void ConvertToBoolean_NullOrWhitespaceIsFalse_StillThrowsForNonWhitespaceInvalidValues(string value)
+        => Should.Throw<ArgumentException>(() => ConversionUtilities.ConvertToBoolean(value, nullOrWhitespaceIsFalse: true));
 
     [Theory]
     [InlineData("0", 0d)]
@@ -212,11 +212,11 @@ public class ConversionUtilities_Tests
     [InlineData("0x000000000004", 4d)]
     [InlineData("0x00000000FFFFFFFF", -1d)]
     [InlineData("0x000000000000", 0d)]
-    public void TryConvertAndConvertDecimalOrHexToDouble_ReturnsExpectedValue_ForValidNumbers(string input, double expected)
+    public void TryConvertToDoubleAndConvertToDouble_ReturnsExpectedValue_ForValidNumbers(string input, double expected)
     {
-        ConversionUtilities.TryConvertDecimalOrHexToDouble(input, out double result).ShouldBeTrue();
+        ConversionUtilities.TryConvertToDouble(input, out double result).ShouldBeTrue();
         result.ShouldBe(expected);
-        ConversionUtilities.ConvertDecimalOrHexToDouble(input).ShouldBe(expected);
+        ConversionUtilities.ConvertToDouble(input).ShouldBe(expected);
     }
 
     [Theory]
@@ -264,38 +264,38 @@ public class ConversionUtilities_Tests
     [InlineData(" 123 ")]
     [InlineData("-0x10")]
     [InlineData("+0x10")]
-    public void TryConvertDecimalOrHexToDouble_ReturnsFalse_ForInvalidNumbers(string? input)
+    public void TryConvertToDouble_ReturnsFalse_ForInvalidNumbers(string? input)
     {
-        ConversionUtilities.TryConvertDecimalOrHexToDouble(input, out double result).ShouldBeFalse();
+        ConversionUtilities.TryConvertToDouble(input, out double result).ShouldBeFalse();
         result.ShouldBe(0d);
 
-        _ = Should.Throw<InternalErrorException>(() => ConversionUtilities.ConvertDecimalOrHexToDouble(input));
+        _ = Should.Throw<InternalErrorException>(() => ConversionUtilities.ConvertToDouble(input));
     }
 
     [Fact]
-    public void TryConvertDecimalOrHexToDouble_NegativeZero_PreservesSignBit()
+    public void TryConvertToDouble_NegativeZero_PreservesSignBit()
     {
-        ConversionUtilities.TryConvertDecimalOrHexToDouble("-0", out double result).ShouldBeTrue();
+        ConversionUtilities.TryConvertToDouble("-0", out double result).ShouldBeTrue();
         BitConverter.DoubleToInt64Bits(result).ShouldBe(BitConverter.DoubleToInt64Bits(-0.0d));
-        BitConverter.DoubleToInt64Bits(ConversionUtilities.ConvertDecimalOrHexToDouble("-0")).ShouldBe(BitConverter.DoubleToInt64Bits(-0.0d));
+        BitConverter.DoubleToInt64Bits(ConversionUtilities.ConvertToDouble("-0")).ShouldBe(BitConverter.DoubleToInt64Bits(-0.0d));
     }
 
     [Fact]
-    public void TryConvertDecimalOrHexToDouble_NaN_ReturnsNaN()
+    public void TryConvertToDouble_NaN_ReturnsNaN()
     {
-        ConversionUtilities.TryConvertDecimalOrHexToDouble("NaN", out double result).ShouldBeTrue();
+        ConversionUtilities.TryConvertToDouble("NaN", out double result).ShouldBeTrue();
         double.IsNaN(result).ShouldBeTrue();
-        double.IsNaN(ConversionUtilities.ConvertDecimalOrHexToDouble("NaN")).ShouldBeTrue();
+        double.IsNaN(ConversionUtilities.ConvertToDouble("NaN")).ShouldBeTrue();
     }
 
     [Fact]
-    public void TryConvertDecimalOrHexToDouble_OverflowToInfinity_ReturnsFalseAndZero()
+    public void TryConvertToDouble_OverflowToInfinity_ReturnsFalseAndZero()
     {
         string overflow = "1" + new string('0', 400);
 
-        ConversionUtilities.TryConvertDecimalOrHexToDouble(overflow, out double result).ShouldBeFalse();
+        ConversionUtilities.TryConvertToDouble(overflow, out double result).ShouldBeFalse();
         result.ShouldBe(0d);
 
-        _ = Should.Throw<InternalErrorException>(() => ConversionUtilities.ConvertDecimalOrHexToDouble(overflow));
+        _ = Should.Throw<InternalErrorException>(() => ConversionUtilities.ConvertToDouble(overflow));
     }
 }

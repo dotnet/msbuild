@@ -1060,7 +1060,7 @@ namespace Microsoft.Build.BackEnd
                     for (int i = 0; i < taskItems.Count; i++)
                     {
                         currentItem = taskItems[i];
-                        finalInputs[i] = ConversionUtilities.ConvertStringToBool(currentItem.ItemSpec);
+                        finalInputs[i] = ConversionUtilities.ConvertToBoolean(currentItem.ItemSpec);
                     }
 
                     return InternalSetTaskParameter(parameter, finalInputs);

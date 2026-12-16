@@ -15,7 +15,7 @@ internal static class StringExtensions
     /// </summary>
     /// <exception cref="ArgumentException">Thrown when given argument is unrecognized MSBuild boolean string.</exception>
     public static bool IsMSBuildTrueString(this string? s) =>
-        ConversionUtilities.ConvertStringToBool(s, nullOrWhitespaceIsFalse: true);
+        ConversionUtilities.ConvertToBoolean(s, nullOrWhitespaceIsFalse: true);
 
     /// <summary>
     /// Converts a string to a bool.  We consider "true/false", "on/off", and
@@ -24,5 +24,5 @@ internal static class StringExtensions
     /// </summary>
     /// <exception cref="ArgumentException">Thrown when given argument is unrecognized MSBuild boolean string.</exception>
     public static bool IsMSBuildFalseString(this string? s)
-        => !ConversionUtilities.ConvertStringToBool(s, nullOrWhitespaceIsFalse: true);
+        => !ConversionUtilities.ConvertToBoolean(s, nullOrWhitespaceIsFalse: true);
 }

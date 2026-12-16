@@ -128,7 +128,7 @@ namespace Microsoft.Build.BackEnd.Logging
                 {
                     try
                     {
-                        _showCommandLine = ConversionUtilities.ConvertStringToBool(parameterValue);
+                        _showCommandLine = ConversionUtilities.ConvertToBoolean(parameterValue);
                     }
                     catch (ArgumentException)
                     {

@@ -782,7 +782,7 @@ namespace Microsoft.Build.BackEnd
                     {
                         // if attribute doesn't exist, default to "false"
                         // otherwise, convert its value to a boolean
-                        bool value = ConversionUtilities.ConvertStringToBool(expandedValue);
+                        bool value = ConversionUtilities.ConvertToBoolean(expandedValue);
                         _continueOnError = value ? ContinueOnError.WarnAndContinue : ContinueOnError.ErrorAndStop;
                     }
                 }

@@ -37,7 +37,7 @@ namespace Microsoft.Build.Shared
 
             try
             {
-                return Microsoft.Build.Shared.ConversionUtilities.ConvertStringToBool(metadataValue);
+                return Microsoft.Build.Shared.ConversionUtilities.ConvertToBoolean(metadataValue);
             }
             catch (System.ArgumentException e)
             {
