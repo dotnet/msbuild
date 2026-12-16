@@ -158,15 +158,15 @@ if (Test-Path $stage1LogDir) {
   Copy-Item -Path $stage1LogDir -Destination $ArtifactsDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# Mirror of tools.ps1 GetDefaultMSBuildEngine: presence of tools.vs => 'vs', else tools.dotnet => 'dotnet'.
+# Mirror of tools.ps1 GetDefaultMSBuildEngine: presence of tools.vs => 'vs', else tools.dotnet or sdk.version => 'dotnet'.
 $GlobalJson = Get-Content -Raw -Path (Join-Path $RepoRoot 'global.json') | ConvertFrom-Json
 if (-not $msbuildEngine) {
   if (Get-Member -InputObject $GlobalJson.tools -Name 'vs') {
     $msbuildEngine = 'vs'
-  } elseif (Get-Member -InputObject $GlobalJson.tools -Name 'dotnet') {
+  } elseif ((Get-Member -InputObject $GlobalJson.tools -Name 'dotnet') -or ((Get-Member -InputObject $GlobalJson -Name 'sdk') -and (Get-Member -InputObject $GlobalJson.sdk -Name 'version'))) {
     $msbuildEngine = 'dotnet'
   } else {
-    Write-Host 'error: -msbuildEngine must be specified, or global.json must specify tools.dotnet or tools.vs.'
+    Write-Host 'error: -msbuildEngine must be specified, or global.json must specify tools.dotnet, sdk.version or tools.vs.'
     exit 1
   }
 }

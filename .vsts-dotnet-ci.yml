@@ -45,7 +45,7 @@ jobs:
     displayName: Build (with stage2)
     inputs:
       filename: 'build.cmd'
-      arguments: '-ci -test -stage2'
+      arguments: '-msbuildEngine vs -ci -test -stage2'
     condition: eq(variables.onlyDocChanged, 0)
 # Task to collect code coverage on Windows. Disabled by default due to being unstable and sometimes it stucks forever
 #   - task: PowerShell@2
@@ -215,7 +215,7 @@ jobs:
     condition: eq(variables.onlyDocChanged, 0)
 
 - job: FullReleaseOnWindows
-  displayName: "Windows Full Release (no bootstrap)"
+  displayName: "Windows Release (no bootstrap)"
   variables:
     coverageArtifactsDir: $(Build.SourcesDirectory)/CoverageStaging
     coverageReportName: WindowsFullReleaseCoverage
