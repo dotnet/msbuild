@@ -42,29 +42,6 @@ internal static class ConversionUtilities
     }
 
     /// <summary>
-    ///  Converts <paramref name="value"/> to a <see langword="bool"/> using MSBuild
-    ///  boolean conventions, optionally treating <see langword="null"/> or whitespace as
-    ///  <see langword="false"/>.
-    /// </summary>
-    /// <param name="value">The string to convert.</param>
-    /// <param name="nullOrWhitespaceIsFalse">
-    ///  <see langword="true"/> to return <see langword="false"/> when <paramref name="value"/>
-    ///  is <see langword="null"/>, empty, or whitespace; otherwise, <see langword="false"/>.
-    /// </param>
-    /// <returns>
-    ///  The converted <see langword="bool"/> value, or <see langword="false"/> when
-    ///  <paramref name="nullOrWhitespaceIsFalse"/> is <see langword="true"/> and
-    ///  <paramref name="value"/> is <see langword="null"/> or whitespace.
-    /// </returns>
-    /// <exception cref="ArgumentException">
-    ///  <paramref name="value"/> is not a valid MSBuild boolean representation and was not
-    ///  handled by <paramref name="nullOrWhitespaceIsFalse"/>.
-    /// </exception>
-    internal static bool ConvertToBoolean(string? value, bool nullOrWhitespaceIsFalse)
-        => (!nullOrWhitespaceIsFalse || !string.IsNullOrWhiteSpace(value))
-        && ConvertToBoolean(value);
-
-    /// <summary>
     ///  Attempts to convert <paramref name="value"/> to a <see langword="bool"/> using
     ///  MSBuild boolean conventions.
     /// </summary>

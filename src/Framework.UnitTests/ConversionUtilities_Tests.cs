@@ -145,45 +145,6 @@ public class ConversionUtilities_Tests
         => Should.Throw<ArgumentException>(() => ConversionUtilities.ConvertToBoolean(value));
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData(" ")]
-    [InlineData("\t\r\n")]
-    public void ConvertToBoolean_NullOrWhitespaceIsFalse_ReturnsFalse(string? value)
-        => ConversionUtilities.ConvertToBoolean(value, nullOrWhitespaceIsFalse: true).ShouldBeFalse();
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData(" ")]
-    [InlineData("\t\r\n")]
-    public void ConvertToBoolean_NullOrWhitespaceIsNotFalse_ThrowsArgumentException(string? value)
-        => Should.Throw<ArgumentException>(() => ConversionUtilities.ConvertToBoolean(value, nullOrWhitespaceIsFalse: false));
-
-    [Theory]
-    [MemberData(nameof(ValidTrueValues))]
-    public void ConvertToBoolean_WithNullOrWhitespaceFlag_ReturnsTrue_ForValidTrueValues(string value)
-    {
-        ConversionUtilities.ConvertToBoolean(value, nullOrWhitespaceIsFalse: true).ShouldBeTrue();
-        ConversionUtilities.ConvertToBoolean(value, nullOrWhitespaceIsFalse: false).ShouldBeTrue();
-    }
-
-    [Theory]
-    [MemberData(nameof(ValidFalseValues))]
-    public void ConvertToBoolean_WithNullOrWhitespaceFlag_ReturnsFalse_ForValidFalseValues(string value)
-    {
-        ConversionUtilities.ConvertToBoolean(value, nullOrWhitespaceIsFalse: true).ShouldBeFalse();
-        ConversionUtilities.ConvertToBoolean(value, nullOrWhitespaceIsFalse: false).ShouldBeFalse();
-    }
-
-    [Theory]
-    [InlineData("foo")]
-    [InlineData(" true ")]
-    [InlineData("1")]
-    public void ConvertToBoolean_NullOrWhitespaceIsFalse_StillThrowsForNonWhitespaceInvalidValues(string value)
-        => Should.Throw<ArgumentException>(() => ConversionUtilities.ConvertToBoolean(value, nullOrWhitespaceIsFalse: true));
-
-    [Theory]
     [InlineData("0", 0d)]
     [InlineData("+0", 0d)]
     [InlineData("-42", -42d)]

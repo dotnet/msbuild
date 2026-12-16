@@ -24,7 +24,7 @@ internal static class StringExtensions
     ///  representation.
     /// </exception>
     public static bool IsMSBuildTrueString(this string? s)
-        => ConversionUtilities.ConvertToBoolean(s, nullOrWhitespaceIsFalse: true);
+        => !string.IsNullOrWhiteSpace(s) && ConversionUtilities.ConvertToBoolean(s);
 
     /// <summary>
     ///  Determines whether <paramref name="s"/> evaluates to <see langword="false"/> using MSBuild
@@ -43,5 +43,5 @@ internal static class StringExtensions
     ///  representation.
     /// </exception>
     public static bool IsMSBuildFalseString(this string? s)
-        => !ConversionUtilities.ConvertToBoolean(s, nullOrWhitespaceIsFalse: true);
+        => !s.IsMSBuildTrueString();
 }
