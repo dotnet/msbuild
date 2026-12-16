@@ -114,15 +114,13 @@ internal class Handshake
         CommunicationsUtilities.Trace($"Change wave salt is {changeWaveSalt}");
         CommunicationsUtilities.Trace($"Tools directory root is {toolsDirectory}");
 
-        int sessionId = 0;
-        if (includeSessionId && NativeMethods.IsWindows)
-        {
-            // On Windows, SessionId differentiates RDP sessions.
-            // On Unix, getsid() returns the session leader PID which differs per terminal,
-            // preventing cross-terminal node reuse. Use 0 since Unix doesn't need
-            // RDP-style session isolation.
-            sessionId = EnvironmentUtilities.CurrentProcessSessionId;
-        }
+        // On Windows, SessionId differentiates RDP sessions.
+        // On Unix, getsid() returns the session leader PID which differs per terminal,
+        // preventing cross-terminal node reuse. Use 0 since Unix doesn't need
+        // RDP-style session isolation.
+        int sessionId = includeSessionId && NativeMethods.IsWindows
+            ? EnvironmentUtilities.CurrentProcessSessionId
+            : 0;
 
         _handshakeComponents = IsNetTaskHost
             ? CreateNetTaskHostComponents(options, salt, sessionId)

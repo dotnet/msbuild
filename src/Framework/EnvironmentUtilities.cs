@@ -111,7 +111,8 @@ internal static partial class EnvironmentUtilities
                 // Process.SessionId snapshots all processes on Windows. The session ID cannot change,
                 // so concurrent initial reads may safely compute and publish the same value.
                 using Process currentProcess = Process.GetCurrentProcess();
-                s_processSessionId = sessionId = currentProcess.SessionId;
+                sessionId = currentProcess.SessionId;
+                s_processSessionId = sessionId;
             }
 
             return sessionId;
