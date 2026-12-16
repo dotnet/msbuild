@@ -181,9 +181,16 @@ public sealed class ToolLocationHelper_FrameworkPathsIntegration_Tests
         success.ShouldBeTrue(); // "Build Failed.  See Std Out for details."
     }
 
-    [Fact]
-    public void VerifyToolsetAndToolLocationHelperAgreeWhenVisualStudioVersionIsEmpty()
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("v12.0", VisualStudioVersion.Version120)]
+    [InlineData("v1.20", VisualStudioVersion.VersionLatest)]
+    public void VerifyToolsetAndToolLocationHelperAgreeWithEffectiveLegacySubToolset(string visualStudioVersion, VisualStudioVersion? expectedSdkVersion)
     {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        env.SetEnvironmentVariable(nameof(VisualStudioVersion), null);
+
         string projectContents = $"""
             <Project ToolsVersion='4.0'>
                 <UsingTask TaskName='VerifySdkPaths' TaskFactory='CodeTaskFactory' AssemblyName='Microsoft.Build.Tasks.v4.0, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a' >
@@ -191,13 +198,15 @@ public sealed class ToolLocationHelper_FrameworkPathsIntegration_Tests
                         <Sdk35ToolsPath />
                         <Sdk40ToolsPath />
                         <WindowsSDK80Path />
+                        <SdkVisualStudioVersion />
                     </ParameterGroup>
                     <Task>
                         <Using Namespace='Microsoft.Win32'/>
                         <Code>
                         <![CDATA[
-                            string pathTo35Sdk = ToolLocationHelper.GetPathToDotNetFrameworkSdk(TargetDotNetFrameworkVersion.Version35);
-                            string pathTo40Sdk = ToolLocationHelper.GetPathToDotNetFrameworkSdk(TargetDotNetFrameworkVersion.Version40);
+                            VisualStudioVersion sdkVersion = (VisualStudioVersion)Enum.Parse(typeof(VisualStudioVersion), SdkVisualStudioVersion);
+                            string pathTo35Sdk = ToolLocationHelper.GetPathToDotNetFrameworkSdk(TargetDotNetFrameworkVersion.Version35, sdkVersion);
+                            string pathTo40Sdk = ToolLocationHelper.GetPathToDotNetFrameworkSdk(TargetDotNetFrameworkVersion.Version40, sdkVersion);
 
                             pathTo35Sdk = pathTo35Sdk == null ? pathTo35Sdk : Path.Combine(pathTo35Sdk, "bin\\");
                             pathTo40Sdk = pathTo40Sdk == null ? pathTo40Sdk : Path.Combine(pathTo40Sdk, "bin\\NetFX 4.0 Tools\\");{VerifyToolsetAndToolLocationHelperProjectCommonContent}return !Log.HasLoggedErrors;
@@ -206,15 +215,48 @@ public sealed class ToolLocationHelper_FrameworkPathsIntegration_Tests
                     </Task>
                 </UsingTask>
                 <Target Name='Build'>
-                    <VerifySdkPaths Sdk35ToolsPath='$(Sdk35ToolsPath)' Sdk40ToolsPath='$(Sdk40ToolsPath)' WindowsSDK80Path='$(WindowsSDK80Path)' />
+                    <VerifySdkPaths Sdk35ToolsPath='$(Sdk35ToolsPath)' Sdk40ToolsPath='$(Sdk40ToolsPath)' WindowsSDK80Path='$(WindowsSDK80Path)' SdkVisualStudioVersion='$(SdkVisualStudioVersion)' />
                 </Target>
             </Project>
             """;
 
         ILogger logger = new MockLogger(_output);
 
-        using ProjectCollection collection = new ProjectCollection();
+        Dictionary<string, string> globalProperties = [];
+        if (visualStudioVersion is not null)
+        {
+            globalProperties.Add(nameof(VisualStudioVersion), visualStudioVersion);
+        }
+
+        using ProjectCollection collection = new ProjectCollection(globalProperties);
         Project p = ObjectModelHelpers.CreateInMemoryProject(collection, projectContents, "4.0", logger);
+        if (expectedSdkVersion.HasValue)
+        {
+            p.SubToolsetVersion.ShouldBe(visualStudioVersion);
+            string sdk35 = ToolLocationHelper.GetPathToDotNetFrameworkSdk(TargetDotNetFrameworkVersion.Version35, expectedSdkVersion.Value);
+            string sdk40 = ToolLocationHelper.GetPathToDotNetFrameworkSdk(TargetDotNetFrameworkVersion.Version40, expectedSdkVersion.Value);
+            p.SetProperty("Sdk35ToolsPath", sdk35 is null ? "" : ProjectCollection.Escape(Path.Combine(sdk35, "bin") + Path.DirectorySeparatorChar));
+            p.SetProperty("Sdk40ToolsPath", sdk40 is null ? "" : ProjectCollection.Escape(Path.Combine(sdk40, "bin", "NetFX 4.0 Tools") + Path.DirectorySeparatorChar));
+        }
+
+        // A legacy base toolset uses VS 2010 SDK discovery, not the current API's latest VS version.
+        VisualStudioVersion sdkVersion = VisualStudioVersion.Version100;
+        if (!string.IsNullOrEmpty(p.SubToolsetVersion))
+        {
+            Version version = VersionUtilities.ConvertToVersion(p.SubToolsetVersion);
+            if (version is null || version.Minor != 0 || !Enum.TryParse($"Version{version.Major}0", out sdkVersion))
+            {
+                sdkVersion = VisualStudioVersion.VersionLatest;
+                _output.WriteLine($"Subtoolset '{p.SubToolsetVersion}' has no SDK enum member; retaining the latest-version API lookup.");
+            }
+        }
+
+        if (expectedSdkVersion.HasValue)
+        {
+            sdkVersion.ShouldBe(expectedSdkVersion.Value);
+        }
+
+        p.SetProperty("SdkVisualStudioVersion", sdkVersion.ToString());
 
         bool success = p.Build(logger);
 
