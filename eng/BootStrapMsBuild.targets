@@ -77,17 +77,26 @@
       <Output TaskParameter="VsInstallPath" PropertyName="AvailableVsInstallPath" />
     </LocateVisualStudioTask>
 
+    <!-- On .NET MSBuild, MSBuildExtensionsPath points to the .NET SDK and VsInstallRoot is empty,
+         so take the machine-installed extensions from the located Visual Studio instead. -->
+    <PropertyGroup>
+      <_BootstrapSourceExtensionsPath>$(MSBuildExtensionsPath)</_BootstrapSourceExtensionsPath>
+      <_BootstrapSourceExtensionsPath Condition="'$(MSBuildRuntimeType)' == 'Core' and '$(AvailableVsInstallPath)' != ''">$(AvailableVsInstallPath)\MSBuild</_BootstrapSourceExtensionsPath>
+      <_BootstrapSourceVsInstallRoot>$(VsInstallRoot)</_BootstrapSourceVsInstallRoot>
+      <_BootstrapSourceVsInstallRoot Condition="'$(MSBuildRuntimeType)' == 'Core' and '$(AvailableVsInstallPath)' != ''">$(AvailableVsInstallPath)</_BootstrapSourceVsInstallRoot>
+    </PropertyGroup>
+
     <ItemGroup>
-      <InstalledVersionedExtensions Include="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\**\*.targets" />
-      <InstalledVersionedExtensions Include="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\**\*.props" />
-      <InstalledVersionedExtensions Include="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\**\Tracker*.dll" />
-      <InstalledVersionedExtensions Include="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\**\Tracker*.exe" />
-      <InstalledVersionedExtensions Include="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\**\FileTracker*.dll" />
+      <InstalledVersionedExtensions Include="$(_BootstrapSourceExtensionsPath)\$(MSBuildToolsVersion)\**\*.targets" />
+      <InstalledVersionedExtensions Include="$(_BootstrapSourceExtensionsPath)\$(MSBuildToolsVersion)\**\*.props" />
+      <InstalledVersionedExtensions Include="$(_BootstrapSourceExtensionsPath)\$(MSBuildToolsVersion)\**\Tracker*.dll" />
+      <InstalledVersionedExtensions Include="$(_BootstrapSourceExtensionsPath)\$(MSBuildToolsVersion)\**\Tracker*.exe" />
+      <InstalledVersionedExtensions Include="$(_BootstrapSourceExtensionsPath)\$(MSBuildToolsVersion)\**\FileTracker*.dll" />
       <SdkResolverFiles Include="$(AvailableVsInstallPath)\MSBuild\Current\Bin\SdkResolvers\Microsoft.DotNet.MSBuildSdkResolver\**\*.*" />
       <NuGetSdkResolverManifest Include="$(RepoRoot)src\MSBuild\SdkResolvers\VS\Microsoft.Build.NuGetSdkResolver.xml" />
       <InstalledSdks Include="$(NetCoreSdkRoot)Sdks\**\*.*" />
 
-      <InstalledStaticAnalysisTools Include="$(VsInstallRoot)\Team Tools\Static Analysis Tools\**\*.*" />
+      <InstalledStaticAnalysisTools Include="$(_BootstrapSourceVsInstallRoot)\Team Tools\Static Analysis Tools\**\*.*" />
 
       <ShimTargets Include="Microsoft.Data.Entity.targets" />
       <ShimTargets Include="Microsoft.ServiceModel.targets" />
@@ -97,10 +106,10 @@
       <ShimTargets Include="Workflow.Targets" />
       <ShimTargets Include="Workflow.VisualBasic.Targets" />
 
-      <InstalledMicrosoftExtensions Include="$(MSBuildExtensionsPath)\Microsoft\**\*.*"
-                                    Exclude="$(MSBuildExtensionsPath)\Microsoft\VisualStudio\NodeJs\**" />
+      <InstalledMicrosoftExtensions Include="$(_BootstrapSourceExtensionsPath)\Microsoft\**\*.*"
+                                    Exclude="$(_BootstrapSourceExtensionsPath)\Microsoft\VisualStudio\NodeJs\**" />
 
-      <InstalledNuGetFiles Include="$(MSBuildExtensionsPath)\Microsoft\NuGet\*" />
+      <InstalledNuGetFiles Include="$(_BootstrapSourceExtensionsPath)\Microsoft\NuGet\*" />
 
       <FreshlyBuiltBinaries Include="$(OutputPath)**\*.dll" />
       <FreshlyBuiltBinaries Include="$(OutputPath)**\*.exe" />
