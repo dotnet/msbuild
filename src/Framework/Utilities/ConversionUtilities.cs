@@ -8,6 +8,8 @@ using System.Runtime.CompilerServices;
 #if !NET
 using System.Text;
 #endif
+using Microsoft.Build.Framework;
+using Microsoft.Build.Framework.Utilities;
 
 #nullable disable
 
@@ -19,6 +21,8 @@ namespace Microsoft.Build.Shared
     /// </summary>
     internal static class ConversionUtilities
     {
+        private const NumberStyles DoubleParseStyles = NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign;
+
         /// <summary>
         ///  Converts <paramref name="parameterValue"/> to a <see langword="bool"/> using MSBuild
         ///  boolean conventions (<c>true</c>/<c>false</c>, <c>on</c>/<c>off</c>, <c>yes</c>/<c>no</c>,
@@ -232,92 +236,200 @@ namespace Microsoft.Build.Shared
         }
 
         /// <summary>
-        /// Converts a string like "123.456" into a double. Leading sign is allowed.
+        ///  Converts a decimal (such as <c>123.456</c>) or hexadecimal (such as <c>0xABC</c>)
+        ///  string to a <see langword="double"/>.
         /// </summary>
-        internal static double ConvertDecimalToDouble(string number)
-        {
-            return Double.Parse(number, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture.NumberFormat);
-        }
-
-        /// <summary>
-        /// Converts a hex string like "0xABC" into a double.
-        /// </summary>
-        internal static double ConvertHexToDouble(string number)
-        {
-            return (double)Int32.Parse(
-#if NET
-                number.AsSpan(2),
-#else
-                number.Substring(2),
-#endif
-                NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture.NumberFormat);
-        }
-
-        /// <summary>
-        /// Converts a string like "123.456" or "0xABC" into a double.
-        /// Tries decimal conversion first.
-        /// </summary>
+        /// <param name="number">The string to convert.</param>
+        /// <returns>
+        ///  The converted <see langword="double"/> value.
+        /// </returns>
+        /// <exception cref="InternalErrorException">
+        ///  <paramref name="number"/> is not a valid finite decimal or hexadecimal number.
+        /// </exception>
         internal static double ConvertDecimalOrHexToDouble(string number)
-        {
-            if (TryConvertDecimalOrHexToDouble(number, out double result))
-            {
-                return result;
-            }
+            => TryConvertDecimalOrHexToDouble(number, out double result)
+                ? result
+                : Assumed.Unreachable<double>("Cannot numeric evaluate");
 
-            return Assumed.Unreachable<double>("Cannot numeric evaluate");
-        }
-
+        /// <summary>
+        ///  Attempts to convert a decimal (such as <c>123.456</c>) or hexadecimal (such as
+        ///  <c>0xABC</c>) string to a <see langword="double"/>.
+        /// </summary>
+        /// <param name="number">The string to convert.</param>
+        /// <param name="doubleValue">
+        ///  When this method returns, contains the converted <see langword="double"/> value if
+        ///  conversion succeeded; otherwise, <c>0</c>.
+        /// </param>
+        /// <returns>
+        ///  <see langword="true"/> if <paramref name="number"/> was converted successfully;
+        ///  otherwise, <see langword="false"/>.
+        /// </returns>
         internal static bool TryConvertDecimalOrHexToDouble(string number, out double doubleValue)
         {
-            if (ConversionUtilities.ValidDecimalNumber(number, out doubleValue))
+            if (string.IsNullOrEmpty(number))
             {
-                return true;
-            }
-            else if (ConversionUtilities.ValidHexNumber(number, out int hexValue))
-            {
-                doubleValue = (double)hexValue;
-                return true;
-            }
-            else
-            {
+                doubleValue = 0;
                 return false;
             }
+
+            // A "0x"/"0X" prefix can never be a valid decimal number, so handle it exclusively as
+            // hex (requiring at least one hex digit after the prefix) and never fall through to decimal.
+            if (number.Length >= 2 && number[0] == '0' && number[1] is 'x' or 'X')
+            {
+                if (number.Length >= 3 && ValidHexNumber(number, out int hexValue))
+                {
+                    doubleValue = hexValue;
+                    return true;
+                }
+
+                doubleValue = 0;
+                return false;
+            }
+
+            return ValidDecimalNumber(number, out doubleValue);
         }
 
         /// <summary>
-        /// Returns true if the string is a valid hex number, like "0xABC"
+        ///  Determines whether <paramref name="number"/> is a valid hexadecimal integer prefixed with
+        ///  <c>0x</c> or <c>0X</c> and parses its value.
         /// </summary>
+        /// <param name="number">A string of length at least 3 starting with <c>0x</c> or <c>0X</c>.</param>
+        /// <param name="value">
+        ///  When this method returns, contains the parsed 32-bit integer value if parsing succeeded;
+        ///  otherwise, <c>0</c>.
+        /// </param>
+        /// <returns>
+        ///  <see langword="true"/> if <paramref name="number"/> is a valid hexadecimal integer;
+        ///  otherwise, <see langword="false"/>.
+        /// </returns>
         private static bool ValidHexNumber(string number, out int value)
         {
-            bool canConvert = false;
-            value = 0;
-            if (number.Length >= 3 && number[0] is '0' && number[1] is 'x' or 'X')
+            // Parse directly after the "0x"/"0X" prefix to avoid allocating a substring on .NET Framework,
+            // matching int.TryParse(..., NumberStyles.AllowHexSpecifier) semantics (no whitespace or signs).
+            uint result = 0;
+            for (int i = 2; i < number.Length; i++)
             {
-                canConvert = Int32.TryParse(
-#if NET
-                    number.AsSpan(2),
-#else
-                    number.Substring(2),
-#endif
-                    NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture.NumberFormat, out value);
+                int digit = HexConverter.FromChar(number[i]);
+
+                // If the top nibble is already non-zero, shifting left by 4 would overflow 32 bits.
+                // Arbitrary leading zeros remain valid because result stays 0 until a non-zero digit appears.
+                if (digit == 0xFF || (result & 0xF000_0000u) != 0)
+                {
+                    value = 0;
+                    return false;
+                }
+
+                result = (result << 4) | (uint)digit;
             }
-            return canConvert;
+
+            // AllowHexSpecifier treats 0x80000000..0xFFFFFFFF as signed 32-bit two's-complement values.
+            value = unchecked((int)result);
+            return true;
         }
 
         /// <summary>
-        /// Returns true if the string is a valid decimal number, like "-123.456"
+        ///  Determines whether <paramref name="number"/> is a valid finite decimal number (such as
+        ///  <c>-123.456</c>) and parses its value.
         /// </summary>
+        /// <param name="number">A non-null, non-empty string to parse.</param>
+        /// <param name="value">
+        ///  When this method returns, contains the parsed <see langword="double"/> value if parsing
+        ///  succeeded; otherwise, <c>0</c>.
+        /// </param>
+        /// <returns>
+        ///  <see langword="true"/> if <paramref name="number"/> is a valid finite decimal number;
+        ///  otherwise, <see langword="false"/>.
+        /// </returns>
         private static bool ValidDecimalNumber(string number, out double value)
         {
-            return Double.TryParse(number, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture.NumberFormat, out value) && !double.IsInfinity(value);
-        }
+            int index = 0;
+            bool negative = false;
+            char first = number[0];
+            if (first is '+' or '-')
+            {
+                negative = first == '-';
+                index = 1;
+                if (index == number.Length)
+                {
+                    value = 0;
+                    return false;
+                }
 
-        /// <summary>
-        /// Returns true if the string is a valid decimal or hex number
-        /// </summary>
-        internal static bool ValidDecimalOrHexNumber(string number)
-        {
-            return ValidDecimalNumber(number, out _) || ValidHexNumber(number, out _);
+                first = number[1];
+            }
+
+            // Fast check for leading decimal points (e.g. ".5", "-.5"): delegate to double.TryParse
+            // only when followed by an ASCII digit, rejecting values like ".", ".cs", and ".NETCoreApp".
+            if (first == '.')
+            {
+                if (index + 1 < number.Length && char.IsAsciiDigit(number[index + 1]))
+                {
+                    return TryParseDouble(number, out value);
+                }
+
+                value = 0;
+                return false;
+            }
+
+            // Fast path for signed/unsigned integers up to 9 ASCII digits (<= 999,999,999).
+            // double.TryParse only accepts ASCII digits '0'..'9', and 9 digits fit in a signed 32-bit int
+            // (native arithmetic on both x86 and x64) without overflow checks and convert losslessly to double.
+            if (char.IsAsciiDigit(first))
+            {
+                // Longer digit-prefixed strings (including 10+-digit numbers and multi-part versions)
+                // go straight to double.TryParse so rounding and overflow-to-infinity checks stay exact.
+                if (number.Length - index > 9)
+                {
+                    return TryParseDouble(number, out value);
+                }
+
+                int result = first - '0';
+                for (int i = index + 1; i < number.Length; i++)
+                {
+                    char c = number[i];
+                    if (char.IsAsciiDigit(c))
+                    {
+                        result = (result * 10) + (c - '0');
+                    }
+                    else if (c == '.')
+                    {
+                        return TryParseDouble(number, out value);
+                    }
+                    else
+                    {
+                        // Any other character (e.g. whitespace, 'e', letters) cannot be a valid number
+                        // under AllowDecimalPoint | AllowLeadingSign.
+                        value = 0;
+                        return false;
+                    }
+                }
+
+                // Cast to double before negating so "-0" preserves IEEE-754 negative zero (-0.0).
+                value = negative ? -(double)result : result;
+                return true;
+            }
+
+            // Preserve existing double.TryParse handling for "NaN". Everything else (such as "Debug",
+            // "true", and "Infinity") is rejected without calling double.TryParse.
+            if (first == 'N')
+            {
+                return TryParseDouble(number, out value);
+            }
+
+            value = 0;
+            return false;
+
+            static bool TryParseDouble(string number, out double value)
+            {
+                if (double.TryParse(number, DoubleParseStyles, NumberFormatInfo.InvariantInfo, out value) &&
+                    !double.IsInfinity(value))
+                {
+                    return true;
+                }
+
+                value = 0;
+                return false;
+            }
         }
     }
 }

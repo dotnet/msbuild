@@ -193,51 +193,117 @@ public class ConversionUtilities_Tests
 
     [Theory]
     [InlineData("0", 0d)]
-    [InlineData("123", 123d)]
-    [InlineData("-123.456", -123.456d)]
-    [InlineData("+42.5", 42.5d)]
-    [InlineData(".5", 0.5d)]
-    public void ConvertDecimalToDouble_ReturnsExpectedValue(string input, double expected)
-        => ConversionUtilities.ConvertDecimalToDouble(input).ShouldBe(expected);
-
-    [Theory]
-    [InlineData("0x0", 0d)]
-    [InlineData("0xABC", (double)0xABC)]
-    [InlineData("0Xabc", (double)0xABC)]
-    [InlineData("0x7FFFFFFF", (double)int.MaxValue)]
-    public void ConvertHexToDouble_ReturnsExpectedValue(string input, double expected)
-        => ConversionUtilities.ConvertHexToDouble(input).ShouldBe(expected);
-
-    [Theory]
-    [InlineData("0", 0d)]
+    [InlineData("+0", 0d)]
+    [InlineData("-42", -42d)]
+    [InlineData("00042", 42d)]
     [InlineData("123.456", 123.456d)]
     [InlineData("-42.5", -42.5d)]
     [InlineData("+10", 10d)]
+    [InlineData("999999999", 999999999d)]
+    [InlineData("-999999999", -999999999d)]
+    [InlineData("1000000000", 1000000000d)]
+    [InlineData("-1000000000", -1000000000d)]
+    [InlineData("000000000042", 42d)]
+    [InlineData(".5", 0.5d)]
+    [InlineData("+.5", 0.5d)]
+    [InlineData("-.5", -0.5d)]
+    [InlineData("123.", 123d)]
     [InlineData("0x0", 0d)]
     [InlineData("0xABC", (double)0xABC)]
     [InlineData("0X1a2B", (double)0x1A2B)]
+    [InlineData("0x01234567", (double)0x01234567)]
+    [InlineData("0x89ABCDEF", (double)unchecked((int)0x89ABCDEF))]
+    [InlineData("0x89abcdef", (double)unchecked((int)0x89ABCDEF))]
+    [InlineData("0x7FFFFFFF", (double)int.MaxValue)]
+    [InlineData("0x80000000", (double)int.MinValue)]
+    [InlineData("0xFFFFFFFF", -1d)]
+    [InlineData("0x000000000004", 4d)]
+    [InlineData("0x00000000FFFFFFFF", -1d)]
+    [InlineData("0x000000000000", 0d)]
     public void TryConvertAndConvertDecimalOrHexToDouble_ReturnsExpectedValue_ForValidNumbers(string input, double expected)
     {
-        ConversionUtilities.ValidDecimalOrHexNumber(input).ShouldBeTrue();
         ConversionUtilities.TryConvertDecimalOrHexToDouble(input, out double result).ShouldBeTrue();
         result.ShouldBe(expected);
         ConversionUtilities.ConvertDecimalOrHexToDouble(input).ShouldBe(expected);
     }
 
     [Theory]
+    [InlineData(null)]
     [InlineData("")]
+    [InlineData("+")]
+    [InlineData("-")]
+    [InlineData(".")]
+    [InlineData("+.")]
+    [InlineData("-.")]
+    [InlineData(".cs")]
+    [InlineData(".NETCoreApp")]
+    [InlineData("..5")]
     [InlineData("abc")]
+    [InlineData("64bit")]
+    [InlineData("1.2.3")]
+    [InlineData("10.0.22621.0")]
+    [InlineData("123 ")]
+    [InlineData("1,000")]
+    [InlineData("123-456")]
+    [InlineData("\u0661\u0662")]
+    [InlineData("\uFF11\uFF12")]
+    [InlineData("Infinity")]
+    [InlineData("-Infinity")]
+    [InlineData("+Infinity")]
+    [InlineData("NotANumber")]
     [InlineData("0x")]
+    [InlineData("0X")]
     [InlineData("0xGG")]
+    [InlineData("0x100000000")]
+    [InlineData("0x1FFFFFFFF")]
+    [InlineData("0x0000000100000000")]
+    [InlineData("0x 1")]
+    [InlineData("0x1 ")]
+    [InlineData("0x+1")]
+    [InlineData("0x-1")]
+    [InlineData("0x/")]
+    [InlineData("0x:")]
+    [InlineData("0x@")]
+    [InlineData("0xG")]
+    [InlineData("0x`")]
+    [InlineData("0xg")]
+    [InlineData("0x\u0100")]
     [InlineData("1e5")]
     [InlineData(" 123 ")]
     [InlineData("-0x10")]
-    public void TryConvertDecimalOrHexToDouble_ReturnsFalse_ForInvalidNumbers(string input)
+    [InlineData("+0x10")]
+    public void TryConvertDecimalOrHexToDouble_ReturnsFalse_ForInvalidNumbers(string? input)
     {
-        ConversionUtilities.ValidDecimalOrHexNumber(input).ShouldBeFalse();
         ConversionUtilities.TryConvertDecimalOrHexToDouble(input, out double result).ShouldBeFalse();
         result.ShouldBe(0d);
 
         _ = Should.Throw<InternalErrorException>(() => ConversionUtilities.ConvertDecimalOrHexToDouble(input));
+    }
+
+    [Fact]
+    public void TryConvertDecimalOrHexToDouble_NegativeZero_PreservesSignBit()
+    {
+        ConversionUtilities.TryConvertDecimalOrHexToDouble("-0", out double result).ShouldBeTrue();
+        BitConverter.DoubleToInt64Bits(result).ShouldBe(BitConverter.DoubleToInt64Bits(-0.0d));
+        BitConverter.DoubleToInt64Bits(ConversionUtilities.ConvertDecimalOrHexToDouble("-0")).ShouldBe(BitConverter.DoubleToInt64Bits(-0.0d));
+    }
+
+    [Fact]
+    public void TryConvertDecimalOrHexToDouble_NaN_ReturnsNaN()
+    {
+        ConversionUtilities.TryConvertDecimalOrHexToDouble("NaN", out double result).ShouldBeTrue();
+        double.IsNaN(result).ShouldBeTrue();
+        double.IsNaN(ConversionUtilities.ConvertDecimalOrHexToDouble("NaN")).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void TryConvertDecimalOrHexToDouble_OverflowToInfinity_ReturnsFalseAndZero()
+    {
+        string overflow = "1" + new string('0', 400);
+
+        ConversionUtilities.TryConvertDecimalOrHexToDouble(overflow, out double result).ShouldBeFalse();
+        result.ShouldBe(0d);
+
+        _ = Should.Throw<InternalErrorException>(() => ConversionUtilities.ConvertDecimalOrHexToDouble(overflow));
     }
 }
