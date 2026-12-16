@@ -614,12 +614,12 @@
       </trans-unit>
       <trans-unit id="IllFormedItemMetadataOpenParenthesisInCondition">
         <source>MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the opening parenthesis after the '%'? To use a literal '%', put the value in single quotes. If the '%' is followed by '(', escape it as '%25'.</source>
-        <target state="new">MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the opening parenthesis after the '%'? To use a literal '%', put the value in single quotes. If the '%' is followed by '(', escape it as '%25'.</target>
+        <target state="translated">MSB4292: se esperaba una referencia de metadatos de elemento en la posición {1} en la condición "{0}". ¿Olvidó el paréntesis de apertura después del '%'? Para usar un literal '%', ponga el valor entre comillas simples. Si '%' va seguido de '(', se le aplica el carácter de escape como '%25'.</target>
         <note>{StrBegin="MSB4292: "}{0} is the condition expression; {1} is the error position. Do not localize '%', '(', or '%25'.</note>
       </trans-unit>
       <trans-unit id="IllFormedItemMetadataSpaceInCondition">
         <source>MSB4293: Unexpected space in an item metadata reference at position "{1}" of condition "{0}". Did you forget to remove a space?</source>
-        <target state="new">MSB4293: Unexpected space in an item metadata reference at position "{1}" of condition "{0}". Did you forget to remove a space?</target>
+        <target state="translated">MSB4293: espacio inesperado en una referencia de metadatos de elemento en la posición "{1}" de la condición "{0}". ¿Olvidó quitar un espacio?</target>
         <note>{StrBegin="MSB4293: "}{0} is the condition expression; {1} is the error position.</note>
       </trans-unit>
       <trans-unit id="IllFormedPropertySpaceInCondition">
@@ -1731,7 +1731,7 @@ Errores: {3}</target>
       </trans-unit>
       <trans-unit id="IllFormedPropertyOpenParenthesisInCondition">
         <source>MSB4110: Expected a property at position {1} in condition "{0}". Did you forget the opening parenthesis after the '$'? To use a literal '$', put the value in single quotes. If the '$' is followed by '(', escape it as '%24'.</source>
-        <target state="new">MSB4110: Expected a property at position {1} in condition "{0}". Did you forget the opening parenthesis after the '$'? To use a literal '$', put the value in single quotes. If the '$' is followed by '(', escape it as '%24'.</target>
+        <target state="translated">MSB4110: se esperaba una propiedad en la posición {1} en la condición "{0}". ¿Olvidó el paréntesis de apertura después del "$"? Para usar un literal '$', ponga el valor entre comillas simples. Si "$" va seguido de "(", se le aplica el carácter de escape como '%24'.</target>
         <note>{StrBegin="MSB4110: "}{0} is the condition expression; {1} is the error position. Do not localize '$', '(', or '%24'.</note>
       </trans-unit>
       <trans-unit id="IllFormedQuotedStringInCondition">

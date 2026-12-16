@@ -619,7 +619,7 @@
       </trans-unit>
       <trans-unit id="IllFormedItemMetadataSpaceInCondition">
         <source>MSB4293: Unexpected space in an item metadata reference at position "{1}" of condition "{0}". Did you forget to remove a space?</source>
-        <target state="new">MSB4293: Unexpected space in an item metadata reference at position "{1}" of condition "{0}". Did you forget to remove a space?</target>
+        <target state="translated">MSB4293: Neočekávaná mezera v odkazu na metadata položky na pozici "{1}" podmínky "{0}". Nezapomněli jste odebrat mezeru?</target>
         <note>{StrBegin="MSB4293: "}{0} is the condition expression; {1} is the error position.</note>
       </trans-unit>
       <trans-unit id="IllFormedPropertySpaceInCondition">
@@ -1314,7 +1314,7 @@ Chyby: {3}</target>
       </trans-unit>
       <trans-unit id="UnquotedEscapeSequenceInCondition">
         <source>MSB4294: An escape sequence at position {1} in condition "{0}" is not allowed outside a quoted string. Enclose the value in single quotes.</source>
-        <target state="new">MSB4294: An escape sequence at position {1} in condition "{0}" is not allowed outside a quoted string. Enclose the value in single quotes.</target>
+        <target state="translated">MSB4294: Řídicí sekvence na pozici {1} v podmínce "{0}" není povolena mimo řetězec v uvozovkách. Hodnotu uzavřete do jednoduchých uvozovek.</target>
         <note>{StrBegin="MSB4294: "}{0} is the condition expression; {1} is the position of the escape sequence.</note>
       </trans-unit>
       <trans-unit id="UsingInputCaches">
