@@ -451,20 +451,15 @@ namespace Microsoft.Build.Evaluation
 
         private static string CalculateSha256(string toHash)
         {
+            byte[] bytes = Encoding.UTF8.GetBytes(toHash);
 #if NET
             Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
-            SHA256.HashData(Encoding.UTF8.GetBytes(toHash), hash);
-            return Convert.ToHexStringLower(hash);
+            SHA256.HashData(bytes, hash);
 #else
             using var sha = SHA256.Create();
-            var hashResult = new StringBuilder();
-            foreach (byte theByte in sha.ComputeHash(Encoding.UTF8.GetBytes(toHash)))
-            {
-                hashResult.Append(theByte.ToString("x2"));
-            }
-
-            return hashResult.ToString();
+            byte[] hash = sha.ComputeHash(bytes);
 #endif
+            return Convert.ToHexStringLower(hash);
         }
 
         /// <summary>

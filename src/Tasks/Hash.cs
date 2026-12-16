@@ -91,18 +91,8 @@ namespace Microsoft.Build.Tasks
                 }
 
                 sha.TransformFinalBlock(shaBuffer, 0, shaBufferPosition);
-#if NET
+
                 HashResult = Convert.ToHexStringLower(sha.Hash);
-#else
-                using (var stringBuilder = new ReuseableStringBuilder(sha.HashSize))
-                {
-                    foreach (var b in sha.Hash)
-                    {
-                        stringBuilder.Append(b.ToString("x2"));
-                    }
-                    HashResult = stringBuilder.ToString();
-                }
-#endif
             }
 
             return true;

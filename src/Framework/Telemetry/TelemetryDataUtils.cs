@@ -181,28 +181,11 @@ namespace Microsoft.Build.Framework.Telemetry
                 byte[] bytes = Encoding.UTF8.GetBytes(text);
 #if NET
                 byte[] hash = SHA256.HashData(bytes);
-#if NET9_0_OR_GREATER
-                return System.Convert.ToHexStringLower(hash);
 #else
-                return Convert.ToHexString(hash).ToLowerInvariant();
+                using var sha256 = SHA256.Create();
+                byte[] hash = sha256.ComputeHash(bytes);
 #endif
-
-#else
-                // Create the SHA256 object and compute the hash
-                using (var sha256 = SHA256.Create())
-                {
-                    byte[] hash = sha256.ComputeHash(bytes);
-
-                    // Convert the hash bytes to a lowercase hex string (manual loop approach)
-                    var sb = new StringBuilder(hash.Length * 2);
-                    foreach (byte b in hash)
-                    {
-                        sb.AppendFormat("{0:x2}", b);
-                    }
-
-                    return sb.ToString();
-                }
-#endif
+                return Convert.ToHexStringLower(hash);
             }
         }
 
