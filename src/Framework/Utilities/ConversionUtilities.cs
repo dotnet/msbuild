@@ -5,9 +5,6 @@ using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.CompilerServices;
-#if !NET
-using System.Text;
-#endif
 using Microsoft.Build.Framework;
 using Microsoft.Build.Framework.Utilities;
 
@@ -214,26 +211,6 @@ namespace Microsoft.Build.Shared
 
                 _ => false,
             };
-
-        /// <summary>
-        /// Returns a hex representation of a byte array.
-        /// </summary>
-        /// <param name="bytes">The bytes to convert</param>
-        /// <returns>A string byte types formated as X2.</returns>
-        internal static string ConvertByteArrayToHex(byte[] bytes)
-        {
-#if NET
-            return Convert.ToHexString(bytes);
-#else
-            var sb = new StringBuilder();
-            foreach (var b in bytes)
-            {
-                sb.AppendFormat("{0:X2}", b);
-            }
-
-            return sb.ToString();
-#endif
-        }
 
         /// <summary>
         ///  Converts a decimal (such as <c>123.456</c>) or hexadecimal (such as <c>0xABC</c>)

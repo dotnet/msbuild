@@ -8,7 +8,6 @@ using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Build.Framework;
-using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.FileSystem;
 
 #nullable disable
@@ -134,7 +133,7 @@ namespace Microsoft.Build.Tasks
         {
             return encoding switch
             {
-                Tasks.HashEncoding.Hex => ConversionUtilities.ConvertByteArrayToHex(hash),
+                Tasks.HashEncoding.Hex => Convert.ToHexString(hash),
                 Tasks.HashEncoding.Base64 => Convert.ToBase64String(hash),
                 _ => throw new NotImplementedException(),
             };

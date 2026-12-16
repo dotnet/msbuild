@@ -183,14 +183,6 @@ public class ConversionUtilities_Tests
     public void ConvertStringToBool_NullOrWhitespaceIsFalse_StillThrowsForNonWhitespaceInvalidValues(string value)
         => Should.Throw<ArgumentException>(() => ConversionUtilities.ConvertStringToBool(value, nullOrWhitespaceIsFalse: true));
 
-    [Fact]
-    public void ConvertByteArrayToHex_EmptyArray_ReturnsEmptyString()
-        => ConversionUtilities.ConvertByteArrayToHex([]).ShouldBe(string.Empty);
-
-    [Fact]
-    public void ConvertByteArrayToHex_ReturnsUppercaseHex()
-        => ConversionUtilities.ConvertByteArrayToHex([0x00, 0x0F, 0x10, 0xAB, 0xFF]).ShouldBe("000F10ABFF");
-
     [Theory]
     [InlineData("0", 0d)]
     [InlineData("+0", 0d)]
