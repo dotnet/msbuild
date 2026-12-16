@@ -6,7 +6,8 @@
     <TargetVsixContainerName>Microsoft.Build.vsix</TargetVsixContainerName>
     <VisualStudioInsertionComponent>Microsoft.Build</VisualStudioInsertionComponent>
 
-    <ExcludeFromBuild Condition="'$(MSBuildRuntimeType)' != 'Full'">true</ExcludeFromBuild>
+    <!-- Visual Studio setup tooling is only available on Windows. -->
+    <ExcludeFromBuild Condition="!$([MSBuild]::IsOSPlatform('Windows'))">true</ExcludeFromBuild>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,9 +18,7 @@
     <SwrProperty Include="ThirdPartyNotice=$(ThirdPartyNotice)" />
     <SwrProperty Include="SourceDir=$(RepoRoot)\src\" />
 
-    <!-- Only add the swr file when building on full framework msbuild, otherwise,
-    this triggers a build of the swixproj, which is not supported in core msbuild. -->
-    <SwrFile Include="files.swr" Condition=" '$(MSBuildRuntimeType)' == 'Full' " />
+    <SwrFile Include="files.swr" />
   </ItemGroup>
 
   <!-- GetBinPaths depends on GetBuildVersion which does not get imported if ExcludeFromBuild is true. -->
