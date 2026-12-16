@@ -160,6 +160,9 @@ if (Test-Path $stage1LogDir) {
 
 # Mirror of tools.ps1 GetDefaultMSBuildEngine: presence of tools.vs => 'vs', else tools.dotnet or sdk.version => 'dotnet'.
 $GlobalJson = Get-Content -Raw -Path (Join-Path $RepoRoot 'global.json') | ConvertFrom-Json
+if (-not (Get-Member -InputObject $GlobalJson -Name 'tools')) {
+  $GlobalJson | Add-Member -NotePropertyName 'tools' -NotePropertyValue ([pscustomobject]@{})
+}
 if (-not $msbuildEngine) {
   if (Get-Member -InputObject $GlobalJson.tools -Name 'vs') {
     $msbuildEngine = 'vs'

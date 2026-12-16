@@ -10,7 +10,6 @@
   "test": {
     "runner": "Microsoft.Testing.Platform"
   },
-  "tools": {},
   "msbuild-sdks": {
     "Microsoft.DotNet.Arcade.Sdk": "12.0.0-beta.26615.5"
   }
