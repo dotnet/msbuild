@@ -120,6 +120,8 @@
     <Reference Include="System.Xml" />
     <PackageReference Include="LargeAddressAware" PrivateAssets="All" />
     <PackageReference Include="System.Diagnostics.DiagnosticSource" />
+    <!-- Nothing in MSBuild depends on Newtonsoft.Json anymore, but we still ship it for compatibility. Remove once MSBuild agrees. -->
+    <PackageReference Include="Newtonsoft.Json" />
     <!-- for consistency with Framework via transitives -->
     <PackageReference Include="System.ValueTuple" ExcludeAssets="Build" />
     <!-- We ship the new version but binding redirect to the old version manually, so must avoid the drop-binding-redirect logic in the 4.6.1 package. -->
