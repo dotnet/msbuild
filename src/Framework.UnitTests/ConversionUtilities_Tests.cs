@@ -216,6 +216,17 @@ public class ConversionUtilities_Tests
     [InlineData("-Infinity")]
     [InlineData("+Infinity")]
     [InlineData("NotANumber")]
+    [InlineData("None")]
+    [InlineData("net11.0")]
+    [InlineData("   ")]
+    [InlineData("NaN\0")]
+#if !NET
+    [InlineData("nan")]
+    [InlineData("NAN")]
+    [InlineData(" nan ")]
+    [InlineData("+NaN")]
+    [InlineData("-NaN")]
+#endif
     [InlineData("0x")]
     [InlineData("0X")]
     [InlineData("0xGG")]
@@ -258,12 +269,23 @@ public class ConversionUtilities_Tests
         BitConverter.DoubleToInt64Bits(ConversionUtilities.ConvertToDouble("-0")).ShouldBe(BitConverter.DoubleToInt64Bits(-0.0d));
     }
 
-    [Fact]
-    public void TryConvertToDouble_NaN_ReturnsNaN()
+    [Theory]
+    [InlineData("NaN")]
+    [InlineData(" NaN")]
+    [InlineData("NaN ")]
+    [InlineData(" NaN ")]
+#if NET
+    [InlineData("nan")]
+    [InlineData("NAN")]
+    [InlineData(" nan ")]
+    [InlineData("+NaN")]
+    [InlineData("-NaN")]
+#endif
+    public void TryConvertToDouble_NaN_ReturnsNaN(string input)
     {
-        ConversionUtilities.TryConvertToDouble("NaN", out double result).ShouldBeTrue();
+        ConversionUtilities.TryConvertToDouble(input, out double result).ShouldBeTrue();
         double.IsNaN(result).ShouldBeTrue();
-        double.IsNaN(ConversionUtilities.ConvertToDouble("NaN")).ShouldBeTrue();
+        double.IsNaN(ConversionUtilities.ConvertToDouble(input)).ShouldBeTrue();
     }
 
     [Fact]

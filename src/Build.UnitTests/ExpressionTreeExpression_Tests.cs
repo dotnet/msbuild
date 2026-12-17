@@ -227,7 +227,11 @@ namespace Microsoft.Build.UnitTests
             "'0x%00'=='0'",
             "'0x1%001'=='1'",
             "'1%001'=='1'",
-            "'%001'=='1'"
+            "'%001'=='1'",
+            "' NaN' < '0'",
+#if NET
+            "'nan' < '0'",
+#endif
         }.Select(s => new[] { s });
 
         public static readonly IEnumerable<object[]> ErrorTests = new[] {

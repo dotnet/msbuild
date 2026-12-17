@@ -374,9 +374,18 @@ internal static class ConversionUtilities
             return true;
         }
 
-        // Preserve existing double.TryParse handling for "NaN". Everything else (such as "Debug",
-        // "true", and "Infinity") is rejected without calling double.TryParse.
-        if (first == 'N')
+        // Preserve existing double.TryParse handling for NaN (including surrounding whitespace on
+        // both runtimes, and case-insensitive/signed spellings on modern .NET). Guard on the "NaN"
+        // prefix so common MSBuild values starting with 'n'/'N' (such as "net11.0", "no", "None")
+        // stay on the fast-reject path.
+        if (first is 'N' or 'n')
+        {
+            if (index + 2 < value.Length && value[index + 1] is 'a' or 'A' && value[index + 2] is 'N' or 'n')
+            {
+                return TryParseDouble(value, out result);
+            }
+        }
+        else if (index == 0 && char.IsWhiteSpace(first))
         {
             return TryParseDouble(value, out result);
         }
