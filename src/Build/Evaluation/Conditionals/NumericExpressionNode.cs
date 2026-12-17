@@ -29,7 +29,7 @@ namespace Microsoft.Build.Evaluation
 
         internal override bool TryNumericEvaluate(ConditionEvaluator.IConditionEvaluationState state, out double result)
         {
-            return ConversionUtilities.TryConvertDecimalOrHexToDouble(_value, out result);
+            return ConversionUtilities.TryConvertToDouble(_value, out result);
         }
 
         internal override bool TryVersionEvaluate(ConditionEvaluator.IConditionEvaluationState state, out Version? result)

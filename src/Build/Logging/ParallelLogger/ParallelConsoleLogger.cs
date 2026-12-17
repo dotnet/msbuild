@@ -126,15 +126,8 @@ namespace Microsoft.Build.BackEnd.Logging
                 }
                 else
                 {
-                    try
-                    {
-                        _showCommandLine = ConversionUtilities.ConvertStringToBool(parameterValue);
-                    }
-                    catch (ArgumentException)
-                    {
-                        // For compatibility, if the string is not a boolean, just ignore it
-                        _showCommandLine = false;
-                    }
+                    // For compatibility, treat non-boolean values as false rather than failing.
+                    _showCommandLine = ConversionUtilities.IsTrue(parameterValue);
                 }
 
                 return true;

@@ -323,7 +323,7 @@ namespace Microsoft.Build.BackEnd
                     }
                     else if (BuildEngine is IBuildEngine6 buildEngine6 && buildEngine6.GetGlobalProperties()
                         .TryGetValue(PropertyNames.BuildNonexistentProjectsByDefault, out var buildNonexistentProjectsByDefault) &&
-                        ConversionUtilities.ConvertStringToBool(buildNonexistentProjectsByDefault))
+                        ConversionUtilities.ConvertToBoolean(buildNonexistentProjectsByDefault))
                     {
                         skipNonExistProjects = SkipNonExistentProjectsBehavior.Build;
                     }
@@ -730,8 +730,9 @@ namespace Microsoft.Build.BackEnd
             }
             else
             {
-                ErrorUtilities.VerifyThrowArgument(ConversionUtilities.CanConvertStringToBool(value), "MSBuild.InvalidSkipNonexistentProjectValue");
-                bool originalSkipValue = ConversionUtilities.ConvertStringToBool(value);
+                ErrorUtilities.VerifyThrowArgument(
+                    ConversionUtilities.TryConvertToBoolean(value, out bool originalSkipValue),
+                    "MSBuild.InvalidSkipNonexistentProjectValue");
                 behavior = originalSkipValue ? SkipNonExistentProjectsBehavior.Skip : SkipNonExistentProjectsBehavior.Error;
             }
 

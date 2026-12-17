@@ -127,6 +127,10 @@ namespace Microsoft.Build.UnitTests
             "0x11==17",
             "0x01a==26",
             "0xa==0x0A",
+            "'0x1%00'=='1'",
+            "'0x1%00%00'=='1'",
+            "'1%00'=='1'",
+            "'1%00%00'=='1'",
             "@(x)",
             "'%77'=='w'",
             "'%zz'=='%zz'",
@@ -219,7 +223,15 @@ namespace Microsoft.Build.UnitTests
             "8.1.2<8",
             "1" + new String('0', 500) + "==2", /* too big for double, eval as string */
             "'1" + new String('0', 500) + "'=='2'", /* too big for double, eval as string */
-            "'1" + new String('0', 500) + "'=='01" + new String('0', 500) + "'" /* too big for double, eval as string */
+            "'1" + new String('0', 500) + "'=='01" + new String('0', 500) + "'", /* too big for double, eval as string */
+            "'0x%00'=='0'",
+            "'0x1%001'=='1'",
+            "'1%001'=='1'",
+            "'%001'=='1'",
+            "' NaN' < '0'",
+#if NET
+            "'nan' < '0'",
+#endif
         }.Select(s => new[] { s });
 
         public static readonly IEnumerable<object[]> ErrorTests = new[] {

@@ -99,7 +99,7 @@ namespace Microsoft.Build.Tasks
                                         new XElement(
                                             ns + "assemblyIdentity",
                                             new XAttribute("name", redirect.Key.Name),
-                                            new XAttribute("publicKeyToken", ResolveAssemblyReference.ByteArrayToString(redirect.Key.GetPublicKeyToken())),
+                                            new XAttribute("publicKeyToken", Convert.ToHexStringLower(redirect.Key.GetPublicKeyToken())),
                                             new XAttribute("culture", String.IsNullOrEmpty(redirect.Key.CultureName) ? "neutral" : redirect.Key.CultureName)),
                                         new XElement(
                                             ns + "bindingRedirect",
@@ -188,7 +188,8 @@ namespace Microsoft.Build.Tasks
         /// </summary>
         private static bool ByteArrayMatchesString(Byte[] a, string s)
         {
-            return !String.Equals(ResolveAssemblyReference.ByteArrayToString(a), s, StringComparison.OrdinalIgnoreCase);
+            string hex = a is null ? null : Convert.ToHexStringLower(a);
+            return !string.Equals(hex, s, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -304,7 +305,7 @@ namespace Microsoft.Build.Tasks
                                         String.IsNullOrEmpty(newCulture) ? "neutral" : newCulture),
                                     new XAttribute(
                                         "publicKeyToken",
-                                        ResolveAssemblyReference.ByteArrayToString(newPublicKeyToken))
+                                        Convert.ToHexStringLower(newPublicKeyToken))
                                 };
                                 if (newProcessorArchitecture != 0)
                                 {

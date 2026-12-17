@@ -536,7 +536,7 @@ public sealed partial class TerminalLogger : INodeLogger
         }
         else
         {
-            return ConversionUtilities.TryConvertStringToBool(parameterValue, out _showCommandLine);
+            return ConversionUtilities.TryConvertToBoolean(parameterValue, out _showCommandLine);
         }
 
         return true;

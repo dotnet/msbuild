@@ -1,9 +1,8 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-#if !NET
-
 using System;
+using Microsoft.Build.Utilities;
 using Shouldly;
 using Xunit;
 
@@ -11,6 +10,7 @@ namespace Microsoft.Build.UnitTests;
 
 public class StringExtensions_Tests
 {
+#if !NET
     [Theory]
     [InlineData("a", "a", "x", StringComparison.CurrentCulture, "x")]
     [InlineData("ab", "ab", "x", StringComparison.CurrentCulture, "x")]
@@ -50,6 +50,46 @@ public class StringExtensions_Tests
     [InlineData("ab", "", "x", StringComparison.CurrentCulture, typeof(ArgumentException))]
     public void ReplaceWithStringComparerExceptionCases(string? value, string? oldValue, string? newValue, StringComparison stringComparison, Type exceptionType)
         => Should.Throw(() => value!.Replace(oldValue!, newValue, stringComparison), exceptionType);
-}
-
 #endif
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("TRUE")]
+    [InlineData("on")]
+    [InlineData("yes")]
+    [InlineData("!false")]
+    [InlineData("!off")]
+    [InlineData("!no")]
+    public void IsMSBuildTrueAndFalseString_ValidTrueValues(string value)
+    {
+        value.IsMSBuildTrueString().ShouldBeTrue();
+        value.IsMSBuildFalseString().ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("false")]
+    [InlineData("FALSE")]
+    [InlineData("off")]
+    [InlineData("no")]
+    [InlineData("!true")]
+    [InlineData("!on")]
+    [InlineData("!yes")]
+    public void IsMSBuildTrueAndFalseString_FalseAndNullOrWhitespaceValues(string? value)
+    {
+        value.IsMSBuildTrueString().ShouldBeFalse();
+        value.IsMSBuildFalseString().ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("bogus")]
+    [InlineData("1")]
+    [InlineData("0")]
+    public void IsMSBuildTrueAndFalseString_InvalidValues_ThrowArgumentException(string value)
+    {
+        _ = Should.Throw<ArgumentException>(() => value.IsMSBuildTrueString());
+        _ = Should.Throw<ArgumentException>(() => value.IsMSBuildFalseString());
+    }
+}

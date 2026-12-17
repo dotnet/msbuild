@@ -60,26 +60,6 @@ namespace Microsoft.Build.Tasks.Deployment.ManifestUtilities
         };
         #endregion
 
-        public static string ByteArrayToHex(Byte[] a)
-        {
-            if (a == null)
-            {
-                return null;
-            }
-
-#if NET
-            return Convert.ToHexString(a);
-#else
-            StringBuilder s = new StringBuilder(a.Length * 2);
-            foreach (Byte b in a)
-            {
-                s.Append(b.ToString("X02", CultureInfo.InvariantCulture));
-            }
-
-            return s.ToString();
-#endif
-        }
-
         public static void CopyStream(Stream input, Stream output)
         {
             const int bufferSize = 0x4000;

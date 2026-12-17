@@ -6,10 +6,6 @@ using System.Collections.Generic;
 using System.Reflection;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
-#if !NET
-using System.Globalization;
-using System.Text;
-#endif
 
 #nullable disable
 
@@ -44,25 +40,6 @@ namespace Microsoft.Build.Tasks
         [Output]
         public ITaskItem[] Assemblies { get; set; }
 
-        private static string ByteArrayToHex(Byte[] a)
-        {
-            if (a == null)
-            {
-                return null;
-            }
-
-#if NET
-            return Convert.ToHexString(a);
-#else
-            var s = new StringBuilder(a.Length * 2);
-            foreach (Byte b in a)
-            {
-                s.Append(b.ToString("X02", CultureInfo.InvariantCulture));
-            }
-            return s.ToString();
-#endif
-        }
-
         public override bool Execute()
         {
             var list = new List<ITaskItem>();
@@ -90,20 +67,22 @@ namespace Microsoft.Build.Tasks
 
                 ITaskItem newItem = new TaskItem(an.FullName);
                 newItem.SetMetadata("Name", an.Name);
-                if (an.Version != null)
+
+                if (an.Version is { } version)
                 {
-                    newItem.SetMetadata("Version", an.Version.ToString());
+                    newItem.SetMetadata("Version", version.ToString());
                 }
 
-                if (an.GetPublicKeyToken() != null)
+                if (an.GetPublicKeyToken() is { } publicKeyToken)
                 {
-                    newItem.SetMetadata("PublicKeyToken", ByteArrayToHex(an.GetPublicKeyToken()));
+                    newItem.SetMetadata("PublicKeyToken", Convert.ToHexString(publicKeyToken));
                 }
 
-                if (an.CultureInfo != null)
+                if (an.CultureInfo is { } cultureInfo)
                 {
-                    newItem.SetMetadata("Culture", an.CultureInfo.ToString());
+                    newItem.SetMetadata("Culture", cultureInfo.ToString());
                 }
+
                 item.CopyMetadataTo(newItem);
                 list.Add(newItem);
             }
