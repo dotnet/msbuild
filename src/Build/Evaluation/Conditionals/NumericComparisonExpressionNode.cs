@@ -38,30 +38,51 @@ namespace Microsoft.Build.Evaluation
         internal override bool BoolEvaluate(ConditionEvaluator.IConditionEvaluationState state)
         {
             bool isLeftNum = LeftChild.TryNumericEvaluate(state, out double leftNum);
-            bool isLeftVersion = LeftChild.TryVersionEvaluate(state, out Version leftVersion);
             bool isRightNum = RightChild.TryNumericEvaluate(state, out double rightNum);
-            bool isRightVersion = RightChild.TryVersionEvaluate(state, out Version rightVersion);
 
-            if ((!isLeftNum && !isLeftVersion) || (!isRightNum && !isRightVersion))
+            // Numeric comparison takes precedence when both operands can be numbers.
+            if (isLeftNum && isRightNum)
             {
-                ProjectErrorUtilities.ThrowInvalidProject(
-                    state.ElementLocation,
-                    "ComparisonOnNonNumericExpression",
-                    state.Condition,
-                    /* helpfully display unexpanded token and expanded result in error message */
-                    isLeftNum ? RightChild.GetUnexpandedValue(state) : LeftChild.GetUnexpandedValue(state),
-                    isLeftNum ? RightChild.GetExpandedValue(state) : LeftChild.GetExpandedValue(state));
+                return Compare(leftNum, rightNum);
             }
 
-            return (isLeftNum, isLeftVersion, isRightNum, isRightVersion) switch
-            {
-                (true, _, true, _) => Compare(leftNum, rightNum),
-                (_, true, _, true) => Compare(leftVersion, rightVersion),
-                (true, _, _, true) => Compare(leftNum, rightVersion),
-                (_, true, true, _) => Compare(leftVersion, rightNum),
+            Version leftVersion;
+            Version rightVersion;
 
-                _ => false
-            };
+            // At least one operand must be a version. Validate the non-numeric operand first,
+            // so a failure does not trigger an unnecessary version parse of the other operand.
+            if (isLeftNum)
+            {
+                if (RightChild.TryVersionEvaluate(state, out rightVersion))
+                {
+                    // A numeric operand may also be a version; prefer comparing two versions when possible.
+                    return LeftChild.TryVersionEvaluate(state, out leftVersion)
+                        ? Compare(leftVersion, rightVersion)
+                        : Compare(leftNum, rightVersion);
+                }
+            }
+            else if (LeftChild.TryVersionEvaluate(state, out leftVersion))
+            {
+                if (RightChild.TryVersionEvaluate(state, out rightVersion))
+                {
+                    return Compare(leftVersion, rightVersion);
+                }
+
+                if (isRightNum)
+                {
+                    return Compare(leftVersion, rightNum);
+                }
+            }
+
+            ProjectErrorUtilities.ThrowInvalidProject(
+                state.ElementLocation,
+                "ComparisonOnNonNumericExpression",
+                state.Condition,
+                /* helpfully display unexpanded token and expanded result in error message */
+                isLeftNum ? RightChild.GetUnexpandedValue(state) : LeftChild.GetUnexpandedValue(state),
+                isLeftNum ? RightChild.GetExpandedValue(state) : LeftChild.GetExpandedValue(state));
+
+            return false;
         }
     }
 }
