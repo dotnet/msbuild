@@ -516,7 +516,14 @@ internal static class CommunicationsUtilities
                 return false;
             }
 
-            readTask.GetAwaiter().GetResult();
+            int bytesRead = readTask.GetAwaiter().GetResult();
+            if (bytesRead != bytes.Length && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+            {
+                // We've unexpectedly reached end of stream.
+                // We are now in a bad state, disconnect on our end.
+                result = HandshakeResult.Failure(HandshakeStatus.UnexpectedEndOfStream, "Unexpected end of stream while reading for handshake");
+                return false;
+            }
         }
         else
 #endif
