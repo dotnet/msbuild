@@ -33,7 +33,7 @@ internal sealed record ParsedCondition(GenericExpressionNode Root, NodeStateLayo
     {
         Parser conditionParser = new();
         ParsedCondition parsed = conditionParser.Parse(condition, options, elementLocation, loggingContext);
-        conditionParser.LogWarnings(condition, loggingContext);
+        conditionParser.LogWarnings(loggingContext);
         return parsed;
     }
 }

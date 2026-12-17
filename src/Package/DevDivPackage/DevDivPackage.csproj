@@ -9,7 +9,8 @@
     <IsShipping>false</IsShipping>
     <PlatformTarget>x86</PlatformTarget>
     <IsVisualStudioInsertionPackage>true</IsVisualStudioInsertionPackage>
-    <ExcludeFromBuild Condition="'$(MSBuildRuntimeType)' != 'Full'">true</ExcludeFromBuild>
+    <!-- Excluded on non-Windows, where the .tlb files packed by the nuspec are not generated. -->
+    <ExcludeFromBuild Condition="!$([MSBuild]::IsOSPlatform('windows'))">true</ExcludeFromBuild>
   </PropertyGroup>
 
   <ItemGroup>

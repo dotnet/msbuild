@@ -49,9 +49,22 @@ namespace Microsoft.Build.BackEnd
         protected int NodeCreationRetries { get; init; } = 10;
 
         /// <summary>
-        /// The amount of time to wait for an out-of-proc node to spool up before we give up.
+        /// The default amount of time to wait for an out-of-proc node to spool up before we give up.
         /// </summary>
-        protected int TimeoutForNewNodeCreation { get; init; } = 30000;
+        private const int DefaultTimeoutForNewNodeCreation = 30000;
+
+        private int? _timeoutForNewNodeCreation;
+
+        /// <summary>
+        /// The amount of time to wait for an out-of-proc node to spool up before we give up.
+        /// Unless a derived class sets it, it comes from MSBUILDNODECREATIONTIMEOUT, read on every launch
+        /// because this provider can outlive a build, e.g. in a reused node or the MSBuild server.
+        /// </summary>
+        protected int TimeoutForNewNodeCreation
+        {
+            get => _timeoutForNewNodeCreation ?? GetTimeoutForNewNodeCreationFromEnvironment();
+            init => _timeoutForNewNodeCreation = value;
+        }
 
         /// <summary>
         /// Controls parallel node creation.
@@ -896,6 +909,18 @@ namespace Microsoft.Build.BackEnd
             }
         }
 #endif
+
+        /// <summary>
+        /// Gets the time to wait for a new node from MSBUILDNODECREATIONTIMEOUT, in milliseconds. Raising it helps
+        /// when nodes start slowly, e.g. when the build runs at a lower priority on a busy machine. Values that are
+        /// not positive are ignored: 0 would fail every launch, -1 would wait forever for a node that crashed at
+        /// startup, and other negative values are not valid timeouts.
+        /// </summary>
+        private static int GetTimeoutForNewNodeCreationFromEnvironment()
+        {
+            int timeout = EnvironmentUtilities.GetValueAsInt32OrDefault("MSBUILDNODECREATIONTIMEOUT", DefaultTimeoutForNewNodeCreation);
+            return timeout > 0 ? timeout : DefaultTimeoutForNewNodeCreation;
+        }
 
         /// <summary>
         /// Attempts to connect to the specified process.

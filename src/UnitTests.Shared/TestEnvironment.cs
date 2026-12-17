@@ -8,917 +8,1239 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Text;
+using System.Reflection;
+using System.Runtime.Versioning;
 using System.Text.RegularExpressions;
 using Microsoft.Build.Framework;
-using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.Debugging;
 using Microsoft.Build.Shared.FileSystem;
-using Microsoft.Build.UnitTests.Shared;
+using Microsoft.Win32;
 using Shouldly;
 using Xunit;
 using CommonWriterType = System.Action<string, string, System.Collections.Generic.IEnumerable<string>>;
-using TempPaths = System.Collections.Generic.Dictionary<string, string>;
 
-#nullable disable
+namespace Microsoft.Build.UnitTests;
 
-namespace Microsoft.Build.UnitTests
+/// <summary>
+///  Manages temporary changes that a test makes, such as files, folders, environment variables, and AppContext
+///  switches, and checks that values which must not change are unchanged at the end of the test.
+/// </summary>
+/// <remarks>
+///  When disposed, a test environment reverts its changes in reverse order and then asserts its invariants.
+/// </remarks>
+public partial class TestEnvironment : IDisposable
 {
-    public partial class TestEnvironment : IDisposable
+    /// <summary>
+    ///  Values that are asserted to be unchanged when the test completes.
+    /// </summary>
+    private readonly List<TestInvariant> _invariants = [];
+
+    /// <summary>
+    ///  Changes that are reverted when the test completes.
+    /// </summary>
+    private readonly List<TransientTestState> _variants = [];
+
+    private readonly Lazy<TransientTestFolder> _defaultTestDirectory;
+
+    private bool _disposed;
+
+    private TestEnvironment(ITestOutputHelper output)
     {
-        /// <summary>
-        ///     List of test invariants to assert value does not change.
-        /// </summary>
-        private readonly List<TestInvariant> _invariants = new List<TestInvariant>();
+        Output = output;
+        _defaultTestDirectory = new Lazy<TransientTestFolder>(() => CreateFolder());
+        SetDefaultInvariants();
+    }
+
+    ~TestEnvironment()
+        => Cleanup();
+
+    /// <summary>
+    ///  Gets the helper that receives test output.
+    /// </summary>
+    public ITestOutputHelper Output { get; }
+
+    /// <summary>
+    ///  Gets a temporary folder that is created on first use and deleted when this test environment is disposed.
+    /// </summary>
+    public TransientTestFolder DefaultTestDirectory => _defaultTestDirectory.Value;
+
+    /// <summary>
+    ///  Creates a test environment.
+    /// </summary>
+    /// <param name="output">
+    ///  The helper that receives test output. If <see langword="null"/>, output is written to the console.
+    /// </param>
+    /// <param name="ignoreBuildErrorFiles">
+    ///  <see langword="true"/> to skip checking for MSBuild error files (<c>MSBuild_*.txt</c>) when the test
+    ///  environment is disposed; otherwise, <see langword="false"/>. Pass <see langword="true"/> for tests that
+    ///  expect build failures.
+    /// </param>
+    /// <returns>
+    ///  The new test environment.
+    /// </returns>
+    public static TestEnvironment Create(ITestOutputHelper? output = null, bool ignoreBuildErrorFiles = false)
+    {
+        var env = new TestEnvironment(output ?? new DefaultOutput());
+
+        // In most cases, if MSBuild wrote an MSBuild_*.txt to the temp path something went wrong.
+        if (!ignoreBuildErrorFiles)
+        {
+            env.WithInvariant(new BuildFailureLogInvariant());
+        }
+
+        // Clear these environment variables first in case pre-setting affects the test.
+        env.SetEnvironmentVariable("MSBUILDLIVELOGGER", null);
+        env.SetEnvironmentVariable("MSBUILDTERMINALLOGGER", null);
+        env.SetEnvironmentVariable("MSBUILDUSESERVER", null);
+
+        return env;
+    }
+
+    public void Dispose()
+    {
+        Cleanup();
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>
+    ///  Reverts changes in reverse order and then asserts invariants.
+    /// </summary>
+    private void Cleanup()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
+        // Revert changes in reverse order to get back to the original state.
+        for (int i = _variants.Count - 1; i >= 0; i--)
+        {
+            _variants[i].Revert();
+        }
+
+        foreach (TestInvariant invariant in _invariants)
+        {
+            invariant.AssertInvariant(Output);
+        }
+
+        SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+        ChangeWaves.ResetStateForTests();
+        BuildEnvironmentHelper.ResetInstance_ForUnitTestsOnly();
+    }
+
+    /// <summary>
+    ///  Adds an invariant that is asserted when this test environment is disposed.
+    /// </summary>
+    /// <typeparam name="T">The type of the invariant.</typeparam>
+    /// <param name="invariant">The invariant to assert.</param>
+    /// <returns>
+    ///  The <paramref name="invariant"/>.
+    /// </returns>
+    public T WithInvariant<T>(T invariant)
+        where T : TestInvariant
+    {
+        _invariants.Add(invariant);
+        return invariant;
+    }
+
+    /// <summary>
+    ///  Adds a change that is reverted when this test environment is disposed.
+    /// </summary>
+    /// <typeparam name="T">The type of the change.</typeparam>
+    /// <param name="transientState">The change to revert.</param>
+    /// <returns>
+    ///  The <paramref name="transientState"/>.
+    /// </returns>
+    public T WithTransientTestState<T>(T transientState)
+        where T : TransientTestState
+    {
+        _variants.Add(transientState);
+        return transientState;
+    }
+
+    /// <summary>
+    ///  Removes all invariants. Use this only for a test with a known issue.
+    /// </summary>
+    public void ClearTestInvariants()
+        => _invariants.Clear();
+
+    private void SetDefaultInvariants()
+    {
+        // The temp folder should not change during a test.
+        WithInvariant(new StringInvariant("Path.GetTempPath()", Path.GetTempPath));
+
+        // The current directory should not change during a test.
+        WithInvariant(new StringInvariant("Directory.GetCurrentDirectory", Directory.GetCurrentDirectory));
+
+        WithEnvironmentInvariant();
+    }
+
+    /// <summary>
+    ///  Adds an invariant that asserts an environment variable does not change during the test.
+    /// </summary>
+    /// <param name="environmentVariableName">The name of the environment variable.</param>
+    /// <returns>
+    ///  The new invariant.
+    /// </returns>
+    public TestInvariant WithEnvironmentVariableInvariant(string environmentVariableName)
+        => WithInvariant(new StringInvariant(environmentVariableName, () => Environment.GetEnvironmentVariable(environmentVariableName)));
+
+    /// <summary>
+    ///  Adds an invariant that asserts no environment variables are added, removed, or changed during the test.
+    /// </summary>
+    /// <returns>
+    ///  The new invariant.
+    /// </returns>
+    public TestInvariant WithEnvironmentInvariant()
+        => WithInvariant(new EnvironmentInvariant());
+
+    /// <summary>
+    ///  Adds an invariant that asserts a string value is the same before and after the test.
+    /// </summary>
+    /// <param name="name">The name of the value, used in the failure message.</param>
+    /// <param name="value">A delegate that gets the value.</param>
+    /// <returns>
+    ///  The new invariant.
+    /// </returns>
+    public TestInvariant WithStringInvariant(string name, Func<string?> value)
+        => WithInvariant(new StringInvariant(name, value));
+
+    /// <summary>
+    ///  Creates a temporary folder and makes it the temp path for the duration of the test.
+    /// </summary>
+    /// <returns>
+    ///  The new temp path. The folder is deleted when this test environment is disposed.
+    /// </returns>
+    public TransientTempPath CreateNewTempPath()
+        => SetTempPath(CreateFolder().Path, deleteTempDirectory: true);
+
+    /// <summary>
+    ///  Creates a temporary folder with the given subfolder and makes the subfolder the temp path for the duration
+    ///  of the test.
+    /// </summary>
+    /// <param name="subfolder">The name of the subfolder.</param>
+    /// <returns>
+    ///  The new temp path. The folder is deleted when this test environment is disposed.
+    /// </returns>
+    public TransientTempPath CreateNewTempPathWithSubfolder(string subfolder)
+        => SetTempPath(CreateFolder(subfolder: subfolder).Path, deleteTempDirectory: true);
+
+    /// <summary>
+    ///  Sets the operating system's temp path environment variables to <paramref name="tempPath"/> and restores them
+    ///  when this test environment is disposed.
+    /// </summary>
+    /// <param name="tempPath">The new temp path. The folder is created if it does not exist.</param>
+    /// <param name="deleteTempDirectory">
+    ///  <see langword="true"/> to delete <paramref name="tempPath"/> when this test environment is disposed;
+    ///  otherwise, <see langword="false"/>.
+    /// </param>
+    /// <returns>
+    ///  The new temp path.
+    /// </returns>
+    public TransientTempPath SetTempPath(string tempPath, bool deleteTempDirectory = false)
+        => WithTransientTestState(new TransientTempPath(tempPath, deleteTempDirectory));
+
+    /// <summary>
+    ///  Creates an empty, uniquely named file in the temp folder that is deleted when this test environment is
+    ///  disposed.
+    /// </summary>
+    /// <param name="extension">The extension of the file.</param>
+    /// <returns>
+    ///  The new file.
+    /// </returns>
+    public TransientTestFile CreateFile(string extension = ".tmp")
+        => WithTransientTestState(new TransientTestFile(extension, createFile: true, expectedAsOutput: false));
+
+    /// <summary>
+    ///  Creates a file in <see cref="DefaultTestDirectory"/> that is deleted when this test environment is disposed.
+    /// </summary>
+    /// <param name="fileName">The name of the file.</param>
+    /// <param name="contents">The contents of the file.</param>
+    /// <returns>
+    ///  The new file.
+    /// </returns>
+    public TransientTestFile CreateFile(string fileName, string? contents = "")
+        => CreateFile(DefaultTestDirectory, fileName, contents);
+
+    /// <summary>
+    ///  Creates a file in a folder that is deleted when this test environment is disposed.
+    /// </summary>
+    /// <param name="transientTestFolder">The folder that contains the file.</param>
+    /// <param name="fileName">The name of the file.</param>
+    /// <param name="contents">The contents of the file.</param>
+    /// <returns>
+    ///  The new file.
+    /// </returns>
+    public TransientTestFile CreateFile(TransientTestFolder transientTestFolder, string fileName, string? contents = "")
+        => WithTransientTestState(new TransientTestFile(transientTestFolder.Path, fileName, contents));
+
+    /// <summary>
+    ///  Creates an empty, uniquely named file in a folder that is deleted when this test environment is disposed.
+    /// </summary>
+    /// <param name="transientTestFolder">The folder that contains the file.</param>
+    /// <param name="extension">The extension of the file.</param>
+    /// <returns>
+    ///  The new file.
+    /// </returns>
+    public TransientTestFile CreateFile(TransientTestFolder transientTestFolder, string extension = ".tmp")
+        => WithTransientTestState(new TransientTestFile(transientTestFolder.Path, extension, createFile: true, expectedAsOutput: false));
+
+    /// <summary>
+    ///  Gets a unique file name in the temp folder without creating the file. The file is deleted when this test
+    ///  environment is disposed, if it exists.
+    /// </summary>
+    /// <param name="extension">The extension of the file.</param>
+    /// <returns>
+    ///  The file.
+    /// </returns>
+    public TransientTestFile GetTempFile(string extension = ".tmp")
+        => WithTransientTestState(new TransientTestFile(extension, createFile: false, expectedAsOutput: false));
+
+    /// <summary>
+    ///  Gets a unique file name in a folder without creating the file. The file is deleted when this test
+    ///  environment is disposed, if it exists.
+    /// </summary>
+    /// <param name="transientTestFolder">The folder that contains the file.</param>
+    /// <param name="extension">The extension of the file.</param>
+    /// <returns>
+    ///  The file.
+    /// </returns>
+    public TransientTestFile GetTempFile(TransientTestFolder transientTestFolder, string extension = ".tmp")
+        => WithTransientTestState(new TransientTestFile(transientTestFolder.Path, extension, createFile: false, expectedAsOutput: false));
+
+    /// <summary>
+    ///  Gets a unique file name in the temp folder for a file that the test is expected to create. When this test
+    ///  environment is disposed, it asserts that the file exists and then deletes it.
+    /// </summary>
+    /// <param name="extension">The extension of the file.</param>
+    /// <returns>
+    ///  The file.
+    /// </returns>
+    public TransientTestFile ExpectFile(string extension = ".tmp")
+        => WithTransientTestState(new TransientTestFile(extension, createFile: false, expectedAsOutput: true));
+
+    /// <summary>
+    ///  Gets a unique file name in a folder for a file that the test is expected to create. When this test
+    ///  environment is disposed, it asserts that the file exists and then deletes it.
+    /// </summary>
+    /// <param name="folderPath">The path of the folder that contains the file.</param>
+    /// <param name="extension">The extension of the file.</param>
+    /// <returns>
+    ///  The file.
+    /// </returns>
+    public TransientTestFile ExpectFile(string folderPath, string extension = ".tmp")
+        => WithTransientTestState(new TransientTestFile(folderPath, extension, createFile: false, expectedAsOutput: true));
+
+    /// <summary>
+    ///  Creates a folder that is deleted, along with its contents, when this test environment is disposed.
+    /// </summary>
+    /// <param name="folderPath">
+    ///  The path of the folder. If <see langword="null"/>, a uniquely named folder in the temp folder is used.
+    /// </param>
+    /// <param name="createFolder">
+    ///  <see langword="true"/> to create the folder; otherwise, <see langword="false"/>.
+    /// </param>
+    /// <param name="subfolder">
+    ///  The name of a subfolder to use within a uniquely named temp folder. Ignored when <paramref name="folderPath"/>
+    ///  is not <see langword="null"/>.
+    /// </param>
+    /// <returns>
+    ///  The folder.
+    /// </returns>
+    public TransientTestFolder CreateFolder(string? folderPath = null, bool createFolder = true, string? subfolder = null)
+    {
+        TransientTestFolder folder = WithTransientTestState(new TransientTestFolder(folderPath, createFolder, subfolder));
+
+        FileSystems.Default.DirectoryExists(folder.Path).ShouldBe(createFolder);
+
+        return folder;
+    }
+
+    /// <summary>
+    ///  Gets a uniquely named folder in the temp folder that is deleted, along with its contents, when this test
+    ///  environment is disposed.
+    /// </summary>
+    /// <param name="createFolder">
+    ///  <see langword="true"/> to create the folder; otherwise, <see langword="false"/>.
+    /// </param>
+    /// <returns>
+    ///  The folder.
+    /// </returns>
+    public TransientTestFolder CreateFolder(bool createFolder)
+        => CreateFolder(folderPath: null, createFolder);
+
+    /// <summary>
+    ///  Creates a uniquely named registry key under <c>HKEY_CURRENT_USER</c> that is deleted, along with its
+    ///  subkeys and values, when this test environment is disposed.
+    /// </summary>
+    /// <returns>
+    ///  The created registry key.
+    /// </returns>
+    [SupportedOSPlatform("windows")]
+    public TransientTestRegistryKey CreateRegistryKey()
+        => WithTransientTestState(new TransientTestRegistryKey());
+
+    /// <summary>
+    ///  Enables print-line debugging anywhere in the MSBuild code base until this test environment is disposed.
+    /// </summary>
+    /// <param name="writer">The writer that receives debug output.</param>
+    /// <returns>
+    ///  The print-line debugger.
+    /// </returns>
+    /// <remarks>
+    ///  This also enables logging in out-of-proc nodes, but <paramref name="writer"/> isn't available there. Set a
+    ///  writer in <c>OutOfProcNode</c> instead.
+    /// </remarks>
+    public TransientPrintLineDebugger CreatePrintLineDebugger(CommonWriterType writer)
+        => WithTransientTestState(new TransientPrintLineDebugger(this, writer));
+
+    /// <summary>
+    ///  Enables print-line debugging anywhere in the MSBuild code base until this test environment is disposed,
+    ///  writing to <see cref="Output"/>.
+    /// </summary>
+    /// <returns>
+    ///  The print-line debugger.
+    /// </returns>
+    /// <remarks>
+    ///  This doesn't work for out-of-proc nodes, because <see cref="Output"/> isn't available there.
+    /// </remarks>
+    public TransientPrintLineDebugger CreatePrintLineDebuggerWithTestOutputHelper()
+        => CreatePrintLineDebugger((id, callsite, args) => Output.WriteLine(PrintLineDebuggerWriters.SimpleFormat(id, callsite, args)));
+
+    /// <summary>
+    ///  Gets the value an environment variable had before this test environment first changed it.
+    /// </summary>
+    /// <param name="variableName">The name of the environment variable.</param>
+    /// <returns>
+    ///  The original value, or <see langword="null"/> if the variable was unset or this test environment hasn't
+    ///  changed it.
+    /// </returns>
+    public string? GetEnvironmentVariable(string variableName)
+    {
+        foreach (TransientTestState variant in _variants)
+        {
+            if (variant is TransientTestEnvironmentVariable variable && variable.EnvironmentVariableName == variableName)
+            {
+                return variable.OriginalValue;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    ///  Sets an environment variable until this test environment is disposed, then restores its original value.
+    /// </summary>
+    /// <param name="environmentVariableName">The name of the environment variable.</param>
+    /// <param name="newValue">The new value, or <see langword="null"/> to unset the variable.</param>
+    /// <returns>
+    ///  The change.
+    /// </returns>
+    public TransientTestState SetEnvironmentVariable(string environmentVariableName, string? newValue)
+        => WithTransientTestState(new TransientTestEnvironmentVariable(environmentVariableName, newValue));
+
+    /// <summary>
+    ///  Sets an AppContext switch until this test environment is disposed, then restores its prior state.
+    /// </summary>
+    /// <param name="switchName">The name of the switch to set.</param>
+    /// <param name="value"><see langword="true"/> to enable the switch; <see langword="false"/> to disable it.</param>
+    /// <exception cref="ArgumentException"><paramref name="switchName"/> is <see langword="null"/> or empty.</exception>
+    /// <exception cref="InvalidOperationException">The runtime's AppContext switch table field could not be found.</exception>
+    public void SetAppContextSwitch(string switchName, bool value)
+    {
+        var state = new TransientAppContextSwitch(switchName);
+        state.Set(value);
+        WithTransientTestState(state);
+    }
+
+    /// <summary>
+    ///  Clears an AppContext switch until this test environment is disposed, then restores its prior state.
+    /// </summary>
+    /// <param name="switchName">The name of the switch to clear.</param>
+    /// <exception cref="ArgumentException"><paramref name="switchName"/> is <see langword="null"/> or empty.</exception>
+    /// <exception cref="InvalidOperationException">The runtime's AppContext switch table field could not be found.</exception>
+    public void ClearAppContextSwitch(string switchName)
+    {
+        var state = new TransientAppContextSwitch(switchName);
+        state.Clear();
+        WithTransientTestState(state);
+    }
+
+    /// <summary>
+    ///  Sets the current directory until this test environment is disposed, then restores the original directory.
+    /// </summary>
+    /// <param name="newWorkingDirectory">The new current directory.</param>
+    /// <returns>
+    ///  The change.
+    /// </returns>
+    public TransientTestState SetCurrentDirectory(string newWorkingDirectory)
+        => WithTransientTestState(new TransientWorkingDirectory(newWorkingDirectory));
+
+    /// <summary>
+    ///  Registers a process to be killed, along with its child processes, when this test environment is disposed.
+    /// </summary>
+    /// <param name="processId">The ID of the process.</param>
+    /// <returns>
+    ///  The registered process.
+    /// </returns>
+    public TransientTestProcess WithTransientProcess(int processId)
+        => WithTransientTestState(new TransientTestProcess(processId));
+
+    /// <summary>
+    ///  Enables or disables MSBuild debug logging for new processes until this test environment is disposed.
+    /// </summary>
+    /// <param name="state">
+    ///  <see langword="true"/> to enable debug logging; <see langword="false"/> to disable it.
+    /// </param>
+    /// <returns>
+    ///  The change.
+    /// </returns>
+    /// <remarks>
+    ///  Use this for tests whose investigation might need MSBuild debug logs.
+    /// </remarks>
+    public TransientDebugEngine WithTransientDebugEngineForNewProcesses(bool state)
+        => WithTransientTestState(new TransientDebugEngine(state));
+
+    /// <summary>
+    ///  Prevents MSBuild from launching the debugger on <c>ErrorUtilities</c> exceptions in DEBUG builds. Use this in
+    ///  tests that assert those exceptions.
+    /// </summary>
+    public void DoNotLaunchDebugger()
+        => SetEnvironmentVariable("MSBUILDDONOTLAUNCHDEBUGGER", "1");
+
+    private sealed class TransientAppContextSwitch : TransientTestState
+    {
+        // AppContext has no public API for removing a switch, so use reflection to access the runtime's
+        // private switch table. Read and write the entry directly so cleanup can restore either the
+        // original entry or its absence without a lookup that could repopulate the table.
+#if NETFRAMEWORK
+        private const string SwitchTableFieldName = "s_switchMap";
+#else
+        private const string SwitchTableFieldName = "s_switches";
+#endif
+
+        private static readonly FieldInfo? s_switchTableField =
+            typeof(AppContext).GetField(SwitchTableFieldName, BindingFlags.NonPublic | BindingFlags.Static);
+
+        private readonly string _switchName;
+        private readonly object? _originalEntry;
+
+        public TransientAppContextSwitch(string switchName)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(switchName);
+            _switchName = switchName;
+
+            // Preserve the actual table entry, not a value supplied by runtime configuration.
+            if (GetSwitchTable() is { } switches)
+            {
+                lock (switches)
+                {
+                    _originalEntry = switches[switchName];
+                }
+            }
+        }
+
+        public void Set(bool value)
+            => AppContext.SetSwitch(_switchName, value);
+
+        public void Clear()
+            => WriteEntry(null);
+
+        public override void Revert()
+            => WriteEntry(_originalEntry);
 
         /// <summary>
-        ///     List of test variants which need to be reverted when the test completes.
+        ///  Reads the runtime's AppContext switch table without initializing it.
         /// </summary>
-        private readonly List<TransientTestState> _variants = new List<TransientTestState>();
-
-        public ITestOutputHelper Output { get; }
-
-        private readonly Lazy<TransientTestFolder> _defaultTestDirectory;
-
-        private bool _disposed;
-
-        public TransientTestFolder DefaultTestDirectory => _defaultTestDirectory.Value;
-
-        /// <summary>
-        /// Creates a new test environment with optional configuration for test output handling,
-        /// build error monitoring, and .NET environment setup.
-        /// </summary>
-        /// <param name="output">
-        /// Test output helper for capturing and displaying test output.
-        /// If null, a default output handler is used.
-        /// </param>
-        /// <param name="ignoreBuildErrorFiles">
-        /// When false (default), the test environment monitors for MSBuild error files
-        /// (MSBuild_*.txt) in the temp directory and treats their presence as test failures.
-        /// Set to true to disable this monitoring for tests that expect build failures.
-        /// </param>
         /// <returns>
-        /// A configured TestEnvironment instance with the specified settings applied.
+        ///  The switch table, or <see langword="null"/> if the runtime has not created it yet.
         /// </returns>
-        public static TestEnvironment Create(ITestOutputHelper output = null, bool ignoreBuildErrorFiles = false)
+        /// <exception cref="InvalidOperationException">The switch table field could not be found.</exception>
+        private static IDictionary? GetSwitchTable()
         {
-            var env = new TestEnvironment(output ?? new DefaultOutput());
-
-            // In most cases, if MSBuild wrote an MSBuild_*.txt to the temp path something went wrong.
-            if (!ignoreBuildErrorFiles)
+            if (s_switchTableField is null)
             {
-                env.WithInvariant(new BuildFailureLogInvariant());
+                throw new InvalidOperationException(
+                    $"Could not find the AppContext switch table field '{SwitchTableFieldName}' on this runtime.");
             }
 
-            // Clear these two environment variables first in case pre-setting affects the test.
-            env.SetEnvironmentVariable("MSBUILDLIVELOGGER", null);
-            env.SetEnvironmentVariable("MSBUILDTERMINALLOGGER", null);
-            env.SetEnvironmentVariable("MSBUILDUSESERVER", null);
-
-            return env;
+            return (IDictionary?)s_switchTableField.GetValue(null);
         }
 
-        private TestEnvironment(ITestOutputHelper output)
+        private void WriteEntry(object? entry)
         {
-            Output = output;
-            _defaultTestDirectory = new Lazy<TransientTestFolder>(() => CreateFolder());
-            SetDefaultInvariant();
-        }
-
-        public void Dispose()
-        {
-            Cleanup();
-            GC.SuppressFinalize(this);
-        }
-
-        ~TestEnvironment()
-        {
-            Cleanup();
-        }
-
-        /// <summary>
-        ///     Revert / cleanup variants and then assert invariants.
-        /// </summary>
-        private void Cleanup()
-        {
-            if (!_disposed)
+            if (GetSwitchTable() is { } switches)
             {
-                _disposed = true;
-
-                // Reset test variants in reverse order to get back to original state.
-                for (int i = _variants.Count - 1; i >= 0; i--)
+                lock (switches)
                 {
-                    _variants[i].Revert();
-                }
-
-                // Assert invariants
-                foreach (var item in _invariants)
-                {
-                    item.AssertInvariant(Output);
-                }
-
-                SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
-                ChangeWaves.ResetStateForTests();
-                BuildEnvironmentHelper.ResetInstance_ForUnitTestsOnly();
-            }
-        }
-
-        /// <summary>
-        ///     Evaluate the test with the given invariant.
-        /// </summary>
-        /// <param name="invariant">Test invariant to assert unchanged on completion.</param>
-        public T WithInvariant<T>(T invariant) where T : TestInvariant
-        {
-            _invariants.Add(invariant);
-            return invariant;
-        }
-
-        /// <summary>
-        ///     Evaluate the test with the given transient test state.
-        /// </summary>
-        /// <returns>Test state to revert on completion.</returns>
-        public T WithTransientTestState<T>(T transientState) where T : TransientTestState
-        {
-            _variants.Add(transientState);
-            return transientState;
-        }
-
-        /// <summary>
-        ///     Clears all test invariants. This should only be used if there is a known
-        ///     issue with a test!
-        /// </summary>
-        public void ClearTestInvariants()
-        {
-            _invariants.Clear();
-        }
-
-        #region Common test variants
-
-        private void SetDefaultInvariant()
-        {
-            // Temp folder should not change before and after a test
-            WithInvariant(new StringInvariant("Path.GetTempPath()", Path.GetTempPath));
-
-            // Temp folder should not change before and after a test
-            WithInvariant(new StringInvariant("Directory.GetCurrentDirectory", Directory.GetCurrentDirectory));
-
-            WithEnvironmentInvariant();
-        }
-
-        /// <summary>
-        ///     Creates a test invariant that asserts an environment variable does not change during the test.
-        /// </summary>
-        /// <param name="environmentVariableName">Name of the environment variable.</param>
-        public TestInvariant WithEnvironmentVariableInvariant(string environmentVariableName)
-        {
-            return WithInvariant(new StringInvariant(environmentVariableName,
-                () => Environment.GetEnvironmentVariable(environmentVariableName)));
-        }
-        /// <summary>
-        /// Creates a test invariant which asserts that the environment variables do not change
-        /// </summary>
-        public TestInvariant WithEnvironmentInvariant()
-        {
-            return WithInvariant(new EnvironmentInvariant());
-        }
-
-        /// <summary>
-        ///     Creates a string invariant that will assert the value is the same before and after the test.
-        /// </summary>
-        /// <param name="name">Name of the item to keep track of.</param>
-        /// <param name="value">Delegate to get the value for the invariant.</param>
-        public TestInvariant WithStringInvariant(string name, Func<string> value)
-        {
-            return WithInvariant(new StringInvariant(name, value));
-        }
-
-        /// <summary>
-        /// Creates a new temp path
-        /// </summary>
-        public TransientTempPath CreateNewTempPath()
-        {
-            var folder = CreateFolder();
-            return SetTempPath(folder.Path, true);
-        }
-
-        /// <summary>
-        /// Creates a new temp path with a custom subfolder
-        /// </summary>
-        public TransientTempPath CreateNewTempPathWithSubfolder(string subfolder)
-        {
-            var folder = CreateFolder(null, true, subfolder);
-            return WithTransientTestState(SetTempPath(folder.Path, true));
-        }
-
-        /// <summary>
-        /// Creates a new temp path
-        /// Sets all OS temp environment variables to the new path
-        ///
-        /// Cleanup:
-        /// - restores OS temp environment variables
-        /// </summary>
-        public TransientTempPath SetTempPath(string tempPath, bool deleteTempDirectory = false)
-        {
-            return WithTransientTestState(new TransientTempPath(tempPath, deleteTempDirectory));
-        }
-
-        /// <summary>
-        ///     Creates a test variant that corresponds to a temporary file which will be deleted when the test completes.
-        /// </summary>
-        /// <param name="extension">Extensions of the file (defaults to '.tmp')</param>
-        public TransientTestFile CreateFile(string extension = ".tmp")
-        {
-            return WithTransientTestState(new TransientTestFile(extension, createFile: true, expectedAsOutput: false));
-        }
-
-        public TransientTestFile CreateFile(string fileName, string contents = "")
-        {
-            return CreateFile(DefaultTestDirectory, fileName, contents);
-        }
-
-        public TransientTestFile CreateFile(TransientTestFolder transientTestFolder, string fileName, string contents = "")
-        {
-            return WithTransientTestState(new TransientTestFile(transientTestFolder.Path, fileName, contents));
-        }
-
-        /// <summary>
-        ///     Creates a test variant that corresponds to a temporary file under a specific temporary folder. File will
-        ///     be cleaned up when the test completes.
-        /// </summary>
-        /// <param name="transientTestFolder"></param>
-        /// <param name="extension">Extension of the file (defaults to '.tmp')</param>
-        public TransientTestFile CreateFile(TransientTestFolder transientTestFolder, string extension = ".tmp")
-        {
-            return WithTransientTestState(new TransientTestFile(transientTestFolder.Path, extension,
-                createFile: true, expectedAsOutput: false));
-        }
-
-
-        /// <summary>
-        ///     Gets a transient test file associated with a unique file name but does not create the file.
-        /// </summary>
-        /// <param name="extension">Extension of the file (defaults to '.tmp')</param>
-        /// <returns></returns>
-        public TransientTestFile GetTempFile(string extension = ".tmp")
-        {
-            return WithTransientTestState(new TransientTestFile(extension, createFile: false, expectedAsOutput: false));
-        }
-
-        /// <summary>
-        ///     Gets a transient test file under a specified folder associated with a unique file name but does not create the file.
-        /// </summary>
-        /// <param name="transientTestFolder">Temp folder</param>
-        /// <param name="extension">Extension of the file (defaults to '.tmp')</param>
-        /// <returns></returns>
-        public TransientTestFile GetTempFile(TransientTestFolder transientTestFolder, string extension = ".tmp")
-        {
-            return WithTransientTestState(new TransientTestFile(transientTestFolder.Path, extension,
-                createFile: false, expectedAsOutput: false));
-        }
-
-        /// <summary>
-        ///     Create a temp file name that is expected to exist when the test completes.
-        /// </summary>
-        /// <param name="extension">Extension of the file (defaults to '.tmp')</param>
-        /// <returns></returns>
-        public TransientTestFile ExpectFile(string extension = ".tmp")
-        {
-            return WithTransientTestState(new TransientTestFile(extension, createFile: false, expectedAsOutput: true));
-        }
-
-        /// <summary>
-        ///     Create a temp file name that is expected to exist under specified folder when the test completes.
-        /// </summary>
-        /// <param name="folderPath">Folder path of the file.</param>
-        /// <param name="extension">Extension of the file (defaults to '.tmp')</param>
-        /// <returns></returns>
-        public TransientTestFile ExpectFile(string folderPath, string extension = ".tmp")
-        {
-            return WithTransientTestState(new TransientTestFile(folderPath, extension, createFile: false, expectedAsOutput: true));
-        }
-
-        /// <summary>
-        ///     Creates a test variant used to add a unique temporary folder during a test. Will be deleted when the test
-        ///     completes.
-        /// </summary>
-        public TransientTestFolder CreateFolder(string folderPath = null, bool createFolder = true, string subfolder = null)
-        {
-            var folder = WithTransientTestState(new TransientTestFolder(folderPath, createFolder, subfolder));
-
-            Assert.True(!(createFolder ^ FileSystems.Default.DirectoryExists(folder.Path)));
-
-            return folder;
-        }
-
-        /// <summary>
-        ///     Creates a test variant used to add a unique temporary folder during a test. Will be deleted when the test
-        ///     completes.
-        /// </summary>
-        public TransientTestFolder CreateFolder(bool createFolder)
-        {
-            return CreateFolder(null, createFolder);
-        }
-
-        /// <summary>
-        /// Creates a debugger which can be used to write to from anywhere in the msbuild code base
-        /// It also enables logging in the out of proc nodes, but the given writer object would not be available in the nodes, set one in OutOfProcNode
-        /// </summary>
-        public TransientPrintLineDebugger CreatePrintLineDebugger(CommonWriterType writer)
-        {
-            return WithTransientTestState(new TransientPrintLineDebugger(this, writer));
-        }
-
-        /// <summary>
-        /// Creates a debugger which can be used to write to from (hopefully) anywhere in the msbuild code base using the ITestOutputWriter in this TestEnvironmentHelper
-        /// Will not work for out of proc nodes since the output writer does not reach into those
-        public TransientPrintLineDebugger CreatePrintLineDebuggerWithTestOutputHelper()
-        {
-            Assumed.NotNull(Output);
-            return WithTransientTestState(new TransientPrintLineDebugger(this, OutPutHelperWriter(Output)));
-
-            CommonWriterType OutPutHelperWriter(ITestOutputHelper output)
-            {
-                return (id, callsite, args) => output.WriteLine(PrintLineDebuggerWriters.SimpleFormat(id, callsite, args));
-            }
-        }
-
-        /// <summary>
-        /// Gets the original value of an environment variable. Can be needed to assert in a test.
-        /// </summary>
-        public string GetEnvironmentVariable(string variableName)
-        {
-            for (int i = 0; i < _variants.Count; i++)
-            {
-                if (_variants[i] is TransientTestEnvironmentVariable ttev && ttev.EnvironmentVariableName == variableName)
-                {
-                    return ttev.OriginalValue;
+                    if (entry is null)
+                    {
+                        switches.Remove(_switchName);
+                    }
+                    else
+                    {
+                        switches[_switchName] = entry;
+                    }
                 }
             }
-
-            return null;
-        }
-
-        /// <summary>
-        ///     Create an test variant used to change the value of an environment variable during a test. Original value
-        ///     will be restored when complete.
-        /// </summary>
-        public TransientTestState SetEnvironmentVariable(string environmentVariableName, string newValue)
-        {
-            return WithTransientTestState(new TransientTestEnvironmentVariable(environmentVariableName, newValue));
-        }
-
-        public TransientTestState SetCurrentDirectory(string newWorkingDirectory)
-        {
-            return WithTransientTestState(new TransientWorkingDirectory(newWorkingDirectory));
-        }
-
-        /// <summary>
-        /// Register process ID to be finished/killed after tests ends.
-        /// </summary>
-        public TransientTestProcess WithTransientProcess(int processId)
-        {
-            TransientTestProcess transientTestProcess = new(processId);
-            return WithTransientTestState(transientTestProcess);
-        }
-
-        /// <summary>
-        /// Register transient debug engine.
-        /// Usable for tests which investigating might need msbuild debug logs.
-        /// </summary>
-        public TransientDebugEngine WithTransientDebugEngineForNewProcesses(bool state)
-        {
-            TransientDebugEngine transient = new(state);
-            return WithTransientTestState(transient);
-        }
-
-        #endregion
-
-        private sealed class DefaultOutput : ITestOutputHelper
-        {
-            // Probably unreachable. Don't bother implementing it unless we hit this exception.
-            public string Output => throw new InvalidOperationException();
-
-            public void Write(string message)
-                => Console.Write(message);
-
-            public void Write(string format, params object[] args)
-                => Console.Write(format, args);
-
-            public void WriteLine(string message)
-            {
-                Console.WriteLine(message);
-            }
-
-            public void WriteLine(string format, params object[] args)
-            {
-                Console.WriteLine(format, args);
-            }
-        }
-
-        /// <summary>
-        /// MSBuild launches the debugger on ErrorUtilities exceptions when in DEBUG. Disable this in tests that assert these exceptions.
-        /// </summary>
-        public void DoNotLaunchDebugger()
-        {
-            SetEnvironmentVariable("MSBUILDDONOTLAUNCHDEBUGGER", "1");
         }
     }
 
     /// <summary>
-    ///     Things that are expected not to change and should be asserted before and after running.
+    ///  Writes test output to the console when no output helper is provided.
     /// </summary>
-    public abstract class TestInvariant
+    private sealed class DefaultOutput : ITestOutputHelper
     {
-        public abstract void AssertInvariant(ITestOutputHelper output);
+        // Probably unreachable. Don't bother implementing it unless we hit this exception.
+        public string Output => throw new InvalidOperationException();
+
+        public void Write(string message)
+            => Console.Write(message);
+
+        public void Write(string format, params object?[] args)
+            => Console.Write(format, args);
+
+        public void WriteLine(string message)
+            => Console.WriteLine(message);
+
+        public void WriteLine(string format, params object?[] args)
+            => Console.WriteLine(format, args);
     }
+}
+
+/// <summary>
+///  A value that is expected not to change during a test and is asserted when the test completes.
+/// </summary>
+public abstract class TestInvariant
+{
+    /// <summary>
+    ///  Asserts that the value has not changed.
+    /// </summary>
+    /// <param name="output">The helper that receives test output.</param>
+    public abstract void AssertInvariant(ITestOutputHelper output);
+}
+
+/// <summary>
+///  A change that a test makes and that is reverted when the test completes.
+/// </summary>
+public abstract class TransientTestState
+{
+    /// <summary>
+    ///  Reverts the change.
+    /// </summary>
+    public abstract void Revert();
+}
+
+/// <summary>
+///  Asserts that a string value is the same before and after a test.
+/// </summary>
+public class StringInvariant : TestInvariant
+{
+    private readonly string _name;
+    private readonly Func<string?> _accessorFunc;
+    private readonly string? _originalValue;
 
     /// <summary>
-    ///     Things that are expected to change and should be reverted after running.
+    ///  Initializes a new instance of the <see cref="StringInvariant"/> class and records the current value.
     /// </summary>
-    public abstract class TransientTestState
+    /// <param name="name">The name of the value, used in the failure message.</param>
+    /// <param name="accessorFunc">A delegate that gets the value.</param>
+    public StringInvariant(string name, Func<string?> accessorFunc)
     {
-        public abstract void Revert();
+        _name = name;
+        _accessorFunc = accessorFunc;
+        _originalValue = accessorFunc();
     }
 
-    public class StringInvariant : TestInvariant
+    public override void AssertInvariant(ITestOutputHelper output)
     {
-        private readonly Func<string> _accessorFunc;
-        private readonly string _name;
-        private readonly string _originalValue;
+        string? currentValue = _accessorFunc();
 
-        public StringInvariant(string name, Func<string> accessorFunc)
-        {
-            _name = name;
-            _accessorFunc = accessorFunc;
-            _originalValue = accessorFunc();
-        }
-
-        public override void AssertInvariant(ITestOutputHelper output)
-        {
-            var currentValue = _accessorFunc();
-
-            // Something like the following might be preferrable, but the assertion method truncates the values leaving us without
-            //  useful information.  So use Assert.True instead
-            //  Assert.Equal($"{_name}: {_originalValue}", $"{_name}: {_accessorFunc()}");
-
-            Assert.True(currentValue == _originalValue, $"Expected {_name} to be '{_originalValue}', but it was '{currentValue}'");
-        }
+        currentValue.ShouldBe(_originalValue, $"{_name} changed during the test.");
     }
+}
 
-    public class EnvironmentInvariant : TestInvariant
+/// <summary>
+///  Asserts that no environment variables are added, removed, or changed during a test.
+/// </summary>
+public class EnvironmentInvariant : TestInvariant
+{
+    private readonly IDictionary _initialEnvironment = Environment.GetEnvironmentVariables();
+
+    public override void AssertInvariant(ITestOutputHelper output)
     {
-        private readonly IDictionary _initialEnvironment;
+        IDictionary environment = Environment.GetEnvironmentVariables();
 
-        public EnvironmentInvariant()
+        AssertDictionaryInclusion(_initialEnvironment, environment, "added");
+        AssertDictionaryInclusion(environment, _initialEnvironment, "removed");
+
+        static void AssertDictionaryInclusion(IDictionary superset, IDictionary subset, string operation)
         {
-            _initialEnvironment = Environment.GetEnvironmentVariables();
-        }
-
-        public override void AssertInvariant(ITestOutputHelper output)
-        {
-            var environment = Environment.GetEnvironmentVariables();
-
-            AssertDictionaryInclusion(_initialEnvironment, environment, "added");
-            AssertDictionaryInclusion(environment, _initialEnvironment, "removed");
-
-            void AssertDictionaryInclusion(IDictionary superset, IDictionary subset, string operation)
+            foreach (var key in subset.Keys)
             {
-                foreach (var key in subset.Keys)
-                {
-                    if (key is "_MSBUILDTLENABLED"
+                if (key is "_MSBUILDTLENABLED"
                         or "MSBuildLoadMicrosoftTargetsReadOnly"
                         or "MSBUILDLOADALLFILESASWRITEABLE"
-                        || IsInstrumentationEnvironmentVariable((string)key))
-                    {
-                        continue;
-                    }
+                    || IsInstrumentationEnvironmentVariable((string)key))
+                {
+                    continue;
+                }
 
-                    // workaround for https://github.com/dotnet/msbuild/pull/3866
-                    // if the initial environment had empty keys, then MSBuild will accidentally remove them via Environment.SetEnvironmentVariable
-                    if (operation != "removed" || !string.IsNullOrEmpty((string)subset[key]))
-                    {
-                        superset.Contains(key).ShouldBe(true, $"environment variable {operation}: {key}");
-                        superset[key].ShouldBe(subset[key]);
-                    }
+                // Workaround for https://github.com/dotnet/msbuild/pull/3866:
+                // If the initial environment had empty keys, then MSBuild will accidentally remove them via
+                // Environment.SetEnvironmentVariable.
+                if (operation != "removed" || !string.IsNullOrEmpty(subset[key] as string))
+                {
+                    superset.Contains(key).ShouldBe(true, $"environment variable {operation}: {key}");
+                    superset[key].ShouldBe(subset[key]);
                 }
             }
-
-            // Skip env vars injected by .NET profiler-based instrumentation tools (e.g. Clever Test Selection,
-            // code coverage). These are set by the host process for the test runner but are not present in the
-            // parent process, so they appear as "added" entries that would otherwise fail this invariant.
-            static bool IsInstrumentationEnvironmentVariable(string key) =>
-                key.StartsWith("CORECLR_PROFILER", StringComparison.OrdinalIgnoreCase) ||
-                key.StartsWith("COR_PROFILER", StringComparison.OrdinalIgnoreCase) ||
-                key.StartsWith("CORECLR_ENABLE_PROFILING", StringComparison.OrdinalIgnoreCase) ||
-                key.StartsWith("COR_ENABLE_PROFILING", StringComparison.OrdinalIgnoreCase) ||
-                key.StartsWith("MicrosoftInstrumentationEngine_", StringComparison.OrdinalIgnoreCase) ||
-                key.StartsWith("MicrosoftCodeCoverage", StringComparison.OrdinalIgnoreCase) ||
-                key.StartsWith("CleverTestsSelection", StringComparison.OrdinalIgnoreCase) ||
-                key.StartsWith("CTS_", StringComparison.OrdinalIgnoreCase);
         }
+
+        // Skip environment variables injected by .NET profiler-based instrumentation tools (e.g. Clever Test
+        // Selection, code coverage). These are set by the host process for the test runner but are not present in
+        // the parent process, so they appear as "added" entries that would otherwise fail this invariant.
+        static bool IsInstrumentationEnvironmentVariable(string key)
+            => key.StartsWith("CORECLR_PROFILER", StringComparison.OrdinalIgnoreCase) ||
+               key.StartsWith("COR_PROFILER", StringComparison.OrdinalIgnoreCase) ||
+               key.StartsWith("CORECLR_ENABLE_PROFILING", StringComparison.OrdinalIgnoreCase) ||
+               key.StartsWith("COR_ENABLE_PROFILING", StringComparison.OrdinalIgnoreCase) ||
+               key.StartsWith("MicrosoftInstrumentationEngine_", StringComparison.OrdinalIgnoreCase) ||
+               key.StartsWith("MicrosoftCodeCoverage", StringComparison.OrdinalIgnoreCase) ||
+               key.StartsWith("CleverTestsSelection", StringComparison.OrdinalIgnoreCase) ||
+               key.StartsWith("CTS_", StringComparison.OrdinalIgnoreCase);
     }
+}
 
-    public class BuildFailureLogInvariant : TestInvariant
+/// <summary>
+///  Asserts that MSBuild did not write any unexpected error files (<c>MSBuild_*.txt</c>) during a test.
+/// </summary>
+public class BuildFailureLogInvariant : TestInvariant
+{
+    private const string MSBuildLogFiles = "MSBuild_*.txt";
+
+    private readonly string[] _originalFiles = GetMSBuildLogFiles();
+
+    private static string[] GetMSBuildLogFiles()
     {
-        private const string MSBuildLogFiles = "MSBuild_*.txt";
-        private readonly string[] _originalFiles;
+        List<string> files = [];
 
-        public BuildFailureLogInvariant()
+        string? debugPath = FileUtilities.TempFileDirectory;
+        if (debugPath is not null)
         {
-            _originalFiles = GetMSBuildLogFiles();
-        }
-
-        private string[] GetMSBuildLogFiles()
-        {
-            List<string> files = new();
-            string debugPath = FileUtilities.TempFileDirectory;
-            if (debugPath != null)
-            {
-                try
-                {
-                    files.AddRange(Directory.GetFiles(debugPath, MSBuildLogFiles));
-                }
-                catch (DirectoryNotFoundException)
-                {
-                    // Temp folder might have been deleted by other TestEnvironment logic
-                }
-            }
-
-            debugPath = DebugUtils.DebugPath;
-            if (debugPath != null)
-            {
-                try
-                {
-                    files.AddRange(Directory.GetFiles(debugPath, MSBuildLogFiles));
-                }
-                catch (DirectoryNotFoundException)
-                {
-                    // Debug folder might not have been created
-                }
-            }
-
             try
             {
-                files.AddRange(Directory.GetFiles(Path.GetTempPath(), MSBuildLogFiles));
+                files.AddRange(Directory.GetFiles(debugPath, MSBuildLogFiles));
             }
             catch (DirectoryNotFoundException)
             {
                 // Temp folder might have been deleted by other TestEnvironment logic
             }
-
-            return files.Distinct(StringComparer.InvariantCultureIgnoreCase).ToArray();
         }
 
-        public override void AssertInvariant(ITestOutputHelper output)
-        {
-            var newFiles = GetMSBuildLogFiles();
-
-            int newFilesCount = newFiles.Length;
-            foreach (FileInfo file in newFiles.Except(_originalFiles).Select(f => new FileInfo(f)))
-            {
-                string contents = File.ReadAllText(file.FullName);
-
-                // Delete the file so we don't pollute the build machine
-                FileUtilities.DeleteNoThrow(file.FullName);
-
-                // Ignore clean shutdown trace logs.
-                if (Regex.IsMatch(file.Name, @"MSBuild_NodeShutdown_\d+\.txt") &&
-                    Regex.IsMatch(contents, @"Node shutting down with reason BuildComplete and exception:\s*"))
-                {
-                    newFilesCount--;
-                    continue;
-                }
-
-                // Communication or coordinator trace file.
-                // This is probably fine, but add it to the test output, because it was likely turned on for a reason.
-                if (Regex.IsMatch(file.Name, @"MSBuild_CommTrace_PID_\d+\.txt") ||
-                    Regex.IsMatch(file.Name, @"MSBuild_CoordinatorTrace_PID_\d+\.txt"))
-                {
-                    output.WriteLine($"{file.Name}: {contents}");
-                    newFilesCount--;
-                    continue;
-                }
-
-                output.WriteLine($"Build Error File {file.Name}: {contents}");
-            }
-
-            // Assert file count is equal minus any files that were OK
-            Assert.Equal(_originalFiles.Length, newFilesCount);
-        }
-    }
-
-    public class CustomConditionInvariant : TestInvariant
-    {
-        private readonly Func<bool> _condition;
-
-        public CustomConditionInvariant(Func<bool> condition)
-        {
-            _condition = condition;
-        }
-
-        public override void AssertInvariant(ITestOutputHelper output)
-        {
-            _condition().ShouldBeTrue();
-        }
-    }
-
-    public class TransientTempPath : TransientTestState
-    {
-        private const string TMP = "TMP";
-        private const string TMPDIR = "TMPDIR";
-        private const string TEMP = "TEMP";
-
-        private readonly bool _deleteTempDirectory;
-
-        private readonly TempPaths _oldtempPaths;
-
-        public string TempPath { get; }
-
-        public TransientTempPath(string tempPath, bool deleteTempDirectory)
-        {
-            TempPath = tempPath;
-            _deleteTempDirectory = deleteTempDirectory;
-
-            // Ensure the temp directory exists before setting it as TMPDIR
-            // This is required because Directory.CreateTempSubdirectory() expects TMPDIR to exist
-            Directory.CreateDirectory(tempPath);
-
-            _oldtempPaths = SetTempPath(tempPath);
-            
-            // Clear the cached temp directory so FileUtilities picks up the new TMPDIR/TMP/TEMP
-            FileUtilities.ClearTempFileDirectory();
-        }
-
-        private static TempPaths SetTempPath(string tempPath)
-        {
-            var oldTempPaths = GetTempPaths();
-
-            foreach (var key in oldTempPaths.Keys)
-            {
-                Environment.SetEnvironmentVariable(key, tempPath);
-            }
-
-            return oldTempPaths;
-        }
-
-        private static TempPaths SetTempPaths(TempPaths tempPaths)
-        {
-            var oldTempPaths = GetTempPaths();
-
-            foreach (var key in oldTempPaths.Keys)
-            {
-                Environment.SetEnvironmentVariable(key, tempPaths[key]);
-            }
-
-            return oldTempPaths;
-        }
-
-        private static TempPaths GetTempPaths()
-        {
-            var tempPaths = new TempPaths
-            {
-                [TMP] = Environment.GetEnvironmentVariable(TMP),
-                [TEMP] = Environment.GetEnvironmentVariable(TEMP)
-            };
-
-            if (NativeMethodsShared.IsUnixLike)
-            {
-                tempPaths[TMPDIR] = Environment.GetEnvironmentVariable(TMPDIR);
-            }
-
-            return tempPaths;
-        }
-
-        public override void Revert()
-        {
-            SetTempPaths(_oldtempPaths);
-            
-            // Clear the cached temp directory so FileUtilities picks up the restored TMPDIR/TMP/TEMP
-            FileUtilities.ClearTempFileDirectory();
-
-            if (_deleteTempDirectory)
-            {
-                FileUtilities.DeleteDirectoryNoThrow(TempPath, recursive: true);
-            }
-        }
-    }
-
-    public class TransientTestProcess : TransientTestState
-    {
-        private readonly int _processId;
-
-        public TransientTestProcess(int processId)
-        {
-            _processId = processId;
-        }
-
-        public override void Revert()
-        {
-            if (_processId > -1)
-            {
-                try
-                {
-                    using Process process = Process.GetProcessById(_processId);
-                    process.KillTree(1000);
-                }
-                catch
-                {
-                    // ignore if process is already dead
-                }
-            }
-        }
-    }
-
-    public class TransientDebugEngine : TransientTestState
-    {
-        private readonly string _previousDebugEngineEnv;
-        private readonly string _previousDebugPath;
-
-        public TransientDebugEngine(bool enabled)
-        {
-            _previousDebugEngineEnv = Environment.GetEnvironmentVariable("MSBuildDebugEngine");
-            _previousDebugPath = Environment.GetEnvironmentVariable("MSBUILDDEBUGPATH");
-
-            if (enabled)
-            {
-                Environment.SetEnvironmentVariable("MSBuildDebugEngine", "1");
-                Environment.SetEnvironmentVariable("MSBUILDDEBUGPATH", FileUtilities.TempFileDirectory);
-            }
-            else
-            {
-                Environment.SetEnvironmentVariable("MSBuildDebugEngine", null);
-                Environment.SetEnvironmentVariable("MSBUILDDEBUGPATH", null);
-            }
-        }
-
-        public override void Revert()
-        {
-            Environment.SetEnvironmentVariable("MSBuildDebugEngine", _previousDebugEngineEnv);
-            Environment.SetEnvironmentVariable("MSBUILDDEBUGPATH", _previousDebugPath);
-        }
-    }
-
-    public class TransientTestFile : TransientTestState
-    {
-        private readonly bool _expectedAsOutput;
-
-        public TransientTestFile(string extension, bool createFile, bool expectedAsOutput)
-        {
-            _expectedAsOutput = expectedAsOutput;
-            Path = FileUtilities.GetTemporaryFile(null, null, extension, createFile);
-        }
-
-        public TransientTestFile(string rootPath, string extension, bool createFile, bool expectedAsOutput)
-        {
-            _expectedAsOutput = expectedAsOutput;
-            Path = FileUtilities.GetTemporaryFile(rootPath, null, extension, createFile);
-        }
-
-        public TransientTestFile(string rootPath, string fileName, string contents = null)
-        {
-            Path = System.IO.Path.Combine(rootPath, fileName);
-
-            File.WriteAllText(Path, contents ?? string.Empty);
-        }
-
-        public string Path { get; }
-
-        public override void Revert()
+        debugPath = DebugUtils.DebugPath;
+        if (debugPath is not null)
         {
             try
             {
-                if (_expectedAsOutput)
-                {
-                    Assert.True(FileSystems.Default.FileExists(Path), $"A file expected as an output does not exist: {Path}");
-                }
+                files.AddRange(Directory.GetFiles(debugPath, MSBuildLogFiles));
             }
-            finally
+            catch (DirectoryNotFoundException)
             {
-                FileUtilities.DeleteNoThrow(Path);
+                // Debug folder might not have been created
             }
         }
 
-        public void Delete()
+        try
         {
-            File.Delete(Path);
+            files.AddRange(Directory.GetFiles(Path.GetTempPath(), MSBuildLogFiles));
         }
+        catch (DirectoryNotFoundException)
+        {
+            // Temp folder might have been deleted by other TestEnvironment logic
+        }
+
+        return files.Distinct(StringComparer.InvariantCultureIgnoreCase).ToArray();
     }
 
-    public class TransientTestFolder : TransientTestState
+    public override void AssertInvariant(ITestOutputHelper output)
     {
-        public TransientTestFolder(string folderPath = null, bool createFolder = true, string subfolder = null)
-        {
-            Path = folderPath ?? FileUtilities.GetTemporaryDirectory(createFolder, subfolder);
+        string[] newFiles = GetMSBuildLogFiles();
 
-            if (createFolder)
+        int newFilesCount = newFiles.Length;
+        foreach (FileInfo file in newFiles.Except(_originalFiles).Select(f => new FileInfo(f)))
+        {
+            string contents = File.ReadAllText(file.FullName);
+
+            // Delete the file so we don't pollute the build machine
+            FileUtilities.DeleteNoThrow(file.FullName);
+
+            // Ignore clean shutdown trace logs.
+            if (Regex.IsMatch(file.Name, @"MSBuild_NodeShutdown_\d+\.txt") &&
+                Regex.IsMatch(contents, @"Node shutting down with reason BuildComplete and exception:\s*"))
             {
-                Directory.CreateDirectory(Path);
+                newFilesCount--;
+                continue;
+            }
+
+            // Communication or coordinator trace file.
+            // This is probably fine, but add it to the test output, because it was likely turned on for a reason.
+            if (Regex.IsMatch(file.Name, @"MSBuild_CommTrace_PID_\d+\.txt") ||
+                Regex.IsMatch(file.Name, @"MSBuild_CoordinatorTrace_PID_\d+\.txt"))
+            {
+                output.WriteLine($"{file.Name}: {contents}");
+                newFilesCount--;
+                continue;
+            }
+
+            output.WriteLine($"Build Error File {file.Name}: {contents}");
+        }
+
+        // Assert file count is equal minus any files that were OK
+        newFilesCount.ShouldBe(_originalFiles.Length);
+    }
+}
+
+/// <summary>
+///  Asserts that a condition is <see langword="true"/> when a test completes.
+/// </summary>
+/// <param name="condition">The condition to assert.</param>
+public class CustomConditionInvariant(Func<bool> condition) : TestInvariant
+{
+    public override void AssertInvariant(ITestOutputHelper output)
+        => condition().ShouldBeTrue();
+}
+
+/// <summary>
+///  Sets the operating system's temp path environment variables and restores them when reverted.
+/// </summary>
+public class TransientTempPath : TransientTestState
+{
+    private const string TMP = "TMP";
+    private const string TMPDIR = "TMPDIR";
+    private const string TEMP = "TEMP";
+
+    private readonly bool _deleteTempDirectory;
+    private readonly Dictionary<string, string?> _oldTempPaths;
+
+    /// <summary>
+    ///  Initializes a new instance of the <see cref="TransientTempPath"/> class and sets the temp path.
+    /// </summary>
+    /// <param name="tempPath">The new temp path. The folder is created if it does not exist.</param>
+    /// <param name="deleteTempDirectory">
+    ///  <see langword="true"/> to delete <paramref name="tempPath"/> when reverted; otherwise,
+    ///  <see langword="false"/>.
+    /// </param>
+    public TransientTempPath(string tempPath, bool deleteTempDirectory)
+    {
+        TempPath = tempPath;
+        _deleteTempDirectory = deleteTempDirectory;
+
+        // Ensure the temp directory exists before setting it as TMPDIR.
+        // This is required because Directory.CreateTempSubdirectory() expects TMPDIR to exist.
+        Directory.CreateDirectory(tempPath);
+
+        _oldTempPaths = GetTempPaths();
+
+        foreach (string key in _oldTempPaths.Keys)
+        {
+            Environment.SetEnvironmentVariable(key, tempPath);
+        }
+
+        // Clear the cached temp directory so FileUtilities picks up the new TMPDIR/TMP/TEMP.
+        FileUtilities.ClearTempFileDirectory();
+    }
+
+    /// <summary>
+    ///  Gets the temp path.
+    /// </summary>
+    public string TempPath { get; }
+
+    private static Dictionary<string, string?> GetTempPaths()
+    {
+        Dictionary<string, string?> tempPaths = new()
+        {
+            [TMP] = Environment.GetEnvironmentVariable(TMP),
+            [TEMP] = Environment.GetEnvironmentVariable(TEMP),
+        };
+
+        if (NativeMethodsShared.IsUnixLike)
+        {
+            tempPaths[TMPDIR] = Environment.GetEnvironmentVariable(TMPDIR);
+        }
+
+        return tempPaths;
+    }
+
+    public override void Revert()
+    {
+        foreach (KeyValuePair<string, string?> tempPath in _oldTempPaths)
+        {
+            Environment.SetEnvironmentVariable(tempPath.Key, tempPath.Value);
+        }
+
+        // Clear the cached temp directory so FileUtilities picks up the restored TMPDIR/TMP/TEMP.
+        FileUtilities.ClearTempFileDirectory();
+
+        if (_deleteTempDirectory)
+        {
+            FileUtilities.DeleteDirectoryNoThrow(TempPath, recursive: true);
+        }
+    }
+}
+
+/// <summary>
+///  A process that is killed, along with its child processes, when reverted.
+/// </summary>
+/// <param name="processId">The ID of the process, or a negative value to do nothing.</param>
+public class TransientTestProcess(int processId) : TransientTestState
+{
+    public override void Revert()
+    {
+        if (processId > -1)
+        {
+            try
+            {
+                using Process process = Process.GetProcessById(processId);
+                process.KillTree(1000);
+            }
+            catch
+            {
+                // Ignore if the process is already dead.
             }
         }
+    }
+}
 
-        public TransientTestFolder CreateDirectory(string directoryName)
+/// <summary>
+///  Enables or disables MSBuild debug logging for new processes and restores the previous setting when reverted.
+/// </summary>
+public class TransientDebugEngine : TransientTestState
+{
+    private readonly string? _previousDebugEngineEnv;
+    private readonly string? _previousDebugPath;
+
+    /// <summary>
+    ///  Initializes a new instance of the <see cref="TransientDebugEngine"/> class and applies the setting.
+    /// </summary>
+    /// <param name="enabled">
+    ///  <see langword="true"/> to enable debug logging; <see langword="false"/> to disable it.
+    /// </param>
+    public TransientDebugEngine(bool enabled)
+    {
+        _previousDebugEngineEnv = Environment.GetEnvironmentVariable("MSBuildDebugEngine");
+        _previousDebugPath = Environment.GetEnvironmentVariable("MSBUILDDEBUGPATH");
+
+        if (enabled)
         {
-            return new TransientTestFolder(System.IO.Path.Combine(Path, directoryName));
+            Environment.SetEnvironmentVariable("MSBuildDebugEngine", "1");
+            Environment.SetEnvironmentVariable("MSBUILDDEBUGPATH", FileUtilities.TempFileDirectory);
         }
-
-        public TransientTestFile CreateFile(string fileName, string contents = null)
+        else
         {
-            return new TransientTestFile(Path, fileName, contents);
-        }
-
-        public string Path { get; }
-
-        public override void Revert()
-        {
-            // Basic checks to make sure we're not deleting something very obviously wrong (e.g.
-            // the entire temp drive).
-            Path.ShouldNotBeNullOrEmpty();
-            Path.ShouldNotBe(@"\");
-            Path.ShouldNotBe(@"/");
-            System.IO.Path.GetFullPath(Path).ShouldNotBe(System.IO.Path.GetFullPath(System.IO.Path.GetTempPath()));
-            System.IO.Path.IsPathRooted(Path).ShouldBeTrue($"{Path} is not rooted");
-
-            FileUtilities.DeleteDirectoryNoThrow(Path, true);
+            Environment.SetEnvironmentVariable("MSBuildDebugEngine", null);
+            Environment.SetEnvironmentVariable("MSBUILDDEBUGPATH", null);
         }
     }
 
-    public class TransientTestEnvironmentVariable : TransientTestState
+    public override void Revert()
     {
-        private readonly string _environmentVariableName;
-        private readonly string _originalValue;
+        Environment.SetEnvironmentVariable("MSBuildDebugEngine", _previousDebugEngineEnv);
+        Environment.SetEnvironmentVariable("MSBUILDDEBUGPATH", _previousDebugPath);
+    }
+}
 
-        public TransientTestEnvironmentVariable(string environmentVariableName, string newValue)
-        {
-            _environmentVariableName = environmentVariableName;
-            _originalValue = Environment.GetEnvironmentVariable(environmentVariableName);
+/// <summary>
+///  A file that is deleted when reverted.
+/// </summary>
+public class TransientTestFile : TransientTestState
+{
+    private readonly bool _expectedAsOutput;
 
-            Environment.SetEnvironmentVariable(environmentVariableName, newValue);
-        }
-
-        public string EnvironmentVariableName => _environmentVariableName;
-
-        public string OriginalValue => _originalValue;
-
-        public override void Revert() => Environment.SetEnvironmentVariable(_environmentVariableName, _originalValue);
+    /// <summary>
+    ///  Initializes a new instance of the <see cref="TransientTestFile"/> class with a unique name in the temp folder.
+    /// </summary>
+    /// <param name="extension">The extension of the file.</param>
+    /// <param name="createFile"><see langword="true"/> to create an empty file; otherwise, <see langword="false"/>.</param>
+    /// <param name="expectedAsOutput">
+    ///  <see langword="true"/> to assert that the file exists when reverted; otherwise, <see langword="false"/>.
+    /// </param>
+    public TransientTestFile(string extension, bool createFile, bool expectedAsOutput)
+    {
+        _expectedAsOutput = expectedAsOutput;
+        Path = FileUtilities.GetTemporaryFile(null, null, extension, createFile);
     }
 
-    public class TransientWorkingDirectory : TransientTestState
+    /// <summary>
+    ///  Initializes a new instance of the <see cref="TransientTestFile"/> class with a unique name in a folder.
+    /// </summary>
+    /// <param name="rootPath">The path of the folder that contains the file.</param>
+    /// <param name="extension">The extension of the file.</param>
+    /// <param name="createFile"><see langword="true"/> to create an empty file; otherwise, <see langword="false"/>.</param>
+    /// <param name="expectedAsOutput">
+    ///  <see langword="true"/> to assert that the file exists when reverted; otherwise, <see langword="false"/>.
+    /// </param>
+    public TransientTestFile(string rootPath, string extension, bool createFile, bool expectedAsOutput)
     {
-        private readonly string _originalValue;
-
-        public TransientWorkingDirectory(string newWorkingDirectory)
-        {
-            _originalValue = Directory.GetCurrentDirectory();
-            Directory.SetCurrentDirectory(newWorkingDirectory);
-        }
-
-        public override void Revert()
-        {
-            Directory.SetCurrentDirectory(_originalValue);
-        }
+        _expectedAsOutput = expectedAsOutput;
+        Path = FileUtilities.GetTemporaryFile(rootPath, null, extension, createFile);
     }
 
-    public class TransientZipArchive : TransientTestState
+    /// <summary>
+    ///  Initializes a new instance of the <see cref="TransientTestFile"/> class and writes the file.
+    /// </summary>
+    /// <param name="rootPath">The path of the folder that contains the file.</param>
+    /// <param name="fileName">The name of the file.</param>
+    /// <param name="contents">The contents of the file.</param>
+    public TransientTestFile(string rootPath, string fileName, string? contents = null)
     {
-        private TransientZipArchive()
+        Path = System.IO.Path.Combine(rootPath, fileName);
+
+        File.WriteAllText(Path, contents ?? string.Empty);
+    }
+
+    /// <summary>
+    ///  Gets the full path of the file.
+    /// </summary>
+    public string Path { get; }
+
+    public override void Revert()
+    {
+        try
         {
-        }
-
-        public string Path { get; set; }
-
-        public static TransientZipArchive Create(TransientTestFolder source, TransientTestFolder destination, string filename = "test.zip")
-        {
-            Directory.CreateDirectory(destination.Path);
-
-            string path = System.IO.Path.Combine(destination.Path, filename);
-
-            ZipFile.CreateFromDirectory(source.Path, path);
-
-            return new TransientZipArchive
+            if (_expectedAsOutput)
             {
-                Path = path
-            };
+                FileSystems.Default.FileExists(Path).ShouldBeTrue($"A file expected as an output does not exist: {Path}");
+            }
         }
-
-        public override void Revert()
+        finally
         {
             FileUtilities.DeleteNoThrow(Path);
         }
     }
 
-    public class TransientPrintLineDebugger : TransientTestState
+    /// <summary>
+    ///  Deletes the file.
+    /// </summary>
+    public void Delete()
+        => File.Delete(Path);
+}
+
+/// <summary>
+///  A folder that is deleted, along with its contents, when reverted.
+/// </summary>
+public class TransientTestFolder : TransientTestState
+{
+    /// <summary>
+    ///  Initializes a new instance of the <see cref="TransientTestFolder"/> class.
+    /// </summary>
+    /// <param name="folderPath">
+    ///  The path of the folder. If <see langword="null"/>, a uniquely named folder in the temp folder is used.
+    /// </param>
+    /// <param name="createFolder">
+    ///  <see langword="true"/> to create the folder; otherwise, <see langword="false"/>.
+    /// </param>
+    /// <param name="subfolder">
+    ///  The name of a subfolder to use within a uniquely named temp folder. Ignored when <paramref name="folderPath"/>
+    ///  is not <see langword="null"/>.
+    /// </param>
+    public TransientTestFolder(string? folderPath = null, bool createFolder = true, string? subfolder = null)
     {
-        private readonly PrintLineDebugger _printLineDebugger;
+        Path = folderPath ?? FileUtilities.GetTemporaryDirectory(createFolder, subfolder);
 
-        public TransientPrintLineDebugger(TestEnvironment environment, CommonWriterType writer)
+        if (createFolder)
         {
-            _printLineDebugger = PrintLineDebugger.Create(writer);
-        }
-
-        public override void Revert()
-        {
-            _printLineDebugger.Dispose();
+            Directory.CreateDirectory(Path);
         }
     }
+
+    /// <summary>
+    ///  Gets the full path of the folder.
+    /// </summary>
+    public string Path { get; }
+
+    /// <summary>
+    ///  Creates a subfolder. The subfolder is deleted when this folder is deleted.
+    /// </summary>
+    /// <param name="directoryName">The name or relative path of the subfolder.</param>
+    /// <returns>
+    ///  The subfolder.
+    /// </returns>
+    public TransientTestFolder CreateDirectory(string directoryName)
+        => new(System.IO.Path.Combine(Path, directoryName));
+
+    /// <summary>
+    ///  Creates a file in this folder. The file is deleted when this folder is deleted.
+    /// </summary>
+    /// <param name="fileName">The name of the file.</param>
+    /// <param name="contents">The contents of the file.</param>
+    /// <returns>
+    ///  The file.
+    /// </returns>
+    public TransientTestFile CreateFile(string fileName, string? contents = null)
+        => new(Path, fileName, contents);
+
+    public override void Revert()
+    {
+        // Basic checks to make sure we're not deleting something very obviously wrong (e.g.
+        // the entire temp drive).
+        Path.ShouldNotBeNullOrEmpty();
+        Path.ShouldNotBe(@"\");
+        Path.ShouldNotBe(@"/");
+        System.IO.Path.GetFullPath(Path).ShouldNotBe(System.IO.Path.GetFullPath(System.IO.Path.GetTempPath()));
+        System.IO.Path.IsPathRooted(Path).ShouldBeTrue($"{Path} is not rooted");
+
+        FileUtilities.DeleteDirectoryNoThrow(Path, true);
+    }
+}
+
+/// <summary>
+///  Sets an environment variable and restores its original value when reverted.
+/// </summary>
+public class TransientTestEnvironmentVariable : TransientTestState
+{
+    /// <summary>
+    ///  Initializes a new instance of the <see cref="TransientTestEnvironmentVariable"/> class and sets the variable.
+    /// </summary>
+    /// <param name="environmentVariableName">The name of the environment variable.</param>
+    /// <param name="newValue">The new value, or <see langword="null"/> to unset the variable.</param>
+    public TransientTestEnvironmentVariable(string environmentVariableName, string? newValue)
+    {
+        EnvironmentVariableName = environmentVariableName;
+        OriginalValue = Environment.GetEnvironmentVariable(environmentVariableName);
+
+        Environment.SetEnvironmentVariable(environmentVariableName, newValue);
+    }
+
+    /// <summary>
+    ///  Gets the name of the environment variable.
+    /// </summary>
+    public string EnvironmentVariableName { get; }
+
+    /// <summary>
+    ///  Gets the value the environment variable had before it was set, or <see langword="null"/> if it was unset.
+    /// </summary>
+    public string? OriginalValue { get; }
+
+    public override void Revert()
+        => Environment.SetEnvironmentVariable(EnvironmentVariableName, OriginalValue);
+}
+
+/// <summary>
+///  A uniquely named registry key under <c>HKEY_CURRENT_USER</c> that is deleted, along with its subkeys and values,
+///  when reverted.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public sealed class TransientTestRegistryKey : TransientTestState
+{
+    internal TransientTestRegistryKey()
+    {
+        // A unique name keeps test processes that run at the same time, such as the .NET and .NET Framework
+        // runs, from creating or deleting each other's keys.
+        SubKeyPath = $@"Software\Microsoft\MSBuild_test_{Guid.NewGuid():N}";
+        Key = Registry.CurrentUser.CreateSubKey(SubKeyPath);
+        Name = Key.Name;
+    }
+
+    /// <summary>
+    ///  Gets the open, writable registry key.
+    /// </summary>
+    public RegistryKey Key { get; }
+
+    /// <summary>
+    ///  Gets the full name of the registry key, starting with <c>HKEY_CURRENT_USER</c>.
+    /// </summary>
+    public string Name { get; }
+
+    /// <summary>
+    ///  Gets the path of the registry key relative to <c>HKEY_CURRENT_USER</c>.
+    /// </summary>
+    public string SubKeyPath { get; }
+
+    public override void Revert()
+    {
+        Key.Dispose();
+        Registry.CurrentUser.DeleteSubKeyTree(SubKeyPath, throwOnMissingSubKey: false);
+    }
+}
+
+/// <summary>
+///  Sets the current directory and restores the original directory when reverted.
+/// </summary>
+public class TransientWorkingDirectory : TransientTestState
+{
+    private readonly string _originalValue;
+
+    /// <summary>
+    ///  Initializes a new instance of the <see cref="TransientWorkingDirectory"/> class and sets the current directory.
+    /// </summary>
+    /// <param name="newWorkingDirectory">The new current directory.</param>
+    public TransientWorkingDirectory(string newWorkingDirectory)
+    {
+        _originalValue = Directory.GetCurrentDirectory();
+        Directory.SetCurrentDirectory(newWorkingDirectory);
+    }
+
+    public override void Revert()
+        => Directory.SetCurrentDirectory(_originalValue);
+}
+
+/// <summary>
+///  A zip archive that is deleted when reverted.
+/// </summary>
+public class TransientZipArchive : TransientTestState
+{
+    private TransientZipArchive(string path)
+        => Path = path;
+
+    /// <summary>
+    ///  Gets the full path of the zip archive.
+    /// </summary>
+    public string Path { get; }
+
+    /// <summary>
+    ///  Creates a zip archive from the contents of a folder.
+    /// </summary>
+    /// <param name="source">The folder to compress.</param>
+    /// <param name="destination">The folder to write the zip archive to. It is created if it does not exist.</param>
+    /// <param name="filename">The file name of the zip archive.</param>
+    /// <returns>
+    ///  The zip archive.
+    /// </returns>
+    public static TransientZipArchive Create(TransientTestFolder source, TransientTestFolder destination, string filename = "test.zip")
+    {
+        Directory.CreateDirectory(destination.Path);
+
+        string path = System.IO.Path.Combine(destination.Path, filename);
+
+        ZipFile.CreateFromDirectory(source.Path, path);
+
+        return new TransientZipArchive(path);
+    }
+
+    public override void Revert()
+        => FileUtilities.DeleteNoThrow(Path);
+}
+
+/// <summary>
+///  Enables print-line debugging and disables it when reverted.
+/// </summary>
+public class TransientPrintLineDebugger : TransientTestState
+{
+    private readonly PrintLineDebugger _printLineDebugger;
+
+    /// <summary>
+    ///  Initializes a new instance of the <see cref="TransientPrintLineDebugger"/> class and enables print-line
+    ///  debugging.
+    /// </summary>
+    /// <param name="environment">The test environment. This parameter is not used.</param>
+    /// <param name="writer">The writer that receives debug output.</param>
+    public TransientPrintLineDebugger(TestEnvironment environment, CommonWriterType writer)
+        => _printLineDebugger = PrintLineDebugger.Create(writer);
+
+    public override void Revert()
+        => _printLineDebugger.Dispose();
 }

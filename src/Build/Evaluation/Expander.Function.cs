@@ -517,19 +517,19 @@ internal partial class Expander<P, I>
                     }
                 }
 
-                // If we've been asked to construct an instance, then we
-                // need to locate an appropriate constructor and invoke it
-                if (String.Equals("new", _methodMethodName, StringComparison.OrdinalIgnoreCase))
+                // "new" means a constructor call; everything else is a method, property, or field.
+                bool isConstructor = string.Equals("new", _methodMethodName, StringComparison.OrdinalIgnoreCase);
+                bool wellKnownFunctionSuccess;
+
+                // First, try a well-known (non-reflection) implementation.
+                if (isConstructor)
                 {
-                    if (!WellKnownFunctions.TryExecuteWellKnownConstructorNoThrow(_receiverType, out functionResult, args))
-                    {
-                        functionResult = LateBindExecute(null /* no previous exception */, BindingFlags.Public | BindingFlags.Instance, null /* no instance for a constructor */, args, true /* is constructor */);
-                    }
+                    // Kept outside the try below: this helper swallows non-critical exceptions itself,
+                    // and critical exceptions must keep escaping unchanged rather than become project errors.
+                    wellKnownFunctionSuccess = WellKnownFunctions.TryExecuteWellKnownConstructorNoThrow(_receiverType, out functionResult, args);
                 }
                 else
                 {
-                    bool wellKnownFunctionSuccess = false;
-
                     try
                     {
                         // First attempt to recognize some well-known functions to avoid binding
@@ -545,6 +545,7 @@ internal partial class Expander<P, I>
                     // we need to preserve the same behavior on exceptions as the actual binder
                     catch (Exception ex)
                     {
+                        wellKnownFunctionSuccess = false;
                         string partiallyEvaluated = GenerateStringOfMethodExecuted(_expression, objectInstance, _methodMethodName, args);
                         if (options.HasFlag(ExpanderOptions.LeavePropertiesUnexpandedOnError))
                         {
@@ -553,8 +554,22 @@ internal partial class Expander<P, I>
 
                         ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "InvalidFunctionPropertyExpression", partiallyEvaluated, ex.Message.Replace("\r\n", " "));
                     }
+                }
 
-                    if (!wellKnownFunctionSuccess)
+                // Nothing well-known handled the call, so fall back to reflection.
+                if (!wellKnownFunctionSuccess)
+                {
+                    // Every call that reaches reflection passes through here.
+                    if (Traits.Instance.LogPropertyFunctionsRequiringReflection)
+                    {
+                        PropertyFunctionReflectionLog.LogCall(_receiverType, _methodMethodName, objectInstance, args);
+                    }
+
+                    if (isConstructor)
+                    {
+                        functionResult = LateBindExecute(ex: null, BindingFlags.Public | BindingFlags.Instance, objectInstance: null, args, isConstructor: true);
+                    }
+                    else
                     {
                         // Execute the function given converted arguments
                         // The only exception that we should catch to try a late bind here is missing method

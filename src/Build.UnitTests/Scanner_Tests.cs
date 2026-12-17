@@ -4,6 +4,7 @@
 using System;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Exceptions;
+using Microsoft.Build.Shared;
 using Shouldly;
 using Xunit;
 
@@ -43,7 +44,7 @@ namespace Microsoft.Build.UnitTests
                 { "'%24%28x' == '%24(x''",   "21",  "AllowAll"}               // Position of extra quote
             };
 
-            // Some errors are caught by the Parser, not merely by the Lexer/Scanner. So we have to do a full Parse,
+            // Some errors are caught by the Parser, not merely by the Scanner. So we have to do a full Parse,
             // rather than just calling AdvanceToScannerError(). (The error location is still supplied by the Scanner.)
             for (int i = 0; i < tests.GetLength(0); i++)
             {
@@ -57,18 +58,18 @@ namespace Microsoft.Build.UnitTests
                 catch (InvalidProjectFileException ex)
                 {
                     Console.WriteLine(ex.Message);
-                    Assert.Equal(Convert.ToInt32(tests[i, 1]), parser.errorPosition);
+                    Assert.Equal(Convert.ToInt32(tests[i, 1]), parser.ErrorPosition);
                 }
             }
         }
 
         /// <summary>
-        /// Advance to the point of the lexer error. If the error is only caught by the parser, this isn't useful.
+        /// Advance to the point of the scanner error. If the error is only caught by the parser, this isn't useful.
         /// </summary>
-        /// <param name="lexer"></param>
-        private void AdvanceToScannerError(Scanner lexer)
+        /// <param name="scanner"></param>
+        private void AdvanceToScannerError(Scanner scanner)
         {
-            while (lexer.Advance() && !lexer.IsNext(Token.TokenType.EndOfInput))
+            while (scanner.Advance() && !scanner.IsNext(TokenKind.EndOfInput))
             {
                 ;
             }
@@ -80,40 +81,177 @@ namespace Microsoft.Build.UnitTests
         [Fact]
         public void SingleEquals()
         {
-            Scanner lexer = new Scanner("a=b", ParserOptions.AllowProperties);
-            AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedEqualsInCondition", lexer.GetErrorResource());
-            Assert.Equal("b", lexer.UnexpectedlyFound);
+            Scanner scanner = new Scanner("a=b", ParserOptions.AllowProperties);
+            AdvanceToScannerError(scanner);
+            scanner.ErrorResource.ShouldBe(ResourceNames.IllFormedEqualsInCondition);
+            Assert.Equal("b", scanner.ErrorDetail);
         }
 
         /// <summary>
         /// Tests the special errors for "$(" and "$x" and similar cases
         /// </summary>
-        [Fact]
-        public void IllFormedProperty()
+        [Theory]
+        [InlineData("$", ResourceNames.IllFormedPropertyOpenParenthesisInCondition, "MSB4110", 1, null)]
+        [InlineData("$(", ResourceNames.IllFormedPropertyCloseParenthesisInCondition, "MSB4109", 1, null)]
+        [InlineData(" $(Foo", ResourceNames.IllFormedPropertyCloseParenthesisInCondition, "MSB4109", 2, null)]
+        [InlineData("$x", ResourceNames.IllFormedPropertyOpenParenthesisInCondition, "MSB4110", 1, "x")]
+        [InlineData(" $x", ResourceNames.IllFormedPropertyOpenParenthesisInCondition, "MSB4110", 2, "x")]
+        public void IllFormedProperty(string expression, string resourceName, string errorCode, int errorPosition, string errorDetail)
         {
-            Scanner lexer = new Scanner("$(", ParserOptions.AllowProperties);
-            AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedPropertyCloseParenthesisInCondition", lexer.GetErrorResource());
+            Scanner scanner = new(expression, ParserOptions.AllowProperties);
+            AdvanceToScannerError(scanner);
 
-            lexer = new Scanner("$x", ParserOptions.AllowProperties);
-            AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedPropertyOpenParenthesisInCondition", lexer.GetErrorResource());
+            scanner.HasError.ShouldBeTrue();
+            scanner.ErrorResource.ShouldBe(resourceName);
+            scanner.ErrorPosition.ShouldBe(errorPosition);
+            scanner.ErrorDetail.ShouldBe(errorDetail ?? Scanner.EndOfInputText);
+
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
+                () => new Parser().Parse(expression, ParserOptions.AllowProperties, _elementLocation));
+            exception.ErrorCode.ShouldBe(errorCode);
+            exception.Message.ShouldContain(ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                resourceName, expression, errorPosition, scanner.ErrorDetail));
         }
 
         /// <summary>
-        /// Tests the space errors case
+        ///  Verifies that whitespace errors in property references report a 1-based position.
         /// </summary>
         [Theory]
-        [InlineData("$(x )")]
-        [InlineData("$( x)")]
-        [InlineData("$([MSBuild]::DoSomething($(space ))")]
-        [InlineData("$([MSBuild]::DoSomething($(_space ))")]
-        public void SpaceProperty(string pattern)
+        [InlineData("$(x )", 4)]
+        [InlineData("$( x)", 3)]
+        [InlineData("$([MSBuild]::DoSomething($(space ))", 33)]
+        [InlineData("$([MSBuild]::DoSomething($(_space ))", 34)]
+        public void SpaceProperty(string pattern, int errorPosition)
         {
-            Scanner lexer = new Scanner(pattern, ParserOptions.AllowProperties);
-            AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedPropertySpaceInCondition", lexer.GetErrorResource());
+            Scanner scanner = new Scanner(pattern, ParserOptions.AllowProperties);
+            AdvanceToScannerError(scanner);
+            scanner.ErrorResource.ShouldBe(ResourceNames.IllFormedPropertySpaceInCondition);
+            scanner.ErrorPosition.ShouldBe(errorPosition);
+        }
+
+        [Theory]
+        [InlineData("%", ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, "MSB4292", 1, null)]
+        [InlineData("%(", ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, "MSB4291", 1, null)]
+        [InlineData(" %(Identity", ResourceNames.IllFormedItemMetadataCloseParenthesisInCondition, "MSB4291", 2, null)]
+        [InlineData(" %x", ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, "MSB4292", 2, "x")]
+        [InlineData("%(x )", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 4, " ")]
+        [InlineData("%( x)", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 3, " ")]
+        [InlineData("%(x\t)", ResourceNames.IllFormedItemMetadataSpaceInCondition, "MSB4293", 4, "\t")]
+        public void IllFormedItemMetadata(string expression, string resourceName, string errorCode, int errorPosition, string errorDetail)
+        {
+            Scanner scanner = new(expression, ParserOptions.AllowAll);
+            AdvanceToScannerError(scanner);
+
+            scanner.HasError.ShouldBeTrue();
+            scanner.ErrorResource.ShouldBe(resourceName);
+            scanner.ErrorPosition.ShouldBe(errorPosition);
+            scanner.ErrorDetail.ShouldBe(errorDetail ?? Scanner.EndOfInputText);
+
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
+                () => new Parser().Parse(expression, ParserOptions.AllowAll, _elementLocation));
+            exception.ErrorCode.ShouldBe(errorCode);
+            exception.Message.ShouldContain(ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                resourceName, expression, errorPosition, scanner.ErrorDetail));
+        }
+
+        /// <summary>
+        ///  Verifies that an unquoted '$', '@', or '%' without a following '(' reports a missing opening
+        ///  parenthesis, including when it's the last character in the condition.
+        /// </summary>
+        [Theory]
+        [InlineData("$(x) == 50$", ResourceNames.IllFormedPropertyOpenParenthesisInCondition, "MSB4110", 11)]
+        [InlineData("$(x) == 50@", ResourceNames.IllFormedItemListOpenParenthesisInCondition, "MSB4107", 11)]
+        [InlineData("$(x) == 50%", ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, "MSB4292", 11)]
+        [InlineData("$(x) == 50$x", ResourceNames.IllFormedPropertyOpenParenthesisInCondition, "MSB4110", 11)]
+        [InlineData("$(x) == 50@x", ResourceNames.IllFormedItemListOpenParenthesisInCondition, "MSB4107", 11)]
+        [InlineData("$(x) == 50%2", ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, "MSB4292", 11)]
+        [InlineData("$(x) == %Name", ResourceNames.IllFormedItemMetadataOpenParenthesisInCondition, "MSB4292", 9)]
+        public void UnquotedSigilWithoutOpenParenthesis(string expression, string resourceName, string errorCode, int errorPosition)
+        {
+            Scanner scanner = new(expression, ParserOptions.AllowAll);
+            AdvanceToScannerError(scanner);
+
+            scanner.HasError.ShouldBeTrue();
+            scanner.ErrorResource.ShouldBe(resourceName);
+            scanner.ErrorPosition.ShouldBe(errorPosition);
+
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
+                () => new Parser().Parse(expression, ParserOptions.AllowAll, _elementLocation));
+            exception.ErrorCode.ShouldBe(errorCode);
+        }
+
+        /// <summary>
+        ///  Verifies that a complete escape sequence outside single quotes reports that escape sequences must be
+        ///  quoted, rather than reporting a malformed item metadata reference.
+        /// </summary>
+        [Theory]
+        [InlineData("$(x) == 50%25", 11)]
+        [InlineData("$(x) == 50%24x", 11)]
+        [InlineData("$(x) == 50%40x", 11)]
+        [InlineData("$(x) == 50%3b", 11)]
+        public void UnquotedEscapeSequence(string expression, int errorPosition)
+        {
+            Scanner scanner = new(expression, ParserOptions.AllowAll);
+            AdvanceToScannerError(scanner);
+
+            scanner.HasError.ShouldBeTrue();
+            scanner.ErrorResource.ShouldBe(ResourceNames.UnquotedEscapeSequenceInCondition);
+            scanner.ErrorPosition.ShouldBe(errorPosition);
+
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
+                () => new Parser().Parse(expression, ParserOptions.AllowAll, _elementLocation));
+            exception.ErrorCode.ShouldBe("MSB4294");
+            exception.Message.ShouldContain(ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                ResourceNames.UnquotedEscapeSequenceInCondition, expression, errorPosition));
+        }
+
+        /// <summary>
+        ///  Verifies that '$', '@', and '%' inside single quotes are literal text unless followed by '(', and that
+        ///  escape sequences inside single quotes are accepted, whether or not they're complete.
+        /// </summary>
+        [Theory]
+        [InlineData("$(x) == '50$'")]
+        [InlineData("$(x) == '50@'")]
+        [InlineData("$(x) == '50%'")]
+        [InlineData("$(x) == '50$x'")]
+        [InlineData("$(x) == '50@x'")]
+        [InlineData("$(x) == '50%2'")]
+        [InlineData("$(x) == '50%25'")]
+        [InlineData("$(x) == '50%24x'")]
+        [InlineData("$(x) == '50%40x'")]
+        public void QuotedSigilsAndEscapeSequencesAreAllowed(string expression)
+        {
+            Scanner scanner = new(expression, ParserOptions.AllowAll);
+            AdvanceToScannerError(scanner);
+
+            scanner.HasError.ShouldBeFalse();
+        }
+
+        /// <summary>
+        ///  Verifies that disallowed item metadata references report the 1-based position of the metadata name.
+        /// </summary>
+        [Theory]
+        [InlineData("%(Foo) == ''", ResourceNames.CustomMetadataNotAllowedInThisConditional, "MSB4191", 3, "Foo")]
+        [InlineData("'%(Foo)' == ''", ResourceNames.CustomMetadataNotAllowedInThisConditional, "MSB4191", 4, "Foo")]
+        [InlineData("%(a.b) == ''", ResourceNames.CustomMetadataNotAllowedInThisConditional, "MSB4191", 5, "b")]
+        [InlineData("%(Filename) == ''", ResourceNames.BuiltInMetadataNotAllowedInThisConditional, "MSB4190", 3, "Filename")]
+        [InlineData("'%(a.Filename)' == ''", ResourceNames.BuiltInMetadataNotAllowedInThisConditional, "MSB4190", 6, "Filename")]
+        [InlineData("'%(x", ResourceNames.CustomMetadataNotAllowedInThisConditional, "MSB4191", 4, "x")]
+        public void ItemMetadataNotAllowed(string expression, string resourceName, string errorCode, int errorPosition, string metadataName)
+        {
+            Scanner scanner = new(expression, ParserOptions.AllowProperties);
+            AdvanceToScannerError(scanner);
+
+            scanner.HasError.ShouldBeTrue();
+            scanner.ErrorResource.ShouldBe(resourceName);
+            scanner.ErrorPosition.ShouldBe(errorPosition);
+            scanner.ErrorDetail.ShouldBe(metadataName);
+
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
+                () => new Parser().Parse(expression, ParserOptions.AllowProperties, _elementLocation));
+            exception.ErrorCode.ShouldBe(errorCode);
+            exception.Message.ShouldContain(ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                resourceName, expression, errorPosition, metadataName));
         }
 
         /// <summary>
@@ -127,46 +265,39 @@ namespace Microsoft.Build.UnitTests
         [InlineData("$(x.StartsWith('Foo', StringComparison.InvariantCultureIgnoreCase))")]
         public void SpaceInMiddleOfProperty(string pattern)
         {
-            Scanner lexer = new Scanner(pattern, ParserOptions.AllowProperties);
-            AdvanceToScannerError(lexer);
-            lexer._errorState.ShouldBeFalse();
+            Scanner scanner = new Scanner(pattern, ParserOptions.AllowProperties);
+            AdvanceToScannerError(scanner);
+            scanner.HasError.ShouldBeFalse();
         }
 
         /// <summary>
         /// Tests the special errors for "@(" and "@x" and similar cases.
         /// </summary>
-        [Fact]
-        public void IllFormedItemList()
+        [Theory]
+        [InlineData("@", ResourceNames.IllFormedItemListOpenParenthesisInCondition, "MSB4107", 1)]
+        [InlineData("@(", ResourceNames.IllFormedItemListCloseParenthesisInCondition, "MSB4106", 1)]
+        [InlineData("@x", ResourceNames.IllFormedItemListOpenParenthesisInCondition, "MSB4107", 1)]
+        [InlineData(" @x", ResourceNames.IllFormedItemListOpenParenthesisInCondition, "MSB4107", 2)]
+        [InlineData("@(x", ResourceNames.IllFormedItemListCloseParenthesisInCondition, "MSB4106", 1)]
+        [InlineData(" @(x", ResourceNames.IllFormedItemListCloseParenthesisInCondition, "MSB4106", 2)]
+        [InlineData("@(x->'%(y)", ResourceNames.IllFormedItemListQuoteInCondition, "MSB4108", 1)]
+        [InlineData("@(x->'%(y)', 'x", ResourceNames.IllFormedItemListQuoteInCondition, "MSB4108", 1)]
+        [InlineData("@(x->'%(y)', 'x'", ResourceNames.IllFormedItemListCloseParenthesisInCondition, "MSB4106", 1)]
+        public void IllFormedItemList(string expression, string resourceName, string errorCode, int errorPosition)
         {
-            Scanner lexer = new Scanner("@(", ParserOptions.AllowAll);
-            AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedItemListCloseParenthesisInCondition", lexer.GetErrorResource());
-            Assert.Null(lexer.UnexpectedlyFound);
+            Scanner scanner = new(expression, ParserOptions.AllowAll);
+            AdvanceToScannerError(scanner);
 
-            lexer = new Scanner("@x", ParserOptions.AllowAll);
-            AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedItemListOpenParenthesisInCondition", lexer.GetErrorResource());
-            Assert.Null(lexer.UnexpectedlyFound);
+            scanner.HasError.ShouldBeTrue();
+            scanner.ErrorResource.ShouldBe(resourceName);
+            scanner.ErrorPosition.ShouldBe(errorPosition);
+            scanner.ErrorDetail.ShouldBeNull();
 
-            lexer = new Scanner("@(x", ParserOptions.AllowAll);
-            AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedItemListCloseParenthesisInCondition", lexer.GetErrorResource());
-            Assert.Null(lexer.UnexpectedlyFound);
-
-            lexer = new Scanner("@(x->'%(y)", ParserOptions.AllowAll);
-            AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedItemListQuoteInCondition", lexer.GetErrorResource());
-            Assert.Null(lexer.UnexpectedlyFound);
-
-            lexer = new Scanner("@(x->'%(y)', 'x", ParserOptions.AllowAll);
-            AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedItemListQuoteInCondition", lexer.GetErrorResource());
-            Assert.Null(lexer.UnexpectedlyFound);
-
-            lexer = new Scanner("@(x->'%(y)', 'x'", ParserOptions.AllowAll);
-            AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedItemListCloseParenthesisInCondition", lexer.GetErrorResource());
-            Assert.Null(lexer.UnexpectedlyFound);
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(
+                () => new Parser().Parse(expression, ParserOptions.AllowAll, _elementLocation));
+            exception.ErrorCode.ShouldBe(errorCode);
+            exception.Message.ShouldContain(ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                resourceName, expression, errorPosition));
         }
 
         /// <summary>
@@ -176,15 +307,17 @@ namespace Microsoft.Build.UnitTests
         [Fact]
         public void IllFormedQuotedString()
         {
-            Scanner lexer = new Scanner("false or 'abc", ParserOptions.AllowAll);
-            AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedQuotedStringInCondition", lexer.GetErrorResource());
-            Assert.Null(lexer.UnexpectedlyFound);
+            Scanner scanner = new Scanner("false or 'abc", ParserOptions.AllowAll);
+            AdvanceToScannerError(scanner);
+            scanner.ErrorResource.ShouldBe(ResourceNames.IllFormedQuotedStringInCondition);
+            scanner.ErrorPosition.ShouldBe(10);
+            Assert.Null(scanner.ErrorDetail);
 
-            lexer = new Scanner("\'", ParserOptions.AllowAll);
-            AdvanceToScannerError(lexer);
-            Assert.Equal("IllFormedQuotedStringInCondition", lexer.GetErrorResource());
-            Assert.Null(lexer.UnexpectedlyFound);
+            scanner = new Scanner("\'", ParserOptions.AllowAll);
+            AdvanceToScannerError(scanner);
+            scanner.ErrorResource.ShouldBe(ResourceNames.IllFormedQuotedStringInCondition);
+            scanner.ErrorPosition.ShouldBe(1);
+            Assert.Null(scanner.ErrorDetail);
         }
 
         /// <summary>
@@ -192,47 +325,85 @@ namespace Microsoft.Build.UnitTests
         [Fact]
         public void NumericSingleTokenTests()
         {
-            Scanner lexer = new Scanner("1234", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("1234", lexer.IsNextString());
+            Scanner scanner = new Scanner("1234", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Numeric));
+            Assert.Equal("1234", scanner.CurrentToken.Text);
 
-            lexer = new Scanner("-1234", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("-1234", lexer.IsNextString());
+            scanner = new Scanner("-1234", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Numeric));
+            Assert.Equal("-1234", scanner.CurrentToken.Text);
 
-            lexer = new Scanner("+1234", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("+1234", lexer.IsNextString());
+            scanner = new Scanner("+1234", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Numeric));
+            Assert.Equal("+1234", scanner.CurrentToken.Text);
 
-            lexer = new Scanner("1234.1234", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("1234.1234", lexer.IsNextString());
+            scanner = new Scanner("1234.1234", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Numeric));
+            Assert.Equal("1234.1234", scanner.CurrentToken.Text);
 
-            lexer = new Scanner(".1234", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal(".1234", lexer.IsNextString());
+            scanner = new Scanner(".1234", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Numeric));
+            Assert.Equal(".1234", scanner.CurrentToken.Text);
 
-            lexer = new Scanner("1234.", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("1234.", lexer.IsNextString());
-            lexer = new Scanner("0x1234", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("0x1234", lexer.IsNextString());
-            lexer = new Scanner("0X1234abcd", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("0X1234abcd", lexer.IsNextString());
-            lexer = new Scanner("0x1234ABCD", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            Assert.Equal("0x1234ABCD", lexer.IsNextString());
+            scanner = new Scanner("1234.", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Numeric));
+            Assert.Equal("1234.", scanner.CurrentToken.Text);
+            scanner = new Scanner("0x1234", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Numeric));
+            Assert.Equal("0x1234", scanner.CurrentToken.Text);
+            scanner = new Scanner("0X1234abcd", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Numeric));
+            Assert.Equal("0X1234abcd", scanner.CurrentToken.Text);
+            scanner = new Scanner("0x1234ABCD", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Numeric));
+            Assert.Equal("0x1234ABCD", scanner.CurrentToken.Text);
+        }
+
+        /// <summary>
+        ///  Verifies where a numeric token ends, including malformed numbers that are only rejected later, when the value is converted.
+        /// </summary>
+        [Theory]
+        [InlineData("1.2.3", "1.2.3", (int)TokenKind.EndOfInput, null)]
+        [InlineData("1..2", "1..2", (int)TokenKind.EndOfInput, null)]
+        [InlineData("1..", "1..", (int)TokenKind.EndOfInput, null)]
+        [InlineData("..5", "..5", (int)TokenKind.EndOfInput, null)]
+        [InlineData(".", ".", (int)TokenKind.EndOfInput, null)]
+        [InlineData("...", "...", (int)TokenKind.EndOfInput, null)]
+        [InlineData("-1.2.3", "-1.2.3", (int)TokenKind.EndOfInput, null)]
+        [InlineData("+.5", "+.5", (int)TokenKind.EndOfInput, null)]
+        [InlineData("-", "-", (int)TokenKind.EndOfInput, null)]
+        [InlineData("+-1", "+", (int)TokenKind.Numeric, "-1")]
+        [InlineData("1.2-3", "1.2", (int)TokenKind.Numeric, "-3")]
+        [InlineData("1.2a", "1.2", (int)TokenKind.String, "a")]
+        [InlineData("1.2 == 3", "1.2", (int)TokenKind.EqualTo, null)]
+        [InlineData("\u0661\u0662.\u0663", "\u0661\u0662.\u0663", (int)TokenKind.EndOfInput, null)]
+        [InlineData("0x", "0", (int)TokenKind.String, "x")]
+        [InlineData("0xG", "0x", (int)TokenKind.String, "G")]
+        [InlineData("0x1.2", "0x1", (int)TokenKind.Numeric, ".2")]
+        public void NumericTokenBoundaries(string expression, string expectedNumber, int expectedNextType, string expectedNextString)
+        {
+            Scanner scanner = new(expression, ParserOptions.AllowAll);
+
+            scanner.Advance().ShouldBeTrue();
+            scanner.IsNext(TokenKind.Numeric).ShouldBeTrue();
+            scanner.CurrentToken.Text.ShouldBe(expectedNumber);
+
+            scanner.Advance().ShouldBeTrue();
+            scanner.IsNext((TokenKind)expectedNextType).ShouldBeTrue();
+
+            if (expectedNextString is not null)
+            {
+                scanner.CurrentToken.Text.ShouldBe(expectedNextString);
+            }
         }
 
         /// <summary>
@@ -240,38 +411,38 @@ namespace Microsoft.Build.UnitTests
         [Fact]
         public void PropsStringsAndBooleanSingleTokenTests()
         {
-            Scanner lexer = new Scanner("$(foo)", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Property));
-            lexer = new Scanner("@(foo)", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.ItemList));
-            lexer = new Scanner("abcde", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.String));
-            Assert.Equal("abcde", lexer.IsNextString());
+            Scanner scanner = new Scanner("$(foo)", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Property));
+            scanner = new Scanner("@(foo)", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.ItemList));
+            scanner = new Scanner("abcde", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.String));
+            Assert.Equal("abcde", scanner.CurrentToken.Text);
 
-            lexer = new Scanner("'abc-efg'", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.String));
-            Assert.Equal("abc-efg", lexer.IsNextString());
+            scanner = new Scanner("'abc-efg'", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.String));
+            Assert.Equal("abc-efg", scanner.CurrentToken.Text);
 
-            lexer = new Scanner("and", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.And));
-            Assert.Equal("and", lexer.IsNextString());
-            lexer = new Scanner("or", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Or));
-            Assert.Equal("or", lexer.IsNextString());
-            lexer = new Scanner("AnD", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.And));
-            Assert.Equal(Token.And.String, lexer.IsNextString());
-            lexer = new Scanner("Or", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Or));
-            Assert.Equal(Token.Or.String, lexer.IsNextString());
+            scanner = new Scanner("and", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.And));
+            Assert.Equal("and", scanner.CurrentToken.Text);
+            scanner = new Scanner("or", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Or));
+            Assert.Equal("or", scanner.CurrentToken.Text);
+            scanner = new Scanner("AnD", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.And));
+            Assert.Equal(Token.And.Text, scanner.CurrentToken.Text);
+            scanner = new Scanner("Or", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Or));
+            Assert.Equal(Token.Or.Text, scanner.CurrentToken.Text);
         }
 
         /// <summary>
@@ -279,36 +450,36 @@ namespace Microsoft.Build.UnitTests
         [Fact]
         public void SimpleSingleTokenTests()
         {
-            Scanner lexer = new Scanner("(", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.LeftParenthesis));
-            lexer = new Scanner(")", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.RightParenthesis));
-            lexer = new Scanner(",", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Comma));
-            lexer = new Scanner("==", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.EqualTo));
-            lexer = new Scanner("!=", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.NotEqualTo));
-            lexer = new Scanner("<", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.LessThan));
-            lexer = new Scanner(">", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.GreaterThan));
-            lexer = new Scanner("<=", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.LessThanOrEqualTo));
-            lexer = new Scanner(">=", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.GreaterThanOrEqualTo));
-            lexer = new Scanner("!", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Not));
+            Scanner scanner = new Scanner("(", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.LeftParenthesis));
+            scanner = new Scanner(")", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.RightParenthesis));
+            scanner = new Scanner(",", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Comma));
+            scanner = new Scanner("==", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.EqualTo));
+            scanner = new Scanner("!=", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.NotEqualTo));
+            scanner = new Scanner("<", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.LessThan));
+            scanner = new Scanner(">", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.GreaterThan));
+            scanner = new Scanner("<=", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.LessThanOrEqualTo));
+            scanner = new Scanner(">=", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.GreaterThanOrEqualTo));
+            scanner = new Scanner("!", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Not));
         }
 
 
@@ -317,23 +488,23 @@ namespace Microsoft.Build.UnitTests
         [Fact]
         public void StringEdgeTests()
         {
-            Scanner lexer = new Scanner("@(Foo, ' ')", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.ItemList));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EndOfInput));
+            Scanner scanner = new Scanner("@(Foo, ' ')", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.ItemList));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.EndOfInput));
 
-            lexer = new Scanner("'@(Foo, ' ')'", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EndOfInput));
+            scanner = new Scanner("'@(Foo, ' ')'", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.ExpandableString));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.EndOfInput));
 
-            lexer = new Scanner("'%40(( '", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EndOfInput));
+            scanner = new Scanner("'%40(( '", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.ExpandableString));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.EndOfInput));
 
-            lexer = new Scanner("'@(Complex_ItemType-123, ';')' == ''", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EndOfInput));
+            scanner = new Scanner("'@(Complex_ItemType-123, ';')' == ''", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.ExpandableString));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.EqualTo));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.EndOfInput));
         }
 
         /// <summary>
@@ -341,81 +512,81 @@ namespace Microsoft.Build.UnitTests
         [Fact]
         public void FunctionTests()
         {
-            Scanner lexer = new Scanner("Foo()", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.IsNextString());
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            Scanner scanner = new Scanner("Foo()", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", scanner.CurrentToken.Text);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.RightParenthesis));
 
-            lexer = new Scanner("Foo( 1 )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.IsNextString());
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            scanner = new Scanner("Foo( 1 )", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", scanner.CurrentToken.Text);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Numeric));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.RightParenthesis));
 
-            lexer = new Scanner("Foo( $(Property) )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.IsNextString());
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Property));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            scanner = new Scanner("Foo( $(Property) )", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", scanner.CurrentToken.Text);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Property));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.RightParenthesis));
 
-            lexer = new Scanner("Foo( @(ItemList) )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.IsNextString());
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.ItemList));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            scanner = new Scanner("Foo( @(ItemList) )", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", scanner.CurrentToken.Text);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.ItemList));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.RightParenthesis));
 
-            lexer = new Scanner("Foo( simplestring )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.IsNextString());
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            scanner = new Scanner("Foo( simplestring )", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", scanner.CurrentToken.Text);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.RightParenthesis));
 
-            lexer = new Scanner("Foo( 'Not a Simple String' )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.IsNextString());
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            scanner = new Scanner("Foo( 'Not a Simple String' )", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", scanner.CurrentToken.Text);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.RightParenthesis));
 
-            lexer = new Scanner("Foo( 'Not a Simple String', 1234 )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.IsNextString());
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Comma));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            scanner = new Scanner("Foo( 'Not a Simple String', 1234 )", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", scanner.CurrentToken.Text);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Comma));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Numeric));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.RightParenthesis));
 
-            lexer = new Scanner("Foo( $(Property), 'Not a Simple String', 1234 )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.IsNextString());
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Property));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Comma));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Comma));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            scanner = new Scanner("Foo( $(Property), 'Not a Simple String', 1234 )", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", scanner.CurrentToken.Text);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Property));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Comma));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Comma));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Numeric));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.RightParenthesis));
 
-            lexer = new Scanner("Foo( @(ItemList), $(Property), simplestring, 'Not a Simple String', 1234 )", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Function));
-            Assert.Equal("Foo", lexer.IsNextString());
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LeftParenthesis));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.ItemList));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Comma));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Property));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Comma));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Comma));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Comma));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.RightParenthesis));
+            scanner = new Scanner("Foo( @(ItemList), $(Property), simplestring, 'Not a Simple String', 1234 )", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Function));
+            Assert.Equal("Foo", scanner.CurrentToken.Text);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.LeftParenthesis));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.ItemList));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Comma));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Property));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Comma));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Comma));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Comma));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Numeric));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.RightParenthesis));
         }
 
         /// <summary>
@@ -423,25 +594,25 @@ namespace Microsoft.Build.UnitTests
         [Fact]
         public void ComplexTests1()
         {
-            Scanner lexer = new Scanner("'String with a $(Property) inside'", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.Equal("String with a $(Property) inside", lexer.IsNextString());
+            Scanner scanner = new Scanner("'String with a $(Property) inside'", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.ExpandableString));
+            Assert.Equal("String with a $(Property) inside", scanner.CurrentToken.Text);
 
-            lexer = new Scanner("'String with an embedded \\' in it'", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            // Assert.AreEqual(String.Compare("String with an embedded ' in it", lexer.IsNextString()), 0);
+            scanner = new Scanner("'String with an embedded \\' in it'", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            // Assert.AreEqual(String.Compare("String with an embedded ' in it", scanner.CurrentToken.Text), 0);
 
-            lexer = new Scanner("'String with a $(Property) inside'", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.Equal("String with a $(Property) inside", lexer.IsNextString());
+            scanner = new Scanner("'String with a $(Property) inside'", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.ExpandableString));
+            Assert.Equal("String with a $(Property) inside", scanner.CurrentToken.Text);
 
-            lexer = new Scanner("@(list, ' ')", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.ItemList));
-            Assert.Equal("@(list, ' ')", lexer.IsNextString());
+            scanner = new Scanner("@(list, ' ')", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.ItemList));
+            Assert.Equal("@(list, ' ')", scanner.CurrentToken.Text);
 
-            lexer = new Scanner("@(files->'%(Filename)')", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.ItemList));
-            Assert.Equal("@(files->'%(Filename)')", lexer.IsNextString());
+            scanner = new Scanner("@(files->'%(Filename)')", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.ItemList));
+            Assert.Equal("@(files->'%(Filename)')", scanner.CurrentToken.Text);
         }
 
         /// <summary>
@@ -449,38 +620,38 @@ namespace Microsoft.Build.UnitTests
         [Fact]
         public void ComplexTests2()
         {
-            Scanner lexer = new Scanner("1234", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
+            Scanner scanner = new Scanner("1234", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
 
-            lexer = new Scanner("'abc-efg'==$(foo)", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.String));
-            lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.EqualTo));
-            lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.Property));
-            lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.EndOfInput));
+            scanner = new Scanner("'abc-efg'==$(foo)", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.String));
+            scanner.Advance();
+            Assert.True(scanner.IsNext(TokenKind.EqualTo));
+            scanner.Advance();
+            Assert.True(scanner.IsNext(TokenKind.Property));
+            scanner.Advance();
+            Assert.True(scanner.IsNext(TokenKind.EndOfInput));
 
-            lexer = new Scanner("$(debug)!=true", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Property));
-            lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.NotEqualTo));
-            lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.String));
-            lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.EndOfInput));
+            scanner = new Scanner("$(debug)!=true", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Property));
+            scanner.Advance();
+            Assert.True(scanner.IsNext(TokenKind.NotEqualTo));
+            scanner.Advance();
+            Assert.True(scanner.IsNext(TokenKind.String));
+            scanner.Advance();
+            Assert.True(scanner.IsNext(TokenKind.EndOfInput));
 
-            lexer = new Scanner("$(VERSION)<5", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance());
-            Assert.True(lexer.IsNext(Token.TokenType.Property));
-            lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.LessThan));
-            lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.Numeric));
-            lexer.Advance();
-            Assert.True(lexer.IsNext(Token.TokenType.EndOfInput));
+            scanner = new Scanner("$(VERSION)<5", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance());
+            Assert.True(scanner.IsNext(TokenKind.Property));
+            scanner.Advance();
+            Assert.True(scanner.IsNext(TokenKind.LessThan));
+            scanner.Advance();
+            Assert.True(scanner.IsNext(TokenKind.Numeric));
+            scanner.Advance();
+            Assert.True(scanner.IsNext(TokenKind.EndOfInput));
         }
 
         /// <summary>
@@ -489,48 +660,48 @@ namespace Microsoft.Build.UnitTests
         [Fact]
         public void WhitespaceTests()
         {
-            Scanner lexer;
+            Scanner scanner;
             Console.WriteLine("here");
-            lexer = new Scanner("$(DEBUG) and $(FOO)", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Property));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.And));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Property));
+            scanner = new Scanner("$(DEBUG) and $(FOO)", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Property));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.And));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Property));
 
-            lexer = new Scanner("1234$(DEBUG)0xabcd@(foo)asdf<>'foo'<=false>=true==1234!=", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Property));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.ItemList));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LessThan));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.GreaterThan));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LessThanOrEqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.GreaterThanOrEqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.NotEqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EndOfInput));
+            scanner = new Scanner("1234$(DEBUG)0xabcd@(foo)asdf<>'foo'<=false>=true==1234!=", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Numeric));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Property));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Numeric));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.ItemList));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.LessThan));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.GreaterThan));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.LessThanOrEqualTo));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.GreaterThanOrEqualTo));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.EqualTo));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Numeric));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.NotEqualTo));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.EndOfInput));
 
-            lexer = new Scanner("   1234    $(DEBUG)    0xabcd  \n@(foo)    \nasdf  \n<     \n>     \n'foo'  \n<=    \nfalse     \n>=    \ntrue  \n== \n 1234    \n!=     ", ParserOptions.AllowAll);
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Property));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.ItemList));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LessThan));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.GreaterThan));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.LessThanOrEqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.GreaterThanOrEqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.String));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.Numeric));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.NotEqualTo));
-            Assert.True(lexer.Advance() && lexer.IsNext(Token.TokenType.EndOfInput));
+            scanner = new Scanner("   1234    $(DEBUG)    0xabcd  \n@(foo)    \nasdf  \n<     \n>     \n'foo'  \n<=    \nfalse     \n>=    \ntrue  \n== \n 1234    \n!=     ", ParserOptions.AllowAll);
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Numeric));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Property));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Numeric));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.ItemList));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.LessThan));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.GreaterThan));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.LessThanOrEqualTo));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.GreaterThanOrEqualTo));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.String));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.EqualTo));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.Numeric));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.NotEqualTo));
+            Assert.True(scanner.Advance() && scanner.IsNext(TokenKind.EndOfInput));
         }
 
         /// <summary>
@@ -539,18 +710,21 @@ namespace Microsoft.Build.UnitTests
         [Fact]
         public void ItemListTests()
         {
-            Scanner lexer = new Scanner("@(foo)", ParserOptions.AllowProperties);
-            Assert.False(lexer.Advance());
-            Assert.Equal("ItemListNotAllowedInThisConditional", lexer.GetErrorResource());
+            Scanner scanner = new Scanner("@(foo)", ParserOptions.AllowProperties);
+            Assert.False(scanner.Advance());
+            scanner.ErrorResource.ShouldBe(ResourceNames.ItemListNotAllowedInThisConditional);
+            scanner.ErrorPosition.ShouldBe(1);
 
-            lexer = new Scanner("1234 '@(foo)'", ParserOptions.AllowProperties);
-            Assert.True(lexer.Advance());
-            Assert.False(lexer.Advance());
-            Assert.Equal("ItemListNotAllowedInThisConditional", lexer.GetErrorResource());
+            scanner = new Scanner("1234 '@(foo)'", ParserOptions.AllowProperties);
+            Assert.True(scanner.Advance());
+            Assert.False(scanner.Advance());
+            scanner.ErrorResource.ShouldBe(ResourceNames.ItemListNotAllowedInThisConditional);
+            scanner.ErrorPosition.ShouldBe(7);
 
-            lexer = new Scanner("'1234 @(foo)'", ParserOptions.AllowProperties);
-            Assert.False(lexer.Advance());
-            Assert.Equal("ItemListNotAllowedInThisConditional", lexer.GetErrorResource());
+            scanner = new Scanner("'1234 @(foo)'", ParserOptions.AllowProperties);
+            Assert.False(scanner.Advance());
+            scanner.ErrorResource.ShouldBe(ResourceNames.ItemListNotAllowedInThisConditional);
+            scanner.ErrorPosition.ShouldBe(7);
         }
 
         /// <summary>
@@ -559,8 +733,8 @@ namespace Microsoft.Build.UnitTests
         [Fact]
         public void NegativeTests()
         {
-            Scanner lexer = new Scanner("'$(DEBUG) == true", ParserOptions.AllowAll);
-            Assert.False(lexer.Advance());
+            Scanner scanner = new Scanner("'$(DEBUG) == true", ParserOptions.AllowAll);
+            Assert.False(scanner.Advance());
         }
     }
 }
