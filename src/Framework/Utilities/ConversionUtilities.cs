@@ -254,10 +254,24 @@ internal static class ConversionUtilities
     /// </returns>
     private static bool TryParseHexNumber(string value, out int result)
     {
+        // Match int.TryParse(..., NumberStyles.AllowHexSpecifier), which ignores trailing NUL
+        // characters while still requiring at least one hex digit and rejecting embedded NULs.
+        int length = value.Length;
+        while (length > 2 && value[length - 1] == '\0')
+        {
+            length--;
+        }
+
+        if (length == 2)
+        {
+            result = 0;
+            return false;
+        }
+
         // Parse directly after the "0x"/"0X" prefix to avoid allocating a substring on .NET Framework,
         // matching int.TryParse(..., NumberStyles.AllowHexSpecifier) semantics (no whitespace or signs).
         uint parsed = 0;
-        for (int i = 2; i < value.Length; i++)
+        for (int i = 2; i < length; i++)
         {
             int digit = HexConverter.FromChar(value[i]);
 

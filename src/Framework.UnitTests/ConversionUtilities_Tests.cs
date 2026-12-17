@@ -173,6 +173,9 @@ public class ConversionUtilities_Tests
     [InlineData("0x000000000004", 4d)]
     [InlineData("0x00000000FFFFFFFF", -1d)]
     [InlineData("0x000000000000", 0d)]
+    [InlineData("0x1\0", 1d)]
+    [InlineData("0x1\0\0", 1d)]
+    [InlineData("0XABC\0", (double)0xABC)]
     public void TryConvertToDoubleAndConvertToDouble_ReturnsExpectedValue_ForValidNumbers(string input, double expected)
     {
         ConversionUtilities.TryConvertToDouble(input, out double result).ShouldBeTrue();
@@ -221,6 +224,11 @@ public class ConversionUtilities_Tests
     [InlineData("0x`")]
     [InlineData("0xg")]
     [InlineData("0x\u0100")]
+    [InlineData("0x\0")]
+    [InlineData("0x\0\0")]
+    [InlineData("0x\01")]
+    [InlineData("0x1\01")]
+    [InlineData("0x1\0a\0")]
     [InlineData("1e5")]
     [InlineData(" 123 ")]
     [InlineData("-0x10")]
