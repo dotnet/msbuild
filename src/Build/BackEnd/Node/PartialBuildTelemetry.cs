@@ -53,9 +53,5 @@ internal sealed class PartialBuildTelemetry : ITranslatable
     }
 
     internal static PartialBuildTelemetry FactoryForDeserialization(ITranslator translator)
-    {
-        PartialBuildTelemetry partialTelemetryData = new();
-        partialTelemetryData.Translate(translator);
-        return partialTelemetryData;
-    }
+        => TranslatableFactory.FactoryForDeserialization<PartialBuildTelemetry>(translator, static () => new PartialBuildTelemetry());
 }
