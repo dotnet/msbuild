@@ -2804,6 +2804,8 @@ namespace Microsoft.Build.CommandLine
                     VerifyBuildModeCompatibility(multiThreaded, reportFileAccesses);
 #endif
 
+                    VerifyInProcNodeCompatibility(multiThreaded, Traits.Instance.InProcNodeDisabled);
+
                     question = commandLineSwitches.IsParameterizedSwitchSet(CommandLineSwitches.ParameterizedSwitch.Question);
 
                     isBuildCheckEnabled = IsBuildCheckEnabled(commandLineSwitches);
@@ -2917,6 +2919,16 @@ namespace Microsoft.Build.CommandLine
             }
         }
 #endif
+
+        internal static void VerifyInProcNodeCompatibility(bool multiThreaded, bool inProcNodeDisabled)
+        {
+            if (multiThreaded && inProcNodeDisabled)
+            {
+                CommandLineSwitchException.Throw(
+                    "MultiThreadedIncompatibleWithNoInProcNode",
+                    "-mt");
+            }
+        }
 
         private static bool ProcessTerminalLoggerConfiguration(CommandLineSwitches commandLineSwitches, out string aggregatedParameters)
         {
