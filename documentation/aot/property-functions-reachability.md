@@ -59,7 +59,7 @@ down predate the split and are approximate; the table here is current.
 | Execute the call, escape the result, recurse the remainder | `Function<T>.Execute` | [Expander.Function.cs#L367](../../src/Build/Evaluation/Expander.Function.cs#L367) |
 | Resolve a static receiver `Type` | `GetTypeForStaticMethod` | [Expander.Function.cs#L671](../../src/Build/Evaluation/Expander.Function.cs#L671) |
 | **Static** allow gate | `IsStaticMethodAvailable` | [Expander.Function.cs#L1134](../../src/Build/Evaluation/Expander.Function.cs#L1134) |
-| **Instance** receiver allowlist gate | `IsInstanceMethodAvailable` | [Expander.Function.cs#L1154](../../src/Build/Evaluation/Expander.Function.cs#L1154) |
+| **Instance** receiver allowlist gate and lookup-type resolution | `ResolveInstanceLookupType` | [Expander.Function.cs#L1209](../../src/Build/Evaluation/Expander.Function.cs#L1209) |
 | Argument coercion fallback | `CoerceArguments` | [Expander.Function.cs#L999](../../src/Build/Evaluation/Expander.Function.cs#L999) |
 | Late-bound overload resolution | `LateBindExecute` | [Expander.Function.cs#L1244](../../src/Build/Evaluation/Expander.Function.cs#L1244) |
 | Public-only binding invariant | `AllowedBindingFlags` + ctor assert | [Expander.Function.cs#L87](../../src/Build/Evaluation/Expander.Function.cs#L87) |
@@ -397,14 +397,13 @@ AppContext switch is unset. The restriction is not a security sandbox. Static fu
 keep their existing permissions.
 
 **Lookup type:** The lookup type is the type that MSBuild searches for a chained member. With the receiver
-restriction active, the lookup type is the first allowed receiver type in the receiver's inheritance chain.
-The search starts with the runtime type and stops at the boundary of its assembly. If no type matches, the lookup
-type is the runtime type. For example, sparse regex results use `Match`, and `StringComparer.OrdinalIgnoreCase`
-uses `StringComparer`.
+restriction active, the lookup type is the most-derived allowed receiver type in the receiver's inheritance
+chain (or the runtime type itself for primitives, enums, arrays, and `FileSystemInfo` types). For example,
+sparse regex results use `Match`, and `StringComparer.OrdinalIgnoreCase` uses `StringComparer`.
 
-- The visibility of the runtime type does not matter. Every allowed receiver type is public.
+- The visibility of the runtime type does not matter. Every allowed receiver type is public and preserved for trimming.
 - Members declared only on the runtime type are not found, but a virtual call still runs the override.
-- The assembly boundary keeps subtypes from other assemblies, such as user types, out of this rule.
+- Lookup does not depend on assembly boundaries, so .NET assembly layering or type forwarding does not break subtype resolution.
 - Without the receiver restriction, the lookup type is always the runtime type.
 
 **Audit the allowed members:** `PropertyFunctionReceiverSurface_Tests` lists the public instance members of each receiver type.
@@ -414,5 +413,5 @@ The snapshots are in `src/Build.UnitTests/Snapshots`, with one file for .NET and
 When a runtime update or an allowlist change alters the members, the test fails and Verify writes a `.received.txt` file.
 To accept the change, review the diff and rename the received file to `.verified.txt`.
 To reject a new member, change `PropertyFunctionReceiver` and regenerate the snapshot.
-A second test checks that `AvailableStaticMethods` has a `DynamicDependency` attribute for every receiver type, so trimming preserves its members.
+Additional tests check that `AvailableStaticMethods` has a `DynamicDependency` attribute for every receiver type (so trimming preserves its members) and that every non-static, non-`Enum` type registered in `AvailableStaticMethods` is covered by `PropertyFunctionReceiver`.
 The .NET Framework snapshot depends on the installed .NET Framework version.

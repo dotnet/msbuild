@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Frozen;
 using System.Globalization;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
@@ -77,62 +76,64 @@ internal static class PropertyFunctionReceiver
         => string.Equals("GetType", methodName, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Returns the lookup type for a receiver: the first allowed receiver type in the inheritance chain of
-    /// <paramref name="runtimeType"/>, or <paramref name="runtimeType"/> if no type in the chain is allowed.
+    /// Decides whether the receiver restriction allows calling <paramref name="methodName"/> on a receiver
+    /// of runtime type <paramref name="runtimeType"/>, and selects the <paramref name="lookupType"/> MSBuild
+    /// searches for the member.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The search starts with <paramref name="runtimeType"/> and stops at the boundary of its assembly.
-    /// For example, a sparse regex match uses <see cref="Match"/>, and
-    /// <c>StringComparer.OrdinalIgnoreCase</c> uses <see cref="StringComparer"/>.
-    /// Lookup on a base type hides members declared only on the subtype. A virtual call can still run
-    /// the receiver's override. Staying in the same assembly prevents a subtype from another assembly
-    /// from gaining access through an allowed base type.
+    /// Callers must check <see cref="IsAlwaysExcluded"/> first, because always-excluded members such as
+    /// <c>GetType</c> remain blocked even when the receiver restriction is disabled.
     /// </para>
     /// <para>
-    /// The visibility of <paramref name="runtimeType"/> does not matter. Every allowed receiver type is public.
-    /// Selecting a lookup type does not grant access. <see cref="IsAllowed"/> still checks the member.
+    /// When <paramref name="runtimeType"/> is a subtype of an allowed receiver type (for example, a sparse
+    /// regex match or <c>StringComparer.OrdinalIgnoreCase</c>), <paramref name="lookupType"/> is the most-derived
+    /// allowed base type (<see cref="Match"/> or <see cref="StringComparer"/>). Every allowed receiver type is
+    /// public and preserved for trimming; lookup on the base type hides members declared only on the subtype,
+    /// while virtual calls still invoke the receiver's override.
     /// </para>
     /// </remarks>
-    internal static Type GetLookupType(Type runtimeType)
+    internal static bool TryResolveLookupType(Type runtimeType, string methodName, out Type lookupType)
     {
-        Assembly runtimeAssembly = runtimeType.Assembly;
-        for (Type? type = runtimeType; type is not null && type.Assembly == runtimeAssembly; type = type.BaseType)
+        // Fast path for the most common chained receivers. Primitive, enum, and array receivers are
+        // allowed without individual allowlist entries; Array.GetValue can return any object, whose
+        // type MSBuild checks before the next call in the chain.
+        if (runtimeType == typeof(string) || runtimeType.IsPrimitive || runtimeType.IsEnum || runtimeType.IsArray)
         {
-            if (s_allowedReceivers.Contains(type))
+            lookupType = runtimeType;
+            return true;
+        }
+
+        if (s_allowedReceivers.Contains(runtimeType))
+        {
+            lookupType = runtimeType;
+            return true;
+        }
+
+        // Value types inherit only ValueType -> object, neither of which is in the allowlist.
+        if (!runtimeType.IsValueType)
+        {
+            // Property functions such as Directory.GetParent return System.IO types, not their
+            // Microsoft.IO.Redist equivalents, so this check only needs to cover System.IO.FileSystemInfo.
+            if (typeof(System.IO.FileSystemInfo).IsAssignableFrom(runtimeType))
             {
-                return type;
+                lookupType = runtimeType;
+                return s_fileSystemInfoMembers.Contains(methodName);
+            }
+
+            // Walk BaseType to find the most-derived allowed ancestor (for example, MatchSparse -> Match
+            // rather than Group or Capture, and OrdinalIgnoreCaseComparer -> StringComparer).
+            for (Type? baseType = runtimeType.BaseType; baseType is not null && baseType != typeof(object); baseType = baseType.BaseType)
+            {
+                if (s_allowedReceivers.Contains(baseType))
+                {
+                    lookupType = baseType;
+                    return true;
+                }
             }
         }
 
-        return runtimeType;
-    }
-
-    /// <summary>
-    /// Returns <see langword="true"/> if the receiver restriction allows a member named
-    /// <paramref name="methodName"/> on the lookup type <paramref name="receiverType"/>.
-    /// </summary>
-    internal static bool IsAllowed(Type receiverType, string methodName)
-    {
-        // Type flags cover primitives, enums, and arrays without individual allowlist entries.
-        // Array.GetValue can return any object. MSBuild checks its type before the next call in the chain.
-        if (receiverType.IsPrimitive || receiverType.IsEnum || receiverType.IsArray)
-        {
-            return true;
-        }
-
-        if (s_allowedReceivers.Contains(receiverType))
-        {
-            return true;
-        }
-
-        // Property functions such as Directory.GetParent return System.IO types, not their
-        // Microsoft.IO.Redist equivalents, so this check only needs to cover System.IO.FileSystemInfo.
-        if (typeof(System.IO.FileSystemInfo).IsAssignableFrom(receiverType))
-        {
-            return s_fileSystemInfoMembers.Contains(methodName);
-        }
-
+        lookupType = runtimeType;
         return false;
     }
 }

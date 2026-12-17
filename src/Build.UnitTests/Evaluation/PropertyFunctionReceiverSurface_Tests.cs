@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -61,6 +62,33 @@ public class PropertyFunctionReceiverSurface_Tests
             .ToHashSet();
 
         ReceiverTypes().Where(type => !rootedTypes.Contains(type)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void AvailableStaticMethodTypes_AreCoveredByReceiverPolicy()
+    {
+        MethodInfo initialize = typeof(AvailableStaticMethods).GetMethod("InitializeAvailableMethods", BindingFlags.NonPublic | BindingFlags.Static)!;
+        initialize.Invoke(null, null);
+
+        FieldInfo field = typeof(AvailableStaticMethods).GetField("s_availableStaticMethods", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var methods = (ConcurrentDictionary<string, Tuple<string, Type>>)field.GetValue(null)!;
+
+        List<Type> uncovered = [];
+        foreach (Tuple<string, Type> entry in methods.Values.Distinct())
+        {
+            Type? type = entry.Item2 ?? (entry.Item1 is not null ? Type.GetType(entry.Item1) : null);
+            if (type is null || (type.IsAbstract && type.IsSealed) || type == typeof(Enum))
+            {
+                continue;
+            }
+
+            if (!PropertyFunctionReceiver.TryResolveLookupType(type, nameof(object.ToString), out _))
+            {
+                uncovered.Add(type);
+            }
+        }
+
+        uncovered.ShouldBeEmpty();
     }
 
     private static IEnumerable<Type> ReceiverTypes()
@@ -132,7 +160,8 @@ public class PropertyFunctionReceiverSurface_Tests
 
     private static (string Name, string Line) Describe(Type type, string memberName, string signature)
     {
-        bool allowed = !PropertyFunctionReceiver.IsAlwaysExcluded(memberName) && PropertyFunctionReceiver.IsAllowed(type, memberName);
+        bool allowed = !PropertyFunctionReceiver.IsAlwaysExcluded(memberName)
+            && PropertyFunctionReceiver.TryResolveLookupType(type, memberName, out _);
         return (memberName, $"{(allowed ? '+' : '-')} {signature}");
     }
 
@@ -168,7 +197,8 @@ public class PropertyFunctionReceiverSurface_Tests
                     continue;
                 }
 
-                bool usesReceiverType = PropertyFunctionReceiver.GetLookupType(candidate) == receiverType;
+                bool usesReceiverType = PropertyFunctionReceiver.TryResolveLookupType(candidate, nameof(object.ToString), out Type lookupType)
+                    && lookupType == receiverType;
                 if (!usesReceiverType && candidate.IsVisible)
                 {
                     continue;
