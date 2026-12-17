@@ -79,6 +79,17 @@ namespace Microsoft.Build.Execution
         private readonly ConcurrentDictionary<string, ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord>> _cachedTaskRecordsWithFuzzyMatch = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
+        /// Exact match cache for -mt or forced out-of-proc task factory lookups.
+        /// These lookups reject or skip custom task factories, so they cannot share results with other lookups.
+        /// </summary>
+        private ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> _cachedTaskRecordsWithExactMatchForCustomFactoryRestrictions;
+
+        /// <summary>
+        /// Fuzzy match cache for -mt or forced out-of-proc task factory lookups.
+        /// </summary>
+        private ConcurrentDictionary<string, ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord>> _cachedTaskRecordsWithFuzzyMatchForCustomFactoryRestrictions;
+
+        /// <summary>
         /// Cache of task declarations i.e. the &lt;UsingTask&gt; tags fed to this registry,
         /// keyed by the task name declared.
         /// Task name may be qualified or not.
@@ -324,6 +335,10 @@ namespace Microsoft.Build.Execution
             RegisteredTaskRecord taskRecord = null;
             retrievedFromCache = false;
             RegisteredTaskIdentity taskIdentity = new(taskName, taskIdentityParameters);
+            GetTaskRecordCaches(
+                isMultiThreadedBuild,
+                out ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> exactMatchCache,
+                out ConcurrentDictionary<string, ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord>> fuzzyMatchCache);
 
             // Project-level override tasks are keyed by task name (unqualified).
             // Because Foo.Bar and Baz.Bar are both valid, they are stored
@@ -354,7 +369,7 @@ namespace Microsoft.Build.Execution
             {
                 if (exactMatchRequired)
                 {
-                    if (_cachedTaskRecordsWithExactMatch.TryGetValue(taskIdentity, out taskRecord))
+                    if (exactMatchCache.TryGetValue(taskIdentity, out taskRecord))
                     {
                         retrievedFromCache = true;
                         return taskRecord;
@@ -362,7 +377,7 @@ namespace Microsoft.Build.Execution
                 }
                 else
                 {
-                    if (_cachedTaskRecordsWithFuzzyMatch.TryGetValue(taskIdentity.Name, out ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> taskRecords))
+                    if (fuzzyMatchCache.TryGetValue(taskIdentity.Name, out ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> taskRecords))
                     {
                         // if we've looked up this exact one before, just grab it and return
                         if (taskRecords.TryGetValue(taskIdentity, out taskRecord))
@@ -411,7 +426,7 @@ namespace Microsoft.Build.Execution
             // Cache the result, even if it is null.  We should never again do the work we just did, for this task name.
             if (exactMatchRequired)
             {
-                _cachedTaskRecordsWithExactMatch[taskIdentity] = taskRecord;
+                exactMatchCache[taskIdentity] = taskRecord;
             }
             else
             {
@@ -430,14 +445,39 @@ namespace Microsoft.Build.Execution
                 // 4. Look up Foo | * (should get the Foo | * under Foo | bar, but depending on what the dictionary looks up
                 //    first, might get Foo | baz, which also matches, instead)
                 ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> taskRecords
-                    = _cachedTaskRecordsWithFuzzyMatch.GetOrAdd(taskIdentity.Name,
+                    = fuzzyMatchCache.GetOrAdd(taskIdentity.Name,
                         _ => new(RegisteredTaskIdentity.RegisteredTaskIdentityComparer.Exact));
 
                 taskRecords[taskIdentity] = taskRecord;
-                _cachedTaskRecordsWithFuzzyMatch[taskIdentity.Name] = taskRecords;
+                fuzzyMatchCache[taskIdentity.Name] = taskRecords;
             }
 
             return taskRecord;
+        }
+
+        /// <summary>
+        /// Selects registry-level lookup caches. Lookups that apply -mt custom task factory restrictions use separate caches,
+        /// so a result found without the restrictions cannot hide a custom factory that must fail with MSB4291, and the reverse.
+        /// </summary>
+        private void GetTaskRecordCaches(
+            bool isMultiThreadedBuild,
+            out ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> exactMatchCache,
+            out ConcurrentDictionary<string, ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord>> fuzzyMatchCache)
+        {
+            if (isMultiThreadedBuild || Traits.Instance.ForceTaskFactoryOutOfProc)
+            {
+                exactMatchCache = LazyInitializer.EnsureInitialized(
+                    ref _cachedTaskRecordsWithExactMatchForCustomFactoryRestrictions,
+                    static () => new(RegisteredTaskIdentity.RegisteredTaskIdentityComparer.Exact));
+                fuzzyMatchCache = LazyInitializer.EnsureInitialized(
+                    ref _cachedTaskRecordsWithFuzzyMatchForCustomFactoryRestrictions,
+                    static () => new(StringComparer.OrdinalIgnoreCase));
+            }
+            else
+            {
+                exactMatchCache = _cachedTaskRecordsWithExactMatch;
+                fuzzyMatchCache = _cachedTaskRecordsWithFuzzyMatch;
+            }
         }
 
         /// <summary>
@@ -854,6 +894,11 @@ namespace Microsoft.Build.Execution
             private TaskFactoryWrapper _taskFactoryWrapperInstance;
 
             /// <summary>
+            /// The loaded custom task factory type. It is kept when Initialize() fails, so that cached lookups apply the same -mt check as new lookups.
+            /// </summary>
+            private Type _customTaskFactoryType;
+
+            /// <summary>
             /// Cache of task names which can be created by the factory.
             /// When ever a taskName is checked against the factory we cache the result so we do not have to
             /// make possibly expensive calls over and over again. We intentionally do not use a ConcurrentDictionary here
@@ -1088,88 +1133,105 @@ namespace Microsoft.Build.Execution
                     }
                 }
 
+                // In -mt mode, apply the same custom factory policy to new and cached lookups:
+                // a qualified task name skips the factory, and the exact registered name fails with MSB4291 if the factory is unsupported.
+                bool checkCustomFactory = (isMultiThreadedBuild || Traits.Instance.ForceTaskFactoryOutOfProc) &&
+                    !String.Equals(TaskFactoryAttributeName, AssemblyTaskFactory, StringComparison.OrdinalIgnoreCase) &&
+                    !String.Equals(TaskFactoryAttributeName, TaskHostFactory, StringComparison.OrdinalIgnoreCase);
+
+                if (checkCustomFactory && !String.Equals(taskName, RegisteredName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
                 RegisteredTaskIdentity taskIdentity = new RegisteredTaskIdentity(taskName, taskIdentityParameters);
 
                 // See if the task name as already been checked against the factory, return the value if it has
                 object creatableByFactory = null;
+                bool foundInCache;
                 lock (_lockObject)
                 {
                     // If we already have a value for this task identity, return it
-                    if (_taskNamesCreatableByFactory.TryGetValue(taskIdentity, out creatableByFactory))
-                    {
-                        return creatableByFactory != null;
-                    }
+                    foundInCache = _taskNamesCreatableByFactory.TryGetValue(taskIdentity, out creatableByFactory);
                 }
 
-                try
+                if (foundInCache)
                 {
-                    bool haveTaskFactory = GetTaskFactory(targetLoggingContext, elementLocation, taskProjectFile, isMultiThreadedBuild);
-
-                    // Create task Factory will only actually create a factory once.
-                    if (haveTaskFactory)
+                    // A cached negative result can come from a non -mt build where Initialize() returned false.
+                    if (checkCustomFactory && _customTaskFactoryType is not null &&
+                        !TaskFactoryWrapper.IsSupportedInMultiThreadedMode(_customTaskFactoryType))
                     {
-                        // If we are an AssemblyTaskFactory we can use the fact we are internal to the engine assembly to do some logging / exception throwing that regular factories cannot do,
-                        // this is requried to remain compatible with orcas in terms of exceptions thrown / messages logged when a task cannot be found in an assembly.
-                        if (TaskFactoryAttributeName == AssemblyTaskFactory || TaskFactoryAttributeName == TaskHostFactory)
+                        ThrowIfUnsupportedCustomTaskFactory(elementLocation, isMultiThreadedBuild);
+                    }
+
+                    return creatableByFactory != null;
+                }
+
+                bool haveTaskFactory = GetTaskFactory(targetLoggingContext, elementLocation, taskProjectFile, isMultiThreadedBuild);
+
+                // Create task Factory will only actually create a factory once.
+                if (haveTaskFactory)
+                {
+                    // If we are an AssemblyTaskFactory we can use the fact we are internal to the engine assembly to do some logging / exception throwing that regular factories cannot do,
+                    // this is requried to remain compatible with orcas in terms of exceptions thrown / messages logged when a task cannot be found in an assembly.
+                    if (TaskFactoryAttributeName == AssemblyTaskFactory || TaskFactoryAttributeName == TaskHostFactory)
+                    {
+                        // Also we only need to check to see if the task name can be created by the factory if the taskName does not equal the Registered name
+                        // and the identity parameters don't match the factory's declared parameters.
+                        // This is because when the task factory is instantiated we try and load the Registered name from the task factory and fail it it cannot be loaded
+                        // therefore the fact that we have a factory means the Registered type and parameters can be created by the factory.
+                        if (RegisteredTaskIdentity.RegisteredTaskIdentityComparer.Fuzzy.Equals(this.TaskIdentity, taskIdentity))
                         {
-                            // Also we only need to check to see if the task name can be created by the factory if the taskName does not equal the Registered name
-                            // and the identity parameters don't match the factory's declared parameters.
-                            // This is because when the task factory is instantiated we try and load the Registered name from the task factory and fail it it cannot be loaded
-                            // therefore the fact that we have a factory means the Registered type and parameters can be created by the factory.
-                            if (RegisteredTaskIdentity.RegisteredTaskIdentityComparer.Fuzzy.Equals(this.TaskIdentity, taskIdentity))
+                            creatableByFactory = this;
+                        }
+                        else
+                        {
+                            // The method will handle exceptions related to asking if a task can be created and will throw an Invalid project file exception if there is a problem
+                            bool createable = ((AssemblyTaskFactory)_taskFactoryWrapperInstance.TaskFactory).TaskNameCreatableByFactory(taskName, taskIdentityParameters, taskProjectFile, targetLoggingContext, elementLocation);
+
+                            if (createable)
                             {
                                 creatableByFactory = this;
                             }
                             else
                             {
-                                // The method will handle exceptions related to asking if a task can be created and will throw an Invalid project file exception if there is a problem
-                                bool createable = ((AssemblyTaskFactory)_taskFactoryWrapperInstance.TaskFactory).TaskNameCreatableByFactory(taskName, taskIdentityParameters, taskProjectFile, targetLoggingContext, elementLocation);
-
-                                if (createable)
-                                {
-                                    creatableByFactory = this;
-                                }
-                                else
-                                {
-                                    creatableByFactory = null;
-                                }
+                                creatableByFactory = null;
                             }
                         }
-                        else
+                    }
+                    else
+                    {
+                        // Wrap arbitrary task factory calls because we do not know what kind of error handling they are doing.
+                        try
                         {
-                            // Wrap arbitrary task factory calls because we do not know what kind of error handling they are doing.
-                            try
-                            {
-                                bool createable = _taskFactoryWrapperInstance.IsCreatableByFactory(taskName);
+                            bool createable = _taskFactoryWrapperInstance.IsCreatableByFactory(taskName);
 
-                                if (createable)
-                                {
-                                    creatableByFactory = this;
-                                }
-                                else
-                                {
-                                    creatableByFactory = null;
-                                }
-                            }
-                            catch (Exception e) when (!ExceptionHandling.IsCriticalException(e))
+                            if (createable)
                             {
-                                // Log e.ToString to give as much information about the failure of a "third party" call as possible.
-                                string message =
-#if DEBUG
-                                UnhandledFactoryError +
-#endif
-                                e.ToString();
-                                ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, _taskFactoryWrapperInstance.Name, message);
+                                creatableByFactory = this;
                             }
+                            else
+                            {
+                                creatableByFactory = null;
+                            }
+                        }
+                        catch (Exception e) when (!ExceptionHandling.IsCriticalException(e))
+                        {
+                            // Log e.ToString to give as much information about the failure of a "third party" call as possible.
+                            string message =
+#if DEBUG
+                            UnhandledFactoryError +
+#endif
+                            e.ToString();
+                            ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskLoadFailure", taskName, _taskFactoryWrapperInstance.Name, message);
                         }
                     }
                 }
-                finally
+
+                // Cache only completed lookup results so exceptions (such as MSB4291 in -mt mode) do not poison subsequent lookups.
+                lock (_lockObject)
                 {
-                    lock (_lockObject)
-                    {
-                        _taskNamesCreatableByFactory[taskIdentity] = creatableByFactory;
-                    }
+                    _taskNamesCreatableByFactory[taskIdentity] = creatableByFactory;
                 }
 
                 return creatableByFactory != null;
@@ -1188,6 +1250,18 @@ namespace Microsoft.Build.Execution
                 }
 
                 return null;
+            }
+
+            private void ThrowIfUnsupportedCustomTaskFactory(ElementLocation elementLocation, bool isMultiThreadedBuild)
+            {
+                if (isMultiThreadedBuild)
+                {
+                    ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "CustomTaskFactoryMultiThreadedNotSupported", TaskFactoryAttributeName, RegisteredName);
+                }
+                else if (Traits.Instance.ForceTaskFactoryOutOfProc)
+                {
+                    ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "CustomTaskFactoryOutOfProcNotSupported", TaskFactoryAttributeName, RegisteredName);
+                }
             }
 
             /// <summary>
@@ -1291,6 +1365,14 @@ namespace Microsoft.Build.Execution
                             catch (Exception e) when (!ExceptionHandling.NotExpectedReflectionException(e))
                             {
                                 ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskFactoryLoadFailure", TaskFactoryAttributeName, taskFactoryLoadInfo.AssemblyLocation, e.Message);
+                            }
+
+                            _customTaskFactoryType = loadedType.Type;
+
+                            // Reject unsupported custom task factories before constructing the factory or invoking Initialize().
+                            if (!TaskFactoryWrapper.IsSupportedInMultiThreadedMode(loadedType.Type))
+                            {
+                                ThrowIfUnsupportedCustomTaskFactory(elementLocation, isMultiThreadedBuild);
                             }
 
                             try
@@ -1404,6 +1486,10 @@ namespace Microsoft.Build.Execution
                     }
 
                     _taskFactoryWrapperInstance = new TaskFactoryWrapper(factory, loadedType, RegisteredName, TaskFactoryParameters, Statistics);
+                }
+                else if (!TaskFactoryWrapper.IsSupportedInMultiThreadedMode(_taskFactoryWrapperInstance.TaskFactory.GetType()))
+                {
+                    ThrowIfUnsupportedCustomTaskFactory(elementLocation, isMultiThreadedBuild);
                 }
 
                 return true;
