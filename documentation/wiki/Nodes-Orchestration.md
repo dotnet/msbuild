@@ -11,7 +11,9 @@ Task declares (in [UsingTask](https://learn.microsoft.com/en-us/visualstudio/msb
 
    `TaskHost` is supported so far, but performance is not closely watched.
 
-   Currently, [MSBuild running on .NET Core cannot run tasks compiled against the full desktop .NET environment](https://github.com/dotnet/msbuild/issues/711). Analogously, [.NET core tasks cannot be run from Visual Studio](https://github.com/dotnet/msbuild/issues/4834).
+   On Windows, .NET MSBuild can use a Visual Studio installation to run CLR4 and CLR2 tasks. It first checks the active Developer Command Prompt and then checks installed Visual Studio instances. A unique suitable instance is required. The provider refreshes its installation cache between builds. Evaluation-time availability checks query installations separately and check the .NET Framework 3.5 prerequisite for CLR2.
+
+   CLR4 task hosts receive their own `MSBUILD_EXE_PATH`. An unchanged host value does not replace the parent value. CLR4 `AssemblyName` registrations require an exact GAC identity. Parameters that require conversion in the task host are not supported by existing CLR4 hosts.
 
 2) **Parallel builds** - needed since tasks can access process wide state - namely current working dir, environment vars. Those can change between projects (especially [`Compile Include`](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-items) often contains relative path, without specifying `$MSBuildProjectDirectory` - so it relies on current directory being the location of the project file). For this reason node in parallel build can run only one task at a time.
 
