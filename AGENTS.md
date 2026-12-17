@@ -15,14 +15,16 @@ Instructions for GitHub Copilot and other AI coding agents working with the MSBu
 
 ### Technology Stack
 - .NET 10.0 and .NET Framework 4.7.2
-- C# 14 features (especially collection expressions)
+- C# 15 features (especially collection expressions and unions)
 - xUnit with Shouldly for testing
 - Multi-platform support (Windows, Linux, macOS)
 
 ## General
 
 * Performance is the top priority - minimize allocations, avoid LINQ in hot paths, use efficient algorithms.
-* Always use the latest C# features, currently C# 14, especially collection expressions (`[]` over `new Type[]`).
+* Always use the latest C# features, currently C# 15, especially collection expressions (`[]` over `new Type[]`).
+* Union declarations do not generate equality members. Implement `IEquatable<T>` on a union before you use it in a key or compare it in a hot path.
+* Do not pass a union through an interface-typed parameter, because that boxes the union. Use a generic parameter constrained to the interface.
 * Match the style of surrounding code when making edits, but modernize aggressively for substantial changes.
 
 ## Code Review Instructions

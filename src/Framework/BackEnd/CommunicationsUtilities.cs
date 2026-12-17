@@ -562,124 +562,143 @@ internal static class CommunicationsUtilities
         return true;
     }
 
+    internal static WorkerNodeHandshake GetWorkerNodeHandshake(bool nodeReuse = false, bool lowPriority = false)
+        => new(nodeReuse, lowPriority);
+
+    internal static HandshakeOptions GetWorkerNodeHandshakeOptions(bool nodeReuse, bool lowPriority)
+        => ProcessHandshakeSettings.ForCurrentArchitecture(nodeReuse, lowPriority).ToHandshakeOptions();
+
+    internal static ServerNodeHandshake GetServerNodeHandshake(string? instanceId = null, bool nodeReuse = false, bool lowPriority = false)
+        => new(ProcessHandshakeSettings.ForCurrentArchitecture(nodeReuse, lowPriority).ToServerHandshakeOptions(), instanceId);
+
+    internal static ServerNodeHandshake GetRarNodeHandshake() => new(ServerHandshakeOptions.None);
+
     /// <summary>
-    ///  Given the appropriate information, return the equivalent HandshakeOptions.
+    /// Creates the handshake that a .NET task host sends to its parent.
     /// </summary>
-    internal static HandshakeOptions GetHandshakeOptions(
-        bool taskHost,
+    /// <remarks>
+    /// The child includes its architecture bits because deployed parents expect them. Parents create
+    /// requests with <see cref="GetNetTaskHostRequest"/>, which omits them.
+    /// </remarks>
+    internal static NetTaskHostHandshake GetCurrentNetTaskHostHandshake(bool nodeReuse = false, bool lowPriority = false)
+        => new(ProcessHandshakeSettings.ForCurrentArchitecture(nodeReuse, lowPriority).ToTaskHostOptions());
+
+    internal static FrameworkTaskHostHandshake GetCurrentFrameworkTaskHostHandshake(bool nodeReuse = false, bool lowPriority = false)
+        => new(ProcessHandshakeSettings.ForCurrentArchitecture(nodeReuse, lowPriority).ToTaskHostOptions());
+
+    /// <summary>
+    /// Creates a parent's request for a .NET task host.
+    /// </summary>
+    /// <remarks>
+    /// The request omits architecture bits because the parent cannot determine the architecture of the
+    /// SDK task host. The .NET task-host handshake accepts this difference.
+    /// </remarks>
+    internal static NetTaskHostRequest GetNetTaskHostRequest(bool nodeReuse = false, bool lowPriority = false, TaskHostLaunchPaths launchPaths = default)
+        => new(GetTaskHostOptions(architecture: null, nodeReuse, lowPriority), launchPaths);
+
+    internal static FrameworkTaskHostRequest GetFrameworkTaskHostRequest(string architecture, bool nodeReuse = false, bool lowPriority = false, TaskHostLaunchPaths launchPaths = default)
+        => new(GetTaskHostOptions(architecture, nodeReuse, lowPriority), launchPaths);
+
+    internal static Clr2TaskHostRequest GetClr2TaskHostRequest(string architecture, bool lowPriority = false, TaskHostLaunchPaths launchPaths = default)
+        => new(GetTaskHostOptions(architecture, nodeReuse: false, lowPriority), launchPaths);
+
+    internal static TaskHostRequest GetTaskHostRequest(
         TaskHostParameters taskHostParameters,
-        string? architectureFlagToSet = null,
         bool nodeReuse = false,
         bool lowPriority = false)
     {
-        HandshakeOptions context = taskHost ? HandshakeOptions.TaskHost : HandshakeOptions.None;
+        TaskHostLaunchPaths launchPaths = new(taskHostParameters.MSBuildAssemblyPath, taskHostParameters.DotnetHostPath);
 
-        int clrVersion = 0;
-
-        // We don't know about the TaskHost.
-        if (taskHost)
+        if (taskHostParameters.IsEmpty)
         {
-            // No parameters given, default to current
-            if (taskHostParameters.IsEmpty)
+            string architecture = XMakeAttributes.GetCurrentMSBuildArchitecture();
+            return typeof(bool).Assembly.GetName().Version!.Major switch
             {
-                clrVersion = typeof(bool).Assembly.GetName().Version!.Major;
-                architectureFlagToSet = XMakeAttributes.GetCurrentMSBuildArchitecture();
-            }
-            else // Figure out flags based on parameters given
-            {
-                Assumed.NotNull(taskHostParameters.Runtime, "Should always have an explicit runtime when we call this method.");
-                Assumed.NotNull(taskHostParameters.Architecture, "Should always have an explicit architecture when we call this method.");
-
-                if (taskHostParameters.Runtime.Equals(XMakeAttributes.MSBuildRuntimeValues.clr2, StringComparison.OrdinalIgnoreCase))
-                {
-                    clrVersion = 2;
-                }
-                else if (taskHostParameters.Runtime.Equals(XMakeAttributes.MSBuildRuntimeValues.clr4, StringComparison.OrdinalIgnoreCase))
-                {
-                    clrVersion = 4;
-                }
-                else if (taskHostParameters.Runtime.Equals(XMakeAttributes.MSBuildRuntimeValues.net, StringComparison.OrdinalIgnoreCase))
-                {
-                    clrVersion = 5;
-                }
-                else
-                {
-                    Assumed.Unreachable();
-                }
-
-                architectureFlagToSet = taskHostParameters.Architecture;
-            }
+                2 => GetClr2TaskHostRequest(architecture, lowPriority, launchPaths),
+                4 => GetFrameworkTaskHostRequest(architecture, nodeReuse, lowPriority, launchPaths),
+                // A child keeps its architecture bit so already-deployed parents can connect.
+                >= 5 => new NetTaskHostRequest(GetTaskHostOptions(architecture, nodeReuse, lowPriority), launchPaths),
+                _ => Assumed.Unreachable<TaskHostRequest>("Unsupported task-host runtime."),
+            };
         }
 
-        // For a NET task host the launched TaskHost node runs whatever architecture the .NET
-        // SDK shipped, which the worker node cannot know. Suppress the worker node's arch bit
-        // so the handshake stays architecture-agnostic: any architecture of worker node may
-        // connect to any architecture of the resolved SDK TaskHost node (the TaskHost node
-        // tolerates a missing arch bit via IsAllowedBitnessMismatch). Only the worker node
-        // suppresses; the TaskHost node itself (TaskHostParameters.Empty) keeps its arch bit so
-        // already-deployed worker nodes that still emit one continue to connect.
-        bool isNetTaskHostWorkerNode =
-            taskHost &&
-            !taskHostParameters.IsEmpty &&
-            XMakeAttributes.MSBuildRuntimeValues.net.Equals(taskHostParameters.Runtime, StringComparison.OrdinalIgnoreCase);
+        Assumed.NotNull(taskHostParameters.Runtime, "Should always have an explicit runtime when we call this method.");
+        Assumed.NotNull(taskHostParameters.Architecture, "Should always have an explicit architecture when we call this method.");
 
-        if (!isNetTaskHostWorkerNode && !string.IsNullOrEmpty(architectureFlagToSet))
+        if (taskHostParameters.Runtime.Equals(XMakeAttributes.MSBuildRuntimeValues.clr2, StringComparison.OrdinalIgnoreCase))
         {
-            if (architectureFlagToSet!.Equals(XMakeAttributes.MSBuildArchitectureValues.x64, StringComparison.OrdinalIgnoreCase))
-            {
-                context |= HandshakeOptions.X64;
-            }
-            else if (architectureFlagToSet.Equals(XMakeAttributes.MSBuildArchitectureValues.arm64, StringComparison.OrdinalIgnoreCase))
-            {
-                context |= HandshakeOptions.Arm64;
-            }
+            return GetClr2TaskHostRequest(taskHostParameters.Architecture, lowPriority, launchPaths);
         }
 
-        switch (clrVersion)
+        if (taskHostParameters.Runtime.Equals(XMakeAttributes.MSBuildRuntimeValues.clr4, StringComparison.OrdinalIgnoreCase))
         {
-            case 0:
-            // Not a taskhost, runtime must match
-            case 4:
-                // Default for MSBuild running on .NET Framework 4,
-                // not represented in handshake
-                break;
-            case 2:
-                context |= HandshakeOptions.CLR2;
-                break;
-            case >= 5:
-                context |= HandshakeOptions.NET;
-                break;
-            default:
-                Assumed.Unreachable();
-                break;
+            return GetFrameworkTaskHostRequest(taskHostParameters.Architecture, nodeReuse, lowPriority, launchPaths);
         }
 
-        // Node reuse is not supported in CLR2 because it's a legacy runtime.
-        if (nodeReuse && clrVersion != 2)
+        Assumed.True(taskHostParameters.Runtime.Equals(XMakeAttributes.MSBuildRuntimeValues.net, StringComparison.OrdinalIgnoreCase));
+        // The parent cannot determine the SDK task host's architecture.
+        return GetNetTaskHostRequest(nodeReuse, lowPriority, launchPaths);
+    }
+
+    private static TaskHostHandshakeOptions GetTaskHostOptions(string? architecture, bool nodeReuse, bool lowPriority)
+        => ProcessHandshakeSettings.Create(architecture, nodeReuse, lowPriority).ToTaskHostOptions();
+
+    /// <summary>
+    /// The settings of a process that participate in every handshake: its architecture, whether it can be
+    /// reused, whether it runs at low priority, and whether it is elevated.
+    /// </summary>
+    /// <remarks>
+    /// Each handshake kind projects these settings to its own options type, so the wire bits for each
+    /// setting are computed in one place.
+    /// </remarks>
+    private readonly record struct ProcessHandshakeSettings(
+        NodeArchitecture Architecture,
+        bool NodeReuse,
+        bool LowPriority,
+        bool Administrator)
+    {
+        internal static ProcessHandshakeSettings ForCurrentArchitecture(bool nodeReuse, bool lowPriority)
+            => Create(XMakeAttributes.GetCurrentMSBuildArchitecture(), nodeReuse, lowPriority);
+
+        /// <param name="architecture">An MSBuild architecture value, or <see langword="null"/> when the architecture is not specified.</param>
+        /// <param name="nodeReuse">Whether the node can be reused.</param>
+        /// <param name="lowPriority">Whether the node runs at low priority.</param>
+        internal static ProcessHandshakeSettings Create(string? architecture, bool nodeReuse, bool lowPriority)
+            => new(ParseArchitecture(architecture), nodeReuse, lowPriority, IsAdministrator());
+
+        internal TaskHostHandshakeOptions ToTaskHostOptions()
+            => new(Architecture, NodeReuse, LowPriority, Administrator);
+
+        internal HandshakeOptions ToHandshakeOptions()
+            => HandshakeOptionsEncoding.Encode(Architecture, NodeReuse, LowPriority, Administrator, sidecarTaskHost: false);
+
+        // Every server flag has the same value as the matching handshake flag.
+        internal ServerHandshakeOptions ToServerHandshakeOptions() => (ServerHandshakeOptions)ToHandshakeOptions();
+
+        private static NodeArchitecture ParseArchitecture(string? architecture)
+            => string.Equals(architecture, XMakeAttributes.MSBuildArchitectureValues.x86, StringComparison.OrdinalIgnoreCase) ? NodeArchitecture.X86 :
+               string.Equals(architecture, XMakeAttributes.MSBuildArchitectureValues.x64, StringComparison.OrdinalIgnoreCase) ? NodeArchitecture.X64 :
+               string.Equals(architecture, XMakeAttributes.MSBuildArchitectureValues.arm64, StringComparison.OrdinalIgnoreCase) ? NodeArchitecture.Arm64 :
+               NodeArchitecture.Unspecified;
+
+        /// <summary>
+        /// If we are running in elevated privs, we will only accept a handshake from an elevated process as well.
+        /// Both the client and the host will calculate this separately, and the idea is that if they come out the same
+        /// then we can be sufficiently confident that the other side has the same elevation level as us.  This is complementary
+        /// to the username check which is also done on connection.
+        /// </summary>
+        private static bool IsAdministrator()
         {
-            context |= HandshakeOptions.NodeReuse;
-        }
-
-        if (lowPriority)
-        {
-            context |= HandshakeOptions.LowPriority;
-        }
-
 #if FEATURE_SECURITY_PRINCIPAL_WINDOWS || NET
-        // If we are running in elevated privs, we will only accept a handshake from an elevated process as well.
-        // Both the client and the host will calculate this separately, and the idea is that if they come out the same
-        // then we can be sufficiently confident that the other side has the same elevation level as us.  This is complementary
-        // to the username check which is also done on connection.
-        if (
+            return
 #if NET
-            NativeMethods.IsWindows &&
+                NativeMethods.IsWindows &&
 #endif
-            new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
-        {
-            context |= HandshakeOptions.Administrator;
+                new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+#else
+            return false;
+#endif
         }
-#endif
-        return context;
     }
 
     /// <summary>

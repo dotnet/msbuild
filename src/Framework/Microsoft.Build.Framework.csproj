@@ -175,20 +175,20 @@
     </PackageReference>
   </ItemGroup>
 
-  <!-- PolySharp provides C# polyfills on net472 -->
-  <ItemGroup Condition="'$(TargetFramework)' == '$(FullFrameworkTFM)'">
+  <!-- PolySharp provides C# polyfills on net472 and netstandard2.0 -->
+  <ItemGroup Condition="'$(TargetFramework)' == '$(FullFrameworkTFM)' or '$(TargetFramework)' == 'netstandard2.0'">
     <PackageReference Include="PolySharp">
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
   </ItemGroup>
 
   <!-- PolySharp exclusions to avoid conflicts with CsWin32 generated code -->
-  <PropertyGroup Condition="'$(TargetFramework)' == '$(FullFrameworkTFM)'">
-    <PolySharpExcludeGeneratedTypes>
-      System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute;
-      System.Diagnostics.CodeAnalysis.UnscopedRefAttribute
-    </PolySharpExcludeGeneratedTypes>
+  <PropertyGroup Condition="'$(TargetFramework)' == '$(FullFrameworkTFM)' or '$(TargetFramework)' == 'netstandard2.0'">
+    <PolySharpExcludeGeneratedTypes>System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute;System.Diagnostics.CodeAnalysis.UnscopedRefAttribute</PolySharpExcludeGeneratedTypes>
   </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == '$(FullFrameworkTFM)' or '$(TargetFramework)' == 'netstandard2.0'">
+    <CompilerVisibleProperty Include="PolySharpExcludeGeneratedTypes" />
+  </ItemGroup>
 
   <!-- Shared Win32 support types — COM helpers (struct-based COM with delegate* unmanaged).
        Used for struct-based COM interop (WMI, ROT, etc.). Function pointers compile to

@@ -8,7 +8,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.IO.Pipes;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,6 +16,7 @@ using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Eventing;
 
 #if NETFRAMEWORK
+using System.IO.Pipes;
 using System.Security.Principal;
 #endif
 
@@ -33,8 +33,10 @@ using Constants = Microsoft.Build.Framework.Constants;
 namespace Microsoft.Build.BackEnd
 {
     /// <summary>
-    /// Contains the shared pieces of code from NodeProviderOutOfProc
-    /// and NodeProviderOutOfProcTaskHost.
+    /// Provides the common node and process lifecycle used by the worker-node and task-host providers,
+    /// including shared node context, shutdown, and process-management helpers. The generic derived base
+    /// adds the typed handshake used to create and connect each kind of node, keeping that protocol-specific
+    /// behavior paired with the corresponding provider.
     /// </summary>
     internal abstract partial class NodeProviderOutOfProcBase
     {
@@ -67,6 +69,18 @@ namespace Microsoft.Build.BackEnd
         }
 
         /// <summary>
+        /// Gets the time to wait for a new node from MSBUILDNODECREATIONTIMEOUT, in milliseconds. Raising it helps
+        /// when nodes start slowly, e.g. when the build runs at a lower priority on a busy machine. Values that are
+        /// not positive are ignored: 0 would fail every launch, -1 would wait forever for a node that crashed at
+        /// startup, and other negative values are not valid timeouts.
+        /// </summary>
+        private static int GetTimeoutForNewNodeCreationFromEnvironment()
+        {
+            int timeout = EnvironmentUtilities.GetValueAsInt32OrDefault("MSBUILDNODECREATIONTIMEOUT", DefaultTimeoutForNewNodeCreation);
+            return timeout > 0 ? timeout : DefaultTimeoutForNewNodeCreation;
+        }
+
+        /// <summary>
         /// Controls parallel node creation.
         /// </summary>
         protected ParallelOptions NodeCreationParallelOptions { get; init; } = new();
@@ -82,13 +96,13 @@ namespace Microsoft.Build.BackEnd
         /// <summary>
         /// The build component host.
         /// </summary>
-        private IBuildComponentHost _componentHost;
+        private protected IBuildComponentHost _componentHost;
 
         /// <summary>
         /// Keeps track of the processes we've already checked for nodes so we don't check them again.
         /// We decided to use ConcurrentDictionary of(string, byte) as common implementation of ConcurrentHashSet.
         /// </summary>
-        private readonly ConcurrentDictionary<string, byte /*void*/> _processesToIgnore = new();
+        private protected readonly ConcurrentDictionary<string, byte /*void*/> _processesToIgnore = new();
 
         /// <summary>
         /// Stops skipping the processes this provider failed to connect to, so the next build
@@ -100,7 +114,8 @@ namespace Microsoft.Build.BackEnd
         /// Delegate used to tell the node provider that a context has been created.
         /// </summary>
         /// <param name="context">The created node context.</param>
-        internal delegate void NodeContextCreatedDelegate(NodeContext context);
+        internal delegate void NodeContextCreatedDelegate<THandshake>(NodeContext<THandshake> context)
+            where THandshake : ILaunchableNodeHandshake;
 
         /// <summary>
         /// Delegate used to tell the node provider that a context has terminated.
@@ -122,7 +137,8 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         /// <param name="context">The node to which data shall be sent.</param>
         /// <param name="packet">The packet to send.</param>
-        protected void SendData(NodeContext context, INodePacket packet)
+        protected void SendData<THandshake>(NodeContext<THandshake> context, INodePacket packet)
+            where THandshake : ILaunchableNodeHandshake
         {
             ArgumentNullException.ThrowIfNull(packet);
             context.SendData(packet);
@@ -133,7 +149,8 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         /// <param name="contextsToShutDown">List of the contexts to be shut down</param>
         /// <param name="enableReuse">Flag indicating if nodes should prepare for reuse.</param>
-        protected void ShutdownConnectedNodes(List<NodeContext> contextsToShutDown, bool enableReuse)
+        protected void ShutdownConnectedNodes<THandshake>(List<NodeContext<THandshake>> contextsToShutDown, bool enableReuse)
+            where THandshake : ILaunchableNodeHandshake
         {
             // Send the build completion message to the nodes, causing them to shutdown or reset.
             _processesToIgnore.Clear();
@@ -151,7 +168,7 @@ namespace Microsoft.Build.BackEnd
             int i = 0;
             int contextIndex = 0;
             var loggingService = _componentHost.LoggingService;
-            foreach (NodeContext nodeContext in contextsToShutDown)
+            foreach (NodeContext<THandshake> nodeContext in contextsToShutDown)
             {
                 if (nodeContext is null)
                 {
@@ -203,19 +220,21 @@ namespace Microsoft.Build.BackEnd
                 int timeout = 30;
 
                 // Attempt to connect to the process with the handshake without low priority.
-                Stream nodeStream = TryConnectToProcess(nodeProcess.Id, timeout, NodeProviderOutOfProc.GetHandshake(nodeReuse, false), out HandshakeResult result);
+                WorkerNodeHandshake handshake = WorkerNodeProviderOutOfProc.GetHandshake(nodeReuse, false);
+                NodeConnectionResult connection = NodeConnection.TryConnectToProcess(nodeProcess.Id, timeout, handshake);
 
-                if (nodeStream == null)
+                if (connection is NodeConnectionResult.Failed)
                 {
                     // If we couldn't connect attempt to connect to the process with the handshake including low priority.
-                    nodeStream = TryConnectToProcess(nodeProcess.Id, timeout, NodeProviderOutOfProc.GetHandshake(nodeReuse, true), out result);
+                    handshake = WorkerNodeProviderOutOfProc.GetHandshake(nodeReuse, true);
+                    connection = NodeConnection.TryConnectToProcess(nodeProcess.Id, timeout, handshake);
                 }
 
-                if (nodeStream != null)
+                if (connection is NodeConnectionResult.Connected connected)
                 {
                     // If we're able to connect to such a process, send a packet requesting its termination
                     CommunicationsUtilities.Trace($"Shutting down node with pid = {nodeProcess.Id}");
-                    RequestNodeShutdown(nodeProcess, nodeStream, terminateNode, result.NegotiatedPacketVersion);
+                    RequestNodeShutdown(nodeProcess, connected, terminateNode, handshake);
                 }
             }
         }
@@ -223,11 +242,15 @@ namespace Microsoft.Build.BackEnd
         /// <summary>
         /// Transfers the pipe to a context that keeps it open until the node acknowledges shutdown or disconnects.
         /// </summary>
-        internal static NodeContext RequestNodeShutdown(Process nodeProcess, Stream nodeStream, NodeContextTerminateDelegate terminateNode, byte negotiatedVersion)
+        internal static NodeContext<WorkerNodeHandshake> RequestNodeShutdown(
+            Process nodeProcess,
+            NodeConnectionResult.Connected connection,
+            NodeContextTerminateDelegate terminateNode,
+            WorkerNodeHandshake handshake)
         {
             NodePacketFactory factory = new();
             factory.RegisterPacketHandler(NodePacketType.NodeShutdown, NodeShutdown.FactoryForDeserialization, new ShutdownPacketHandler());
-            NodeContext context = new(0, nodeProcess, nodeStream, factory, terminateNode, negotiatedVersion);
+            NodeContext<WorkerNodeHandshake> context = new(0, nodeProcess, connection, factory, terminateNode, handshake);
             context.BeginAsyncPacketRead();
             context.SendData(new NodeBuildComplete(false /* no node reuse */));
             return context;
@@ -241,7 +264,11 @@ namespace Microsoft.Build.BackEnd
                 CommunicationsUtilities.Trace(nodeId, $"Shutdown response: {shutdown.Reason}. {shutdown.Exception}");
             }
         }
+    }
 
+    internal abstract class NodeProviderOutOfProcBase<THandshake> : NodeProviderOutOfProcBase
+        where THandshake : ILaunchableNodeHandshake
+    {
         /// <summary>
         /// Finds or creates child processes which can act as nodes using the provided launch data.
         /// </summary>
@@ -252,11 +279,11 @@ namespace Microsoft.Build.BackEnd
         /// <param name="terminateNode">Callback when a node terminates.</param>
         /// <param name="numberOfNodesToCreate">Number of nodes to create.</param>
         /// <param name="lastConnectionFailure">A description of the last failed attempt for a node that exhausted its retries, or null if every node connected.</param>
-        protected IList<NodeContext> GetNodes(
-            NodeLaunchData nodeLaunchData,
+        protected IList<NodeContext<THandshake>> GetNodes(
+            NodeLaunchData<THandshake> nodeLaunchData,
             int nextNodeId,
             INodePacketFactory factory,
-            NodeContextCreatedDelegate createNode,
+            NodeContextCreatedDelegate<THandshake> createNode,
             NodeContextTerminateDelegate terminateNode,
             int numberOfNodesToCreate,
             out string lastConnectionFailure)
@@ -275,8 +302,7 @@ namespace Microsoft.Build.BackEnd
                 msbuildLocation = _componentHost.BuildParameters.NodeExeLocation;
             }
 
-            // Extract the expected NodeMode from the command line arguments
-            NodeMode? expectedNodeMode = NodeModeHelper.ExtractFromCommandLine(commandLineArgs);
+            NodeMode? expectedNodeMode = nodeLaunchData.ExpectedNodeMode;
 
 #if RUNTIME_TYPE_NETCORE
             // When MSBuild is hosted by dotnet.exe (e.g. `dotnet build`), NodeExeLocation may resolve
@@ -303,7 +329,7 @@ namespace Microsoft.Build.BackEnd
                 }
             }
 
-            bool nodeReuseRequested = Handshake.IsHandshakeOptionEnabled(nodeLaunchData.Handshake.HandshakeOptions, HandshakeOptions.NodeReuse);
+            bool nodeReuseRequested = nodeLaunchData.Handshake.NodeReuse;
 
             // Get all process of possible running node processes for reuse and put them into ConcurrentQueue.
             // Processes from this queue will be concurrently consumed by TryReusePossibleRunningNodes while
@@ -336,7 +362,7 @@ namespace Microsoft.Build.BackEnd
                 }
             }
 
-            ConcurrentQueue<NodeContext> nodeContexts = new();
+            ConcurrentQueue<NodeContext<THandshake>> nodeContexts = new();
             ConcurrentQueue<Exception> exceptions = new();
             string lastFailure = null;
             int currentProcessId = EnvironmentUtilities.CurrentProcessId;
@@ -380,8 +406,7 @@ namespace Microsoft.Build.BackEnd
                     // Cached up front so that the failure path never has to touch the foreign process again:
                     // reading Process.Id can itself throw once that process is gone.
                     int nodeToReuseId = -1;
-                    Stream nodeStream;
-                    HandshakeResult result;
+                    NodeConnectionResult connection;
 
                     // Only inspecting and connecting to the candidate is guarded here. A candidate belongs to
                     // another build and may exit, be killed, hit its idle timeout, or refuse a handshake at any
@@ -414,8 +439,8 @@ namespace Microsoft.Build.BackEnd
 
                         // Attempt to connect to each process in turn.
                         MSBuildEventSource.Log.NodePipeConnectStart(nodeId, nodeToReuseId);
-                        nodeStream = TryConnectToProcess(nodeToReuseId, 0 /* poll, don't wait for connections */, nodeLaunchData.Handshake, out result);
-                        MSBuildEventSource.Log.NodePipeConnectStop(nodeId, nodeToReuseId, succeeded: nodeStream != null);
+                        connection = NodeConnection.TryConnectToProcess(nodeToReuseId, 0 /* poll, don't wait for connections */, nodeLaunchData.Handshake);
+                        MSBuildEventSource.Log.NodePipeConnectStop(nodeId, nodeToReuseId, succeeded: connection is NodeConnectionResult.Connected);
                     }
                     catch (Exception ex) when (!ExceptionHandling.IsCriticalException(ex))
                     {
@@ -423,7 +448,7 @@ namespace Microsoft.Build.BackEnd
                         continue;
                     }
 
-                    if (nodeStream != null)
+                    if (connection is NodeConnectionResult.Connected connected)
                     {
                         // Connection successful, use this node.
                         CommunicationsUtilities.Trace($"Successfully connected to existing node {nodeId} which is PID {nodeToReuseId}");
@@ -433,7 +458,7 @@ namespace Microsoft.Build.BackEnd
                             BuildEventContext = new BuildEventContext(nodeId, BuildEventContext.InvalidTargetId, BuildEventContext.InvalidProjectContextId, BuildEventContext.InvalidTaskId)
                         });
 
-                        CreateNodeContext(nodeId, nodeToReuse, nodeStream, result.NegotiatedPacketVersion);
+                        CreateNodeContext(nodeId, nodeToReuse, connected);
                         MSBuildEventSource.Log.NodeConnectStop(nodeId, nodeToReuseId, isReused: true);
                         return true;
                     }
@@ -473,7 +498,7 @@ namespace Microsoft.Build.BackEnd
 #endif
                     // Create the node process
                     INodeLauncher nodeLauncher = (INodeLauncher)_componentHost.GetComponent(BuildComponentType.NodeLauncher);
-                    NodeLaunchData launchData = new(msbuildLocation, commandLineArgs, nodeLaunchData.Handshake, nodeLaunchData.EnvironmentOverrides);
+                    NodeLaunchData launchData = new(msbuildLocation, commandLineArgs, nodeLaunchData.EnvironmentOverrides);
                     MSBuildEventSource.Log.NodeLaunchStart(nodeId);
                     Process msbuildProcess = nodeLauncher.Start(launchData, nodeId);
                     MSBuildEventSource.Log.NodeLaunchStop(nodeId, msbuildProcess.Id);
@@ -486,20 +511,20 @@ namespace Microsoft.Build.BackEnd
 
                     // Now try to connect to it.
                     MSBuildEventSource.Log.NodePipeConnectStart(nodeId, msbuildProcess.Id);
-                    Stream nodeStream = TryConnectToProcess(msbuildProcess.Id, TimeoutForNewNodeCreation, nodeLaunchData.Handshake, out HandshakeResult result);
-                    MSBuildEventSource.Log.NodePipeConnectStop(nodeId, msbuildProcess.Id, succeeded: nodeStream != null);
-                    if (nodeStream != null)
+                    NodeConnectionResult connection = NodeConnection.TryConnectToProcess(msbuildProcess.Id, TimeoutForNewNodeCreation, nodeLaunchData.Handshake);
+                    MSBuildEventSource.Log.NodePipeConnectStop(nodeId, msbuildProcess.Id, succeeded: connection is NodeConnectionResult.Connected);
+                    if (connection is NodeConnectionResult.Connected connected)
                     {
                         // Connection successful, use this node.
                         CommunicationsUtilities.Trace($"Successfully connected to created node {nodeId} which is PID {msbuildProcess.Id}");
 
-                        CreateNodeContext(nodeId, msbuildProcess, nodeStream, result.NegotiatedPacketVersion);
+                        CreateNodeContext(nodeId, msbuildProcess, connected);
                         MSBuildEventSource.Log.NodeConnectStop(nodeId, msbuildProcess.Id, isReused: false);
                         return true;
                     }
 
                     string pipeName = NamedPipeUtil.GetPlatformSpecificPipeName(msbuildProcess.Id);
-                    string errorMessage = result.ErrorMessage?.TrimEnd();
+                    string errorMessage = connection is NodeConnectionResult.Failed failed ? failed.ErrorMessage.TrimEnd() : null;
                     if (msbuildProcess.HasExited)
                     {
                         int? exitCode = null;
@@ -531,25 +556,34 @@ namespace Microsoft.Build.BackEnd
                 return false;
             }
 
-            void CreateNodeContext(int nodeId, Process nodeToReuse, Stream nodeStream, byte negotiatedVersion)
+            void CreateNodeContext(int nodeId, Process nodeToReuse, NodeConnectionResult.Connected connection)
             {
-                HandshakeOptions handshakeOptions = nodeLaunchData.Handshake.HandshakeOptions;
-                NodeContext nodeContext = new(nodeId, nodeToReuse, nodeStream, factory, terminateNode, negotiatedVersion, handshakeOptions, DoesConnectionPersistAcrossBuilds(handshakeOptions, negotiatedVersion));
+                NodeContext<THandshake> nodeContext = new(
+                    nodeId,
+                    nodeToReuse,
+                    connection,
+                    factory,
+                    terminateNode,
+                    nodeLaunchData.Handshake,
+                    DoesConnectionPersistAcrossBuilds(nodeLaunchData.Handshake, connection.NegotiatedPacketVersion));
                 nodeContexts.Enqueue(nodeContext);
                 createNode(nodeContext);
             }
         }
 
         /// <summary>
-        /// Whether a node launched with these handshake options stays connected to this process after
+        /// Whether a node launched with this handshake stays connected to this process after
         /// one of its builds completes, so that this process can use it again for the next one. Such
         /// a node resets in place rather than disconnecting, and more packets follow on its
         /// connection afterwards.
         /// False by default: a node disconnects at the end of a build and, if reusable, waits on its
         /// pipe for some other process to claim it.
         /// </summary>
-        protected virtual bool DoesConnectionPersistAcrossBuilds(HandshakeOptions handshakeOptions, byte negotiatedVersion) => false;
+        protected virtual bool DoesConnectionPersistAcrossBuilds(THandshake handshake, byte negotiatedVersion) => false;
+    }
 
+    internal abstract partial class NodeProviderOutOfProcBase
+    {
         /// <summary>
         /// Finds processes that could be reusable MSBuild nodes.
         /// </summary>
@@ -559,7 +593,7 @@ namespace Microsoft.Build.BackEnd
         /// Item 1 is a descriptive name of the processes being searched for.
         /// Item 2 is the list of matching processes, sorted by ID.
         /// </returns>
-        private (string expectedProcessName, IList<Process> nodeProcesses) GetPossibleRunningNodes(
+        private protected (string expectedProcessName, IList<Process> nodeProcesses) GetPossibleRunningNodes(
             string msbuildLocation = null,
             NodeMode? expectedNodeMode = null)
         {
@@ -602,7 +636,7 @@ namespace Microsoft.Build.BackEnd
         /// On the reuse path (<paramref name="msbuildLocation"/> non-null) returns the single name
         /// that location would produce. On the shutdown path (<paramref name="msbuildLocation"/> null)
         /// derives the name from <paramref name="configuredNodeExeLocation"/> or the current MSBuild
-        /// path — mirroring <see cref="GetNodes"/> — and adds the alternate host as a defensive
+        /// path — mirroring <see cref="NodeProviderOutOfProcBase{THandshake}.GetNodes"/> — and adds the alternate host as a defensive
         /// fallback for idle nodes started by an earlier build under a different host kind.
         /// <paramref name="configuredNodeExeLocation"/> is a parameter (rather than instance state)
         /// so the resolver can be unit-tested in isolation.
@@ -650,7 +684,7 @@ namespace Microsoft.Build.BackEnd
         /// When the current process is <c>dotnet</c> and <paramref name="msbuildLocation"/> points
         /// at the MSBuild AppHost, returns the sibling <c>MSBuild.dll</c> (so workers launch via
         /// <c>dotnet MSBuild.dll</c> instead of the AppHost). Otherwise returns the input
-        /// unchanged. Shared by <see cref="GetNodes"/> and <see cref="ResolveProcessNamesToSearch"/>.
+        /// unchanged. Shared by <see cref="NodeProviderOutOfProcBase{THandshake}.GetNodes"/> and <see cref="ResolveProcessNamesToSearch"/>.
         /// </summary>
         /// <remarks>
         /// This is a point-in-time workaround, not a permanent design choice. The AppHost was
@@ -660,7 +694,7 @@ namespace Microsoft.Build.BackEnd
         /// remap (along with its callers) should be removed. Tracked by
         /// https://github.com/dotnet/msbuild/issues/13464.
         /// </remarks>
-        private static string RemapAppHostToManagedDllIfHostedByDotnet(string msbuildLocation)
+        private protected static string RemapAppHostToManagedDllIfHostedByDotnet(string msbuildLocation)
         {
             if (string.IsNullOrEmpty(msbuildLocation)
                 || !Path.GetFileName(msbuildLocation).Equals(Constants.MSBuildExecutableName, StringComparison.OrdinalIgnoreCase)
@@ -730,14 +764,19 @@ namespace Microsoft.Build.BackEnd
         }
 
         /// <summary>
-        /// Generate a string from task host context and the remote process to be used as key to lookup processes we have already
-        /// attempted to connect to or are already connected to
+        /// Generate a string from the handshake and the remote process to be used as key to lookup processes we have already
+        /// attempted to connect to or are already connected to.
         /// </summary>
-        private string GetProcessesToIgnoreKey(Handshake hostHandshake, int nodeProcessId) =>
+        /// <remarks>
+        /// The key includes the handshake's identity, so a process rejected for one handshake can still be probed for
+        /// another. A process that refuses an x64 task-host handshake can still serve a later x86 request.
+        /// </remarks>
+        internal static string GetProcessesToIgnoreKey<THandshake>(THandshake hostHandshake, int nodeProcessId)
+            where THandshake : INodeHandshake =>
 #if NET
-            string.Create(CultureInfo.InvariantCulture, $"{hostHandshake}|{nodeProcessId}");
+            string.Create(CultureInfo.InvariantCulture, $"{hostHandshake.GetKey()}|{nodeProcessId}");
 #else
-            $"{hostHandshake}|{nodeProcessId.ToString(CultureInfo.InvariantCulture)}";
+            $"{hostHandshake.GetKey()}|{nodeProcessId.ToString(CultureInfo.InvariantCulture)}";
 #endif
 
         /// <summary>
@@ -897,7 +936,7 @@ namespace Microsoft.Build.BackEnd
 #if !FEATURE_PIPEOPTIONS_CURRENTUSERONLY
         // This code needs to be in a separate method so that we don't try (and fail) to load the Windows-only APIs when JIT-ing the code
         //  on non-Windows operating systems
-        private static void ValidateRemotePipeSecurityOnWindows(NamedPipeClientStream nodeStream)
+        internal static void ValidateRemotePipeSecurityOnWindows(NamedPipeClientStream nodeStream)
         {
             SecurityIdentifier identifier = s_currentWindowsIdentity.Owner;
             PipeSecurity remoteSecurity = nodeStream.GetAccessControl();
@@ -909,129 +948,15 @@ namespace Microsoft.Build.BackEnd
             }
         }
 #endif
+    }
 
-        /// <summary>
-        /// Gets the time to wait for a new node from MSBUILDNODECREATIONTIMEOUT, in milliseconds. Raising it helps
-        /// when nodes start slowly, e.g. when the build runs at a lower priority on a busy machine. Values that are
-        /// not positive are ignored: 0 would fail every launch, -1 would wait forever for a node that crashed at
-        /// startup, and other negative values are not valid timeouts.
-        /// </summary>
-        private static int GetTimeoutForNewNodeCreationFromEnvironment()
-        {
-            int timeout = EnvironmentUtilities.GetValueAsInt32OrDefault("MSBUILDNODECREATIONTIMEOUT", DefaultTimeoutForNewNodeCreation);
-            return timeout > 0 ? timeout : DefaultTimeoutForNewNodeCreation;
-        }
-
-        /// <summary>
-        /// Attempts to connect to the specified process.
-        /// </summary>
-        private Stream TryConnectToProcess(int nodeProcessId, int timeout, Handshake handshake, out HandshakeResult result)
-        {
-            // Try and connect to the process.
-            string pipeName = NamedPipeUtil.GetPlatformSpecificPipeName(nodeProcessId);
-
-#pragma warning disable SA1111, SA1009 // Closing parenthesis should be on line of last parameter
-            NamedPipeClientStream nodeStream = new NamedPipeClientStream(
-                serverName: ".",
-                pipeName,
-                PipeDirection.InOut,
-                PipeOptions.Asynchronous
-#if FEATURE_PIPEOPTIONS_CURRENTUSERONLY
-                | PipeOptions.CurrentUserOnly
-#endif
-            );
-#pragma warning restore SA1111, SA1009 // Closing parenthesis should be on line of last parameter
-            CommunicationsUtilities.Trace($"Attempting connect to PID {nodeProcessId} with pipe {pipeName} with timeout {timeout} ms");
-
-            try
-            {
-                if (TryConnectToPipeStream(nodeStream, pipeName, handshake, timeout, out result))
-                {
-                    return nodeStream;
-                }
-                else
-                {
-                    CommunicationsUtilities.Trace($"Failed to connect to pipe {pipeName}. {result.ErrorMessage.TrimEnd()}");
-                    nodeStream?.Dispose();
-                    return null;
-                }
-            }
-            catch (Exception e) when (!ExceptionHandling.IsCriticalException(e))
-            {
-                // Can be:
-                // UnauthorizedAccessException -- Couldn't connect, might not be a node.
-                // IOException -- Couldn't connect, already in use.
-                // TimeoutException -- Couldn't connect, might not be a node.
-                // InvalidOperationException – Couldn’t connect, probably a different build
-                CommunicationsUtilities.Trace($"Failed to connect to pipe {pipeName}. {e.Message.TrimEnd()}");
-
-                // If we don't close any stream, we might hang up the child
-                nodeStream?.Dispose();
-
-                result = HandshakeResult.Failure(HandshakeStatus.Undefined, e.Message);
-            }
-
-            return null;
-        }
-
-        /// <summary>
-        /// Connect to named pipe stream and ensure validate handshake and security.
-        /// </summary>
-        /// <remarks>
-        /// Reused by MSBuild server client <see cref="Microsoft.Build.Server.MSBuildClient"/>.
-        /// </remarks>
-        internal static bool TryConnectToPipeStream(NamedPipeClientStream nodeStream, string pipeName, Handshake handshake, int timeout, out HandshakeResult result)
-        {
-            nodeStream.Connect(timeout);
-
-#if !FEATURE_PIPEOPTIONS_CURRENTUSERONLY
-            if (NativeMethodsShared.IsWindows)
-            {
-                // Verify that the owner of the pipe is us.  This prevents a security hole where a remote node has
-                // been faked up with ACLs that would let us attach to it.  It could then issue fake build requests back to
-                // us, potentially causing us to execute builds that do harmful or unexpected things.  The pipe owner can
-                // only be set to the user's own SID by a normal, unprivileged process.  The conditions where a faked up
-                // remote node could set the owner to something else would also let it change owners on other objects, so
-                // this would be a security flaw upstream of us.
-                ValidateRemotePipeSecurityOnWindows(nodeStream);
-            }
-#endif
-
-            HandshakeComponents handshakeComponents = handshake.RetrieveHandshakeComponents();
-            foreach (var component in handshakeComponents.EnumerateComponents())
-            {
-                CommunicationsUtilities.Trace($"Writing handshake part {component.Key} ({component.Value}) to pipe {pipeName}");
-                nodeStream.WriteIntForHandshake(component.Value);
-            }
-
-            // This indicates that we have finished all the parts of our handshake; hopefully the endpoint has as well.
-            nodeStream.WriteEndOfHandshakeSignal();
-
-            CommunicationsUtilities.Trace($"Reading handshake from pipe {pipeName}");
-
-            if (nodeStream.TryReadEndOfHandshakeSignal(
-                true,
-#if NETCOREAPP2_1_OR_GREATER
-                timeout,
-#endif
-                out HandshakeResult innerResult))
-            {
-                // We got a connection.
-                CommunicationsUtilities.Trace($"Successfully connected to pipe {pipeName}...!");
-                result = HandshakeResult.Success(0, innerResult.NegotiatedPacketVersion);
-                return true;
-            }
-            else
-            {
-                result = innerResult;
-                return false;
-            }
-        }
-
+    internal abstract partial class NodeProviderOutOfProcBase
+    {
         /// <summary>
         /// Class which wraps up the communications infrastructure for a given node.
         /// </summary>
-        internal sealed class NodeContext
+        internal sealed class NodeContext<THandshake>
+            where THandshake : ILaunchableNodeHandshake
         {
             private enum ExitPacketState
             {
@@ -1073,9 +998,9 @@ namespace Microsoft.Build.BackEnd
             private readonly byte[] _headerByte;
 
             /// <summary>
-            /// Handshake options used to connect to the node.
+            /// Handshake used to connect to the node.
             /// </summary>
-            private HandshakeOptions _handshakeOptions;
+            private readonly THandshake _handshake;
 
             /// <summary>
             /// A buffer typically big enough to handle a packet body.
@@ -1167,13 +1092,13 @@ namespace Microsoft.Build.BackEnd
             public NodeContext(
                 int nodeId,
                 Process process,
-                Stream nodePipe,
+                NodeConnectionResult.Connected connection,
                 INodePacketFactory factory,
                 NodeContextTerminateDelegate terminateDelegate,
-                byte negotiatedVersion,
-                HandshakeOptions handshakeOptions = HandshakeOptions.None,
+                THandshake handshake,
                 bool connectionPersistsAcrossBuilds = false)
             {
+                Stream nodePipe = connection.Stream;
                 _nodeId = nodeId;
                 _connectionPersistsAcrossBuilds = connectionPersistsAcrossBuilds;
                 _process = process;
@@ -1190,8 +1115,8 @@ namespace Microsoft.Build.BackEnd
                 _readTranslator = BinaryTranslator.GetReadTranslator(_readBufferMemoryStream, InterningBinaryReader.CreateSharedBuffer());
                 _writeTranslator = BinaryTranslator.GetWriteTranslator(_writeBufferMemoryStream);
                 _terminateDelegate = terminateDelegate;
-                _handshakeOptions = handshakeOptions;
-                _negotiatedPacketVersion = negotiatedVersion;
+                _handshake = handshake;
+                _negotiatedPacketVersion = connection.NegotiatedPacketVersion;
 #if FEATURE_APM
                 _headerReadCompleteCallback = HeaderReadComplete;
                 _bodyReadCompleteCallback = BodyReadComplete;
@@ -1229,6 +1154,8 @@ namespace Microsoft.Build.BackEnd
             public bool ConnectionPersistsAcrossBuilds => _connectionPersistsAcrossBuilds;
 
             internal byte NegotiatedPacketVersion => _negotiatedPacketVersion;
+
+            internal THandshake Handshake => _handshake;
 
             internal bool WaitForSendCompletion(int millisecondsTimeout) => _drainPacketQueueThread.Join(millisecondsTimeout);
 
@@ -1428,7 +1355,7 @@ namespace Microsoft.Build.BackEnd
 
             private void DrainPacketQueueCore(object state)
             {
-                NodeContext context = (NodeContext)state;
+                NodeContext<THandshake> context = (NodeContext<THandshake>)state;
                 MemoryStream writeStream = context._writeBufferMemoryStream;
                 Stream serverToClientStream = context._pipeStream;
 
@@ -1452,7 +1379,7 @@ namespace Microsoft.Build.BackEnd
 
                             // Write packet type with extended header.
                             // On the receiving side we will check if the extended header is present before making an attempt to read the packet version.
-                            bool extendedHeaderCreated = NodePacketTypeExtensions.TryCreateExtendedHeaderType(_handshakeOptions, packetType, out byte rawPacketType, _negotiatedPacketVersion);
+                            bool extendedHeaderCreated = NodePacketTypeExtensions.TryCreateExtendedHeaderType(_handshake, packetType, out byte rawPacketType, _negotiatedPacketVersion);
                             writeStream.WriteByte(rawPacketType);
 
                             // Pad for the packet length
@@ -1464,11 +1391,9 @@ namespace Microsoft.Build.BackEnd
                                 NodePacketTypeExtensions.WriteVersion(writeStream, context._negotiatedPacketVersion);
                                 writeTranslator.NegotiatedPacketVersion = context._negotiatedPacketVersion;
                             }
-                            else if (!Handshake.IsHandshakeOptionEnabled(_handshakeOptions, HandshakeOptions.CLR2))
+                            else if (NodePacketTypeExtensions.GetPacketVersionWithoutExtendedHeader(_handshake) is byte packetVersion)
                             {
-                                // CLR4 task hosts: set version to 0 to enable version-dependent fields.
-                                // CLR2 task hosts: leave as null (default) to skip version-dependent fields.
-                                writeTranslator.NegotiatedPacketVersion = 0;
+                                writeTranslator.NegotiatedPacketVersion = packetVersion;
                             }
 
                             // When the negotiated wire format supports it, send the (invariant) build process
