@@ -53,16 +53,15 @@ namespace Microsoft.Build.Evaluation
             }
         }
 
-        internal override bool TryVersionEvaluate(ConditionEvaluator.IConditionEvaluationState state, out Version result)
+        internal override bool TryVersionEvaluate(ConditionEvaluator.IConditionEvaluationState state, out ConditionVersion result)
         {
             if (ShouldBeTreatedAsVisualStudioVersion(state))
             {
-                result = Version.Parse(MSBuildConstants.CurrentVisualStudioVersion);
-                return true;
+                return ConditionVersion.TryParse(MSBuildConstants.CurrentVisualStudioVersion, out result);
             }
             else
             {
-                return Version.TryParse(GetExpandedValue(state), out result);
+                return ConditionVersion.TryParse(GetExpandedValue(state), out result);
             }
         }
 

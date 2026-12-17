@@ -1,7 +1,6 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System;
 using System.Diagnostics;
 using Microsoft.Build.Internal;
 
@@ -46,8 +45,8 @@ internal sealed class RelationalExpressionNode : OperatorExpressionNode
             return Compare(leftNum, rightNum);
         }
 
-        Version leftVersion;
-        Version rightVersion;
+        ConditionVersion leftVersion;
+        ConditionVersion rightVersion;
 
         // At least one operand must be a version. Validate the non-numeric operand first,
         // so a failure does not trigger an unnecessary version parse of the other operand.
@@ -113,7 +112,7 @@ internal sealed class RelationalExpressionNode : OperatorExpressionNode
     /// <returns>
     ///  The result of the relational comparison.
     /// </returns>
-    private bool Compare(Version left, Version right)
+    private bool Compare(ConditionVersion left, ConditionVersion right)
         => _operatorKind switch
         {
             TokenKind.LessThan => left < right,
@@ -131,11 +130,11 @@ internal sealed class RelationalExpressionNode : OperatorExpressionNode
     ///  The result of the relational comparison.
     /// </returns>
     /// <remarks>
-    ///  If <paramref name="right"/> equals the version's <see cref="Version.Major"/> component,
+    ///  If <paramref name="right"/> equals the version's <see cref="ConditionVersion.Major"/> component,
     ///  the version is treated as greater than the number.
     ///  For example, <c>8.0.0 &gt; 8</c> evaluates to <see langword="true"/>.
     /// </remarks>
-    private bool CompareMixed(Version left, double right)
+    private bool CompareMixed(ConditionVersion left, double right)
         => _operatorKind is TokenKind.LessThan or TokenKind.LessThanOrEqualTo
             ? left.Major < right
             : left.Major >= right;
@@ -149,11 +148,11 @@ internal sealed class RelationalExpressionNode : OperatorExpressionNode
     ///  The result of the relational comparison.
     /// </returns>
     /// <remarks>
-    ///  If <paramref name="left"/> equals the version's <see cref="Version.Major"/> component,
+    ///  If <paramref name="left"/> equals the version's <see cref="ConditionVersion.Major"/> component,
     ///  the number is treated as less than the version.
     ///  For example, <c>8 &lt; 8.0.0</c> evaluates to <see langword="true"/>.
     /// </remarks>
-    private bool CompareMixed(double left, Version right)
+    private bool CompareMixed(double left, ConditionVersion right)
         => _operatorKind is TokenKind.LessThan or TokenKind.LessThanOrEqualTo
             ? left <= right.Major
             : left > right.Major;

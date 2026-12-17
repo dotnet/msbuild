@@ -460,6 +460,7 @@
     <Compile Include="Evaluation\Conditionals\AndExpressionNode.cs" />
     <Compile Include="Evaluation\Conditionals\CachedCondition.cs" />
     <Compile Include="Evaluation\Conditionals\CharacterUtilities.cs" />
+    <Compile Include="Evaluation\Conditionals\ConditionVersion.cs" />
     <Compile Include="Evaluation\Conditionals\EqualExpressionNode.cs" />
     <Compile Include="Evaluation\Conditionals\FunctionCallExpressionNode.cs" />
     <Compile Include="Evaluation\Conditionals\GenericExpressionNode.cs" />

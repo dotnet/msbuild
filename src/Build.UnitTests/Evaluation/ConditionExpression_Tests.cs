@@ -277,6 +277,8 @@ public class ConditionExpression_Tests(ITestOutputHelper output)
         ("01.02.03>=1.2.3", true),
         ("2147483647.0.0>2147483646.9.9", true),
         ("' 1.2.3 ' < '1.2.4'", true),
+        ("' +01 . +2 . -0 ' < '1.2.0.0'", true),
+        ("'1%00.2%00.3%00' < '1.2.4'", true),
         ("'1.2.3' < '1.2.3.0'", true),
         ("'8.0.0' >= '8'", true),
         ("$(f)<1.9.6", true),
