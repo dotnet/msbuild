@@ -1218,7 +1218,7 @@ internal partial class Expander<P, I>
             {
                 // When lookup maps a subtype to an allowed base type (for example, MatchSparse -> Match),
                 // keep the runtime type if the receiver restriction is not active. Skip the switch checks
-                // when the type is unchanged, since the escape hatch can read an environment variable.
+                // when the type is unchanged.
                 if (lookupType != runtimeType
                     && ((!FeatureSwitches.RestrictPropertyFunctionReceivers && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
                         || FeatureSwitches.EnableAllPropertyFunctions))
