@@ -79,6 +79,17 @@ namespace Microsoft.Build.Execution
         private readonly ConcurrentDictionary<string, ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord>> _cachedTaskRecordsWithFuzzyMatch = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
+        /// Exact match cache for -mt or forced out-of-proc task factory lookups.
+        /// These lookups reject or skip custom task factories, so they cannot share results with other lookups.
+        /// </summary>
+        private ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> _cachedTaskRecordsWithExactMatchForCustomFactoryRestrictions;
+
+        /// <summary>
+        /// Fuzzy match cache for -mt or forced out-of-proc task factory lookups.
+        /// </summary>
+        private ConcurrentDictionary<string, ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord>> _cachedTaskRecordsWithFuzzyMatchForCustomFactoryRestrictions;
+
+        /// <summary>
         /// Cache of task declarations i.e. the &lt;UsingTask&gt; tags fed to this registry,
         /// keyed by the task name declared.
         /// Task name may be qualified or not.
@@ -324,6 +335,10 @@ namespace Microsoft.Build.Execution
             RegisteredTaskRecord taskRecord = null;
             retrievedFromCache = false;
             RegisteredTaskIdentity taskIdentity = new(taskName, taskIdentityParameters);
+            GetTaskRecordCaches(
+                isMultiThreadedBuild,
+                out ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> exactMatchCache,
+                out ConcurrentDictionary<string, ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord>> fuzzyMatchCache);
 
             // Project-level override tasks are keyed by task name (unqualified).
             // Because Foo.Bar and Baz.Bar are both valid, they are stored
@@ -354,7 +369,7 @@ namespace Microsoft.Build.Execution
             {
                 if (exactMatchRequired)
                 {
-                    if (_cachedTaskRecordsWithExactMatch.TryGetValue(taskIdentity, out taskRecord))
+                    if (exactMatchCache.TryGetValue(taskIdentity, out taskRecord))
                     {
                         retrievedFromCache = true;
                         return taskRecord;
@@ -362,7 +377,7 @@ namespace Microsoft.Build.Execution
                 }
                 else
                 {
-                    if (_cachedTaskRecordsWithFuzzyMatch.TryGetValue(taskIdentity.Name, out ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> taskRecords))
+                    if (fuzzyMatchCache.TryGetValue(taskIdentity.Name, out ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> taskRecords))
                     {
                         // if we've looked up this exact one before, just grab it and return
                         if (taskRecords.TryGetValue(taskIdentity, out taskRecord))
@@ -411,7 +426,7 @@ namespace Microsoft.Build.Execution
             // Cache the result, even if it is null.  We should never again do the work we just did, for this task name.
             if (exactMatchRequired)
             {
-                _cachedTaskRecordsWithExactMatch[taskIdentity] = taskRecord;
+                exactMatchCache[taskIdentity] = taskRecord;
             }
             else
             {
@@ -430,14 +445,39 @@ namespace Microsoft.Build.Execution
                 // 4. Look up Foo | * (should get the Foo | * under Foo | bar, but depending on what the dictionary looks up
                 //    first, might get Foo | baz, which also matches, instead)
                 ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> taskRecords
-                    = _cachedTaskRecordsWithFuzzyMatch.GetOrAdd(taskIdentity.Name,
+                    = fuzzyMatchCache.GetOrAdd(taskIdentity.Name,
                         _ => new(RegisteredTaskIdentity.RegisteredTaskIdentityComparer.Exact));
 
                 taskRecords[taskIdentity] = taskRecord;
-                _cachedTaskRecordsWithFuzzyMatch[taskIdentity.Name] = taskRecords;
+                fuzzyMatchCache[taskIdentity.Name] = taskRecords;
             }
 
             return taskRecord;
+        }
+
+        /// <summary>
+        /// Selects registry-level lookup caches. Lookups that apply -mt custom task factory restrictions use separate caches,
+        /// so a result found without the restrictions cannot hide a custom factory that must fail with MSB4291, and the reverse.
+        /// </summary>
+        private void GetTaskRecordCaches(
+            bool isMultiThreadedBuild,
+            out ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord> exactMatchCache,
+            out ConcurrentDictionary<string, ConcurrentDictionary<RegisteredTaskIdentity, RegisteredTaskRecord>> fuzzyMatchCache)
+        {
+            if (isMultiThreadedBuild || Traits.Instance.ForceTaskFactoryOutOfProc)
+            {
+                exactMatchCache = LazyInitializer.EnsureInitialized(
+                    ref _cachedTaskRecordsWithExactMatchForCustomFactoryRestrictions,
+                    static () => new(RegisteredTaskIdentity.RegisteredTaskIdentityComparer.Exact));
+                fuzzyMatchCache = LazyInitializer.EnsureInitialized(
+                    ref _cachedTaskRecordsWithFuzzyMatchForCustomFactoryRestrictions,
+                    static () => new(StringComparer.OrdinalIgnoreCase));
+            }
+            else
+            {
+                exactMatchCache = _cachedTaskRecordsWithExactMatch;
+                fuzzyMatchCache = _cachedTaskRecordsWithFuzzyMatch;
+            }
         }
 
         /// <summary>
@@ -854,6 +894,11 @@ namespace Microsoft.Build.Execution
             private TaskFactoryWrapper _taskFactoryWrapperInstance;
 
             /// <summary>
+            /// The loaded custom task factory type. It is kept when Initialize() fails, so that cached lookups apply the same -mt check as new lookups.
+            /// </summary>
+            private Type _customTaskFactoryType;
+
+            /// <summary>
             /// Cache of task names which can be created by the factory.
             /// When ever a taskName is checked against the factory we cache the result so we do not have to
             /// make possibly expensive calls over and over again. We intentionally do not use a ConcurrentDictionary here
@@ -1088,6 +1133,17 @@ namespace Microsoft.Build.Execution
                     }
                 }
 
+                // In -mt mode, apply the same custom factory policy to new and cached lookups:
+                // a qualified task name skips the factory, and the exact registered name fails with MSB4291 if the factory is unsupported.
+                bool checkCustomFactory = (isMultiThreadedBuild || Traits.Instance.ForceTaskFactoryOutOfProc) &&
+                    !String.Equals(TaskFactoryAttributeName, AssemblyTaskFactory, StringComparison.OrdinalIgnoreCase) &&
+                    !String.Equals(TaskFactoryAttributeName, TaskHostFactory, StringComparison.OrdinalIgnoreCase);
+
+                if (checkCustomFactory && !String.Equals(taskName, RegisteredName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
                 RegisteredTaskIdentity taskIdentity = new RegisteredTaskIdentity(taskName, taskIdentityParameters);
 
                 // See if the task name as already been checked against the factory, return the value if it has
@@ -1101,22 +1157,14 @@ namespace Microsoft.Build.Execution
 
                 if (foundInCache)
                 {
-                    if (creatableByFactory != null &&
-                        !TaskFactoryWrapper.IsSupportedInMultiThreadedMode(_taskFactoryWrapperInstance?.TaskFactory?.GetType()))
+                    // A cached negative result can come from a non -mt build where Initialize() returned false.
+                    if (checkCustomFactory && _customTaskFactoryType is not null &&
+                        !TaskFactoryWrapper.IsSupportedInMultiThreadedMode(_customTaskFactoryType))
                     {
                         ThrowIfUnsupportedCustomTaskFactory(elementLocation, isMultiThreadedBuild);
                     }
 
                     return creatableByFactory != null;
-                }
-
-                // Skip a custom factory registered under a short name before initializing it for a qualified task name.
-                if ((isMultiThreadedBuild || Traits.Instance.ForceTaskFactoryOutOfProc) &&
-                    !String.Equals(TaskFactoryAttributeName, AssemblyTaskFactory, StringComparison.OrdinalIgnoreCase) &&
-                    !String.Equals(TaskFactoryAttributeName, TaskHostFactory, StringComparison.OrdinalIgnoreCase) &&
-                    !String.Equals(taskName, RegisteredName, StringComparison.OrdinalIgnoreCase))
-                {
-                    return false;
                 }
 
                 bool haveTaskFactory = GetTaskFactory(targetLoggingContext, elementLocation, taskProjectFile, isMultiThreadedBuild);
@@ -1318,6 +1366,8 @@ namespace Microsoft.Build.Execution
                             {
                                 ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "TaskFactoryLoadFailure", TaskFactoryAttributeName, taskFactoryLoadInfo.AssemblyLocation, e.Message);
                             }
+
+                            _customTaskFactoryType = loadedType.Type;
 
                             // Reject unsupported custom task factories before constructing the factory or invoking Initialize().
                             if (!TaskFactoryWrapper.IsSupportedInMultiThreadedMode(loadedType.Type))

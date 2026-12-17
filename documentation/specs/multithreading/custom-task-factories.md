@@ -2,6 +2,8 @@
 
 Custom `ITaskFactory` (including `ITaskFactory2` and `ITaskFactory3`) implementations are not supported in multithreaded (`-mt`) mode. When a build invokes a task registered with a custom `TaskFactory`, MSBuild fails with error `MSB4291` before instantiating or initializing the factory. This applies even if the task type produced by the factory is annotated with `[MSBuildMultiThreadableTask]`, because the factory itself runs in-process without a thread-safety or `TaskEnvironment` contract and without out-of-process TaskHost isolation.
 
+If a later `<UsingTask>` registers the same task name with a supported factory, MSBuild still reports `MSB4291` for the custom factory. It does not try the later registration, because that would require initializing the custom factory. A custom factory that is registered under a short name is skipped when the build invokes a fully qualified task name.
+
 ## Supported built-in task factories
 
 * **`AssemblyTaskFactory`** (default when `<UsingTask>` omits `TaskFactory`) and **`TaskHostFactory`** — supported; tasks run in-process if marked multithreadable, or out-of-process in TaskHost otherwise.

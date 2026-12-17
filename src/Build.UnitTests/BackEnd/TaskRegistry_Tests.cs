@@ -1525,6 +1525,39 @@ namespace Microsoft.Build.UnitTests.BackEnd
             TrackingCustomTaskFactoryBase.InitializeCalls.ShouldBe(0);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ExactNameCustomTaskFactoryWithAssemblyFallbackRejectedInMultiThreadedModeRegardlessOfCache(bool warmCacheWithoutMultiThreading)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", null);
+            TrackingCustomTaskFactoryBase.ResetCounters();
+
+            // The custom factory returns false from Initialize(), so a lookup without -mt falls back to the assembly task.
+            string assemblyLocation = typeof(FallbackAssemblyTestTask).Assembly.Location;
+            ProjectRootElement project = ProjectRootElement.Create();
+            ProjectUsingTaskElement customFactory = project.AddUsingTask(nameof(FallbackAssemblyTestTask), assemblyLocation, null);
+            customFactory.TaskFactory = typeof(FailingInitializeTaskFactory).FullName;
+            ProjectUsingTaskElement assemblyTask = project.AddUsingTask(nameof(FallbackAssemblyTestTask), assemblyLocation, null);
+            TaskRegistry registry = CreateTaskRegistryAndRegisterTasks([customFactory, assemblyTask]);
+
+            var targetContext = new TargetLoggingContext(_loggingService, new BuildEventContext(1, 1, BuildEventContext.InvalidProjectContextId, 1));
+            ElementLocation location = ElementLocation.Create("none", 1, 2);
+
+            if (warmCacheWithoutMultiThreading)
+            {
+                TaskFactoryWrapper wrapper = registry.GetRegisteredTask(nameof(FallbackAssemblyTestTask), "none", TaskHostParameters.Empty, exactMatchRequired: true, targetContext, location, isMultiThreadedBuild: false);
+                wrapper.ShouldNotBeNull();
+                wrapper.TaskFactory.ShouldBeOfType<Microsoft.Build.BackEnd.AssemblyTaskFactory>();
+                TrackingCustomTaskFactoryBase.InitializeCalls.ShouldBe(1);
+            }
+
+            InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(() =>
+                registry.GetRegisteredTask(nameof(FallbackAssemblyTestTask), "none", TaskHostParameters.Empty, exactMatchRequired: true, targetContext, location, isMultiThreadedBuild: true));
+            exception.ErrorCode.ShouldBe("MSB4291");
+        }
+
         private TaskRegistry CreateCustomFactoryRegistry(string taskName, Type factoryType)
         {
             ProjectRootElement project = ProjectRootElement.Create();
