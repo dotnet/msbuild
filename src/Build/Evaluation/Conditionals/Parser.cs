@@ -241,10 +241,7 @@ internal sealed class Parser
         // Pick the node for the current token, or null if it isn't a comparison operator.
         OperatorExpressionNode? node = _scanner.CurrentToken.Kind switch
         {
-            TokenKind.LessThan => new LessThanExpressionNode(),
-            TokenKind.GreaterThan => new GreaterThanExpressionNode(),
-            TokenKind.LessThanOrEqualTo => new LessThanOrEqualExpressionNode(),
-            TokenKind.GreaterThanOrEqualTo => new GreaterThanOrEqualExpressionNode(),
+            var kind when kind.IsRelationalOperator() => new RelationalExpressionNode(kind),
             TokenKind.EqualTo => new EqualExpressionNode(),
             TokenKind.NotEqualTo => new NotEqualExpressionNode(),
             _ => null,
