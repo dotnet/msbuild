@@ -354,8 +354,10 @@ internal static class ConversionUtilities
                 {
                     parsed = (parsed * 10) + (c - '0');
                 }
-                else if (c == '.')
+                else if (c is '.' or '\0')
                 {
+                    // Delegate decimal points and NUL characters to double.TryParse, which ignores
+                    // trailing NULs while rejecting embedded NULs.
                     return TryParseDouble(value, out result);
                 }
                 else
