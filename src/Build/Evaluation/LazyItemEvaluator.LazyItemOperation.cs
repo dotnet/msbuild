@@ -28,11 +28,13 @@ namespace Microsoft.Build.Evaluation
             protected readonly EvaluatorData _evaluatorData;
             protected readonly Expander<P, I> _expander;
             protected readonly bool _conditionResult;
+            private readonly bool _hasGlobFragments;
 
             // This is used only when evaluating an expression, which instantiates
             //  the items and then removes them
             protected readonly IItemFactory<I, I> _itemFactory;
             internal ItemSpec<P, I> Spec => _itemSpec;
+            internal bool HasGlobFragments => _hasGlobFragments;
 
             protected LazyItemOperation(OperationBuilder builder, LazyItemEvaluator<P, I, M, D> lazyEvaluator)
             {
@@ -41,6 +43,15 @@ namespace Microsoft.Build.Evaluation
                 _itemSpec = builder.ItemSpec;
                 _referencedItemLists = builder.ReferencedItemLists.ToImmutable();
                 _conditionResult = builder.ConditionResult;
+
+                for (int i = 0; i < _itemSpec.Fragments.Count; i++)
+                {
+                    if (_itemSpec.Fragments[i] is GlobFragment)
+                    {
+                        _hasGlobFragments = true;
+                        break;
+                    }
+                }
 
                 _lazyEvaluator = lazyEvaluator;
 
