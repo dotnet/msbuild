@@ -609,7 +609,7 @@
       </trans-unit>
       <trans-unit id="IllFormedItemMetadataCloseParenthesisInCondition">
         <source>MSB4291: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the closing parenthesis?</source>
-        <target state="new">MSB4291: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the closing parenthesis?</target>
+        <target state="translated">MSB4291: È previsto un riferimento ai metadati dell'elemento nella posizione {1} nella condizione "{0}". Si è omessa la parentesi di chiusura?</target>
         <note>{StrBegin="MSB4291: "}{0} is the condition expression; {1} is the error position.</note>
       </trans-unit>
       <trans-unit id="IllFormedItemMetadataOpenParenthesisInCondition">
@@ -619,7 +619,7 @@
       </trans-unit>
       <trans-unit id="IllFormedItemMetadataSpaceInCondition">
         <source>MSB4293: Unexpected space in an item metadata reference at position "{1}" of condition "{0}". Did you forget to remove a space?</source>
-        <target state="new">MSB4293: Unexpected space in an item metadata reference at position "{1}" of condition "{0}". Did you forget to remove a space?</target>
+        <target state="translated">MSB4293: Spazio imprevisto in un riferimento ai metadati dell'elemento alla posizione "{1}" della condizione "{0}". Si ha dimenticato di rimuovere uno spazio?</target>
         <note>{StrBegin="MSB4293: "}{0} is the condition expression; {1} is the error position.</note>
       </trans-unit>
       <trans-unit id="IllFormedPropertySpaceInCondition">
@@ -1314,7 +1314,7 @@ Errori: {3}</target>
       </trans-unit>
       <trans-unit id="UnquotedEscapeSequenceInCondition">
         <source>MSB4294: An escape sequence at position {1} in condition "{0}" is not allowed outside a quoted string. Enclose the value in single quotes.</source>
-        <target state="new">MSB4294: An escape sequence at position {1} in condition "{0}" is not allowed outside a quoted string. Enclose the value in single quotes.</target>
+        <target state="translated">MSB4294: Una sequenza di escape alla posizione {1} nella condizione "{0}" non è consentita al di fuori di una stringa tra virgolette. Racchiudere il valore tra virgolette singole.</target>
         <note>{StrBegin="MSB4294: "}{0} is the condition expression; {1} is the position of the escape sequence.</note>
       </trans-unit>
       <trans-unit id="UsingInputCaches">
