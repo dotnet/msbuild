@@ -1,6 +1,9 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System;
+using System.IO.Pipes;
+using System.Threading.Tasks;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
@@ -91,6 +94,41 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
                 options.HasFlag(HandshakeOptions.X64).ShouldBeFalse();
                 options.HasFlag(HandshakeOptions.Arm64).ShouldBeFalse();
             }
+        }
+
+        [Fact]
+        public async Task TryReadEndOfHandshakeSignal_WhenPipeClosesImmediately_ReturnsUnexpectedEndOfStream()
+        {
+            string pipeName = $"MSBuildTestHandshakeEof_{Guid.NewGuid():N}";
+            using NamedPipeServerStream server = new(
+                pipeName,
+                PipeDirection.InOut,
+                1,
+                PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous);
+
+            Task serverTask = Task.Run(() =>
+            {
+                server.WaitForConnection();
+                // Close immediately without writing a handshake response to simulate a child
+                // process exiting before replying (0-byte EOF).
+                server.Dispose();
+            });
+
+            using NamedPipeClientStream client = new(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            client.Connect(5000);
+
+            await serverTask;
+
+            bool succeeded = client.TryReadEndOfHandshakeSignal(
+                isProvider: true,
+#if NET
+                timeout: 5000,
+#endif
+                out HandshakeResult result);
+
+            succeeded.ShouldBeFalse();
+            result.Status.ShouldBe(HandshakeStatus.UnexpectedEndOfStream);
         }
     }
 }
