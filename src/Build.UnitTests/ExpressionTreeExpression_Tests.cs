@@ -70,15 +70,7 @@ namespace Microsoft.Build.UnitTests
             "123==0123",
             "123==0123.0",
             "123!=0123.01",
-            "1.2.3<=1.2.3.0",
             "12.23.34==12.23.34",
-            "0.8.0.0<8.0.0",
-            "1.1.2>1.0.1.2",
-            "8.1>8.0.16.23",
-            "8.0.0>=8",
-            "6<=6.0.0.1",
-            "7>6.8.2",
-            "4<5.9.9135.4",
             "3!=3.0.0",
             "1.2.3.4.5.6.7==1.2.3.4.5.6.7",
             "00==0",
@@ -217,10 +209,6 @@ namespace Microsoft.Build.UnitTests
             "'59264.59264' == '59264.59265'",
             "1.2.0==1.2",
             "$(f)!=$(f)",
-            "1.3.5.8>1.3.6.8",
-            "0.8.0.0>=1.0",
-            "8.0.0<=8.0",
-            "8.1.2<8",
             "1" + new String('0', 500) + "==2", /* too big for double, eval as string */
             "'1" + new String('0', 500) + "'=='2'", /* too big for double, eval as string */
             "'1" + new String('0', 500) + "'=='01" + new String('0', 500) + "'", /* too big for double, eval as string */
@@ -436,58 +424,28 @@ namespace Microsoft.Build.UnitTests
         }
 
         /// <summary>
-        /// A whole bunch of conditionals that should be true
-        /// (many coincidentally like existing QA tests) to give breadth coverage.
-        /// Please add more cases as they arise.
+        ///  Verifies that a variety of valid conditional expressions evaluate to <see langword="true"/>.
         /// </summary>
+        /// <param name="expression">The condition expression to evaluate.</param>
         [Theory]
         [MemberData(nameof(TrueTests))]
         public void EvaluateAVarietyOfTrueExpressions(string expression)
-        {
-            Parser p = new Parser();
-            ParsedCondition tree = p.Parse(expression, ParserOptions.AllowAll, ElementLocation.Empty);
-            ConditionEvaluator.ConditionEvaluationState<ProjectPropertyInstance, ProjectItemInstance> state =
-                new ConditionEvaluator.ConditionEvaluationState<ProjectPropertyInstance, ProjectItemInstance>(
-                    expression,
-                    _expander,
-                    ExpanderOptions.ExpandAll,
-                    null,
-                    Directory.GetCurrentDirectory(),
-                    ElementLocation.Empty,
-                    FileSystems.Default);
-
-            state.Evaluate(tree).ShouldBeTrue("expected true from '" + expression + "'");
-        }
+            => Evaluate(expression).ShouldBeTrue($"expected true from '{expression}'");
 
         /// <summary>
-        /// A whole bunch of conditionals that should be false
-        /// (many coincidentally like existing QA tests) to give breadth coverage.
-        /// Please add more cases as they arise.
+        ///  Verifies that a variety of valid conditional expressions evaluate to <see langword="false"/>.
         /// </summary>
+        /// <param name="expression">The condition expression to evaluate.</param>
         [Theory]
         [MemberData(nameof(FalseTests))]
         public void EvaluateAVarietyOfFalseExpressions(string expression)
-        {
-            Parser p = new Parser();
-            ParsedCondition tree = p.Parse(expression, ParserOptions.AllowAll, ElementLocation.Empty);
-            ConditionEvaluator.ConditionEvaluationState<ProjectPropertyInstance, ProjectItemInstance> state =
-                new ConditionEvaluator.ConditionEvaluationState<ProjectPropertyInstance, ProjectItemInstance>(
-                    expression,
-                    _expander,
-                    ExpanderOptions.ExpandAll,
-                    null,
-                    Directory.GetCurrentDirectory(),
-                    ElementLocation.Empty,
-                    FileSystems.Default);
-
-            state.Evaluate(tree).ShouldBeFalse("expected false from '" + expression + "' and got true");
-        }
+            => Evaluate(expression).ShouldBeFalse($"expected false from '{expression}' and got true");
 
         /// <summary>
-        /// A whole bunch of conditionals that should produce errors
-        /// (many coincidentally like existing QA tests) to give breadth coverage.
-        /// Please add more cases as they arise.
+        ///  Verifies that invalid conditional expressions throw <see cref="InvalidProjectFileException"/>
+        ///  during parsing or evaluation.
         /// </summary>
+        /// <param name="expression">The invalid condition expression to evaluate.</param>
         [Theory]
         [MemberData(nameof(ErrorTests))]
         public void EvaluateAVarietyOfErrorExpressions(string expression)
@@ -496,31 +454,157 @@ namespace Microsoft.Build.UnitTests
             //      - Parse may throw, or
             //      - Evaluate may throw, or
             //      - Evaluate may return false causing its caller EvaluateCondition to throw
-            bool caughtException = false;
-            try
-            {
-                Parser p = new Parser();
-                ParsedCondition tree = p.Parse(expression, ParserOptions.AllowAll, ElementLocation.Empty);
+            InvalidProjectFileException ex = Should.Throw<InvalidProjectFileException>(
+                () => Evaluate(expression),
+                $"expected '{expression}' to not parse or not be evaluated");
 
-                ConditionEvaluator.ConditionEvaluationState<ProjectPropertyInstance, ProjectItemInstance> state =
-                    new ConditionEvaluator.ConditionEvaluationState<ProjectPropertyInstance, ProjectItemInstance>(
-                        expression,
-                        _expander,
-                        ExpanderOptions.ExpandAll,
-                        null,
-                        Directory.GetCurrentDirectory(),
-                        ElementLocation.Empty,
-                        FileSystems.Default);
+            output.WriteLine($"{expression} caused '{ex.Message}'");
+        }
 
-                state.Evaluate(tree);
-            }
-            catch (InvalidProjectFileException ex)
-            {
-                output.WriteLine(expression + " caused '" + ex.Message + "'");
-                caughtException = true;
-            }
-            Assert.True(caughtException,
-                "expected '" + expression + "' to not parse or not be evaluated");
+        public static TheoryData<string, bool> VersionComparisonTests { get; } =
+        [
+            // Standard 2-, 3-, and 4-component version comparisons
+            ("0.8.0.0<8.0.0", true),
+            ("1.1.2>1.0.1.2", true),
+            ("1.2.3.4<1.10.0.0", true),
+            ("1.2.10>1.2.2", true),
+            ("1.2.3.10>1.2.3.2", true),
+            ("1.3.5.8>1.3.6.8", false),
+            ("0.8.0.0>=1.0", false),
+            ("1.2.3<=1.2.3", true),
+            ("1.2.3>=1.2.3", true),
+            ("1.2.3<1.2.3", false),
+            ("1.2.3>1.2.3", false),
+            ("1.2.3.4<=1.2.3.4", true),
+            ("1.2.3.4>=1.2.3.4", true),
+            ("1.2.3.4<1.2.3.4", false),
+            ("1.2.3.4>1.2.3.4", false),
+
+            // Leading zeros, boundary values, whitespace, and property expansion
+            ("01.02.03<=1.2.3", true),
+            ("01.02.03>=1.2.3", true),
+            ("2147483647.0.0>2147483646.9.9", true),
+            ("' 1.2.3 ' < '1.2.4'", true),
+            ("'1.2.3' < '1.2.3.0'", true),
+            ("'8.0.0' >= '8'", true),
+            ("$(f)<1.9.6", true),
+            ("$(f)>1.9.4", true),
+            ("$(f)<1.9.5.0", true),
+
+            // System.Version treats unspecified components as -1 (so 1.2 < 1.2.0 < 1.2.0.0)
+            ("1.2.3<=1.2.3.0", true),
+            ("1.2.3<1.2.3.0", true),
+            ("1.2.3.0>1.2.3", true),
+            ("1.2.3.0<=1.2.3", false),
+            ("8.0.0<=8.0", false),
+            ("8.0.0>8.0", true),
+            ("8.0.0>=8.0", true),
+            ("8.0<8.0.0", true),
+            ("8.0>=8.0.0", false),
+
+            // Two-part versions compare numerically when both sides parse as double, and as Version when one side has 3+ parts
+            ("1.2>1.10", true),
+            ("1.2.0<1.10.0", true),
+            ("8.1>8.0.16.23", true),
+            ("8.10>8.2.0", true),
+
+            // Mixed numeric (non-Version) and Version comparisons
+            ("8.0.0>=8", true),
+            ("8.0.0>8", true),
+            ("8.0.0<=8", false),
+            ("8.0.0<8", false),
+            ("8<=8.0.0", true),
+            ("8<8.0.0", true),
+            ("8>=8.0.0", false),
+            ("8>8.0.0", false),
+            ("6<=6.0.0.1", true),
+            ("6<6.0.0.0", true),
+            ("6.0.0.0>6", true),
+            ("6.0.0.0<=6", false),
+            ("6>=6.0.0.0", false),
+            ("7>6.8.2", true),
+            ("6.8.2<7", true),
+            ("4<5.9.9135.4", true),
+            ("5.9.9135.4>4", true),
+            ("8.1.2<8", false),
+            ("8>8.1.2", false),
+            ("-1<0.0.0", true),
+            ("0.0.0>-1", true),
+            ("-1.5<0.0.0", true),
+            (".5>0.0.0", true),
+            (".5<1.0.0", true),
+            ("0x8>7.9.9", true),
+            ("0x8<8.0.0", true),
+        ];
+
+        public static TheoryData<string> InvalidVersionComparisonTests { get; } =
+        [
+            // Too many components
+            "'1.2.3.4.5' < '1.2.3.4.6'",
+
+            // Prefixes and SemVer suffixes rejected by System.Version (unlike SimpleVersion)
+            "'v1.2.3' < '2.0.0'",
+            "'V1.2.3' < '2.0.0'",
+            "'1.2.3-preview' < '1.2.4'",
+            "'1.2.3+meta' < '1.2.4'",
+
+            // Empty or malformed components
+            "'1.2.' < '1.3.0'",
+            "'1..2' < '1.3.0'",
+            "'.1.2' < '1.3.0'",
+            "'1.2.a' < '1.2.3'",
+
+            // Negative and overflow components
+            "'-1.2.3' < '1.0.0'",
+            "'1.-2.3' < '1.0.0'",
+            "'2147483648.0.0' > '1.0.0'",
+
+            // Valid version compared against non-numeric/non-version
+            "'1.2.3' < 'notaversion'",
+            "'notaversion' < '1.2.3'",
+        ];
+
+        /// <summary>
+        ///  Verifies that <see cref="Version"/> and mixed numeric/version comparison expressions evaluate
+        ///  to <paramref name="expected"/>.
+        /// </summary>
+        /// <param name="expression">The version comparison expression to evaluate.</param>
+        /// <param name="expected">The expected evaluation result.</param>
+        [Theory]
+        [MemberData(nameof(VersionComparisonTests))]
+        public void EvaluateVersionComparisonExpressions(string expression, bool expected)
+            => Evaluate(expression).ShouldBe(expected, $"expected {expected} from '{expression}'");
+
+        /// <summary>
+        ///  Verifies that invalid <see cref="Version"/> comparison expressions throw
+        ///  <see cref="InvalidProjectFileException"/>.
+        /// </summary>
+        /// <param name="expression">The invalid version comparison expression to evaluate.</param>
+        [Theory]
+        [MemberData(nameof(InvalidVersionComparisonTests))]
+        public void EvaluateInvalidVersionComparisonExpressions(string expression)
+        {
+            InvalidProjectFileException ex = Should.Throw<InvalidProjectFileException>(
+                () => Evaluate(expression),
+                $"expected '{expression}' to fail evaluation");
+
+            output.WriteLine($"{expression} caused '{ex.Message}'");
+        }
+
+        private bool Evaluate(string expression)
+        {
+            Parser p = new();
+            ParsedCondition tree = p.Parse(expression, ParserOptions.AllowAll, ElementLocation.Empty);
+            ConditionEvaluator.ConditionEvaluationState<ProjectPropertyInstance, ProjectItemInstance> state = new(
+                expression,
+                _expander,
+                ExpanderOptions.ExpandAll,
+                null,
+                Directory.GetCurrentDirectory(),
+                ElementLocation.Empty,
+                FileSystems.Default);
+
+            return state.Evaluate(tree);
         }
     }
 }
