@@ -4,6 +4,7 @@
 using System;
 using System.IO.Pipes;
 using System.Threading.Tasks;
+using Microsoft.Build.BackEnd;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
@@ -99,7 +100,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         [Fact]
         public async Task TryReadEndOfHandshakeSignal_WhenPipeClosesImmediately_ReturnsUnexpectedEndOfStream()
         {
-            string pipeName = $"MSBuildTestHandshakeEof_{Guid.NewGuid():N}";
+            string pipeName = NamedPipeUtil.GetPlatformSpecificPipeName($"MSBuildTestHandshakeEof_{Guid.NewGuid():N}");
             using NamedPipeServerStream server = new(
                 pipeName,
                 PipeDirection.InOut,
