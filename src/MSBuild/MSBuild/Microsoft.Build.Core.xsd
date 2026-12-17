@@ -335,6 +335,11 @@
             </xs:documentation>
           </xs:annotation>
         </xs:attribute>
+        <xs:attribute name="DefaultPhase" type="xs:string" use="optional">
+          <xs:annotation>
+            <xs:documentation><!-- _locID_text="UsingTaskType_DefaultPhase" _locComment="" -->Default precompute or compute phase for task invocations.</xs:documentation>
+          </xs:annotation>
+        </xs:attribute>
     </xs:complexType> 
     <!-- ======================================================================================= -->
     <xs:complexType name="ParameterGroupType">
@@ -442,6 +447,7 @@
     <!-- note this allows Remove or no attribute instead of Include, which is too lax outside of Targets at present, but 
          it's the best we can reasonably do with an XSD -->
     <xs:complexType name="SimpleItemType">
+        <xs:attribute name="MSBuildPhase" type="xs:string" use="optional"/>
         <xs:attribute name="Condition" type="xs:string" use="optional">
             <xs:annotation>
                 <xs:documentation><!-- _locID_text="SimpleItemType_Condition" _locComment="" -->Optional expression evaluated to determine whether the items should be evaluated</xs:documentation>
@@ -494,6 +500,7 @@
     <xs:complexType name="StringPropertyType">
         <xs:simpleContent>
             <xs:extension base="xs:string">
+                <xs:attribute name="MSBuildPhase" type="xs:string" use="optional"/>
                 <xs:attribute name="Condition" type="xs:string" use="optional">
                     <xs:annotation>
                         <xs:documentation><!-- _locID_text="StringPropertyType_Condition" _locComment="" -->Optional expression evaluated to determine whether the property should be evaluated</xs:documentation>
@@ -515,6 +522,7 @@
         <xs:sequence minOccurs="0" maxOccurs="unbounded">
             <xs:any namespace="##any" processContents="skip"/>
         </xs:sequence>
+        <xs:attribute name="MSBuildPhase" type="xs:string" use="optional"/>
         <xs:attribute name="Condition" type="xs:string" use="optional">
             <xs:annotation>
                 <xs:documentation><!-- _locID_text="GenericPropertyType_Condition" _locComment="" -->Optional expression evaluated to determine whether the property should be evaluated</xs:documentation>
@@ -569,6 +577,11 @@
         <xs:attribute name="ContinueOnError" type="msb:boolean" use="optional">
             <xs:annotation>
                 <xs:documentation><!-- _locID_text="TaskType_ContinueOnError" _locComment="" -->Optional boolean indicating whether a recoverable task error should be ignored. Default false</xs:documentation>
+            </xs:annotation>
+        </xs:attribute>
+        <xs:attribute name="MSBuildPhase" type="xs:string" use="optional">
+            <xs:annotation>
+                <xs:documentation><!-- _locID_text="TaskType_MSBuildPhase" _locComment="" -->Overrides the task registration's default phase.</xs:documentation>
             </xs:annotation>
         </xs:attribute>
         <xs:attribute name="Architecture" type="msb:architecture" use="optional">

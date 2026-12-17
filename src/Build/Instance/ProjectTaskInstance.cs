@@ -4,9 +4,11 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.Collections;
 using Microsoft.Build.Construction;
+using Microsoft.Build.Shared;
 
 #nullable disable
 
@@ -51,6 +53,11 @@ namespace Microsoft.Build.Execution
         private string _msbuildArchitecture;
 
         /// <summary>
+        /// Unevaluated phase on the task, if any.
+        /// </summary>
+        private string _msbuildPhase = string.Empty;
+
+        /// <summary>
         /// Unordered set of task parameter names and unevaluated values.
         /// This is a dead, read-only collection.
         /// </summary>
@@ -89,6 +96,11 @@ namespace Microsoft.Build.Execution
         private ElementLocation _msbuildArchitectureLocation;
 
         /// <summary>
+        /// Location of the MSBuildPhase attribute, if any.
+        /// </summary>
+        private ElementLocation _msbuildPhaseLocation;
+
+        /// <summary>
         /// Constructor called by Evaluator.
         /// All parameters are in the unevaluated state.
         /// Locations other than the main location may be null.
@@ -111,6 +123,11 @@ namespace Microsoft.Build.Execution
             _continueOnErrorLocation = element.ContinueOnErrorLocation;
             _msbuildRuntimeLocation = element.MSBuildRuntimeLocation;
             _msbuildArchitectureLocation = element.MSBuildArchitectureLocation;
+            if (XMakeAttributes.IsSpecialTaskAttribute(XMakeAttributes.msbuildPhase))
+            {
+                _msbuildPhase = element.MSBuildPhase;
+                _msbuildPhaseLocation = element.MSBuildPhaseLocation;
+            }
             _parameters = element.ParametersForEvaluation;
             _outputs = new List<ProjectTaskInstanceChild>(outputs);
         }
@@ -227,6 +244,16 @@ namespace Microsoft.Build.Execution
         }
 
         /// <summary>
+        /// Unevaluated MSBuildPhase on the task.
+        /// May be empty string.
+        /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
+        public string MSBuildPhase
+        {
+            get { return _msbuildPhase; }
+        }
+
+        /// <summary>
         /// Read-only dead unordered set of task parameter names and unevaluated values.
         /// Condition and ContinueOnError, which have their own properties, are not included in this collection.
         /// </summary>
@@ -277,6 +304,15 @@ namespace Microsoft.Build.Execution
         public ElementLocation MSBuildArchitectureLocation
         {
             get { return _msbuildArchitectureLocation; }
+        }
+
+        /// <summary>
+        /// Location of the MSBuildPhase attribute, if any
+        /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
+        public ElementLocation MSBuildPhaseLocation
+        {
+            get { return _msbuildPhaseLocation; }
         }
 
         /// <summary>
@@ -367,12 +403,14 @@ namespace Microsoft.Build.Execution
             translator.Translate(ref _continueOnError);
             translator.Translate(ref _msbuildRuntime);
             translator.Translate(ref _msbuildArchitecture);
+            translator.Translate(ref _msbuildPhase);
             translator.Translate(ref _outputs, ProjectTaskInstanceChild.FactoryForDeserialization);
             translator.Translate(ref _location, ElementLocation.FactoryForDeserialization);
             translator.Translate(ref _conditionLocation, ElementLocation.FactoryForDeserialization);
             translator.Translate(ref _continueOnErrorLocation, ElementLocation.FactoryForDeserialization);
             translator.Translate(ref _msbuildRuntimeLocation, ElementLocation.FactoryForDeserialization);
             translator.Translate(ref _msbuildArchitectureLocation, ElementLocation.FactoryForDeserialization);
+            translator.Translate(ref _msbuildPhaseLocation, ElementLocation.FactoryForDeserialization);
 
             IDictionary<string, (string, ElementLocation)> localParameters = _parameters;
             translator.TranslateDictionary(
