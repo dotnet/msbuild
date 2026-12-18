@@ -104,7 +104,7 @@ static int RunTwoPass(string[] benchmarkArgs, IConfig config, ILogger logger)
             pairedCases[next++] = BenchmarkCase.Create(benchmark.Descriptor, allocations, benchmark.Parameters, allocationConfig);
         }
 
-        runs[i] = new BenchmarkRunInfo(pairedCases, run.Type, run.Config, run.CompositeInProcessDiagnoser);
+        runs[i] = run.WithBenchmarks(pairedCases);
     }
 
     return BenchmarkRunner.Run(runs).ToExitCode();

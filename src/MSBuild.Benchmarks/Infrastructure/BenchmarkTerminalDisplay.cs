@@ -8,8 +8,12 @@ using System.Text;
 using BenchmarkDotNet.Environments;
 using BenchmarkDotNet.EventProcessors;
 using BenchmarkDotNet.Loggers;
+using BenchmarkDotNet.Properties;
 using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
+using BenchmarkDotNet.Toolchains;
+using BenchmarkDotNet.Toolchains.DotNetCli;
+using BenchmarkDotNet.Toolchains.Framework;
 using BenchmarkDotNet.Toolchains.Results;
 using BenchmarkDotNet.Validators;
 using Perfolizer.Mathematics.Multimodality;
@@ -545,7 +549,7 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
                 _buildFailed = true;
                 string message = !string.IsNullOrWhiteSpace(buildResult.ErrorMessage)
                     ? buildResult.ErrorMessage!
-                    : buildResult.GenerateException?.Message ?? "Build failed.";
+                    : buildResult.Exception?.Message ?? "Build failed.";
                 _buildDiagnostics.Add(message);
             }
 
@@ -1174,10 +1178,23 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
 
     private static string FormatRuntimeBanner(BuildPartition? partition)
     {
+#if NETFRAMEWORK
+        const string hostTfm = "net472";
+#else
+        const string hostTfm = "net11.0";
+#endif
+        string benchmarkDotNet = BenchmarkDotNetInfo.Instance.BrandTitle;
         if (partition is not null)
         {
-            string runtimeName = partition.Runtime.Name;
-            string tfm = partition.Runtime.MsBuildMoniker;
+            BenchmarkCase benchmark = partition.RepresentativeBenchmarkCase;
+            IToolchain toolchain = benchmark.Job.Infrastructure.Toolchain ?? partition.Runtime.GetDefaultToolchain(benchmark);
+            string? tfm = toolchain switch
+            {
+                IHasSettings { Settings: DotNetCliSettings settings } => settings.TargetFrameworkMoniker,
+                RoslynFrameworkToolchain => hostTfm,
+                _ => null,
+            };
+            string framework = string.IsNullOrEmpty(tfm) ? string.Empty : $"{tfm}, ";
             string platform = partition.Platform.ToString();
             string jit = partition.Jit switch
             {
@@ -1186,15 +1203,11 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
                 _ => string.Empty,
             };
 
-            return $"{runtimeName} ({tfm}, {platform}{jit})";
+            return $"{partition.Runtime} ({framework}{platform}{jit}) — {benchmarkDotNet}";
         }
 
-#if NETFRAMEWORK
-        const string fallbackTfm = "net472";
-#else
-        const string fallbackTfm = "net11.0";
-#endif
-        return $"{RuntimeInformation.FrameworkDescription.Trim()} ({fallbackTfm}, {RuntimeInformation.ProcessArchitecture})";
+        string runtime = RuntimeInformation.FrameworkDescription.Trim();
+        return $"{runtime} ({hostTfm}, {RuntimeInformation.ProcessArchitecture}) — {benchmarkDotNet}";
     }
 
     private static bool TryParseLaunchLine(string line, out int currentLaunch, out int totalLaunches)

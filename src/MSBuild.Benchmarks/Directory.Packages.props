@@ -1,0 +1,8 @@
+<Project>
+  <Import Project="$(RepoRoot)Directory.Packages.props" />
+
+  <!-- Let BenchmarkDotNet's generated runner inherit package versions from the benchmark host. -->
+  <PropertyGroup Condition="'$(MSBuildProjectFile)' == 'gen.csproj'">
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+</Project>
