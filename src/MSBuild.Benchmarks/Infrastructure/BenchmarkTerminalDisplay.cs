@@ -723,14 +723,13 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
         {
             _runStopwatch.Stop();
 
-            List<string> footer = [string.Empty];
             string summaryText = $"Completed {_completedBenchmarks} benchmark{(_completedBenchmarks == 1 ? string.Empty : "s")} in {FormatElapsed(_runStopwatch.Elapsed)}";
+            List<string> footer = [string.Empty, summaryText];
             if (!string.IsNullOrEmpty(_lastResultsDirectory))
             {
-                summaryText += $"  {Colorize(AnsiDim, $"Reports: {_lastResultsDirectory}")}";
+                footer.Add(Colorize(AnsiDim, $"Reports: {_lastResultsDirectory}"));
             }
 
-            footer.Add(summaryText);
             RenderLocked(permanentLines: footer, liveLines: []);
             RestoreCursorLocked();
             RestoreConsoleTitle();
