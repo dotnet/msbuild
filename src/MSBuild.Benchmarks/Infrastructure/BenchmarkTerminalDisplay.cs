@@ -39,6 +39,7 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
     private const string AnsiDim = "\x1b[2m";
     private const string AnsiRed = "\x1b[31m";
     private const string AnsiGreen = "\x1b[32m";
+    private const string AnsiYellow = "\x1b[33m";
     private const string AnsiCyan = "\x1b[36m";
 
     // Erase only from the cursor to end-of-line after writing new text (rather than clearing the
@@ -54,11 +55,13 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
     private const string AnsiShowCursor = "\x1b[?25h";
 
     private readonly object _sync = new();
+    private readonly object _buildHeartbeatStopLock = new();
     private readonly StringBuilder _lineBuffer = new();
     private readonly List<StageProgress> _stages = [];
     private readonly List<string> _renderedLiveLines = [];
     private readonly List<string> _validationErrors = [];
-    private readonly List<string> _buildErrors = [];
+    private readonly List<string> _buildDiagnostics = [];
+    private readonly List<string> _buildStages = [];
     private readonly List<string> _benchmarkErrors = [];
     private readonly Stopwatch _buildStopwatch = new();
     private readonly Stopwatch _runStopwatch = new();
@@ -70,8 +73,11 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
     private bool _hasStartedRun;
     private bool _headerPrinted;
     private bool _singleBenchmarkType;
+    private bool _buildFailed;
+    private bool _hasActiveBuildStage;
     private bool _cursorHidden;
     private bool _disposed;
+    private Timer? _buildHeartbeat;
 
     private string _runtimeBanner = string.Empty;
     private int _totalPartitions;
@@ -176,6 +182,8 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
 
     public void Dispose()
     {
+        StopBuildHeartbeat();
+
         lock (_sync)
         {
             if (_disposed)
@@ -199,6 +207,8 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
 
     private void OnCancelKeyPress(object? sender, ConsoleCancelEventArgs e)
     {
+        StopBuildHeartbeat();
+
         lock (_sync)
         {
             RestoreCursorLocked();
@@ -267,35 +277,36 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
 
     private void ProcessLogLineLocked(LogKind logKind, string line)
     {
-        if (logKind == LogKind.Error)
+        if (_buildStopwatch.IsRunning)
         {
-            if (_currentBenchmark is not null)
+            if (logKind == LogKind.Error)
             {
-                _benchmarkErrors.Add(line);
-            }
-            else if (_buildStopwatch.IsRunning)
-            {
-                _buildErrors.Add(line);
+                _buildDiagnostics.Add(line);
             }
 
-            return;
-        }
+            if (GetBuildStageName(line) is { } stageName)
+            {
+                _buildStages.Add(stageName);
+                _hasActiveBuildStage = true;
+                RenderBuildStatusLocked();
+            }
+            else if (_hasActiveBuildStage && line.StartsWith("// command took ", StringComparison.Ordinal))
+            {
+                _hasActiveBuildStage = false;
+                RenderBuildStatusLocked();
+            }
 
-        // Update the single live build status line as restore/build commands execute.
-        if (_buildStopwatch.IsRunning && line.StartsWith("// start dotnet ", StringComparison.Ordinal))
-        {
-            string step = line.IndexOf("dotnet restore", StringComparison.Ordinal) >= 0
-                ? "restoring"
-                : line.IndexOf("dotnet build", StringComparison.Ordinal) >= 0
-                    ? "compiling"
-                    : "building";
-
-            RenderStatusLineLocked($"Building ({Math.Min(_completedPartitions + 1, _totalPartitions)}/{_totalPartitions}) — {step}...");
             return;
         }
 
         if (_currentBenchmark is null)
         {
+            return;
+        }
+
+        if (logKind == LogKind.Error)
+        {
+            _benchmarkErrors.Add(line);
             return;
         }
 
@@ -309,7 +320,7 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
             _stages.Clear();
 
             UpdateBenchmarkTitleLocked();
-            RenderActiveBenchmarkLocked();
+            RenderActiveBenchmarkLocked(activeStage: null);
             return;
         }
 
@@ -344,8 +355,48 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
                 _actualTotalNanoseconds += perOpNanoseconds;
             }
 
-            RenderActiveBenchmarkLocked();
+            RenderActiveBenchmarkLocked(stage);
         }
+    }
+
+    private static string? GetBuildStageName(string line)
+    {
+        const string startPrefix = "// start ";
+        if (!line.StartsWith(startPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        // BenchmarkDotNet logs the executable path unquoted, followed by the command and quoted project path.
+        int projectStart = line.IndexOf('"', startPrefix.Length);
+        if (projectStart <= startPrefix.Length + 1 || line[projectStart - 1] != ' ')
+        {
+            return null;
+        }
+
+        int projectEnd = line.IndexOf('"', projectStart + 1);
+        if (projectEnd < 0)
+        {
+            return null;
+        }
+
+        int commandStart = line.LastIndexOf(' ', projectStart - 2) + 1;
+        string command = line.Substring(commandStart, projectStart - commandStart - 1);
+        string project = Path.GetFileName(line.Substring(projectStart + 1, projectEnd - projectStart - 1));
+
+        string? stageName = (command, project) switch
+        {
+            ("restore", "DllGatherer.csproj") => "Restoring benchmark dependencies",
+            ("build", "DllGatherer.csproj") => "Building benchmark dependencies",
+            ("restore", "BenchmarkDotNet.Autogenerated.csproj") => "Restoring the generated runner",
+            ("build", "BenchmarkDotNet.Autogenerated.csproj") => "Compiling the generated runner",
+            ("restore", _) => "Restoring",
+            ("build", _) => "Compiling",
+            ("publish", _) => "Publishing",
+            _ => null,
+        };
+
+        return stageName is not null && !string.IsNullOrEmpty(project) ? $"{stageName} ({project})" : stageName;
     }
 
     private void OnStartValidationStage()
@@ -356,7 +407,9 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
             _validationErrors.Clear();
             HideCursorLocked();
             SetConsoleTitle("[MSBuild.Benchmarks] Validating...");
-            RenderStatusLineLocked("Validating benchmarks...");
+            RenderLocked(
+                permanentLines: [string.Empty],
+                liveLines: [$"{Colorize(AnsiCyan, "▶")} Validating benchmarks..."]);
         }
     }
 
@@ -398,7 +451,10 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
         lock (_sync)
         {
             _hasStartedRun = true;
-            _buildErrors.Clear();
+            _buildDiagnostics.Clear();
+            _buildStages.Clear();
+            _buildFailed = false;
+            _hasActiveBuildStage = false;
             _totalPartitions = Math.Max(1, buildPartitions.Count);
             _completedPartitions = 0;
 
@@ -430,10 +486,50 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
 
             HideCursorLocked();
             _buildStopwatch.Restart();
-            SetConsoleTitle($"[MSBuild.Benchmarks] Building (1/{_totalPartitions})...");
-            RenderLocked(
-                permanentLines: headerLines,
-                liveLines: [$"{Colorize(AnsiCyan, "▶")} Building (1/{_totalPartitions})..."]);
+            SetConsoleTitle($"[MSBuild.Benchmarks] {FormatBuildProgressLocked()}...");
+            RenderBuildStatusLocked(headerLines);
+
+            if (_useAnsi)
+            {
+                const int heartbeatIntervalMilliseconds = 100;
+                _buildHeartbeat = new Timer(OnBuildHeartbeat, null, heartbeatIntervalMilliseconds, heartbeatIntervalMilliseconds);
+            }
+        }
+    }
+
+    private void OnBuildHeartbeat(object? state)
+    {
+        lock (_sync)
+        {
+            if (_buildHeartbeat is not null)
+            {
+                RenderBuildStatusLocked();
+            }
+        }
+    }
+
+    private void StopBuildHeartbeat()
+    {
+        // Cancellation and build completion can both stop the timer. Neither should return
+        // while it still has callbacks to drain.
+        lock (_buildHeartbeatStopLock)
+        {
+            Timer? heartbeat;
+            lock (_sync)
+            {
+                heartbeat = _buildHeartbeat;
+                _buildHeartbeat = null;
+            }
+
+            if (heartbeat is not null)
+            {
+                // The callback needs the render lock, so wait outside it.
+                using ManualResetEvent callbacksDone = new(false);
+                if (heartbeat.Dispose(callbacksDone))
+                {
+                    callbacksDone.WaitOne();
+                }
+            }
         }
     }
 
@@ -445,48 +541,58 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
 
             if (!buildResult.IsBuildSuccess)
             {
+                _buildFailed = true;
                 string message = !string.IsNullOrWhiteSpace(buildResult.ErrorMessage)
                     ? buildResult.ErrorMessage!
                     : buildResult.GenerateException?.Message ?? "Build failed.";
-                _buildErrors.Add(message);
+                _buildDiagnostics.Add(message);
             }
-            else if (_completedPartitions < _totalPartitions)
+
+            if (_completedPartitions < _totalPartitions)
             {
-                SetConsoleTitle($"[MSBuild.Benchmarks] Building ({_completedPartitions + 1}/{_totalPartitions})...");
-                RenderStatusLineLocked($"Building ({_completedPartitions + 1}/{_totalPartitions})...");
+                _buildStages.Clear();
+                _hasActiveBuildStage = false;
+                SetConsoleTitle($"[MSBuild.Benchmarks] {FormatBuildProgressLocked()}...");
+                RenderBuildStatusLocked();
             }
         }
     }
 
     private void OnEndBuildStage()
     {
+        StopBuildHeartbeat();
+
         lock (_sync)
         {
             _buildStopwatch.Stop();
+            string elapsed = FormatElapsed(_buildStopwatch.Elapsed);
+            string runner = _totalPartitions > 1 ? "Benchmark runners" : "Benchmark runner";
 
-            if (_buildErrors.Count > 0)
+            if (_buildDiagnostics.Count > 0)
             {
-                List<string> errorLines =
+                List<string> diagnosticLines =
                 [
-                    $"{Colorize(AnsiRed, "✗")} Build failed ({FormatElapsed(_buildStopwatch.Elapsed)})"
+                    _buildFailed
+                        ? $"{Colorize(AnsiRed, "✗")} Build failed ({elapsed})"
+                        : $"{Colorize(AnsiYellow, "⚠")} {runner} built with warnings ({elapsed})"
                 ];
 
-                foreach (string error in _buildErrors)
+                foreach (string diagnostic in _buildDiagnostics)
                 {
-                    foreach (string line in error.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+                    foreach (string line in diagnostic.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
                     {
-                        errorLines.Add($"  {Colorize(AnsiRed, line)}");
+                        diagnosticLines.Add($"  {Colorize(_buildFailed ? AnsiRed : AnsiYellow, line)}");
                     }
                 }
 
-                RenderLocked(permanentLines: errorLines, liveLines: []);
+                RenderLocked(permanentLines: diagnosticLines, liveLines: []);
             }
             else
             {
                 RenderLocked(
                     permanentLines:
                     [
-                        $"{Colorize(AnsiGreen, "✓")} Built in {FormatElapsed(_buildStopwatch.Elapsed)}",
+                        $"{Colorize(AnsiGreen, "✓")} {runner} built in {elapsed}",
                         string.Empty,
                     ],
                     liveLines: []);
@@ -553,7 +659,7 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
             _totalLaunches = ResolveLaunchCount(benchmarkCase);
 
             UpdateBenchmarkTitleLocked();
-            RenderActiveBenchmarkLocked();
+            RenderActiveBenchmarkLocked(activeStage: null);
         }
     }
 
@@ -631,10 +737,30 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
         }
     }
 
-    private void RenderStatusLineLocked(string status)
-        => RenderLocked(permanentLines: [], liveLines: [$"{Colorize(AnsiCyan, "▶")} {status}"]);
+    private void RenderBuildStatusLocked(IReadOnlyList<string>? permanentLines = null)
+    {
+        List<string> liveLines = new(_buildStages.Count + 1)
+        {
+            $"{Colorize(AnsiCyan, "▶")} {FormatBuildProgressLocked()}... {FormatElapsedSeconds(_buildStopwatch.Elapsed)}",
+        };
 
-    private void RenderActiveBenchmarkLocked()
+        for (int i = 0; i < _buildStages.Count; i++)
+        {
+            liveLines.Add(FormatStageLine(_buildStages[i], _hasActiveBuildStage && i == _buildStages.Count - 1));
+        }
+
+        RenderLocked(permanentLines: permanentLines ?? [], liveLines: liveLines);
+    }
+
+    private string FormatBuildProgressLocked()
+    {
+        const string label = "Building benchmark runner";
+        return _totalPartitions > 1
+            ? $"{label} ({Math.Min(_completedPartitions + 1, _totalPartitions)}/{_totalPartitions})"
+            : label;
+    }
+
+    private void RenderActiveBenchmarkLocked(StageProgress? activeStage)
     {
         if (_currentBenchmark is null)
         {
@@ -658,7 +784,7 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
         if (_totalLaunches > 1)
         {
             header.Append("   ");
-            header.Append(Colorize(AnsiDim, $"Launch {_currentLaunch}/{_totalLaunches}"));
+            header.Append(Colorize(AnsiCyan, $"Launch {_currentLaunch}/{_totalLaunches}"));
         }
 
         List<string> liveLines = new(_stages.Count + 2)
@@ -671,12 +797,15 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
         {
             string iterLabel = stage.Iterations == 1 ? "iter " : "iters";
             string stageLine = FormattableString.Invariant(
-                $"    {stage.Name,-16} {stage.Iterations,3} {iterLabel}   {FormatTime(stage.MeanNanoseconds),10}");
-            liveLines.Add(Colorize(AnsiDim, stageLine));
+                $"{stage.Name,-16} {stage.Iterations,3} {iterLabel}   {FormatTime(stage.MeanNanoseconds),10}");
+            liveLines.Add(FormatStageLine(stageLine, ReferenceEquals(stage, activeStage)));
         }
 
         RenderLocked(permanentLines: [], liveLines: liveLines);
     }
+
+    private string FormatStageLine(string text, bool active)
+        => active ? $"  {Colorize(AnsiCyan, "▶")} {text}" : $"    {Colorize(AnsiDim, text)}";
 
     private string FormatCompletedBenchmarkLine(BenchmarkCase benchmarkCase, BenchmarkReport report)
     {
@@ -1188,13 +1317,16 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
     {
         if (elapsed.TotalSeconds < 60)
         {
-            return FormattableString.Invariant($"{elapsed.TotalSeconds:0.0}s");
+            return FormatElapsedSeconds(elapsed);
         }
 
         return elapsed.TotalHours >= 1
-            ? elapsed.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture)
-            : elapsed.ToString(@"mm\:ss", CultureInfo.InvariantCulture);
+            ? elapsed.ToString(@"h\:mm\:ss\.f", CultureInfo.InvariantCulture)
+            : elapsed.ToString(@"m\:ss\.f", CultureInfo.InvariantCulture);
     }
+
+    private static string FormatElapsedSeconds(TimeSpan elapsed)
+        => FormattableString.Invariant($"{elapsed.TotalSeconds:0.0}s");
 
     private static int GetMaxLineWidth()
     {
