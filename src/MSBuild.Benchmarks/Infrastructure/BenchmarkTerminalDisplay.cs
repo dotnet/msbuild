@@ -12,6 +12,7 @@ using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
 using BenchmarkDotNet.Toolchains.Results;
 using BenchmarkDotNet.Validators;
+using Perfolizer.Mathematics.Multimodality;
 using NativeMethods = Microsoft.Build.Framework.NativeMethods;
 
 namespace MSBuild.Benchmarks;
@@ -673,6 +674,11 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
 
             List<string> completedLines = [FormatCompletedBenchmarkLine(benchmarkCase, report)];
 
+            if (report.Success && (!_twoPass || benchmarkCase.Job.Id == "Timing"))
+            {
+                AppendTimingWarnings(report, completedLines);
+            }
+
             if (!report.Success && _benchmarkErrors.Count > 0)
             {
                 foreach (string error in _benchmarkErrors)
@@ -805,6 +811,61 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
 
     private string FormatStageLine(string text, bool active)
         => active ? $"  {Colorize(AnsiCyan, "▶")} {text}" : $"    {Colorize(AnsiDim, text)}";
+
+    private void AppendTimingWarnings(BenchmarkReport report, List<string> lines)
+    {
+        if (report.ResultStatistics is not { } statistics)
+        {
+            return;
+        }
+
+        if (report.ExecuteResults.Count == 3)
+        {
+            var launches = report.GetResultRuns()
+                .GroupBy(measurement => measurement.LaunchIndex)
+                .OrderBy(launch => launch.Key)
+                .Select(launch => (Index: launch.Key, Mean: launch.Average(measurement => measurement.GetAverageTime().Nanoseconds)))
+                .ToArray();
+
+            if (launches.Length == 3 && HasDisagreeingLaunch(launches[0].Mean, launches[1].Mean, launches[2].Mean))
+            {
+                string means = string.Join(", ", launches.Select(launch => $"#{launch.Index} {FormatTime(launch.Mean)}"));
+                lines.Add($"  {Colorize(AnsiYellow, $"⚠ Launch timings disagree: {means}")}");
+            }
+        }
+
+        // Match BenchmarkDotNet's MultimodalDistributionAnalyzer, which requires a full Summary
+        // that is not available until after the terminal has printed the individual results.
+        if (statistics.N >= 15)
+        {
+            double mValue = MValueCalculator.Calculate(statistics.OriginalValues);
+            string? warning = mValue switch
+            {
+                > 4.2 => "timing samples appear multimodal",
+                > 3.2 => "timing samples appear bimodal",
+                > 2.8 => "timing samples may have several modes",
+                _ => null,
+            };
+
+            if (warning is not null)
+            {
+                lines.Add($"  {Colorize(AnsiYellow, $"⚠ BenchmarkDotNet: {warning}")}");
+            }
+        }
+    }
+
+    private static bool HasDisagreeingLaunch(double first, double second, double third)
+    {
+        static bool PairAgrees(double left, double right, double other)
+        {
+            double lower = Math.Min(left, right);
+            double higher = Math.Max(left, right);
+            return higher - lower <= lower * 0.05
+                && (other - higher > higher * 0.10 || lower - other > other * 0.10);
+        }
+
+        return PairAgrees(first, second, third) || PairAgrees(first, third, second) || PairAgrees(second, third, first);
+    }
 
     private string FormatCompletedBenchmarkLine(BenchmarkCase benchmarkCase, BenchmarkReport report)
     {
