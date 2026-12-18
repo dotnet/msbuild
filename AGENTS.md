@@ -235,7 +235,7 @@ See **Key Configuration Files** section for files that should not be modified wi
 
 ## Documentation
 
-When making changes, check if related documentation exists in the `documentation/` folder (including `documentation/specs/`) and update it to reflect your changes. Keep documentation in sync with code changes.
+When making changes, check if related documentation exists in the `documentation/` folder (including `documentation/specs/`) and update it to reflect your changes. Keep documentation in sync with code changes. In design specs, define new terms and spell out opt-in/API entry points, compatibility with existing behavior, and observable failure and return semantics.
 
 ## Breaking Changes
 
