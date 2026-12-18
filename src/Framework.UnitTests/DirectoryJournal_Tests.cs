@@ -712,6 +712,52 @@ public sealed class DirectoryJournal_Tests(ITestOutputHelper output)
             Entry(32, new(30), new(20), PInvoke.USN_REASON_FILE_CREATE))).ShouldBeFalse();
     }
 
+    [Fact(Skip = "Requires an accessible NTFS or ReFS change journal.", SkipType = typeof(DirectoryJournal_Tests), SkipUnless = nameof(WindowsJournalAvailable))]
+    public void NativeUnrelatedRenamePreservesSharedGlobButMembershipAndAncestorChangesInvalidateIt()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        string input = Directory.CreateDirectory(Path.Combine(root, "input")).FullName;
+        string child = Directory.CreateDirectory(Path.Combine(input, "child")).FullName;
+        string unrelated = Directory.CreateDirectory(Path.Combine(root, "unrelated")).FullName;
+        File.WriteAllText(Path.Combine(child, "Old.cs"), "");
+        string external = Path.Combine(unrelated, "external.txt");
+        File.WriteAllText(external, "");
+        var cache = new DirectoryListingCache();
+        var enumerator = new CountingDirectoryEnumerator();
+        string[] Query() => enumerator.CreateMatcher(cache).GetFiles(child, "*.cs").FileList;
+
+        try
+        {
+            Query().Length.ShouldBe(1);
+            int warmedEnumerations = enumerator.Count;
+            GlobResultCache.Entry stored = cache.GlobResults.Values.Single();
+            Query().Length.ShouldBe(1);
+            enumerator.Count.ShouldBe(warmedEnumerations);
+            cache.GlobResults.Values.Single().ShouldBeSameAs(stored);
+
+            File.Move(external, Path.Combine(unrelated, "renamed.txt"));
+            Query().Length.ShouldBe(1);
+            enumerator.Count.ShouldBe(warmedEnumerations, "An unrelated rename outside the input must not invalidate its listing.");
+            cache.GlobResults.Values.Single().ShouldBeSameAs(stored, "An unrelated rename outside the input must not invalidate its glob.");
+
+            File.WriteAllText(Path.Combine(child, "New.cs"), "");
+            Query().Length.ShouldBe(2);
+            enumerator.Count.ShouldBeGreaterThan(warmedEnumerations);
+
+            Directory.Move(input, input + "-old");
+            Directory.CreateDirectory(child);
+            File.WriteAllText(Path.Combine(child, "Replacement.cs"), "");
+            string[] actual = Query();
+            actual.Length.ShouldBe(1);
+            Path.GetFileName(actual[0]).ShouldBe("Replacement.cs");
+        }
+        finally
+        {
+            cache.Clear();
+        }
+    }
+
     [Fact(Skip = "Requires an accessible NTFS change journal.", SkipType = typeof(DirectoryJournal_Tests), SkipUnless = nameof(WindowsJournalAvailable))]
     public void NativeUnchangedDirectoriesReuseTheirAncestorWalk()
     {
