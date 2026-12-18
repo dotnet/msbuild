@@ -55,6 +55,10 @@
     the repository root. Relative paths are resolved from the current PowerShell location. Each
     target framework uses a subdirectory.
 
+.PARAMETER RunName
+    An optional folder name under the artifact root. The script appends the worktree's short HEAD
+    SHA to the name and puts the target-framework folders inside it. If omitted, no SHA is added.
+
 .PARAMETER BenchmarkDotNetArguments
     Additional uncommon arguments passed to BenchmarkDotNet.
 
@@ -74,6 +78,9 @@
 
 .EXAMPLE
     .\Run-Benchmarks.ps1 -Set PropertyExpansion -Mode TwoPass
+
+.EXAMPLE
+    .\Run-Benchmarks.ps1 -Set PropertyExpansion -RunName baseline
 
 .EXAMPLE
     .\Run-Benchmarks.ps1 -All
@@ -141,7 +148,18 @@ param(
     [ValidateNotNullOrEmpty()]
     [string]$ArtifactsPath,
 
-    [string[]]$BenchmarkDotNetArguments = @()
+    [string[]]$BenchmarkDotNetArguments = @(),
+
+    [ValidateScript({
+        if ([string]::IsNullOrWhiteSpace($_) -or $_ -in '.', '..' -or
+            $_.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0)
+        {
+            throw 'RunName must be a single folder name, not a path.'
+        }
+
+        $true
+    })]
+    [string]$RunName
 )
 
 Set-StrictMode -Version 'Latest'
@@ -213,7 +231,6 @@ Write-Host "Using .NET SDK: $dotnetSdkPath"
 
 if (-not $ArtifactsPath)
 {
-    $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     $ArtifactsPath = Join-Path (Join-Path $repoRoot 'artifacts') 'BenchmarkDotNet'
 }
 
@@ -273,6 +290,17 @@ foreach ($scriptArgument in $scriptArguments.GetEnumerator())
 
 $projectPath = Join-Path $PSScriptRoot 'MSBuild.Benchmarks.csproj'
 $artifactsRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ArtifactsPath)
+
+if ($RunName)
+{
+    $commitSha = & git -C $repoRoot rev-parse --short HEAD
+    if ($LASTEXITCODE -ne 0)
+    {
+        throw "Could not resolve the commit SHA for '$repoRoot'. Use a Git checkout or omit -RunName."
+    }
+
+    $artifactsRoot = Join-Path $artifactsRoot "$RunName-$commitSha"
+}
 
 # BenchmarkDotNet launches child dotnet hosts and generated apphosts. Pin each host-selection mechanism to the
 # resolved installation so generated projects do not silently use a different machine-wide SDK or runtime.

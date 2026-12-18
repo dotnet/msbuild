@@ -7,7 +7,7 @@ This project contains performance benchmarks for MSBuild using [BenchmarkDotNet]
 ### Run Benchmarks Across Supported TFMs
 
 On Windows, `Run-Benchmarks.ps1` runs each selected benchmark on both `net472` and `net11.0`.
-Artifacts are kept separate under `artifacts\BenchmarkDotNet\<TFM>`.
+By default, artifacts are kept separate under `artifacts\BenchmarkDotNet\<TFM>`.
 
 ```powershell
 cd src/MSBuild.Benchmarks
@@ -63,6 +63,18 @@ Use `-All` to explicitly run every benchmark, or `-Framework` to override the ta
 .\Run-Benchmarks.ps1 -All
 .\Run-Benchmarks.ps1 -Filter "*MetadataExpansionBenchmark*" -Framework net11.0
 ```
+
+### Name a Run
+
+Use `-RunName` to keep a run's results together without spelling out the full artifact path:
+
+```powershell
+.\Run-Benchmarks.ps1 -Set PropertyExpansion -RunName baseline
+```
+
+For commit `a1b2c3d`, the `net472` results go to
+`artifacts\BenchmarkDotNet\baseline-a1b2c3d\net472`. Use `-ArtifactsPath` to change the root
+directory. If you omit `-RunName`, the framework folders go directly under the root, with no SHA.
 
 ### Choose a Run Mode
 
