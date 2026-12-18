@@ -46,6 +46,8 @@ namespace Microsoft.Build.Engine.UnitTests.TestComparers
             {
                 Assert.Equal(x.TaskIdentity, y.TaskIdentity, TaskRegistry.RegisteredTaskIdentity.RegisteredTaskIdentityComparer.Exact);
                 Assert.Equal(x.RegisteredName, y.RegisteredName);
+                Assert.Equal(x.DefaultPhase, y.DefaultPhase);
+                Assert.Equal(x.DefaultPhaseLocation, y.DefaultPhaseLocation, new Helpers.ElementLocationComparerIgnoringType());
                 Assert.Equal(x.TaskFactoryAssemblyLoadInfo, y.TaskFactoryAssemblyLoadInfo);
                 Assert.Equal(x.TaskFactoryAttributeName, y.TaskFactoryAttributeName);
                 Assert.Equal(x.ParameterGroupAndTaskBody, y.ParameterGroupAndTaskBody, new ParamterGroupAndTaskBodyComparer());

@@ -1912,6 +1912,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 taskbyFile1.TaskFactory = "f1";
                 taskbyFile1.Architecture = "a1";
                 taskbyFile1.Runtime = "r1";
+                taskbyFile1.DefaultPhase = "Precompute";
                 taskbyFile1.AddUsingTaskBody("true", "b1");
                 var parameterGroup = taskbyFile1.AddParameterGroup();
                 parameterGroup.AddParameter("n1", "false", "true", typeof(string).FullName);
@@ -1929,6 +1930,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 taskbyName.TaskFactory = "f2";
                 taskbyName.Architecture = "a2";
                 taskbyName.Runtime = "r2";
+                taskbyName.DefaultPhase = "Compute";
                 taskbyName.AddUsingTaskBody("true", "b2");
                 parameterGroup = taskbyName.AddParameterGroup();
                 parameterGroup.AddParameter("n2", "true", "false", typeof(bool).FullName);
@@ -1947,6 +1949,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 taskByFile2.TaskFactory = "f3";
                 taskByFile2.Architecture = "a3";
                 taskByFile2.Runtime = "r3";
+                taskByFile2.DefaultPhase = "Precompute";
                 taskByFile2.AddUsingTaskBody("true", "b3");
                 parameterGroup = taskByFile2.AddParameterGroup();
                 parameterGroup.AddParameter("n3", "false", "true", typeof(int).FullName);

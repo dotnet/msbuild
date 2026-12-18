@@ -17,7 +17,7 @@ namespace Microsoft.Build.Construction
     /// <summary>
     /// ProjectTaskElement represents the Task element in the MSBuild project.
     /// </summary>
-    [DebuggerDisplay("{Name} Condition={Condition} ContinueOnError={ContinueOnError} MSBuildRuntime={MSBuildRuntime} MSBuildArchitecture={MSBuildArchitecture} #Outputs={Count}")]
+    [DebuggerDisplay("{Name} Condition={Condition} ContinueOnError={ContinueOnError} MSBuildPhase={MSBuildPhase} MSBuildRuntime={MSBuildRuntime} MSBuildArchitecture={MSBuildArchitecture} #Outputs={Count}")]
     public class ProjectTaskElement : ProjectElementContainer
     {
         internal ProjectTaskElementLink TaskLink => (ProjectTaskElementLink)Link;
@@ -74,6 +74,26 @@ namespace Microsoft.Build.Construction
             set
             {
                 SetOrRemoveAttribute(XMakeAttributes.continueOnError, value, "Set task ContinueOnError {0}", value);
+            }
+        }
+
+        /// <summary>
+        /// Gets or sets the phase in which the task executes.
+        /// Returns empty string if it is not present.
+        /// Removes the attribute if the value to set is empty.
+        /// </summary>
+        public string MSBuildPhase
+        {
+            [DebuggerStepThrough]
+            get
+            {
+                return GetAttributeValue(XMakeAttributes.msbuildPhase);
+            }
+
+            [DebuggerStepThrough]
+            set
+            {
+                SetOrRemoveAttribute(XMakeAttributes.msbuildPhase, value, "Set task MSBuildPhase {0}", value);
             }
         }
 
@@ -192,6 +212,12 @@ namespace Microsoft.Build.Construction
         /// If there is no such attribute, returns null;
         /// </summary>
         public ElementLocation ContinueOnErrorLocation => GetAttributeLocation(XMakeAttributes.continueOnError);
+
+        /// <summary>
+        /// Location of the "MSBuildPhase" attribute on this element, if any.
+        /// If there is no such attribute, returns null.
+        /// </summary>
+        public ElementLocation MSBuildPhaseLocation => GetAttributeLocation(XMakeAttributes.msbuildPhase);
 
         /// <summary>
         /// Location of the "MSBuildRuntime" attribute on this element, if any.
