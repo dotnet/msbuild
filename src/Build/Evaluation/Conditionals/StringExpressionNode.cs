@@ -13,7 +13,7 @@ namespace Microsoft.Build.Evaluation
     /// Node representing a string
     /// </summary>
     [DebuggerDisplay("{DebuggerDisplay,nq}")]
-    internal sealed class StringExpressionNode : OperandExpressionNode
+    internal sealed partial class StringExpressionNode : OperandExpressionNode
     {
         internal int StateSlot { get; }
 
@@ -36,34 +36,17 @@ namespace Microsoft.Build.Evaluation
         }
 
         internal override bool TryBoolEvaluate(ConditionEvaluator.IConditionEvaluationState state, out bool result)
-        {
-            return ConversionUtilities.TryConvertToBoolean(GetExpandedValue(state), out result);
-        }
+            => ConversionUtilities.TryConvertToBoolean(GetExpandedValue(state), out result);
 
         internal override bool TryNumericEvaluate(ConditionEvaluator.IConditionEvaluationState state, out double result)
-        {
-            if (ShouldBeTreatedAsVisualStudioVersion(state))
-            {
-                result = ConversionUtilities.ConvertToDouble(MSBuildConstants.CurrentVisualStudioVersion);
-                return true;
-            }
-            else
-            {
-                return ConversionUtilities.TryConvertToDouble(GetExpandedValue(state), out result);
-            }
-        }
+            => ShouldBeTreatedAsVisualStudioVersion(state)
+                ? VsNumericCache.TryGetValue(out result)
+                : ConversionUtilities.TryConvertToDouble(GetExpandedValue(state), out result);
 
         internal override bool TryVersionEvaluate(ConditionEvaluator.IConditionEvaluationState state, out ConditionVersion result)
-        {
-            if (ShouldBeTreatedAsVisualStudioVersion(state))
-            {
-                return ConditionVersion.TryParse(MSBuildConstants.CurrentVisualStudioVersion, out result);
-            }
-            else
-            {
-                return ConditionVersion.TryParse(GetExpandedValue(state), out result);
-            }
-        }
+            => ShouldBeTreatedAsVisualStudioVersion(state)
+                ? VsVersionCache.TryGetValue(out result)
+                : ConditionVersion.TryParse(GetExpandedValue(state), out result);
 
         /// <summary>
         /// Returns true if this node evaluates to an empty string,
