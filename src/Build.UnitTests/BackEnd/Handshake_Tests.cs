@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Diagnostics;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
@@ -158,6 +159,32 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             string waveSetKey = GetKeyForChangeWave(ChangeWaves.LowestWave.ToString(), env, options);
 
             waveSetKey.ShouldBe(unsetKey);
+        }
+
+        [Theory]
+        [InlineData((int)HandshakeOptions.None)]
+        [InlineData((int)(HandshakeOptions.TaskHost | HandshakeOptions.CLR2))]
+        [InlineData((int)(HandshakeOptions.TaskHost | HandshakeOptions.NET))]
+        [InlineData((int)(HandshakeOptions.TaskHost | HandshakeOptions.NET | HandshakeOptions.SidecarTaskHost))]
+        public void HandshakePreservesSessionId(int nodeOptions)
+        {
+            using Process currentProcess = Process.GetCurrentProcess();
+            int expectedSessionId = NativeMethods.IsWindows ? currentProcess.SessionId : 0;
+            int expectedComponent = CommunicationsUtilities.AvoidEndOfHandshakeSignal(expectedSessionId);
+
+            var first = new Handshake((HandshakeOptions)nodeOptions);
+            var second = new Handshake((HandshakeOptions)nodeOptions);
+
+            first.RetrieveHandshakeComponents().SessionId.ShouldBe(expectedComponent);
+            second.RetrieveHandshakeComponents().SessionId.ShouldBe(expectedComponent);
+            first.GetKey().ShouldEndWith($" {expectedSessionId}");
+            second.GetKey().ShouldBe(first.GetKey());
+        }
+
+        [Fact]
+        public void ServerHandshakeDoesNotIncludeSessionId()
+        {
+            new ServerNodeHandshake(s_workerNodeOptions).RetrieveHandshakeComponents().SessionId.ShouldBe(0);
         }
     }
 }
