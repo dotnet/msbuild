@@ -1,5 +1,11 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+Set-StrictMode -Version Latest
+
+$script:Sha1Regex = [System.Text.RegularExpressions.Regex]::new(
+    '^[0-9a-f]{40}\z',
+    [System.Text.RegularExpressions.RegexOptions]::Compiled)
+
 function Format-MarkdownCell
 {
     [OutputType([string])]
@@ -13,6 +19,132 @@ function Format-MarkdownCell
     (([string]$Value) -replace '[\r\n]+', ' ').Replace('|', '\|')
 }
 
+function Format-MarkdownLink
+{
+    [OutputType([string])]
+    param(
+        [AllowEmptyString()][string]$Label,
+        [AllowEmptyString()][string]$Url
+    )
+
+    $safeLabel = Format-MarkdownCell $Label
+    if ([string]::IsNullOrWhiteSpace($safeLabel))
+    {
+        $safeLabel = '(unavailable)'
+    }
+
+    if ([string]::IsNullOrWhiteSpace($Url))
+    {
+        return $safeLabel
+    }
+
+    "[$safeLabel]($Url)"
+}
+
+function Format-OptionalNumber
+{
+    [OutputType([string])]
+    param(
+        $Value,
+        [int]$Decimals = 1,
+        [switch]$Signed
+    )
+
+    if ($null -eq $Value)
+    {
+        return '—'
+    }
+
+    $rounded = [Math]::Round([double]$Value, $Decimals)
+    $formatted = $rounded.ToString("0.$(('#' * $Decimals))", [System.Globalization.CultureInfo]::InvariantCulture)
+    if ($Signed -and $rounded -gt 0)
+    {
+        return "+$formatted"
+    }
+
+    $formatted
+}
+
+function Format-ExecutionPair
+{
+    [OutputType([string])]
+    param(
+        $CurrentExecutions,
+        $HealthyExecutions
+    )
+
+    if ($null -eq $CurrentExecutions -and $null -eq $HealthyExecutions)
+    {
+        return '—'
+    }
+
+    $cur = if ($null -eq $CurrentExecutions) { '—' } else { [string]$CurrentExecutions }
+    $hlth = if ($null -eq $HealthyExecutions) { '—' } else { [string]$HealthyExecutions }
+    "$cur / $hlth"
+}
+
+function Get-FieldValue
+{
+    param(
+        $InputObject,
+        [Parameter(Mandatory)][string]$Name
+    )
+
+    if ($null -eq $InputObject)
+    {
+        return $null
+    }
+
+    if ($InputObject -is [System.Collections.IDictionary])
+    {
+        if ($InputObject.Contains($Name))
+        {
+            return $InputObject[$Name]
+        }
+
+        return $null
+    }
+
+    $property = $InputObject.PSObject.Properties[$Name]
+    if ($null -ne $property)
+    {
+        return $property.Value
+    }
+
+    $null
+}
+
+function Get-MapEntryValue
+{
+    param(
+        $Map,
+        [Parameter(Mandatory)][string]$Key
+    )
+
+    if ($null -eq $Map)
+    {
+        return ''
+    }
+
+    if ($Map -is [System.Collections.IDictionary])
+    {
+        if ($Map.Contains($Key))
+        {
+            return $Map[$Key]
+        }
+
+        return ''
+    }
+
+    $property = $Map.PSObject.Properties[$Key]
+    if ($null -ne $property)
+    {
+        return $property.Value
+    }
+
+    ''
+}
+
 function Get-MetricValue
 {
     param(
@@ -20,34 +152,36 @@ function Get-MetricValue
         [Parameter(Mandatory)][string]$MetricName
     )
 
-    if ($null -eq $Evidence -or -not $Evidence.available)
+    if ($null -eq $Evidence -or -not (Get-FieldValue -InputObject $Evidence -Name 'available'))
     {
         return ''
     }
 
-    $metrics = $Evidence.metrics
-    if ($null -eq $metrics)
+    $value = Get-MapEntryValue -Map (Get-FieldValue -InputObject $Evidence -Name 'metrics') -Key $MetricName
+    if (-not [string]::IsNullOrWhiteSpace([string]$value))
     {
-        return ''
+        return $value
     }
 
-    if ($metrics -is [System.Collections.IDictionary])
-    {
-        if ($metrics.Contains($MetricName))
-        {
-            return $metrics[$MetricName]
-        }
+    Get-MapEntryValue -Map (Get-FieldValue -InputObject $Evidence -Name 'versions') -Key $MetricName
+}
 
-        return ''
+function Get-MapKeys
+{
+    [OutputType([string[]])]
+    param($Map)
+
+    if ($null -eq $Map)
+    {
+        return @()
     }
 
-    $property = $metrics.PSObject.Properties[$MetricName]
-    if ($null -ne $property)
+    if ($Map -is [System.Collections.IDictionary])
     {
-        return $property.Value
+        return @($Map.Keys | ForEach-Object { [string]$_ })
     }
 
-    ''
+    return @($Map.PSObject.Properties | ForEach-Object { [string]$_.Name })
 }
 
 function Write-RegressionDetectionReport
@@ -60,55 +194,67 @@ function Write-RegressionDetectionReport
     New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
     $jsonPath = Join-Path $OutputDirectory 'mt-regressions.json'
     $markdownPath = Join-Path $OutputDirectory 'mt-regression-context.md'
-    $Report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $jsonPath -Encoding utf8NoBOM
+    $Report | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $jsonPath -Encoding utf8NoBOM
 
-    $candidates = @($Report.candidates)
-    $detector = $Report.detector
-    $generatedAtUtc = [DateTimeOffset]::Parse([string]$Report.generatedAtUtc)
+    $candidates = @(Get-FieldValue -InputObject $Report -Name 'candidates')
+    $detector = Get-FieldValue -InputObject $Report -Name 'detector'
+    $summary = Get-FieldValue -InputObject $Report -Name 'summary'
+    $generatedAtUtc = [DateTimeOffset]::Parse(
+        [string](Get-FieldValue -InputObject $Report -Name 'generatedAtUtc'),
+        [System.Globalization.CultureInfo]::InvariantCulture,
+        [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal)
+
     $markdown = [System.Text.StringBuilder]::new()
     [void]$markdown.AppendLine('# PerfStar GOLD possible MT build-time regressions')
     [void]$markdown.AppendLine()
-    [void]$markdown.AppendLine("Generated: $($generatedAtUtc.ToString('u'))")
+    [void]$markdown.AppendLine("Generated: $($generatedAtUtc.ToString('u', [System.Globalization.CultureInfo]::InvariantCulture))")
     [void]$markdown.AppendLine()
-    [void]$markdown.AppendLine("These are statistical candidates from PerfStar GOLD production runs, not confirmed product regressions. The detector compares the latest clean MT/non-MT pair with paired GOLD runs from the preceding $($detector.lookbackDays) days across all active Windows and Linux scenarios (core .NET, ``maui-sample-content``, ``xunit``, and Windows .NET Framework ``*-msbuild``). A candidate must:")
+    [void]$markdown.AppendLine("These are statistical candidates from PerfStar GOLD production runs retrieved from the read-only PerfStar regressions API, not confirmed product regressions. The detector compares the latest clean MT/non-MT pair with paired GOLD runs from the preceding $(Get-FieldValue -InputObject $detector -Name 'lookbackDays') days across all active Windows and Linux scenarios (core .NET, ``maui-sample-content``, ``xunit``, and Windows .NET Framework ``*-msbuild``). A candidate must:")
     [void]$markdown.AppendLine()
-    [void]$markdown.AppendLine("- regress by at least $($detector.minimumMtRegressionPercent)% and $($detector.minimumMtRegressionMs) ms against the historical MT median;")
+    [void]$markdown.AppendLine("- regress by at least $(Get-FieldValue -InputObject $detector -Name 'minimumMtRegressionPercent')% and $(Get-FieldValue -InputObject $detector -Name 'minimumMtRegressionMs') ms against the historical MT median;")
     [void]$markdown.AppendLine('- exceed the historical MT p90;')
-    [void]$markdown.AppendLine("- have at least $($detector.minimumBaselineRuns) paired baseline runs;")
-    [void]$markdown.AppendLine("- show at least $($detector.minimumMtRegressionMs) ms of deterioration in the MT-minus-non-MT differential; and")
-    [void]$markdown.AppendLine("- use a current paired run no older than $($detector.freshnessDays) days.")
+    [void]$markdown.AppendLine("- have at least $(Get-FieldValue -InputObject $detector -Name 'minimumBaselineRuns') paired baseline runs;")
+    [void]$markdown.AppendLine("- show at least $(Get-FieldValue -InputObject $detector -Name 'minimumMtRegressionMs') ms of deterioration in the MT-minus-non-MT differential; and")
+    [void]$markdown.AppendLine("- use a current paired run no older than $(Get-FieldValue -InputObject $detector -Name 'freshnessDays') days.")
     [void]$markdown.AppendLine()
-    [void]$markdown.AppendLine("Candidate count: **$($candidates.Count)**")
 
-    # Exclusions explain which production runs were removed before detection. The report is an
-    # ordered dictionary when written by this job and a plain object when round-tripped through JSON.
-    $excluded = @()
-    if ($Report -is [System.Collections.IDictionary])
+    $completionMode = Get-FieldValue -InputObject $detector -Name 'completionMode'
+    if ($null -ne $summary)
     {
-        if ($Report.Contains('excludedRuns'))
+        $eligibleRunCount = Get-FieldValue -InputObject $summary -Name 'eligibleRunCount'
+        $excludedRunCount = Get-FieldValue -InputObject $summary -Name 'excludedRunCount'
+        $completionSuffix = if (-not [string]::IsNullOrWhiteSpace([string]$completionMode))
         {
-            $excluded = @($Report['excludedRuns'])
+            ", completion mode: ``$(Format-MarkdownCell $completionMode)``"
         }
+        else
+        {
+            ''
+        }
+        [void]$markdown.AppendLine("Candidate count: **$($candidates.Count)** (eligible runs: **$eligibleRunCount**, excluded runs: **$excludedRunCount**$completionSuffix)")
     }
-    elseif ($null -ne $Report.PSObject.Properties['excludedRuns'])
+    else
     {
-        $excluded = @($Report.PSObject.Properties['excludedRuns'].Value)
+        [void]$markdown.AppendLine("Candidate count: **$($candidates.Count)**")
     }
 
+    $excluded = @(Get-FieldValue -InputObject $Report -Name 'excludedRuns')
     if ($excluded.Count -gt 0)
     {
         [void]$markdown.AppendLine()
         [void]$markdown.AppendLine('## Excluded runs')
         [void]$markdown.AppendLine()
-        [void]$markdown.AppendLine('Only GOLD runs that reached state `completed` with result `succeeded` or `failed` enter the detector. Unfinished, canceled, or unknown runs are excluded before per-run aggregation, latest-run selection, baseline statistics, and healthy-run selection. An `input` exclusion applies to all scenarios and operating systems in that run.')
+        [void]$markdown.AppendLine('Only completed GOLD runs enter the detector. Unfinished, canceled, or otherwise ineligible runs are excluded before per-run aggregation, latest-run selection, baseline statistics, and healthy-run selection.')
         [void]$markdown.AppendLine()
-        [void]$markdown.AppendLine('| OS | Scenario pair | Run | Build | State | Result |')
-        [void]$markdown.AppendLine('| --- | --- | --- | --- | --- | --- |')
+        [void]$markdown.AppendLine('| Backend | Build ID | Build number | Reason |')
+        [void]$markdown.AppendLine('| --- | --- | --- | --- |')
         foreach ($entry in $excluded)
         {
             [void]$markdown.AppendLine(
-                "| $(Format-MarkdownCell $entry.os) | ``$(Format-MarkdownCell $entry.scenarioPair)`` | $(Format-MarkdownCell $entry.run) | " +
-                "$(Format-MarkdownCell $entry.perfStarBuildNumber) | $(Format-MarkdownCell $entry.perfStarBuildState) | $(Format-MarkdownCell $entry.perfStarBuildResult) |")
+                "| $(Format-MarkdownCell (Get-FieldValue -InputObject $entry -Name 'backend')) | " +
+                "$(Format-MarkdownCell (Get-FieldValue -InputObject $entry -Name 'buildId')) | " +
+                "$(Format-MarkdownCell (Get-FieldValue -InputObject $entry -Name 'buildNumber')) | " +
+                "$(Format-MarkdownCell (Get-FieldValue -InputObject $entry -Name 'reason')) |")
         }
     }
 
@@ -120,7 +266,7 @@ function Write-RegressionDetectionReport
 
         foreach ($candidate in $candidates)
         {
-            $buildLink = "[$(Format-MarkdownCell $candidate.CurrentBuildNumber)]($($candidate.BuildUrl))"
+            $buildLink = Format-MarkdownLink -Label ([string]$candidate.CurrentBuildNumber) -Url ([string]$candidate.BuildUrl)
             [void]$markdown.AppendLine(
                 "| $(Format-MarkdownCell $candidate.Severity) | $(Format-MarkdownCell $candidate.Os) | ``$(Format-MarkdownCell $candidate.ScenarioPair)`` | ``$(Format-MarkdownCell $candidate.ScenarioKey)`` | " +
                 "$(Format-MarkdownCell $candidate.CurrentMtMedianMs) ms | $(Format-MarkdownCell $candidate.BaselineMtMedianMs) ms | " +
@@ -130,6 +276,7 @@ function Write-RegressionDetectionReport
 
         foreach ($candidate in $candidates)
         {
+            $buildLink = Format-MarkdownLink -Label ([string]$candidate.CurrentBuildNumber) -Url ([string]$candidate.BuildUrl)
             [void]$markdown.AppendLine()
             [void]$markdown.AppendLine("## $(Format-MarkdownCell $candidate.Os): ``$(Format-MarkdownCell $candidate.ScenarioPair)``")
             [void]$markdown.AppendLine()
@@ -137,13 +284,18 @@ function Write-RegressionDetectionReport
             [void]$markdown.AppendLine("- Scenario key: ``$(Format-MarkdownCell $candidate.ScenarioKey)``")
             [void]$markdown.AppendLine("- MT scenario: ``$(Format-MarkdownCell $candidate.MtScenario)``")
             [void]$markdown.AppendLine("- Non-MT scenario: ``$(Format-MarkdownCell $candidate.NonMtScenario)``")
-            [void]$markdown.AppendLine("- Current MT/non-MT medians: $($candidate.CurrentMtMedianMs) ms / $($candidate.CurrentNonMtMedianMs) ms")
+            [void]$markdown.AppendLine("- Current MT/non-MT medians: $($candidate.CurrentMtMedianMs) ms / $($candidate.CurrentNonMtMedianMs) ms ($($candidate.CurrentMtSamples) / $($candidate.CurrentNonMtSamples) sample(s))")
             [void]$markdown.AppendLine("- Historical MT median/p90: $($candidate.BaselineMtMedianMs) ms / $($candidate.BaselineMtP90Ms) ms")
             [void]$markdown.AppendLine("- Historical non-MT median: $($candidate.BaselineNonMtMedianMs) ms")
-            [void]$markdown.AppendLine("- Current/historical MT-minus-non-MT delta: $($candidate.CurrentMtVsNonMtDeltaMs) ms / $($candidate.BaselineDeltaMedianMs) ms")
+            [void]$markdown.AppendLine("- Current/historical MT-minus-non-MT delta: $($candidate.CurrentMtVsNonMtDeltaMs) ms / $($candidate.BaselineDeltaMedianMs) ms (baseline p90: $($candidate.BaselineDeltaP90Ms) ms)")
             [void]$markdown.AppendLine("- Current non-MT change from baseline: $($candidate.NonMtRegressionMs) ms")
-            [void]$markdown.AppendLine("- Paired baseline runs: $($candidate.BaselineRunCount)")
-            [void]$markdown.AppendLine("- Build: [$($candidate.CurrentBuildNumber)]($($candidate.BuildUrl))")
+            [void]$markdown.AppendLine("- Paired baseline runs: $($candidate.BaselineRunCount) ($(Format-MarkdownCell $candidate.BaselineFirstTimestamp) .. $(Format-MarkdownCell $candidate.BaselineLastTimestamp))")
+            [void]$markdown.AppendLine("- Build: $buildLink")
+            $compareUrl = [string](Get-FieldValue -InputObject $candidate -Name 'CompareUrl')
+            if (-not [string]::IsNullOrWhiteSpace($compareUrl))
+            {
+                [void]$markdown.AppendLine("- MSBuild compare: $compareUrl")
+            }
         }
     }
 
@@ -155,14 +307,21 @@ function Get-CompareUrl
     [OutputType([string])]
     param($HealthyRun, $CurrentRun)
 
-    if ($null -eq $HealthyRun -or
-        [string]::IsNullOrWhiteSpace($HealthyRun.componentSourceVersion) -or
-        [string]::IsNullOrWhiteSpace($CurrentRun.componentSourceVersion))
+    if ($null -eq $HealthyRun -or $null -eq $CurrentRun)
     {
         return ''
     }
 
-    "https://github.com/dotnet/msbuild/compare/$($HealthyRun.componentSourceVersion)...$($CurrentRun.componentSourceVersion)"
+    $healthySha = [string](Get-FieldValue -InputObject $HealthyRun -Name 'componentSourceVersion')
+    $currentSha = [string](Get-FieldValue -InputObject $CurrentRun -Name 'componentSourceVersion')
+    if (-not $script:Sha1Regex.IsMatch($healthySha) -or
+        -not $script:Sha1Regex.IsMatch($currentSha) -or
+        $healthySha.Equals($currentSha, [StringComparison]::OrdinalIgnoreCase))
+    {
+        return ''
+    }
+
+    "https://github.com/dotnet/msbuild/compare/$($healthySha.ToLowerInvariant())...$($currentSha.ToLowerInvariant())"
 }
 
 function Add-MetricTable
@@ -175,7 +334,9 @@ function Add-MetricTable
         $HealthyNonMt
     )
 
-    $metricNames = @(
+    $orderedNames = [System.Collections.Generic.List[string]]::new()
+    $seenNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($preferred in @(
         'build-time',
         'evaluation-metrics-available',
         'evaluation-metrics-count',
@@ -199,16 +360,38 @@ function Add-MetricTable
         'outside-build-submission-evaluation-time-pass4-metrics',
         'outside-build-submission-evaluation-time-pass5-metrics',
         'exit-code',
+        'recollected-attempts',
         'msbuild-version',
+        'msbuild-display-version',
         'dotnet-version',
-        'info/msbuild-runtime-type'
-    )
+        'crank-netSdkVersion',
+        'info/msbuild-runtime-type'))
+    {
+        if ($seenNames.Add($preferred))
+        {
+            $orderedNames.Add($preferred)
+        }
+    }
 
-    [void]$Builder.AppendLine('| Metric | Current MT | Current non-MT | Healthy MT | Healthy non-MT |')
-    [void]$Builder.AppendLine('| --- | ---: | ---: | ---: | ---: |')
+    foreach ($arm in @($CurrentMt, $CurrentNonMt, $HealthyMt, $HealthyNonMt))
+    {
+        if ($null -eq $arm -or -not (Get-FieldValue -InputObject $arm -Name 'available'))
+        {
+            continue
+        }
+
+        foreach ($key in @(Get-MapKeys -Map (Get-FieldValue -InputObject $arm -Name 'metrics')) + @(Get-MapKeys -Map (Get-FieldValue -InputObject $arm -Name 'versions')))
+        {
+            if ($seenNames.Add($key))
+            {
+                $orderedNames.Add($key)
+            }
+        }
+    }
+
+    $rows = [System.Collections.Generic.List[string]]::new()
     $hasEvalTimeMetrics = $false
-    $emittedRowCount = 0
-    foreach ($metricName in $metricNames)
+    foreach ($metricName in $orderedNames)
     {
         $currentMtValue = Get-MetricValue -Evidence $CurrentMt -MetricName $metricName
         $currentNonMtValue = Get-MetricValue -Evidence $CurrentNonMt -MetricName $metricName
@@ -224,19 +407,31 @@ function Add-MetricTable
                 Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count
         if ($nonEmptyCount -gt 0)
         {
-            $emittedRowCount++
             if ($metricName -eq 'evaluation-time-metrics')
             {
                 $hasEvalTimeMetrics = $true
             }
 
-            [void]$Builder.AppendLine(
-                "| ``$metricName`` | $(Format-MarkdownCell $currentMtValue) | $(Format-MarkdownCell $currentNonMtValue) | " +
+            $rows.Add(
+                "| ``$(Format-MarkdownCell $metricName)`` | $(Format-MarkdownCell $currentMtValue) | $(Format-MarkdownCell $currentNonMtValue) | " +
                 "$(Format-MarkdownCell $healthyMtValue) | $(Format-MarkdownCell $healthyNonMtValue) |")
         }
     }
 
-    if ($emittedRowCount -gt 0 -and -not $hasEvalTimeMetrics)
+    if ($rows.Count -eq 0)
+    {
+        [void]$Builder.AppendLine('_No allowlisted actual-run metrics were returned for these runs._')
+        return
+    }
+
+    [void]$Builder.AppendLine('| Metric | Current MT | Current non-MT | Healthy MT | Healthy non-MT |')
+    [void]$Builder.AppendLine('| --- | ---: | ---: | ---: | ---: |')
+    foreach ($row in $rows)
+    {
+        [void]$Builder.AppendLine($row)
+    }
+
+    if (-not $hasEvalTimeMetrics)
     {
         [void]$Builder.AppendLine()
         [void]$Builder.AppendLine('_Note: No EventSource evaluation-time metrics were emitted for these runs (expected for .NET Framework `*-msbuild` scenarios, which emit `build-time` only)._')
@@ -246,49 +441,76 @@ function Add-MetricTable
 function Write-ActualRunEvidenceReport
 {
     param(
-        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Candidates,
+        [Parameter(Mandatory)]$Report,
         [Parameter(Mandatory)][string]$OutputDirectory
     )
 
     New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
-    $report = [ordered]@{
-        generatedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
-        candidateCount = $Candidates.Count
-        candidates = $Candidates
-    }
     $jsonPath = Join-Path $OutputDirectory 'mt-regression-evidence.json'
     $markdownPath = Join-Path $OutputDirectory 'mt-regression-evidence.md'
-    $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $jsonPath -Encoding utf8NoBOM
+    $Report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $jsonPath -Encoding utf8NoBOM
 
+    $candidates = @(Get-FieldValue -InputObject $Report -Name 'candidates')
     $markdown = [System.Text.StringBuilder]::new()
     [void]$markdown.AppendLine('# PerfStar GOLD actual-run evidence')
     [void]$markdown.AppendLine()
-    [void]$markdown.AppendLine('Raw Azure DevOps artifacts were downloaded into an ephemeral directory, transformed, sanitized, bounded, and deleted. Only this derived report is uploaded to GitHub.')
+    [void]$markdown.AppendLine('Evidence is sourced from Kusto via the read-only PerfStar regressions API, validated against an explicit schema and metric/version allowlist, and written as bounded derived files.')
 
-    foreach ($candidate in $Candidates)
+    if ($candidates.Count -eq 0)
     {
+        [void]$markdown.AppendLine()
+        [void]$markdown.AppendLine('No regression candidates were detected in this scan.')
+    }
+
+    foreach ($candidate in $candidates)
+    {
+        $currentRun = Get-FieldValue -InputObject $candidate -Name 'currentRun'
+        $healthyRun = Get-FieldValue -InputObject $candidate -Name 'healthyRun'
+        $evidenceSource = Get-FieldValue -InputObject $candidate -Name 'evidenceSource'
+
         [void]$markdown.AppendLine()
         [void]$markdown.AppendLine("## $(Format-MarkdownCell $candidate.Os): ``$(Format-MarkdownCell $candidate.ScenarioPair)``")
         [void]$markdown.AppendLine()
         [void]$markdown.AppendLine("- Scenario key: ``$(Format-MarkdownCell $candidate.ScenarioKey)``")
-        [void]$markdown.AppendLine("- Current PerfStar run: [$($candidate.currentRun.perfStarBuildNumber)]($($candidate.currentRun.perfStarBuildUrl))")
-        [void]$markdown.AppendLine("- Current MSBuild build: [$($candidate.currentRun.componentBuildNumber)]($($candidate.currentRun.componentBuildUrl))")
-        [void]$markdown.AppendLine("- Current MSBuild source: ``$($candidate.currentRun.componentSourceVersion)``")
-        if (-not [string]::IsNullOrWhiteSpace([string]$candidate.currentRun.componentIdentityMessage))
+        if (-not [string]::IsNullOrWhiteSpace([string]$evidenceSource))
         {
-            [void]$markdown.AppendLine("- Current MSBuild identity unavailable: $($candidate.currentRun.componentIdentityMessage)")
+            [void]$markdown.AppendLine("- Evidence source: ``$(Format-MarkdownCell $evidenceSource)``")
         }
 
-        if ($null -ne $candidate.healthyRun)
+        if ($null -ne $currentRun)
         {
-            [void]$markdown.AppendLine("- Last healthy PerfStar run: [$($candidate.healthyRun.perfStarBuildNumber)]($($candidate.healthyRun.perfStarBuildUrl))")
-            [void]$markdown.AppendLine("- Last healthy MSBuild build: [$($candidate.healthyRun.componentBuildNumber)]($($candidate.healthyRun.componentBuildUrl))")
-            [void]$markdown.AppendLine("- Last healthy MSBuild source: ``$($candidate.healthyRun.componentSourceVersion)``")
-            if (-not [string]::IsNullOrWhiteSpace([string]$candidate.healthyRun.componentIdentityMessage))
+            $currentPerfStarLink = Format-MarkdownLink -Label ([string]$currentRun.perfStarBuildNumber) -Url ([string]$currentRun.perfStarBuildUrl)
+            $currentComponentLink = Format-MarkdownLink -Label ([string]$currentRun.componentBuildNumber) -Url ([string]$currentRun.componentBuildUrl)
+            [void]$markdown.AppendLine("- Current PerfStar run: $currentPerfStarLink")
+            [void]$markdown.AppendLine("- Current MSBuild build: $currentComponentLink")
+            [void]$markdown.AppendLine("- Current MSBuild source: ``$(Format-MarkdownCell $currentRun.componentSourceVersion)``")
+            if (-not [string]::IsNullOrWhiteSpace([string]$currentRun.componentIdentityStatus) -and $currentRun.componentIdentityStatus -cne 'resolved')
             {
-                [void]$markdown.AppendLine("- Last healthy MSBuild identity unavailable: $($candidate.healthyRun.componentIdentityMessage)")
+                [void]$markdown.AppendLine("- Current MSBuild identity status: ``$(Format-MarkdownCell $currentRun.componentIdentityStatus)``")
             }
-            $compareUrl = Get-CompareUrl -HealthyRun $candidate.healthyRun -CurrentRun $candidate.currentRun
+            if (-not [string]::IsNullOrWhiteSpace([string]$currentRun.componentIdentityMessage))
+            {
+                [void]$markdown.AppendLine("- Current MSBuild identity note: $(Format-MarkdownCell $currentRun.componentIdentityMessage)")
+            }
+        }
+
+        if ($null -ne $healthyRun)
+        {
+            $healthyPerfStarLink = Format-MarkdownLink -Label ([string]$healthyRun.perfStarBuildNumber) -Url ([string]$healthyRun.perfStarBuildUrl)
+            $healthyComponentLink = Format-MarkdownLink -Label ([string]$healthyRun.componentBuildNumber) -Url ([string]$healthyRun.componentBuildUrl)
+            [void]$markdown.AppendLine("- Last healthy PerfStar run: $healthyPerfStarLink")
+            [void]$markdown.AppendLine("- Last healthy MSBuild build: $healthyComponentLink")
+            [void]$markdown.AppendLine("- Last healthy MSBuild source: ``$(Format-MarkdownCell $healthyRun.componentSourceVersion)``")
+            if (-not [string]::IsNullOrWhiteSpace([string]$healthyRun.componentIdentityStatus) -and $healthyRun.componentIdentityStatus -cne 'resolved')
+            {
+                [void]$markdown.AppendLine("- Last healthy MSBuild identity status: ``$(Format-MarkdownCell $healthyRun.componentIdentityStatus)``")
+            }
+            if (-not [string]::IsNullOrWhiteSpace([string]$healthyRun.componentIdentityMessage))
+            {
+                [void]$markdown.AppendLine("- Last healthy MSBuild identity note: $(Format-MarkdownCell $healthyRun.componentIdentityMessage)")
+            }
+
+            $compareUrl = Get-CompareUrl -HealthyRun $healthyRun -CurrentRun $currentRun
             if (-not [string]::IsNullOrWhiteSpace($compareUrl))
             {
                 [void]$markdown.AppendLine("- Source comparison: [healthy...current]($compareUrl)")
@@ -312,7 +534,8 @@ function Write-ActualRunEvidenceReport
             {
                 if ($null -ne $entry.Evidence -and -not $entry.Evidence.available)
                 {
-                    "- $($entry.Name) unavailable: $($entry.Evidence.message)"
+                    $note = if ([string]::IsNullOrWhiteSpace([string]$entry.Evidence.message)) { 'unavailable' } else { Format-MarkdownCell $entry.Evidence.message }
+                    "- $($entry.Name) unavailable: $note"
                 }
             })
         if ($unavailableEntries.Count -gt 0)
@@ -328,16 +551,15 @@ function Write-ActualRunEvidenceReport
     $markdown.ToString() | Set-Content -LiteralPath $markdownPath -Encoding utf8NoBOM
 }
 
-function Add-DeltaTable
+function Add-TaskDeltaTable
 {
     param(
         [Parameter(Mandatory)][System.Text.StringBuilder]$Builder,
         [Parameter(Mandatory)][string]$Heading,
-        [AllowNull()][AllowEmptyCollection()][object[]]$Rows = @(),
-        [bool]$IncludeMigrationState
+        [AllowNull()][AllowEmptyCollection()][object[]]$Rows = @()
     )
 
-    if (@($Rows).Count -eq 0)
+    if ($null -eq $Rows -or @($Rows).Count -eq 0)
     {
         return
     }
@@ -345,100 +567,185 @@ function Add-DeltaTable
     [void]$Builder.AppendLine()
     [void]$Builder.AppendLine("### $Heading")
     [void]$Builder.AppendLine()
-    if ($IncludeMigrationState)
-    {
-        [void]$Builder.AppendLine('| Item | non-MT ms | MT ms | Delta | Migration state |')
-        [void]$Builder.AppendLine('| --- | ---: | ---: | ---: | --- |')
-    }
-    else
-    {
-        [void]$Builder.AppendLine('| Item | non-MT ms | MT ms | Delta |')
-        [void]$Builder.AppendLine('| --- | ---: | ---: | ---: |')
-    }
+    [void]$Builder.AppendLine('| Task | Migration | Current MT (ms) | Healthy MT (ms) | MT delta (ms) | Non-MT delta (ms) | Diff delta (ms) | MT execs (cur / hlth) |')
+    [void]$Builder.AppendLine('| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |')
 
     foreach ($row in @($Rows))
     {
-        $itemName = Format-MarkdownCell $row.item_name
-        $nonMt = [Math]::Round([double]$row.non_mt_ms, 1)
-        $mt = [Math]::Round([double]$row.mt_ms, 1)
-        $delta = [Math]::Round([double]$row.delta_ms, 1)
-        if ($IncludeMigrationState)
-        {
-            [void]$Builder.AppendLine("| ``$itemName`` | $nonMt | $mt | $delta | $(Format-MarkdownCell $row.migration_state) |")
-        }
-        else
-        {
-            [void]$Builder.AppendLine("| ``$itemName`` | $nonMt | $mt | $delta |")
-        }
+        $taskName = Format-MarkdownCell (Get-FieldValue -InputObject $row -Name 'taskName')
+        $migrationStatus = Format-MarkdownCell (Get-FieldValue -InputObject $row -Name 'migrationStatus')
+        $curMt = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'currentMtDurationMs')
+        $hlthMt = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'healthyMtDurationMs')
+        $mtDelta = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'mtDeltaMs') -Signed
+        $nonMtDelta = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'nonMtDeltaMs') -Signed
+        $diffDelta = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'differentialDeltaMs') -Signed
+        $execs = Format-ExecutionPair `
+            -CurrentExecutions (Get-FieldValue -InputObject $row -Name 'currentMtExecutions') `
+            -HealthyExecutions (Get-FieldValue -InputObject $row -Name 'healthyMtExecutions')
+        [void]$Builder.AppendLine("| ``$taskName`` | ``$migrationStatus`` | $curMt | $hlthMt | $mtDelta | $nonMtDelta | $diffDelta | $execs |")
     }
 }
 
-function Add-DiagnosticSection
+function Add-TargetDeltaTable
 {
     param(
         [Parameter(Mandatory)][System.Text.StringBuilder]$Builder,
         [Parameter(Mandatory)][string]$Heading,
-        $Diagnostic
+        [AllowNull()][AllowEmptyCollection()][object[]]$Rows = @()
     )
+
+    if ($null -eq $Rows -or @($Rows).Count -eq 0)
+    {
+        return
+    }
 
     [void]$Builder.AppendLine()
     [void]$Builder.AppendLine("### $Heading")
     [void]$Builder.AppendLine()
-    if ($null -eq $Diagnostic)
+    [void]$Builder.AppendLine('| Target | Current MT (ms) | Healthy MT (ms) | MT delta (ms) | Non-MT delta (ms) | Diff delta (ms) | MT execs (cur / hlth) |')
+    [void]$Builder.AppendLine('| --- | ---: | ---: | ---: | ---: | ---: | ---: |')
+
+    foreach ($row in @($Rows))
     {
-        [void]$Builder.AppendLine('No exact-source diagnostic run with task-level Kusto data was found (expected for clean-only scenarios such as `maui-sample-content-*`, `xunit-*`, and Windows `.NET Framework` `*-msbuild`).')
+        $targetName = Format-MarkdownCell (Get-FieldValue -InputObject $row -Name 'targetName')
+        $curMt = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'currentMtDurationMs')
+        $hlthMt = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'healthyMtDurationMs')
+        $mtDelta = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'mtDeltaMs') -Signed
+        $nonMtDelta = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'nonMtDeltaMs') -Signed
+        $diffDelta = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'differentialDeltaMs') -Signed
+        $execs = Format-ExecutionPair `
+            -CurrentExecutions (Get-FieldValue -InputObject $row -Name 'currentMtExecutions') `
+            -HealthyExecutions (Get-FieldValue -InputObject $row -Name 'healthyMtExecutions')
+        [void]$Builder.AppendLine("| ``$targetName`` | $curMt | $hlthMt | $mtDelta | $nonMtDelta | $diffDelta | $execs |")
+    }
+}
+
+function Add-EvaluationDeltaTable
+{
+    param(
+        [Parameter(Mandatory)][System.Text.StringBuilder]$Builder,
+        [Parameter(Mandatory)][string]$Heading,
+        [AllowNull()][AllowEmptyCollection()][object[]]$Rows = @()
+    )
+
+    if ($null -eq $Rows -or @($Rows).Count -eq 0)
+    {
         return
     }
 
-    [void]$Builder.AppendLine("- Diagnostic run: [$($Diagnostic.diagnosticBuildNumber)]($($Diagnostic.diagnosticBuildUrl))")
-    [void]$Builder.AppendLine("- Result: ``$($Diagnostic.diagnosticResult)`` (only completed, qualified MT/non-MT partitions are accepted)")
-    [void]$Builder.AppendLine("- Relationship: ``$($Diagnostic.relationship)``")
-    [void]$Builder.AppendLine("- MSBuild source: ``$($Diagnostic.componentSourceVersion)``")
     [void]$Builder.AppendLine()
-    [void]$Builder.AppendLine('Task and target durations are aggregated across instances and may include nested/inclusive work. Positive deltas must be compared with migrated controls before attribution. Diagnostic `gold_project_evaluations()` currently reports `pass == "total"` per project; per-pass (`pass0`..`pass5`) breakdowns live on clean `evaluation-time-pass*-metrics`.')
+    [void]$Builder.AppendLine("### $Heading")
+    [void]$Builder.AppendLine()
+    [void]$Builder.AppendLine('| Pass | Current MT (ms) | Healthy MT (ms) | MT delta (ms) | Current non-MT (ms) | Healthy non-MT (ms) | Non-MT delta (ms) | Diff delta (ms) |')
+    [void]$Builder.AppendLine('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |')
 
-    Add-DeltaTable -Builder $Builder -Heading 'Largest task deltas' -Rows $Diagnostic.topTaskDeltas -IncludeMigrationState $true
-    Add-DeltaTable -Builder $Builder -Heading 'Migrated task controls (contention/noise floor)' -Rows $Diagnostic.migratedTaskControls -IncludeMigrationState $true
-    Add-DeltaTable -Builder $Builder -Heading 'Largest target deltas' -Rows $Diagnostic.topTargetDeltas -IncludeMigrationState $false
-    Add-DeltaTable -Builder $Builder -Heading 'Diagnostic evaluation deltas' -Rows $Diagnostic.evaluationPassDeltas -IncludeMigrationState $false
+    foreach ($row in @($Rows))
+    {
+        $passName = Format-MarkdownCell (Get-FieldValue -InputObject $row -Name 'pass')
+        $curMt = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'currentMtDurationMs')
+        $hlthMt = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'healthyMtDurationMs')
+        $mtDelta = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'mtDeltaMs') -Signed
+        $curNonMt = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'currentNonMtDurationMs')
+        $hlthNonMt = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'healthyNonMtDurationMs')
+        $nonMtDelta = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'nonMtDeltaMs') -Signed
+        $diffDelta = Format-OptionalNumber -Value (Get-FieldValue -InputObject $row -Name 'differentialDeltaMs') -Signed
+        [void]$Builder.AppendLine("| ``$passName`` | $curMt | $hlthMt | $mtDelta | $curNonMt | $hlthNonMt | $nonMtDelta | $diffDelta |")
+    }
+}
+
+function Add-DiagnosticRunSummary
+{
+    param(
+        [Parameter(Mandatory)][System.Text.StringBuilder]$Builder,
+        [Parameter(Mandatory)][string]$Label,
+        $Run
+    )
+
+    if ($null -eq $Run)
+    {
+        [void]$Builder.AppendLine("- $Label diagnostic run: unavailable")
+        return
+    }
+
+    $buildLink = Format-MarkdownLink `
+        -Label ([string](Get-FieldValue -InputObject $Run -Name 'diagnosticBuildNumber')) `
+        -Url ([string](Get-FieldValue -InputObject $Run -Name 'diagnosticBuildUrl'))
+    $sha = Format-MarkdownCell (Get-FieldValue -InputObject $Run -Name 'componentSourceVersion')
+    $ingestedAt = Format-MarkdownCell (Get-FieldValue -InputObject $Run -Name 'ingestedAt')
+    $details = [System.Collections.Generic.List[string]]::new()
+    if (-not [string]::IsNullOrWhiteSpace($sha))
+    {
+        $details.Add("MSBuild source ``$sha``")
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ingestedAt))
+    {
+        $details.Add("ingested $ingestedAt")
+    }
+
+    $suffix = if ($details.Count -gt 0) { " ($($details -join ', '))" } else { '' }
+    [void]$Builder.AppendLine("- $Label diagnostic run: $buildLink$suffix")
 }
 
 function Write-DiagnosticEvidenceReport
 {
     param(
-        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Candidates,
-        [Parameter(Mandatory)][int]$DiagnosticPipelineId,
-        [Parameter(Mandatory)][int]$MaximumRunsToInspect,
-        [Parameter(Mandatory)][string]$OutputDirectory,
-        [int]$LookbackDays = 21
+        [Parameter(Mandatory)]$Report,
+        [Parameter(Mandatory)][string]$OutputDirectory
     )
 
     New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
-    $report = [ordered]@{
-        generatedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
-        diagnosticPipelineId = $DiagnosticPipelineId
-        lookbackDays = $LookbackDays
-        inspectedRunLimit = $MaximumRunsToInspect
-        candidateCount = $Candidates.Count
-        candidates = $Candidates
-    }
     $jsonPath = Join-Path $OutputDirectory 'mt-regression-diagnostics.json'
     $markdownPath = Join-Path $OutputDirectory 'mt-regression-diagnostics.md'
-    $report | ConvertTo-Json -Depth 14 | Set-Content -LiteralPath $jsonPath -Encoding utf8NoBOM
+    $Report | ConvertTo-Json -Depth 14 | Set-Content -LiteralPath $jsonPath -Encoding utf8NoBOM
+
+    $candidates = @(Get-FieldValue -InputObject $Report -Name 'candidates')
+    $lookbackDays = Get-FieldValue -InputObject $Report -Name 'lookbackDays'
 
     $markdown = [System.Text.StringBuilder]::new()
     [void]$markdown.AppendLine('# PerfStar GOLD scheduled-binlog supporting evidence')
     [void]$markdown.AppendLine()
-    [void]$markdown.AppendLine("Diagnostic pipeline: [definition $DiagnosticPipelineId](https://dev.azure.com/devdiv/DevDiv/_build?definitionId=$DiagnosticPipelineId)")
-    [void]$markdown.AppendLine()
-    [void]$markdown.AppendLine("GOLD paired binlog diagnostic runs within the $LookbackDays-day lookback window (up to $MaximumRunsToInspect recent diagnostic runs) are matched by exact selected MSBuild source SHA. A failed overall run is usable only when the affected scenario/OS has completed, qualified, deduplicated MT/non-MT partitions with matching toolchain and iteration counts. Clean-only scenarios (such as ``maui-sample-content-*``, ``xunit-*``, and Windows .NET Framework ``*-msbuild``) do not run scheduled binlog diagnostics and remain unavailable without error.")
+    [void]$markdown.AppendLine("GOLD paired binlog diagnostic summaries from Kusto (within the $lookbackDays-day lookback window) are returned via the read-only PerfStar regressions API, matched by exact selected MSBuild source SHA. Clean-only scenarios (such as ``maui-sample-content-*``, ``xunit-*``, and Windows .NET Framework ``*-msbuild``) do not run scheduled binlog diagnostics and remain unavailable without error.")
 
-    foreach ($candidate in $Candidates)
+    if ($candidates.Count -eq 0)
+    {
+        [void]$markdown.AppendLine()
+        [void]$markdown.AppendLine('No regression candidates were detected in this scan.')
+    }
+
+    foreach ($candidate in $candidates)
     {
         [void]$markdown.AppendLine()
         [void]$markdown.AppendLine("## $(Format-MarkdownCell $candidate.Os): ``$(Format-MarkdownCell $candidate.ScenarioPair)``")
-        Add-DiagnosticSection -Builder $markdown -Heading 'Current-source diagnostic evidence' -Diagnostic $candidate.currentDiagnostic
-        Add-DiagnosticSection -Builder $markdown -Heading 'Last-healthy-source diagnostic evidence' -Diagnostic $candidate.healthyDiagnostic
+        [void]$markdown.AppendLine()
+        [void]$markdown.AppendLine("- Scenario key: ``$(Format-MarkdownCell $candidate.ScenarioKey)``")
+
+        if (-not (Get-FieldValue -InputObject $candidate -Name 'available'))
+        {
+            $reason = Format-MarkdownCell (Get-FieldValue -InputObject $candidate -Name 'reason')
+            if ([string]::IsNullOrWhiteSpace($reason))
+            {
+                $reason = 'No exact-source diagnostic run with task-level Kusto data was found (expected for clean-only scenarios such as maui-sample-content-*, xunit-*, and Windows .NET Framework *-msbuild).'
+            }
+
+            [void]$markdown.AppendLine("- Status: unavailable ($reason)")
+            continue
+        }
+
+        $relationship = Format-MarkdownCell (Get-FieldValue -InputObject $candidate -Name 'relationship')
+        if (-not [string]::IsNullOrWhiteSpace($relationship))
+        {
+            [void]$markdown.AppendLine("- Relationship: ``$relationship``")
+        }
+
+        Add-DiagnosticRunSummary -Builder $markdown -Label 'Current-source' -Run (Get-FieldValue -InputObject $candidate -Name 'currentRun')
+        Add-DiagnosticRunSummary -Builder $markdown -Label 'Healthy-source' -Run (Get-FieldValue -InputObject $candidate -Name 'healthyRun')
+        [void]$markdown.AppendLine()
+        [void]$markdown.AppendLine('Task and target durations are aggregated across instances and may include nested/inclusive work. Positive deltas must be compared with migrated task controls before attribution. Diagnostic `gold_project_evaluations()` currently reports `pass == "total"` per project; per-pass (`pass0`..`pass5`) breakdowns live on clean `evaluation-time-pass*-metrics`.')
+
+        Add-TaskDeltaTable -Builder $markdown -Heading 'Largest task deltas' -Rows (Get-FieldValue -InputObject $candidate -Name 'topTaskDeltas')
+        Add-TaskDeltaTable -Builder $markdown -Heading 'Migrated task controls (contention/noise floor)' -Rows (Get-FieldValue -InputObject $candidate -Name 'migratedTaskControls')
+        Add-TargetDeltaTable -Builder $markdown -Heading 'Largest target deltas' -Rows (Get-FieldValue -InputObject $candidate -Name 'topTargetDeltas')
+        Add-EvaluationDeltaTable -Builder $markdown -Heading 'Diagnostic evaluation deltas' -Rows (Get-FieldValue -InputObject $candidate -Name 'evaluationPassDeltas')
     }
 
     $markdown.ToString() | Set-Content -LiteralPath $markdownPath -Encoding utf8NoBOM
