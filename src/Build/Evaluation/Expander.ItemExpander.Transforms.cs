@@ -121,8 +121,8 @@ internal partial class Expander<P, I>
                         // 1. in multiprocess mode we're safe to get the current directory as we'll be running on TaskItems which
                         // only exist within a target where we can trust the current directory
                         // 2. in single process mode we get the project directory set for the thread
-                        string directoryToUse = item.Item.ProjectDirectory ?? FileUtilities.CurrentThreadWorkingDirectory ?? Directory.GetCurrentDirectory();
-                        string definingProjectEscaped = item.Item.GetMetadataValueEscaped(ItemSpecModifiers.DefiningProjectFullPath);
+                        string directoryToUse = item.Item?.ProjectDirectory ?? FileUtilities.CurrentThreadWorkingDirectory ?? Directory.GetCurrentDirectory();
+                        string definingProjectEscaped = item.Item?.GetMetadataValueEscaped(ItemSpecModifiers.DefiningProjectFullPath);
 
                         result = ItemSpecModifiers.GetItemSpecModifier(item.Value, functionName, directoryToUse, definingProjectEscaped);
                     }
@@ -185,7 +185,7 @@ internal partial class Expander<P, I>
                             // 1. in multiprocess mode we're safe to get the current directory as we'll be running on TaskItems which
                             // only exist within a target where we can trust the current directory
                             // 2. in single process mode we get the project directory set for the thread
-                            string baseDirectoryToUse = item.Item.ProjectDirectory ?? FileUtilities.CurrentThreadWorkingDirectory ?? String.Empty;
+                            string baseDirectoryToUse = item.Item?.ProjectDirectory ?? FileUtilities.CurrentThreadWorkingDirectory ?? String.Empty;
                             rootedPath = Path.Combine(baseDirectoryToUse, unescapedPath);
                         }
                     }
@@ -275,7 +275,7 @@ internal partial class Expander<P, I>
                             // 1. in multiprocess mode we're safe to get the current directory as we'll be running on TaskItems which
                             // only exist within a target where we can trust the current directory
                             // 2. in single process mode we get the project directory set for the thread
-                            string baseDirectoryToUse = item.Item.ProjectDirectory ?? FileUtilities.CurrentThreadWorkingDirectory ?? String.Empty;
+                            string baseDirectoryToUse = item.Item?.ProjectDirectory ?? FileUtilities.CurrentThreadWorkingDirectory ?? String.Empty;
                             rootedPath = Path.Combine(baseDirectoryToUse, unescapedPath);
                         }
 
@@ -360,7 +360,7 @@ internal partial class Expander<P, I>
                                 // 1. in multiprocess mode we're safe to get the current directory as we'll be running on TaskItems which
                                 // only exist within a target where we can trust the current directory
                                 // 2. in single process mode we get the project directory set for the thread
-                                string baseDirectoryToUse = item.Item.ProjectDirectory ?? FileUtilities.CurrentThreadWorkingDirectory ?? String.Empty;
+                                string baseDirectoryToUse = item.Item?.ProjectDirectory ?? FileUtilities.CurrentThreadWorkingDirectory ?? String.Empty;
                                 rootedPath = Path.Combine(baseDirectoryToUse, unescapedPath);
                             }
 
@@ -888,7 +888,7 @@ internal partial class Expander<P, I>
 
                     try
                     {
-                        metadataValue = item.Item.GetMetadataValueEscaped(metadataName);
+                        metadataValue = item.Item?.GetMetadataValueEscaped(metadataName);
                     }
                     catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException)
                     {
@@ -928,7 +928,7 @@ internal partial class Expander<P, I>
 
                     try
                     {
-                        metadataValue = item.Item.GetMetadataValueEscaped(metadataName);
+                        metadataValue = item.Item?.GetMetadataValueEscaped(metadataName);
                     }
                     catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException)
                     {
@@ -966,7 +966,7 @@ internal partial class Expander<P, I>
 
                     try
                     {
-                        metadataValue = item.Item.GetMetadataValueEscaped(metadataName);
+                        metadataValue = item.Item?.GetMetadataValueEscaped(metadataName);
                     }
                     catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException)
                     {
