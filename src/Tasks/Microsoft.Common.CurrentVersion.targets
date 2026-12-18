@@ -1728,17 +1728,20 @@ Copyright (C) Microsoft Corporation. All rights reserved.
                                               Condition="'%(_MSBuildProjectReferenceExistent.SkipGetPlatformProperties)' != 'true'"/>
     </ItemGroup>
 
-    <!-- Assign default PlatformLookupTables when doing Managed <-> Unmanaged hops -->
+    <!-- Assign default PlatformLookupTables when doing Managed <-> Unmanaged hops.
+         The default table comes first so that mappings in the ProjectReference's PlatformLookupTable metadata override it. -->
     <ItemGroup>
       <!-- If we're looking at a c++ project from a managed project, map managed platforms to native platforms. -->
       <_ProjectReferencePlatformPossibilities Condition="'$(MSBuildProjectExtension)' != '.vcxproj' and '$(MSBuildProjectExtension)' != '.nativeproj' and '%(_ProjectReferencePlatformPossibilities.IsVcxOrNativeProj)' == 'true'">
         <!-- Taken from https://docs.microsoft.com/visualstudio/msbuild/assignprojectconfiguration-task -->
-        <PlatformLookupTable Condition="'$(UseDefaultPlatformLookupTables)' == 'true' and '$(PlatformLookupTable)' == ''">x86=Win32</PlatformLookupTable>
+        <PlatformLookupTable Condition="'$(UseDefaultPlatformLookupTables)' == 'true' and '$(PlatformLookupTable)' == '' and '%(_ProjectReferencePlatformPossibilities.PlatformLookupTable)' != ''">x86=Win32;%(_ProjectReferencePlatformPossibilities.PlatformLookupTable)</PlatformLookupTable>
+        <PlatformLookupTable Condition="'$(UseDefaultPlatformLookupTables)' == 'true' and '$(PlatformLookupTable)' == '' and '%(_ProjectReferencePlatformPossibilities.PlatformLookupTable)' == ''">x86=Win32</PlatformLookupTable>
       </_ProjectReferencePlatformPossibilities>
 
       <!-- If we're looking at a managed project from a cpp project, map native to managed platforms. -->
       <_ProjectReferencePlatformPossibilities Condition="('$(MSBuildProjectExtension)' == '.vcxproj' or '$(MSBuildProjectExtension)' == '.nativeproj') and '%(_ProjectReferencePlatformPossibilities.IsVcxOrNativeProj)' != 'true'">
-        <PlatformLookupTable Condition="'$(UseDefaultPlatformLookupTables)' == 'true' and '$(PlatformLookupTable)' == ''">Win32=x86</PlatformLookupTable>
+        <PlatformLookupTable Condition="'$(UseDefaultPlatformLookupTables)' == 'true' and '$(PlatformLookupTable)' == '' and '%(_ProjectReferencePlatformPossibilities.PlatformLookupTable)' != ''">Win32=x86;%(_ProjectReferencePlatformPossibilities.PlatformLookupTable)</PlatformLookupTable>
+        <PlatformLookupTable Condition="'$(UseDefaultPlatformLookupTables)' == 'true' and '$(PlatformLookupTable)' == '' and '%(_ProjectReferencePlatformPossibilities.PlatformLookupTable)' == ''">Win32=x86</PlatformLookupTable>
       </_ProjectReferencePlatformPossibilities>
     </ItemGroup>
 
