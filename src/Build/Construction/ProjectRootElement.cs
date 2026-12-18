@@ -1808,7 +1808,14 @@ namespace Microsoft.Build.Construction
         /// </summary>
         internal ProjectMetadataElement CreateMetadataElement(XmlAttributeWithLocation attribute)
         {
-            return CreateMetadataElement(attribute.Name, attribute.Value, attribute.Location);
+            if (Link != null)
+            {
+                return RootLink.CreateMetadataElement(attribute.Name, attribute.Value);
+            }
+
+            ProjectMetadataElement metadatum = ProjectMetadataElement.CreateDisconnected(attribute.Name, this, attribute.LineNumber, attribute.LinePosition);
+            metadatum.Value = attribute.Value;
+            return metadatum;
         }
 
         /// <summary>
@@ -1819,6 +1826,16 @@ namespace Microsoft.Build.Construction
         {
             Assumed.Null(Link, "Attempt to edit a document that is not backed by a local xml is disallowed.");
             return (XmlElementWithLocation)XmlDocument.CreateElement(name, XmlNamespace, location);
+        }
+
+        /// <summary>
+        /// Creates a XmlElement with the specified name and coordinates in the document
+        /// containing this project without materializing an <see cref="ElementLocation"/>.
+        /// </summary>
+        internal XmlElementWithLocation CreateElement(string name, int lineNumber, int columnNumber)
+        {
+            Assumed.Null(Link, "Attempt to edit a document that is not backed by a local xml is disallowed.");
+            return (XmlElementWithLocation)XmlDocument.CreateElement(name, XmlNamespace, lineNumber, columnNumber);
         }
 
         /// <summary>
