@@ -15,6 +15,7 @@ internal static class ConditionStrings
     internal const string NonEmptyCheck = "'$(TargetFramework)' != ''";
     internal const string NumericComparison = "$(BuildNumber) >= 100";
     internal const string NumericLessThan = "$(ErrorCount) < 5";
+    internal const string VersionComparison = "'1.2.3.4' < '1.2.3.5'";
 
     internal const string BooleanAnd = "'$(Configuration)' == 'Debug' And '$(Platform)' == 'AnyCPU'";
     internal const string BooleanOr = "'$(Configuration)' == 'Debug' Or '$(Configuration)' == 'Release'";
@@ -56,6 +57,7 @@ internal static class ConditionStrings
         NonEmptyCheck,
         NumericComparison,
         NumericLessThan,
+        VersionComparison,
         BooleanAnd,
         BooleanOr,
         Negation,
