@@ -1406,7 +1406,7 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
         try
         {
             int width = Console.WindowWidth;
-            return width > 20 ? width - 1 : 79;
+            return width > 0 ? width - 1 : 79;
         }
         catch
         {
