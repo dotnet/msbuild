@@ -16,7 +16,6 @@ namespace MSBuild.Benchmarks;
 ///  cache state from <see cref="ConditionEvaluationBenchmark"/> does not affect these measurements.
 /// </remarks>
 [BenchmarkCategory("Conditions", "ConditionParsing")]
-[MemoryDiagnoser]
 public class ConditionParsingBenchmark
 {
     private ElementLocation _elementLocation = null!;

@@ -11,7 +11,6 @@ namespace MSBuild.Benchmarks;
 ///  Benchmarks unqualified and qualified metadata expansion without unrelated item-count parameters.
 /// </summary>
 [BenchmarkCategory("Expansion", "MetadataExpansion")]
-[MemoryDiagnoser]
 public class MetadataExpansionBenchmark
 {
     private const string Literal = "This is a plain string with no metadata expansion tokens.";

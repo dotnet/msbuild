@@ -11,7 +11,6 @@ namespace MSBuild.Benchmarks;
 ///  Benchmarks common property expansion shapes independently of item and metadata expansion.
 /// </summary>
 [BenchmarkCategory("Expansion", "PropertyExpansion")]
-[MemoryDiagnoser]
 public class PropertyExpansionBenchmark
 {
     private const string Literal = "prefix-suffix";

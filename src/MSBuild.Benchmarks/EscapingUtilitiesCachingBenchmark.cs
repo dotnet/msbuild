@@ -13,7 +13,6 @@ namespace MSBuild.Benchmarks;
 ///  Cache-hit inputs are explicitly primed during global setup. Iteration setup creates unseen
 ///  fixed-shape inputs for cache misses, and each benchmark batches them into one measured invocation.
 /// </remarks>
-[MemoryDiagnoser]
 [RunOncePerIteration]
 public class EscapingUtilitiesCachingBenchmark
 {
