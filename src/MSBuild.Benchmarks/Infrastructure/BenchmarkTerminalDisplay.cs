@@ -135,15 +135,10 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
 
         lock (_sync)
         {
-            // Before validation/build starts, forward CLI errors and help text directly so
-            // BenchmarkSwitcher diagnostics (such as invalid filters or argument errors) stay visible.
+            // Before validation starts, preserve BenchmarkDotNet's normal console output.
             if (!_hasStartedRun)
             {
-                if (logKind is LogKind.Error or LogKind.Help)
-                {
-                    Console.Write(text);
-                }
-
+                ConsoleLogger.Default.Write(logKind, text);
                 return;
             }
 
@@ -157,6 +152,7 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
         {
             if (!_hasStartedRun)
             {
+                ConsoleLogger.Default.WriteLine();
                 return;
             }
 
@@ -170,11 +166,7 @@ internal sealed class BenchmarkTerminalDisplay : ILogger, IDisposable
         {
             if (!_hasStartedRun)
             {
-                if (logKind is LogKind.Error or LogKind.Help)
-                {
-                    Console.WriteLine(text);
-                }
-
+                ConsoleLogger.Default.WriteLine(logKind, text);
                 return;
             }
 
