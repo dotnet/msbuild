@@ -59,7 +59,13 @@ $AzureDevOpsResource = '499b84ac-1321-427f-aa17-267ca6975798'
 
 function Write-Info($msg) { Write-Host $msg -ForegroundColor Cyan }
 
-$token = (Get-AzAccessToken -ResourceUrl $AzureDevOpsResource -AsSecureString).Token
+try {
+    $token = (Get-AzAccessToken -ResourceUrl $AzureDevOpsResource -AsSecureString).Token
+}
+catch {
+    throw [InvalidOperationException]::new("Could not get an Azure DevOps token. Install Az.Accounts 2.17.0 or later and run 'Connect-AzAccount' with an account that has devdiv access. Original error: $($_.Exception.Message)", $_.Exception)
+}
+
 try {
     $auth = @{ Authentication = 'Bearer'; Token = $token }
 
