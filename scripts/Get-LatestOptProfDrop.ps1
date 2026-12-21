@@ -1,5 +1,3 @@
-#Requires -Version 7.0
-#Requires -Modules @{ ModuleName = 'Az.Accounts'; ModuleVersion = '2.17.0' }
 <#
 .SYNOPSIS
     Prints the central VS OptProf drop consumed by a successful official MSBuild build.
@@ -63,6 +61,7 @@ function Write-Info($msg) { Write-Host $msg -ForegroundColor Cyan }
 
 $token = (Get-AzAccessToken -ResourceUrl $AzureDevOpsResource -AsSecureString).Token
 $auth = @{ Authentication = 'Bearer'; Token = $token }
+
 $u = "$DevDivProject/_apis/build/builds?definitions=$BuildPipelineId&branchName=refs/heads/$SourceBranch&resultFilter=succeeded&statusFilter=completed&queryOrder=finishTimeDescending&api-version=7.0&`$top=100"
 $runs = @((Invoke-RestMethod -Uri $u @auth).value)
 if ($SourceVersion) {
@@ -76,7 +75,7 @@ if ($runs.Count -eq 0) {
 $run = $runs[0]
 Write-Info "Successful official build on '$SourceBranch': $($run.id) ($($run.buildNumber)), commit $($run.sourceVersion), finished $($run.finishTime)"
 
-$artifact = Invoke-RestMethod -Uri "$DevDivProject/_apis/build/builds/$($run.id)/artifacts?artifactName=VSSetup&api-version=7.0" @auth
+$artifact = (Invoke-RestMethod -Uri "$DevDivProject/_apis/build/builds/$($run.id)/artifacts?artifactName=VSSetup&api-version=7.0" @auth)
 $containerMatch = [regex]::Match([string]$artifact.resource.data, '^#/(\d+)/')
 if (-not $containerMatch.Success) { throw "Could not locate the VSSetup artifact container for build $($run.id)." }
 
