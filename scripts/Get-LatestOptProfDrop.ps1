@@ -41,6 +41,10 @@
     -> OptimizationInputs/DevDiv/VS/8ace2b00ba8fc05e0db1f6f7b029bc9295d1bf53/16175544/dff82428-784c-53b9-024d-fabde72eea29/1
 #>
 
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+    'PSAvoidUsingConvertToSecureStringWithPlainText',
+    '',
+    Justification = 'The token is returned as plain text by az account get-access-token, and Get-OptimizationDataStore requires a SecureString.')]
 [CmdletBinding()]
 param(
     [string]$SourceBranch = 'main',
