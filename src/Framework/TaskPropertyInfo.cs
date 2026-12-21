@@ -26,6 +26,7 @@ namespace Microsoft.Build.Framework
             PropertyType = typeOfParameter;
             Output = output;
             Required = required;
+            ArgumentNullException.ThrowIfNull(typeOfParameter);
             Type elementType = typeOfParameter.IsArray ? typeOfParameter.GetElementType() : typeOfParameter;
             IsValueTypeOutputParameter = elementType.IsValueType || elementType.FullName.Equals("System.String");
             IsAssignableToITask = typeof(ITaskItem).IsAssignableFrom(elementType);
