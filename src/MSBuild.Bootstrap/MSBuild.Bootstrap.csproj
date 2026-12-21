@@ -12,6 +12,10 @@
 
     <!-- The output of this project is sort of an "executable" so it can get the latest versions of everything. -->
     <UseFrozenMaintenancePackageVersions>false</UseFrozenMaintenancePackageVersions>
+
+    <!-- The bootstrap layout is only used to run tests and to build MSBuild with itself (stage 2), neither of which
+         happens in the .NET product build (VMR). Skip it there, which also avoids downloading an SDK. -->
+    <ExcludeFromDotNetBuild>true</ExcludeFromDotNetBuild>
   </PropertyGroup>
 
   <ItemGroup>
@@ -39,11 +43,12 @@
     <PackageReference Include="NETStandard.Library" VersionOverride="2.0.3" PrivateAssets="all" Condition="'$(FeatureReportFileAccesses)' == 'true'" />
   </ItemGroup>
 
-  <!-- Use deps file from this project with additional dependencies listed instead of the one generated in the MSBuild project -->
-  <Target Name="UpdateMSBuildDepsFile" AfterTargets="Build" Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp'">
+  <!-- Use deps file from this project with additional dependencies listed instead of the one generated in the MSBuild project.
+       Skipped in the .NET product build, where Arcade empties Build and Publish (see ExcludeFromDotNetBuild above) but still runs their AfterTargets hooks. -->
+  <Target Name="UpdateMSBuildDepsFile" AfterTargets="Build" Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp' and '$(DotNetBuild)' != 'true'">
     <Copy SourceFiles="$(OutputPath)$(AssemblyName).deps.json" DestinationFiles="$(OutputPath)MSBuild.deps.json" SkipUnchangedFiles="true" />
   </Target>
-  <Target Name="UpdatePublishedMSBuildDepsFile" AfterTargets="Publish" Condition="'$(TargetFramework)' == '$(LatestDotNetCoreForMSBuild)'">
+  <Target Name="UpdatePublishedMSBuildDepsFile" AfterTargets="Publish" Condition="'$(TargetFramework)' == '$(LatestDotNetCoreForMSBuild)' and '$(DotNetBuild)' != 'true'">
     <Copy SourceFiles="$(PublishDir)$(AssemblyName).deps.json" DestinationFiles="$(PublishDir)MSBuild.deps.json" SkipUnchangedFiles="true" />
   </Target>
 
