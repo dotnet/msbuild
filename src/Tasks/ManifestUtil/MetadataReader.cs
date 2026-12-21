@@ -188,17 +188,7 @@ namespace Microsoft.Build.Tasks.Deployment.ManifestUtilities
                 an.SetPublicKey(pk);
                 byte[] pkt = an.GetPublicKeyToken();
 
-                publicKeyToken =
-#if NET
-                    Convert.ToHexString(pkt);
-#else
-                    BitConverter.ToString(pkt).Replace("-", "");
-#endif
-            }
-
-            if (!String.IsNullOrEmpty(publicKeyToken))
-            {
-                publicKeyToken = publicKeyToken.ToUpperInvariant();
+                publicKeyToken = Convert.ToHexString(pkt);
             }
 
             return publicKeyToken;

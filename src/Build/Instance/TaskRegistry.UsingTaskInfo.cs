@@ -363,7 +363,7 @@ internal sealed partial class TaskRegistry
             ///  <see langword="false"/>.
             /// </returns>
             public bool GetOverrideTask()
-                => ConversionUtilities.ValidBooleanTrue(Expand(projectUsingTaskXml.Override, projectUsingTaskXml.OverrideLocation));
+                => ConversionUtilities.IsTrue(Expand(projectUsingTaskXml.Override, projectUsingTaskXml.OverrideLocation));
 
             /// <summary>
             ///  Resolves the assembly identity used to load the task or task factory.

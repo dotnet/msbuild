@@ -42,7 +42,7 @@ namespace Microsoft.Build.Shared
         private static bool ParseBool(string value)
         {
             // Reuse MSBuild's canonical boolean parsing (true/false, on/off, yes/no, and '!' negation)
-            return ConversionUtilities.ConvertStringToBool(value);
+            return ConversionUtilities.ConvertToBoolean(value);
         }
 
         /// <summary>

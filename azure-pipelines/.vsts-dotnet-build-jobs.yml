@@ -15,6 +15,15 @@ parameters:
 - name: useCentralOptProf
   type: boolean
   default: false
+- name: retainPinnedOptProfDrop
+  type: boolean
+  default: false
+- name: optProfDropRetentionDays
+  type: string
+  default: '1095'
+- name: optProfDropRenewalThresholdDays
+  type: string
+  default: ''
 - name: publishVSSetup
   type: boolean
   default: false
@@ -162,6 +171,117 @@ jobs:
       env:
         SYSTEM_ACCESSTOKEN: $(System.AccessToken)
         MICROBUILDOVERRIDEPLUGINDIRECTORY: $(MicroBuildOverridePluginDirectory)
+
+  - ${{ if and(parameters.retainPinnedOptProfDrop, parameters.enableOptProf, not(parameters.useCentralOptProf)) }}:
+    - powershell: |
+        $ErrorActionPreference = 'Stop'
+        Write-Host '##vso[task.setvariable variable=ShouldExtendOptProfDropRetention]false'
+        Write-Host '##vso[task.setvariable variable=OptProfDropToExtend]'
+
+        $dropName = if ($null -eq $env:OPTPROF_DROP) { '' } else { $env:OPTPROF_DROP.Trim().Trim('/') }
+        if ([string]::IsNullOrWhiteSpace($dropName)) {
+          Write-Host 'No pinned OptProf drop is configured; skipping retention check.'
+          return
+        }
+        if ($dropName.Contains(',')) {
+          throw "Expected a single pinned OptProf drop name, but got '$dropName'."
+        }
+        if (-not $dropName.StartsWith('OptimizationInputs/DevDiv/VS/', [StringComparison]::Ordinal)) {
+          Write-Host "Pinned OptProf drop '$dropName' is not a central VS OptimizationInputs drop; skipping automatic retention extension."
+          return
+        }
+
+        $retentionDays = 0
+        if (-not [int]::TryParse($env:OPTPROF_DROP_RETENTION_DAYS, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$retentionDays) -or $retentionDays -lt 90) {
+          throw "Invalid OptProfDropRetentionDays '$($env:OPTPROF_DROP_RETENTION_DAYS)'. Value must be an integer >= 90."
+        }
+
+        if ([string]::IsNullOrWhiteSpace($env:OPTPROF_DROP_RENEWAL_THRESHOLD_DAYS)) {
+          $renewalThresholdDays = [Math]::Max([int][Math]::Floor($retentionDays * 2 / 3), $retentionDays - 365)
+        }
+        else {
+          $renewalThresholdDays = 0
+          if (-not [int]::TryParse($env:OPTPROF_DROP_RENEWAL_THRESHOLD_DAYS, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$renewalThresholdDays) -or $renewalThresholdDays -lt 1 -or $renewalThresholdDays -ge $retentionDays) {
+            throw "Invalid OptProfDropRenewalThresholdDays '$($env:OPTPROF_DROP_RENEWAL_THRESHOLD_DAYS)'. Value must be an integer between 1 and $($retentionDays - 1)."
+          }
+        }
+
+        $pluginRoot = $env:MICROBUILDOVERRIDEPLUGINDIRECTORY
+        if ([string]::IsNullOrWhiteSpace($env:SYSTEM_ACCESSTOKEN)) { throw 'System.AccessToken is required to inspect the pinned OptProf drop.' }
+        if ([string]::IsNullOrWhiteSpace($pluginRoot) -or -not (Test-Path -LiteralPath $pluginRoot -PathType Container)) { throw 'The OptProf plugin directory was not provided or does not exist.' }
+
+        $modules = @(Get-ChildItem -Path "$pluginRoot\MicroBuild.Plugins.OptProf.*\tools\Scripts\Optimization.Data.PowerShell.dll" -File -ErrorAction Stop)
+        if ($modules.Count -ne 1) { throw "Expected exactly one Optimization.Data.PowerShell.dll under the OptProf plugin directory; found $($modules.Count)." }
+
+        Import-Module $modules[0].FullName -Force
+        $secureToken = $null
+        $store = $null
+        try {
+          $secureToken = ConvertTo-SecureString $env:SYSTEM_ACCESSTOKEN -AsPlainText -Force
+          $store = Get-OptimizationDataStore -Name $dropName -PAT $secureToken
+          if ($null -eq $store -or $null -eq $store.Drop) {
+            throw "The pinned OptProf drop '$dropName' was not found. See documentation/release-checklist.md step 4.2a."
+          }
+          if (-not $store.Drop.Finalized) {
+            throw "The pinned OptProf drop '$dropName' is not finalized. See documentation/release-checklist.md step 4.2a."
+          }
+          if ($store.Drop.Deleted) {
+            throw "The pinned OptProf drop '$dropName' is deleted. See documentation/release-checklist.md step 4.2a."
+          }
+          if ($store.Drop.NoExpiration) {
+            Write-Host "Pinned OptProf drop '$dropName' has NoExpiration enabled; skipping retention extension."
+            return
+          }
+          if ($null -eq $store.Drop.ExpirationDate) {
+            throw "The pinned OptProf drop '$dropName' has no known expiration date. See documentation/release-checklist.md step 4.2a."
+          }
+
+          $nowUtc = [DateTime]::UtcNow
+          $expirationUtc = ([DateTime]$store.Drop.ExpirationDate).ToUniversalTime()
+          if ($expirationUtc -le $nowUtc) {
+            throw "The pinned OptProf drop '$dropName' expired on $($expirationUtc.ToString('u')). See documentation/release-checklist.md step 4.2a."
+          }
+
+          $remainingDays = ($expirationUtc - $nowUtc).TotalDays
+          # Leave a 1-day safety margin so clock/timezone differences in MicroBuildRetainVstsDrops
+          # can never shorten an existing expiration.
+          $minTargetExpirationUtc = $nowUtc.AddDays($retentionDays - 1)
+          Write-Host ("Pinned OptProf drop '{0}' expires on {1} ({2:N1} days remaining; target={3} days, renewal threshold={4} days)." -f $dropName, $expirationUtc.ToString('u'), $remainingDays, $retentionDays, $renewalThresholdDays)
+
+          if ($expirationUtc -ge $minTargetExpirationUtc) {
+            Write-Host "Pinned OptProf drop '$dropName' already meets or exceeds the target retention ($retentionDays days); skipping extension."
+            return
+          }
+
+          if ($remainingDays -lt $renewalThresholdDays) {
+            Write-Host "Remaining retention is below the $renewalThresholdDays-day renewal threshold; scheduling extension of '$dropName' to $retentionDays days."
+            Write-Host "##vso[task.setvariable variable=OptProfDropToExtend]$dropName"
+            Write-Host '##vso[task.setvariable variable=ShouldExtendOptProfDropRetention]true'
+          }
+          else {
+            Write-Host "Remaining retention is at or above the $renewalThresholdDays-day renewal threshold; skipping extension."
+          }
+        }
+        finally {
+          if ($null -ne $store) { $store.Dispose() }
+          if ($null -ne $secureToken) { $secureToken.Dispose() }
+        }
+      displayName: 'Check pinned OptProf drop retention'
+      env:
+        SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+        MICROBUILDOVERRIDEPLUGINDIRECTORY: $(MicroBuildOverridePluginDirectory)
+        OPTPROF_DROP: $(OptProfDrop)
+        OPTPROF_DROP_RETENTION_DAYS: ${{ parameters.optProfDropRetentionDays }}
+        OPTPROF_DROP_RENEWAL_THRESHOLD_DAYS: ${{ parameters.optProfDropRenewalThresholdDays }}
+
+    - task: MicroBuildRetainVstsDrops@1
+      displayName: 'Extend pinned OptProf drop retention'
+      inputs:
+        DropNames: $(OptProfDropToExtend)
+        AccessToken: $(System.AccessToken)
+        DropServiceUri: https://devdiv.artifacts.visualstudio.com/DefaultCollection
+        DropRetentionDays: ${{ parameters.optProfDropRetentionDays }}
+      condition: and(succeeded(), eq(variables['ShouldExtendOptProfDropRetention'], 'true'), ne(variables['OptProfDropToExtend'], ''))
 
   # Required by MicroBuildBuildVSBootstrapper
   - task: MicroBuildSwixPlugin@4

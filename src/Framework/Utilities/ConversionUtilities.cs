@@ -2,213 +2,407 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-#if !NET
-using System.Text;
-#endif
+using System.Runtime.CompilerServices;
+using Microsoft.Build.Framework;
+using Microsoft.Build.Framework.Utilities;
 
-#nullable disable
+namespace Microsoft.Build.Shared;
 
-namespace Microsoft.Build.Shared
+/// <summary>
+///  Provides static helpers for converting MSBuild string values to booleans and numbers.
+/// </summary>
+internal static class ConversionUtilities
 {
+    private const NumberStyles DoubleParseStyles = NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign;
+
     /// <summary>
-    /// This class contains only static methods, which are useful throughout many
-    /// of the MSBuild classes and don't really belong in any specific class.
+    ///  Converts <paramref name="value"/> to a <see langword="bool"/> using MSBuild
+    ///  boolean conventions (<c>true</c>/<c>false</c>, <c>on</c>/<c>off</c>, <c>yes</c>/<c>no</c>,
+    ///  and <c>!</c>-negated forms).
     /// </summary>
-    internal static class ConversionUtilities
+    /// <param name="value">The string to convert.</param>
+    /// <returns>
+    ///  The converted <see langword="bool"/> value.
+    /// </returns>
+    /// <exception cref="ArgumentException">
+    ///  <paramref name="value"/> is not a valid MSBuild boolean representation.
+    /// </exception>
+    internal static bool ConvertToBoolean(string? value)
     {
-        /// <summary>
-        /// Converts a string to a bool.  We consider "true/false", "on/off", and
-        /// "yes/no" to be valid boolean representations in the XML.
-        /// </summary>
-        /// <param name="parameterValue">The string to convert.</param>
-        /// <returns>Boolean true or false, corresponding to the string.</returns>
-        internal static bool ConvertStringToBool(string parameterValue)
+        return TryConvertToBoolean(value, out bool result)
+            ? result
+            : ThrowArgumentException(value);
+
+        [DoesNotReturn]
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static bool ThrowArgumentException(string? value)
+            => throw new ArgumentException(SR.FormatCannotConvertStringToBool(value));
+    }
+
+    /// <summary>
+    ///  Attempts to convert <paramref name="value"/> to a <see langword="bool"/> using
+    ///  MSBuild boolean conventions.
+    /// </summary>
+    /// <param name="value">The string to convert.</param>
+    /// <param name="result">
+    ///  When this method returns, contains the converted boolean value if conversion succeeded;
+    ///  otherwise, <see langword="false"/>.
+    /// </param>
+    /// <returns>
+    ///  <see langword="true"/> if <paramref name="value"/> was converted successfully;
+    ///  otherwise, <see langword="false"/>.
+    /// </returns>
+    internal static bool TryConvertToBoolean([NotNullWhen(true)] string? value, out bool result)
+    {
+        if (value.IsNullOrEmpty())
         {
-            if (ValidBooleanTrue(parameterValue))
-            {
-                return true;
-            }
-            else if (ValidBooleanFalse(parameterValue))
-            {
-                return false;
-            }
-            else
-            {
-                // Unsupported boolean representation.
-                throw new ArgumentException(SR.FormatCannotConvertStringToBool(parameterValue));
-            }
-        }
-
-        internal static bool ConvertStringToBool(string parameterValue, bool nullOrWhitespaceIsFalse)
-        {
-            if (nullOrWhitespaceIsFalse && string.IsNullOrWhiteSpace(parameterValue))
-            {
-                return false;
-            }
-
-            return ConvertStringToBool(parameterValue);
-        }
-
-        /// <summary>
-        /// Returns a hex representation of a byte array.
-        /// </summary>
-        /// <param name="bytes">The bytes to convert</param>
-        /// <returns>A string byte types formated as X2.</returns>
-        internal static string ConvertByteArrayToHex(byte[] bytes)
-        {
-#if NET
-            return Convert.ToHexString(bytes);
-#else
-            var sb = new StringBuilder();
-            foreach (var b in bytes)
-            {
-                sb.AppendFormat("{0:X2}", b);
-            }
-
-            return sb.ToString();
-#endif
-        }
-
-        internal static bool TryConvertStringToBool(string parameterValue, out bool boolValue)
-        {
-            boolValue = false;
-            if (ValidBooleanTrue(parameterValue))
-            {
-                boolValue = true;
-                return true;
-            }
-            else if (ValidBooleanFalse(parameterValue))
-            {
-                return true;
-            }
+            result = false;
             return false;
         }
 
-        /// <summary>
-        /// Returns true if the string can be successfully converted to a bool,
-        /// such as "on" or "yes"
-        /// </summary>
-        internal static bool CanConvertStringToBool(string parameterValue)
+        switch (value.Length)
         {
-            return ValidBooleanTrue(parameterValue) || ValidBooleanFalse(parameterValue);
+            case 2:
+                if (string.Equals(value, "on", StringComparison.OrdinalIgnoreCase))
+                {
+                    result = true;
+                    return true;
+                }
+
+                if (string.Equals(value, "no", StringComparison.OrdinalIgnoreCase))
+                {
+                    result = false;
+                    return true;
+                }
+
+                break;
+
+            case 3:
+                if (string.Equals(value, "yes", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(value, "!no", StringComparison.OrdinalIgnoreCase))
+                {
+                    result = true;
+                    return true;
+                }
+
+                if (string.Equals(value, "off", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(value, "!on", StringComparison.OrdinalIgnoreCase))
+                {
+                    result = false;
+                    return true;
+                }
+
+                break;
+
+            case 4:
+                if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(value, "!off", StringComparison.OrdinalIgnoreCase))
+                {
+                    result = true;
+                    return true;
+                }
+
+                if (string.Equals(value, "!yes", StringComparison.OrdinalIgnoreCase))
+                {
+                    result = false;
+                    return true;
+                }
+
+                break;
+
+            case 5:
+                if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(value, "!true", StringComparison.OrdinalIgnoreCase))
+                {
+                    result = false;
+                    return true;
+                }
+
+                break;
+
+            case 6:
+                if (string.Equals(value, "!false", StringComparison.OrdinalIgnoreCase))
+                {
+                    result = true;
+                    return true;
+                }
+
+                break;
         }
 
-        /// <summary>
-        /// Returns true if the string represents a valid MSBuild boolean true value,
-        /// such as "on", "!false", "yes"
-        /// </summary>
-        internal static bool ValidBooleanTrue(string parameterValue)
+        result = false;
+        return false;
+    }
+
+    /// <summary>
+    ///  Determines whether <paramref name="value"/> represents a valid MSBuild boolean
+    ///  <see langword="true"/> value (<c>true</c>, <c>on</c>, <c>yes</c>, <c>!false</c>, <c>!off</c>, or <c>!no</c>).
+    /// </summary>
+    /// <param name="value">The string to check.</param>
+    /// <returns>
+    ///  <see langword="true"/> if <paramref name="value"/> is a recognized case-insensitive
+    ///  MSBuild boolean <see langword="true"/> value; otherwise, <see langword="false"/>.
+    /// </returns>
+    internal static bool IsTrue([NotNullWhen(true)] string? value)
+        => !value.IsNullOrEmpty() && value.Length switch
         {
-            return String.Equals(parameterValue, "true", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "on", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "yes", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "!false", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "!off", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "!no", StringComparison.OrdinalIgnoreCase);
+            2 => string.Equals(value, "on", StringComparison.OrdinalIgnoreCase),
+
+            3 => string.Equals(value, "yes", StringComparison.OrdinalIgnoreCase)
+              || string.Equals(value, "!no", StringComparison.OrdinalIgnoreCase),
+
+            4 => string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
+              || string.Equals(value, "!off", StringComparison.OrdinalIgnoreCase),
+
+            6 => string.Equals(value, "!false", StringComparison.OrdinalIgnoreCase),
+
+            _ => false,
+        };
+
+    /// <summary>
+    ///  Determines whether <paramref name="value"/> represents a valid MSBuild boolean
+    ///  <see langword="false"/> value (<c>false</c>, <c>off</c>, <c>no</c>, <c>!true</c>, <c>!on</c>, or <c>!yes</c>).
+    /// </summary>
+    /// <param name="value">The string to check.</param>
+    /// <returns>
+    ///  <see langword="true"/> if <paramref name="value"/> is a recognized case-insensitive
+    ///  MSBuild boolean <see langword="false"/> value; otherwise, <see langword="false"/>.
+    /// </returns>
+    internal static bool IsFalse([NotNullWhen(true)] string? value)
+        => !value.IsNullOrEmpty() && value.Length switch
+        {
+            2 => string.Equals(value, "no", StringComparison.OrdinalIgnoreCase),
+
+            3 => string.Equals(value, "off", StringComparison.OrdinalIgnoreCase)
+              || string.Equals(value, "!on", StringComparison.OrdinalIgnoreCase),
+
+            4 => string.Equals(value, "!yes", StringComparison.OrdinalIgnoreCase),
+
+            5 => string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)
+              || string.Equals(value, "!true", StringComparison.OrdinalIgnoreCase),
+
+            _ => false,
+        };
+
+    /// <summary>
+    ///  Converts a decimal (such as <c>123.456</c>) or hexadecimal (such as <c>0xABC</c>)
+    ///  string to a <see langword="double"/>.
+    /// </summary>
+    /// <param name="value">The string to convert.</param>
+    /// <returns>
+    ///  The converted <see langword="double"/> value.
+    /// </returns>
+    /// <exception cref="InternalErrorException">
+    ///  <paramref name="value"/> is not a valid finite decimal or hexadecimal number.
+    /// </exception>
+    internal static double ConvertToDouble(string? value)
+        => TryConvertToDouble(value, out double result)
+            ? result
+            : Assumed.Unreachable<double>("Cannot numeric evaluate");
+
+    /// <summary>
+    ///  Attempts to convert a decimal (such as <c>123.456</c>) or hexadecimal (such as
+    ///  <c>0xABC</c>) string to a <see langword="double"/>.
+    /// </summary>
+    /// <param name="value">The string to convert.</param>
+    /// <param name="result">
+    ///  When this method returns, contains the converted <see langword="double"/> value if
+    ///  conversion succeeded; otherwise, <c>0</c>.
+    /// </param>
+    /// <returns>
+    ///  <see langword="true"/> if <paramref name="value"/> was converted successfully;
+    ///  otherwise, <see langword="false"/>.
+    /// </returns>
+    internal static bool TryConvertToDouble([NotNullWhen(true)] string? value, out double result)
+    {
+        if (value.IsNullOrEmpty())
+        {
+            result = 0;
+            return false;
         }
 
-        /// <summary>
-        /// Returns true if the string represents a valid MSBuild boolean false value,
-        /// such as "!on" "off" "no" "!true"
-        /// </summary>
-        internal static bool ValidBooleanFalse(string parameterValue)
+        // A "0x"/"0X" prefix can never be a valid decimal number, so handle it exclusively as
+        // hex (requiring at least one hex digit after the prefix) and never fall through to decimal.
+        if (value.Length >= 2 && value[0] == '0' && value[1] is 'x' or 'X')
         {
-            return String.Equals(parameterValue, "false", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "off", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "no", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "!true", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "!on", StringComparison.OrdinalIgnoreCase) ||
-                   String.Equals(parameterValue, "!yes", StringComparison.OrdinalIgnoreCase);
-        }
-
-        /// <summary>
-        /// Converts a string like "123.456" into a double. Leading sign is allowed.
-        /// </summary>
-        internal static double ConvertDecimalToDouble(string number)
-        {
-            return Double.Parse(number, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture.NumberFormat);
-        }
-
-        /// <summary>
-        /// Converts a hex string like "0xABC" into a double.
-        /// </summary>
-        internal static double ConvertHexToDouble(string number)
-        {
-            return (double)Int32.Parse(
-#if NET
-                number.AsSpan(2),
-#else
-                number.Substring(2),
-#endif
-                NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture.NumberFormat);
-        }
-
-        /// <summary>
-        /// Converts a string like "123.456" or "0xABC" into a double.
-        /// Tries decimal conversion first.
-        /// </summary>
-        internal static double ConvertDecimalOrHexToDouble(string number)
-        {
-            if (TryConvertDecimalOrHexToDouble(number, out double result))
+            if (value.Length >= 3 && TryParseHexNumber(value, out int hexValue))
             {
-                return result;
-            }
-
-            return Assumed.Unreachable<double>("Cannot numeric evaluate");
-        }
-
-        internal static bool TryConvertDecimalOrHexToDouble(string number, out double doubleValue)
-        {
-            if (ConversionUtilities.ValidDecimalNumber(number, out doubleValue))
-            {
+                result = hexValue;
                 return true;
             }
-            else if (ConversionUtilities.ValidHexNumber(number, out int hexValue))
+
+            result = 0;
+            return false;
+        }
+
+        return TryParseDecimalNumber(value, out result);
+    }
+
+    /// <summary>
+    ///  Attempts to parse a hexadecimal integer prefixed with <c>0x</c> or <c>0X</c>.
+    /// </summary>
+    /// <param name="value">A string of length at least 3 starting with <c>0x</c> or <c>0X</c>.</param>
+    /// <param name="result">
+    ///  When this method returns, contains the parsed 32-bit integer value if parsing succeeded;
+    ///  otherwise, <c>0</c>.
+    /// </param>
+    /// <returns>
+    ///  <see langword="true"/> if <paramref name="value"/> is a valid hexadecimal integer;
+    ///  otherwise, <see langword="false"/>.
+    /// </returns>
+    private static bool TryParseHexNumber(string value, out int result)
+    {
+        // Match int.TryParse(..., NumberStyles.AllowHexSpecifier), which ignores trailing NUL
+        // characters while still requiring at least one hex digit and rejecting embedded NULs.
+        int length = value.Length;
+        while (length > 2 && value[length - 1] == '\0')
+        {
+            length--;
+        }
+
+        if (length == 2)
+        {
+            result = 0;
+            return false;
+        }
+
+        // Parse directly after the "0x"/"0X" prefix to avoid allocating a substring on .NET Framework,
+        // matching int.TryParse(..., NumberStyles.AllowHexSpecifier) semantics (no whitespace or signs).
+        uint parsed = 0;
+        for (int i = 2; i < length; i++)
+        {
+            int digit = HexConverter.FromChar(value[i]);
+
+            // If the top nibble is already non-zero, shifting left by 4 would overflow 32 bits.
+            // Arbitrary leading zeros remain valid because parsed stays 0 until a non-zero digit appears.
+            if (digit == 0xFF || (parsed & 0xF000_0000u) != 0)
             {
-                doubleValue = (double)hexValue;
-                return true;
-            }
-            else
-            {
+                result = 0;
                 return false;
             }
+
+            parsed = (parsed << 4) | (uint)digit;
         }
 
-        /// <summary>
-        /// Returns true if the string is a valid hex number, like "0xABC"
-        /// </summary>
-        private static bool ValidHexNumber(string number, out int value)
+        // AllowHexSpecifier treats 0x80000000..0xFFFFFFFF as signed 32-bit two's-complement values.
+        result = unchecked((int)parsed);
+        return true;
+    }
+
+    /// <summary>
+    ///  Attempts to parse a finite decimal number (such as <c>-123.456</c>).
+    /// </summary>
+    /// <param name="value">A non-null, non-empty string to parse.</param>
+    /// <param name="result">
+    ///  When this method returns, contains the parsed <see langword="double"/> value if parsing
+    ///  succeeded; otherwise, <c>0</c>.
+    /// </param>
+    /// <returns>
+    ///  <see langword="true"/> if <paramref name="value"/> is a valid finite decimal number;
+    ///  otherwise, <see langword="false"/>.
+    /// </returns>
+    private static bool TryParseDecimalNumber(string value, out double result)
+    {
+        int index = 0;
+        bool negative = false;
+        char first = value[0];
+        if (first is '+' or '-')
         {
-            bool canConvert = false;
-            value = 0;
-            if (number.Length >= 3 && number[0] is '0' && number[1] is 'x' or 'X')
+            negative = first == '-';
+            index = 1;
+            if (index == value.Length)
             {
-                canConvert = Int32.TryParse(
-#if NET
-                    number.AsSpan(2),
-#else
-                    number.Substring(2),
-#endif
-                    NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture.NumberFormat, out value);
+                result = 0;
+                return false;
             }
-            return canConvert;
+
+            first = value[1];
         }
 
-        /// <summary>
-        /// Returns true if the string is a valid decimal number, like "-123.456"
-        /// </summary>
-        private static bool ValidDecimalNumber(string number, out double value)
+        // Fast check for leading decimal points (e.g. ".5", "-.5"): delegate to double.TryParse
+        // only when followed by an ASCII digit, rejecting values like ".", ".cs", and ".NETCoreApp".
+        if (first == '.')
         {
-            return Double.TryParse(number, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture.NumberFormat, out value) && !double.IsInfinity(value);
+            if (index + 1 < value.Length && char.IsAsciiDigit(value[index + 1]))
+            {
+                return TryParseDouble(value, out result);
+            }
+
+            result = 0;
+            return false;
         }
 
-        /// <summary>
-        /// Returns true if the string is a valid decimal or hex number
-        /// </summary>
-        internal static bool ValidDecimalOrHexNumber(string number)
+        // Fast path for signed/unsigned integers up to 9 ASCII digits (<= 999,999,999).
+        // double.TryParse only accepts ASCII digits '0'..'9', and 9 digits fit in a signed 32-bit int
+        // (native arithmetic on both x86 and x64) without overflow checks and convert losslessly to double.
+        if (char.IsAsciiDigit(first))
         {
-            return ValidDecimalNumber(number, out _) || ValidHexNumber(number, out _);
+            // Longer digit-prefixed strings (including 10+-digit numbers and multi-part versions)
+            // go straight to double.TryParse so rounding and overflow-to-infinity checks stay exact.
+            if (value.Length - index > 9)
+            {
+                return TryParseDouble(value, out result);
+            }
+
+            int parsed = first - '0';
+            for (int i = index + 1; i < value.Length; i++)
+            {
+                char c = value[i];
+                if (char.IsAsciiDigit(c))
+                {
+                    parsed = (parsed * 10) + (c - '0');
+                }
+                else if (c is '.' or '\0')
+                {
+                    // Delegate decimal points and NUL characters to double.TryParse, which ignores
+                    // trailing NULs while rejecting embedded NULs.
+                    return TryParseDouble(value, out result);
+                }
+                else
+                {
+                    // Any other character (e.g. whitespace, 'e', letters) cannot be a valid number
+                    // under AllowDecimalPoint | AllowLeadingSign.
+                    result = 0;
+                    return false;
+                }
+            }
+
+            // Cast to double before negating so "-0" preserves IEEE-754 negative zero (-0.0).
+            result = negative ? -(double)parsed : parsed;
+            return true;
+        }
+
+        // Preserve existing double.TryParse handling for NaN (including surrounding whitespace on
+        // both runtimes, and case-insensitive/signed spellings on modern .NET). Guard on the "NaN"
+        // prefix so common MSBuild values starting with 'n'/'N' (such as "net11.0", "no", "None")
+        // stay on the fast-reject path.
+        if (first is 'N' or 'n')
+        {
+            if (index + 2 < value.Length && value[index + 1] is 'a' or 'A' && value[index + 2] is 'N' or 'n')
+            {
+                return TryParseDouble(value, out result);
+            }
+        }
+        else if (index == 0 && char.IsWhiteSpace(first))
+        {
+            return TryParseDouble(value, out result);
+        }
+
+        result = 0;
+        return false;
+
+        static bool TryParseDouble(string value, out double result)
+        {
+            if (double.TryParse(value, DoubleParseStyles, NumberFormatInfo.InvariantInfo, out result) &&
+                !double.IsInfinity(result))
+            {
+                return true;
+            }
+
+            result = 0;
+            return false;
         }
     }
 }

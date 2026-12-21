@@ -3,36 +3,47 @@
 
 using System;
 using System.Diagnostics;
-using System.Globalization;
 
+namespace Microsoft.Build.Tasks.Deployment.ManifestUtilities;
 
-namespace Microsoft.Build.Tasks.Deployment.ManifestUtilities
+/// <summary>
+///  Provides boolean string conversion helpers for deployment manifest values.
+/// </summary>
+internal static class ConvertUtil
 {
-    internal static class ConvertUtil
+    /// <summary>
+    ///  Converts <paramref name="value"/> to a <see langword="bool"/>, returning <see langword="false"/>
+    ///  when <paramref name="value"/> is <see langword="null"/>, empty, or not a valid boolean string.
+    /// </summary>
+    /// <param name="value">The string to convert.</param>
+    /// <returns>
+    ///  The converted <see langword="bool"/> value, or <see langword="false"/> if conversion fails.
+    /// </returns>
+    public static bool ToBoolean(string? value)
+        => ToBoolean(value, false);
+
+    /// <summary>
+    ///  Converts <paramref name="value"/> to a <see langword="bool"/>, returning
+    ///  <paramref name="defaultValue"/> when <paramref name="value"/> is <see langword="null"/>,
+    ///  empty, or not a valid boolean string.
+    /// </summary>
+    /// <param name="value">The string to convert.</param>
+    /// <param name="defaultValue">The value to return if <paramref name="value"/> cannot be converted.</param>
+    /// <returns>
+    ///  The converted <see langword="bool"/> value, or <paramref name="defaultValue"/> if conversion fails.
+    /// </returns>
+    public static bool ToBoolean(string? value, bool defaultValue)
     {
-        public static bool ToBoolean(string value)
+        if (!string.IsNullOrEmpty(value))
         {
-            return ToBoolean(value, false);
+            if (bool.TryParse(value, out bool result))
+            {
+                return result;
+            }
+
+            Debug.Fail($"Invalid value '{value}' for {nameof(Boolean)}, returning {defaultValue}");
         }
 
-        public static bool ToBoolean(string value, bool defaultValue)
-        {
-            if (!String.IsNullOrEmpty(value))
-            {
-                try
-                {
-                    return Convert.ToBoolean(value, CultureInfo.InvariantCulture);
-                }
-                catch (FormatException)
-                {
-                    Debug.Fail($"Invalid value '{value}' for {typeof(bool).Name}, returning {defaultValue}");
-                }
-                catch (ArgumentException)
-                {
-                    Debug.Fail($"Invalid value '{value}' for {typeof(bool).Name}, returning {defaultValue}");
-                }
-            }
-            return defaultValue;
-        }
+        return defaultValue;
     }
 }

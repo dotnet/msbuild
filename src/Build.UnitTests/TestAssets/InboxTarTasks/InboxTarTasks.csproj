@@ -5,7 +5,7 @@
   </PropertyGroup>
 
   <!--
-    There is deliberately no <UsingTask> for TarDirectory/Untar here. The point of this asset is to exercise the
+    There is deliberately no <UsingTask> for TarDirectory/TarFiles/Untar here. The point of this asset is to exercise the
     *inbox* registrations in Microsoft.Common.tasks. On .NET Framework MSBuild those rows resolve the tasks out of
     the .NET SDK's .NETCoreApp tasks assembly via AssemblyFile="$(NetCoreSdkRoot)Microsoft.Build.Tasks.Core.dll"
     and dispatch them into the .NET TaskHost via Runtime="NET". A malformed registration (for example using
@@ -41,6 +41,18 @@
 
     <Error Condition="!Exists('$(_ExtractDirectory)hello.txt')"
            Text="Untar did not extract 'hello.txt' into '$(_ExtractDirectory)'." />
+
+    <!-- TarFiles is registered like TarDirectory; its items and their metadata must also reach the .NET TaskHost intact. -->
+    <ItemGroup>
+      <_TarFilesSource Include="$(_SourceDirectory)hello.txt" ArchivePath="files/hello.txt" />
+    </ItemGroup>
+
+    <TarFiles SourceFiles="@(_TarFilesSource)" DestinationFile="$(_WorkDir)files.tar" Overwrite="true" />
+
+    <Untar SourceFiles="$(_WorkDir)files.tar" DestinationFolder="$(_ExtractDirectory)" />
+
+    <Error Condition="!Exists('$(_ExtractDirectory)files\hello.txt')"
+           Text="TarFiles and Untar did not produce 'files\hello.txt' in '$(_ExtractDirectory)'." />
 
     <Message Importance="High" Text="TAR_ROUND_TRIP_OK" />
   </Target>

@@ -796,18 +796,11 @@ internal class CrashTelemetry : TelemetryBase, IActivityTelemetryDataHolder
 
 #if NET
         byte[] hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(stackTrace));
-        return Convert.ToHexString(hashBytes);
 #else
         using SHA256 sha256 = SHA256.Create();
         byte[] hashBytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(stackTrace));
-        StringBuilder sb = new(hashBytes.Length * 2);
-        foreach (byte b in hashBytes)
-        {
-            sb.Append(b.ToString("X2"));
-        }
-
-        return sb.ToString();
 #endif
+        return Convert.ToHexString(hashBytes);
     }
 
     /// <summary>

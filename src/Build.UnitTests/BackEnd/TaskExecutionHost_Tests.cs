@@ -1978,41 +1978,32 @@ namespace Microsoft.Build.UnitTests.BackEnd
         [Fact]
         public void ReflectiveTaskExecutionDisabledFailsObservably()
         {
-            bool switchWasSet = AppContext.TryGetSwitch("Microsoft.Build.EnableReflectiveTaskExecution", out bool originalValue);
-            try
-            {
-                AppContext.SetSwitch("Microsoft.Build.EnableReflectiveTaskExecution", false);
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetAppContextSwitch("Microsoft.Build.EnableReflectiveTaskExecution", false);
 
-                using var host = new TaskExecutionHost();
-                TargetLoggingContext tlc = new TargetLoggingContext(_loggingService, new BuildEventContext(1, 1, BuildEventContext.InvalidProjectContextId, 1));
+            using var host = new TaskExecutionHost();
+            TargetLoggingContext loggingContext = new(_loggingService, new BuildEventContext(nodeId: 1, targetId: 1, BuildEventContext.InvalidProjectContextId, taskId: 1));
 
-                ProjectInstance project = CreateTestProject();
-                host.InitializeForTask(
-                    this,
-                    tlc,
-                    project,
-                    "TaskWithNoUsingTask",
-                    ElementLocation.Create("none", 1, 1),
-                    this,
-                    false,
-                    projectFile: "proj.proj",
+            ProjectInstance project = CreateTestProject();
+            host.InitializeForTask(
+                this,
+                loggingContext,
+                project,
+                "TaskWithNoUsingTask",
+                ElementLocation.Create("none", 1, 1),
+                this,
+                false,
+                projectFile: "proj.proj",
 #if FEATURE_APPDOMAIN
-                    null,
+                null,
 #endif
-                    null,
-                    false,
-                    CancellationToken.None,
-                    TaskEnvironmentHelper.CreateForTest());
+                null,
+                false,
+                CancellationToken.None,
+                TaskEnvironmentHelper.CreateForTest());
 
-                InvalidProjectFileException exception = Assert.Throws<InvalidProjectFileException>(() => host.FindTask(TaskHostParameters.Empty));
-                exception.ErrorCode.ShouldBe("MSB4283");
-            }
-            finally
-            {
-                // AppContext switches cannot be returned to "unset"; restore the prior value (the default
-                // is enabled when unset) so other tests keep reflective task execution on.
-                AppContext.SetSwitch("Microsoft.Build.EnableReflectiveTaskExecution", !switchWasSet || originalValue);
-            }
+            InvalidProjectFileException exception = Assert.Throws<InvalidProjectFileException>(() => host.FindTask(TaskHostParameters.Empty));
+            exception.ErrorCode.ShouldBe("MSB4283");
         }
 
         /// <summary>

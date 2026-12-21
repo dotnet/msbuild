@@ -1404,7 +1404,7 @@ namespace Microsoft.Build.Tasks
                                         assemblyIdentityAttributes.Add(new XAttribute("culture", String.IsNullOrEmpty(idealRemappingPartialAssemblyName.CultureName) ? "neutral" : idealRemappingPartialAssemblyName.CultureName));
 
                                         var publicKeyToken = idealRemappingPartialAssemblyName.GetPublicKeyToken();
-                                        assemblyIdentityAttributes.Add(new XAttribute("publicKeyToken", ResolveAssemblyReference.ByteArrayToString(publicKeyToken)));
+                                        assemblyIdentityAttributes.Add(new XAttribute("publicKeyToken", Convert.ToHexStringLower(publicKeyToken)));
 
                                         var node = new XElement(
                                             ns + "assemblyBinding",
@@ -1491,29 +1491,6 @@ namespace Microsoft.Build.Tasks
             }
 
             return success;
-        }
-
-        /// <summary>
-        /// Used to generate the string representation of a public key token.
-        /// </summary>
-        internal static string ByteArrayToString(byte[] a)
-        {
-            if (a == null)
-            {
-                return null;
-            }
-
-#if NET
-            return Convert.ToHexStringLower(a);
-#else
-            var buffer = new StringBuilder(a.Length * 2);
-            for (int i = 0; i < a.Length; ++i)
-            {
-                buffer.Append(a[i].ToString("x2", CultureInfo.InvariantCulture));
-            }
-
-            return buffer.ToString();
-#endif
         }
 
         /// <summary>
@@ -2256,7 +2233,8 @@ namespace Microsoft.Build.Tasks
             if (!reference.IsUnresolvable && !reference.IsBadImage)
             {
                 // Don't log the overwhelming default as it just pollutes the logs.
-                if (reference.ImageRuntime != DotNetAssemblyRuntimeVersion)
+                // The image runtime version is only read on Windows, so don't log a meaningless empty value elsewhere.
+                if (!string.IsNullOrEmpty(reference.ImageRuntime) && reference.ImageRuntime != DotNetAssemblyRuntimeVersion)
                 {
                     Log.LogMessage(importance, Strings.ImageRuntimeVersion, reference.ImageRuntime);
                 }

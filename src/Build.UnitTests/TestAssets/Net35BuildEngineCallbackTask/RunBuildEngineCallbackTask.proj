@@ -1,0 +1,12 @@
+<Project>
+  <!-- Force the task to run out-of-proc in the CLR2 task host (MSBuildTaskHost.exe). -->
+  <UsingTask TaskName="BuildEngineCallbackTask.BuildEngineCallbackTask"
+             AssemblyFile="bin\BuildEngineCallbackTask.dll"
+             TaskFactory="TaskHostFactory"
+             Runtime="CLR2" />
+
+  <Target Name="Build">
+    <MSBuild Projects="BuildEngineCallbackTask.csproj" Targets="Build" />
+    <BuildEngineCallbackTask />
+  </Target>
+</Project>

@@ -20,6 +20,8 @@ Some of the env variables listed here are unsupported, meaning there is no guara
   - Dump generated code for task to a `<GUID>.txt` file in the TEMP directory
 - `MSBUILDDISABLENODEREUSE=1`
   - Set this to not leave MSBuild processes behind (see `/nr:false`, but the environment variable is useful to also set this for Visual Studio for example).
+- `MSBUILDNODECREATIONTIMEOUT=<milliseconds>`
+  - How long MSBuild waits for a newly launched worker node or TaskHost to connect before it launches another one. After 10 attempts, it fails with MSB4218 (worker node) or MSB4216 (TaskHost). The default is `30000`. Raise it when nodes start slowly, for example when the build runs at a lower process priority on a busy machine. Values that aren't positive are ignored.
 - `MSBUILDLOGASYNC=1`
   - Enable asynchronous logging.
 - `MSBUILDDEBUGONSTART=1`
@@ -32,7 +34,7 @@ Some of the env variables listed here are unsupported, meaning there is no guara
 - `MsBuildSkipEagerWildCardEvaluationRegexes`
   - If specified, overrides the default behavior of glob expansion. During glob expansion, if the path with wildcards that is being processed matches one of the regular expressions provided in the [environment variable](#msbuildskipeagerwildcardevaluationregexes), the path is not processed (expanded).
   - The value of the environment variable is a list of regular expressions, separated by semicolon (;).
-- `MSBUILDFORCEALLTASKSOUTOFPROCESS`
+- `MSBUILDFORCEALLTASKSOUTOFPROC`
   - Set this to force all tasks to run out of process (except inline tasks).
 - `MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC`
   - Set this to force all inline tasks to run out of process. It is not compatible with custom TaskFactories.
@@ -41,7 +43,7 @@ Some of the env variables listed here are unsupported, meaning there is no guara
 - `MSBUILDENABLEMULTITHREADED=1`
   - Enable multi-threaded mode by default while allowing an explicit `-multiThreaded:false` / `-mt:false` command-line switch to disable it.
 - `MSBUILD_CONSOLE_USE_DEFAULT_ENCODING`
-  - It opts out automatic console encoding UTF-8. Make Console use default encoding in the system.
+  - It opts out automatic console encoding UTF-8. Make Console use default encoding in the system. On .NET Framework, this does not disable stripping the BOM from a pre-existing UTF-8 console input encoding (set `MSBUILDDISABLEFEATURESFROMVERSION=18.15` to opt out).
 - `MSBUILD_TELEMETRY_OPTOUT=1`
   - Turns off telemetry for MSBuild on .NET Framework, both in `MSBuild.exe` and inside Visual Studio. `DOTNET_CLI_TELEMETRY_OPTOUT` also turns it off there, and is the only one of the two that applies to MSBuild running on .NET. See [Consent](../VS-Telemetry-Data.md#consent).
 - `MSBUILD_HOST_NAME`

@@ -343,7 +343,13 @@ namespace Microsoft.Build.Evaluation
         /// <returns>relative path (can be the full path)</returns>
         public static string MakeRelative(string basePath, string path)
         {
-            string result = FileUtilities.MakeRelative(basePath, path);
+            // Resolve "basePath" against the thread working directory. 
+            string resolvedBasePath = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)
+                ? ResolveAgainstThreadWorkingDirectory(basePath)
+                : basePath;
+            // A relative "path" is considered being relative to basePath, not the thread working directory.
+            // Resolving "path" against the thread working directory is hence wrong and could point to a completely different location.
+            string result = FileUtilities.MakeRelative(resolvedBasePath, path);
 
             return result;
         }
@@ -445,20 +451,15 @@ namespace Microsoft.Build.Evaluation
 
         private static string CalculateSha256(string toHash)
         {
+            byte[] bytes = Encoding.UTF8.GetBytes(toHash);
 #if NET
             Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
-            SHA256.HashData(Encoding.UTF8.GetBytes(toHash), hash);
-            return Convert.ToHexStringLower(hash);
+            SHA256.HashData(bytes, hash);
 #else
             using var sha = SHA256.Create();
-            var hashResult = new StringBuilder();
-            foreach (byte theByte in sha.ComputeHash(Encoding.UTF8.GetBytes(toHash)))
-            {
-                hashResult.Append(theByte.ToString("x2"));
-            }
-
-            return hashResult.ToString();
+            byte[] hash = sha.ComputeHash(bytes);
 #endif
+            return Convert.ToHexStringLower(hash);
         }
 
         /// <summary>

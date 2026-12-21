@@ -29,7 +29,7 @@ namespace Microsoft.Build.Evaluation
 
         internal override bool TryNumericEvaluate(ConditionEvaluator.IConditionEvaluationState state, out double result)
         {
-            return ConversionUtilities.TryConvertDecimalOrHexToDouble(_value, out result);
+            return ConversionUtilities.TryConvertToDouble(_value, out result);
         }
 
         internal override bool TryVersionEvaluate(ConditionEvaluator.IConditionEvaluationState state, out Version? result)
@@ -55,14 +55,6 @@ namespace Microsoft.Build.Evaluation
         internal override string GetExpandedValue(ConditionEvaluator.IConditionEvaluationState state)
         {
             return _value;
-        }
-
-        /// <summary>
-        /// If any expression nodes cache any state for the duration of evaluation,
-        /// now's the time to clean it up
-        /// </summary>
-        internal override void ResetState()
-        {
         }
 
         internal override string DebuggerDisplay => $"#\"{_value}\")";

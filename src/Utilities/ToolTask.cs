@@ -656,7 +656,12 @@ namespace Microsoft.Build.Utilities
             }
 
             ProcessStartInfo startInfo = TaskEnvironment.GetProcessStartInfo();
-            startInfo.FileName = pathToTool;
+
+            // ProcessStartInfo.WorkingDirectory is not used to find the executable, so:
+            // - "tools\foo.exe" means "in this folder": resolve it against the project directory, not the process current directory.
+            // - "foo.exe" means "find it" (PATH, system folders): keep it as is; absolutizing it would stop the search.
+            bool isOnlyFileName = string.IsNullOrEmpty(pathToTool) || Path.GetFileName(pathToTool).Length == pathToTool.Length;
+            startInfo.FileName = isOnlyFileName ? pathToTool : TaskEnvironment.GetAbsolutePath(pathToTool);
             startInfo.Arguments = commandLine;
             startInfo.CreateNoWindow = true;
             startInfo.UseShellExecute = false;
