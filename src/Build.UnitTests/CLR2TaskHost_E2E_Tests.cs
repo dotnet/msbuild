@@ -73,4 +73,37 @@ public class CLR2TaskHost_E2E_Tests
         // Verify the task actually ran by checking for its output.
         testOutput.ShouldContain("CLR2TaskHostSuccess", customMessage: "Exec task output should be visible, confirming it ran in CLR2 task host");
     }
+
+    [WindowsNet35OnlyFact]
+    public void ExplicitCLR2TaskHostFactory_RunsAppDomainIsolatedTaskSuccessfully()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        TransientTestFolder testFolder = env.CreateFolder(createFolder: true);
+
+        string projectContent = """
+            <Project>
+              <UsingTask TaskName="Microsoft.Build.Tasks.UnregisterAssembly"
+                         AssemblyName="Microsoft.Build.Tasks.v3.5, Version=3.5.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a"
+                         TaskFactory="TaskHostFactory"
+                         Runtime="CLR2" />
+
+              <Target Name="Build">
+                <UnregisterAssembly AssemblyListFile="$(MSBuildThisFileDirectory)missing.cache" />
+                <Message Text="CLR2AppDomainTaskSuccess" />
+              </Target>
+            </Project>
+            """;
+
+        TransientTestFile projectFile = testFolder.CreateFile("CLR2AppDomainTest.proj", projectContent);
+
+        string testOutput = RunnerUtilities.ExecBootstrapedMSBuild(
+            $"\"{projectFile.Path}\" -v:n",
+            out bool success,
+            outputHelper: _output);
+
+        testOutput.ShouldNotContain("MSB4216", customMessage: "CLR2 task host connection should succeed");
+        testOutput.ShouldNotContain("MSB4061", customMessage: "The AppDomain-isolated task should accept its build engine");
+        success.ShouldBeTrue(customMessage: testOutput);
+        testOutput.ShouldContain("CLR2AppDomainTaskSuccess");
+    }
 }
