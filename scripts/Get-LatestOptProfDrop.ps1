@@ -21,7 +21,8 @@
     reports whether the drop is finalized, deleted, and when it expires. Otherwise, verify that
     separately before pinning.
 
-    Requires `az login` with access to the devdiv Azure DevOps organization.
+    Requires PowerShell 7 and Az.Accounts 2.17.0 or later. Run `Connect-AzAccount` with
+    an account that has access to the devdiv Azure DevOps organization.
 
 .PARAMETER SourceBranch
     Branch whose official builds to read. Default: main.
@@ -62,52 +63,60 @@ $AzureDevOpsResource = '499b84ac-1321-427f-aa17-267ca6975798'
 
 function Write-Info($msg) { Write-Host $msg -ForegroundColor Cyan }
 
-$token = (& az account get-access-token --resource $AzureDevOpsResource --query accessToken -o tsv 2>$null)
-if (-not $token) { throw "Could not get an Azure DevOps token. Run 'az login' with devdiv access." }
-$headers = @{ Authorization = "Bearer $token" }
-
-$u = "$DevDivProject/_apis/build/builds?definitions=$BuildPipelineId&branchName=refs/heads/$SourceBranch&resultFilter=succeeded&statusFilter=completed&queryOrder=finishTimeDescending&api-version=7.0&`$top=100"
-$runs = @((Invoke-RestMethod -Uri $u -Headers $headers).value)
-if ($SourceVersion) {
-    $runs = @($runs | Where-Object { $_.sourceVersion.StartsWith($SourceVersion, [StringComparison]::OrdinalIgnoreCase) })
+try {
+    $token = (Get-AzAccessToken -ResourceUrl $AzureDevOpsResource -AsSecureString).Token
 }
-if ($runs.Count -eq 0) {
-    $commitText = if ($SourceVersion) { " at commit '$SourceVersion'" } else { '' }
-    throw "No successful official MSBuild ($BuildPipelineId) build found on '$SourceBranch'$commitText among the latest 100."
+catch {
+    throw [InvalidOperationException]::new("Could not get an Azure DevOps token. Install Az.Accounts 2.17.0 or later and run 'Connect-AzAccount' with an account that has devdiv access. Original error: $($_.Exception.Message)", $_.Exception)
 }
 
-$run = $runs[0]
-Write-Info "Successful official build on '$SourceBranch': $($run.id) ($($run.buildNumber)), commit $($run.sourceVersion), finished $($run.finishTime)"
+try {
+    $auth = @{ Authentication = 'Bearer'; Token = $token }
 
-$artifact = (Invoke-RestMethod -Uri "$DevDivProject/_apis/build/builds/$($run.id)/artifacts?artifactName=VSSetup&api-version=7.0" -Headers $headers)
-$containerMatch = [regex]::Match([string]$artifact.resource.data, '^#/(\d+)/')
-if (-not $containerMatch.Success) { throw "Could not locate the VSSetup artifact container for build $($run.id)." }
-
-$items = Invoke-RestMethod -Uri "$DevDivOrg/_apis/resources/Containers/$($containerMatch.Groups[1].Value)?itemPath=VSSetup&api-version=7.0-preview" -Headers $headers
-if ($items.PSObject.Properties['value']) { $items = $items.value }
-$item = @($items | Where-Object { $_.path -eq 'VSSetup/Metadata.json' }) | Select-Object -First 1
-if (-not $item) { throw "Build $($run.id) has no VSSetup/Metadata.json." }
-
-$content = (Invoke-WebRequest -Uri $item.contentLocation -Headers $headers -UseBasicParsing).Content
-if ($content -is [byte[]]) { $content = [Text.Encoding]::UTF8.GetString($content) }
-$drop = ([string](($content | ConvertFrom-Json).OptimizationData)).Trim()
-if (-not $drop.StartsWith('OptimizationInputs/DevDiv/VS/', [StringComparison]::Ordinal)) {
-    throw "Build $($run.id) did not consume a central VS OptimizationInputs drop (found '$drop')."
-}
-
-if ($OptimizationDataModule) {
-    Import-Module $OptimizationDataModule -Force
-    $secureToken = ConvertTo-SecureString $token -AsPlainText -Force
-    $store = $null
-    try {
-        $store = Get-OptimizationDataStore -Name $drop -OAuthAccessToken $secureToken
-        $expiration = if ($store.Drop.NoExpiration) { 'never' } else { ([DateTime]$store.Drop.ExpirationDate).ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) }
-        Write-Info "Drop status: Finalized=$($store.Drop.Finalized) Deleted=$($store.Drop.Deleted) Expires=$expiration"
+    $u = "$DevDivProject/_apis/build/builds?definitions=$BuildPipelineId&branchName=refs/heads/$SourceBranch&resultFilter=succeeded&statusFilter=completed&queryOrder=finishTimeDescending&api-version=7.0&`$top=100"
+    $runs = @((Invoke-RestMethod -Uri $u @auth).value)
+    if ($SourceVersion) {
+        $runs = @($runs | Where-Object { $_.sourceVersion.StartsWith($SourceVersion, [StringComparison]::OrdinalIgnoreCase) })
     }
-    finally {
-        if ($null -ne $store) { $store.Dispose() }
-        $secureToken.Dispose()
+    if ($runs.Count -eq 0) {
+        $commitText = if ($SourceVersion) { " at commit '$SourceVersion'" } else { '' }
+        throw "No successful official MSBuild ($BuildPipelineId) build found on '$SourceBranch'$commitText among the latest 100."
     }
+
+    $run = $runs[0]
+    Write-Info "Successful official build on '$SourceBranch': $($run.id) ($($run.buildNumber)), commit $($run.sourceVersion), finished $($run.finishTime)"
+
+    $artifact = (Invoke-RestMethod -Uri "$DevDivProject/_apis/build/builds/$($run.id)/artifacts?artifactName=VSSetup&api-version=7.0" @auth)
+    $containerMatch = [regex]::Match([string]$artifact.resource.data, '^#/(\d+)/')
+    if (-not $containerMatch.Success) { throw "Could not locate the VSSetup artifact container for build $($run.id)." }
+
+    $items = Invoke-RestMethod -Uri "$DevDivOrg/_apis/resources/Containers/$($containerMatch.Groups[1].Value)?itemPath=VSSetup&api-version=7.0-preview" @auth
+    if ($items.PSObject.Properties['value']) { $items = $items.value }
+    $item = @($items | Where-Object { $_.path -eq 'VSSetup/Metadata.json' }) | Select-Object -First 1
+    if (-not $item) { throw "Build $($run.id) has no VSSetup/Metadata.json." }
+
+    $content = (Invoke-WebRequest -Uri $item.contentLocation @auth -UseBasicParsing).Content
+    if ($content -is [byte[]]) { $content = [Text.Encoding]::UTF8.GetString($content) }
+    $drop = ([string](($content | ConvertFrom-Json).OptimizationData)).Trim()
+    if (-not $drop.StartsWith('OptimizationInputs/DevDiv/VS/', [StringComparison]::Ordinal)) {
+        throw "Build $($run.id) did not consume a central VS OptimizationInputs drop (found '$drop')."
+    }
+
+    if ($OptimizationDataModule) {
+        Import-Module $OptimizationDataModule -Force
+        $store = $null
+        try {
+            $store = Get-OptimizationDataStore -Name $drop -OAuthAccessToken $token
+            $expiration = if ($store.Drop.NoExpiration) { 'never' } else { ([DateTime]$store.Drop.ExpirationDate).ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) }
+            Write-Info "Drop status: Finalized=$($store.Drop.Finalized) Deleted=$($store.Drop.Deleted) Expires=$expiration"
+        }
+        finally {
+            if ($null -ne $store) { $store.Dispose() }
+        }
+    }
+}
+finally {
+    $token.Dispose()
 }
 
 Write-Host ""
