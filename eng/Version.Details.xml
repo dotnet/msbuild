@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Dependencies>
-  <Source Uri="https://github.com/dotnet/dotnet" Mapping="msbuild" Sha="792e16ea572fb19f93724575fcb1ccc9cd0f6a84" BarId="345605" />
+  <Source Uri="https://github.com/dotnet/dotnet" Mapping="msbuild" Sha="0a2e2d21ce13882aea2fd1d8440c335322333895" BarId="346744" />
   <ProductDependencies>
     <!-- Necessary for source-build. This allows the live version of the package to be used by source-build. -->
     <Dependency Name="System.CodeDom" Version="10.0.16">
@@ -128,9 +128,9 @@
       <Uri>https://github.com/nuget/nuget.client</Uri>
       <Sha>c672cf745b37e7cae51a189257ccc9bb7d0e5d9b</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.Net.Compilers.Toolset" Version="5.15.0-1.26613.2">
+    <Dependency Name="Microsoft.Net.Compilers.Toolset" Version="5.16.0-1.26618.5">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>6f6afc7f47bee1ccee853a08504dbda122f0ad6a</Sha>
+      <Sha>73470d978c7389401c92365a7161ebe6efef58ba</Sha>
     </Dependency>
     <Dependency Name="Microsoft.DotNet.XUnitV3Extensions" Version="12.0.0-beta.26620.1">
       <Uri>https://github.com/dotnet/arcade</Uri>

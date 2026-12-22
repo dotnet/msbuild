@@ -6,8 +6,8 @@
     <TargetVsixContainerName>Microsoft.Build.vsix</TargetVsixContainerName>
     <VisualStudioInsertionComponent>Microsoft.Build</VisualStudioInsertionComponent>
 
-    <!-- Visual Studio setup tooling is only available on Windows. -->
-    <ExcludeFromBuild Condition="!$([MSBuild]::IsOSPlatform('Windows'))">true</ExcludeFromBuild>
+    <!-- Visual Studio setup outputs are only built on Windows outside .NET product builds. -->
+    <ExcludeFromBuild Condition="!$([MSBuild]::IsOSPlatform('Windows')) or '$(DotNetBuild)' == 'true'">true</ExcludeFromBuild>
   </PropertyGroup>
 
   <ItemGroup>

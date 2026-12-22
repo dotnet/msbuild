@@ -10,6 +10,10 @@ namespace Microsoft.Build.Framework
     /// </summary>
     internal class Traits
     {
+        internal const string EnableMultiThreadedEnvVarName = "MSBUILDENABLEMULTITHREADED";
+
+        internal static bool IsSdkMultiThreadedDefault => Environment.GetEnvironmentVariable(EnableMultiThreadedEnvVarName) == "auto";
+
         private static Traits _instance = new Traits();
 
         public static Traits Instance
@@ -49,7 +53,7 @@ namespace Microsoft.Build.Framework
         /// Enable MSBuild multi-threaded mode by default while allowing an explicit
         /// -multiThreaded:false / -mt:false command-line switch to disable it.
         /// </summary>
-        public readonly bool EnableMultiThreaded = Environment.GetEnvironmentVariable("MSBUILDENABLEMULTITHREADED") == "1";
+        public readonly bool EnableMultiThreaded = Environment.GetEnvironmentVariable(EnableMultiThreadedEnvVarName) == "1";
 
         /// <summary>
         /// Do not expand wildcards that match a certain pattern

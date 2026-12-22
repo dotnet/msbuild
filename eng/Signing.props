@@ -1,7 +1,7 @@
 <Project>
   <ItemGroup>
-    <!-- VS setup insertion files are only produced on Windows. -->
-    <ItemsToSign Include="$(VisualStudioSetupInsertionPath)Microsoft.Build.UnGAC.exe" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
+    <!-- Only sign UnGAC when this build produces VS setup insertion files. -->
+    <ItemsToSign Include="$(VisualStudioSetupInsertionPath)Microsoft.Build.UnGAC.exe" Condition="$([MSBuild]::IsOSPlatform('Windows')) and '$(DotNetBuild)' != 'true'" />
 
     <ItemsToSign Include="$(ArtifactsDir)\xsd\Update-MSBuildXsds.ps1" />
 
