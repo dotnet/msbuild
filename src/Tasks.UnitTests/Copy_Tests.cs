@@ -21,6 +21,14 @@ using Shouldly;
 using Xunit;
 using Microsoft.Build.UnitTests.Shared;
 
+#if FEATURE_WINDOWSINTEROP
+using System.Runtime.Versioning;
+using Microsoft.Win32.SafeHandles;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Storage.FileSystem;
+#endif
+
 #nullable disable
 
 namespace Microsoft.Build.UnitTests
@@ -1361,6 +1369,57 @@ namespace Microsoft.Build.UnitTests
             task.CopiedFiles.Length.ShouldBe(1);
         }
 
+#if FEATURE_WINDOWSINTEROP
+        [RequiresSymbolicLinksFact]
+        [SkipOnPlatform(TestPlatforms.AnyUnix, "File sharing controls deletion on Windows only.")]
+        [SupportedOSPlatform("windows6.1")]
+        public unsafe void DoNotWriteThroughSymbolicLinkWhenDestinationCannotBeDeleted()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_testOutputHelper);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+
+            const string TargetContents = "Original target contents.";
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            string target = folder.CreateFile("target.txt", TargetContents).Path;
+            string source = folder.CreateFile("source.txt", "New source contents.").Path;
+            string destination = Path.Combine(folder.Path, "destination.txt");
+            string linkError = string.Empty;
+            NativeMethodsShared.MakeSymbolicLink(destination, target, ref linkError).ShouldBeTrue(linkError);
+
+            var engine = new MockEngine(_testOutputHelper);
+            var task = new Copy
+            {
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                BuildEngine = engine,
+                Retries = 0,
+                SourceFiles = [new TaskItem(source)],
+                DestinationFiles = [new TaskItem(destination)],
+            };
+
+            // Open the link itself so the handle prevents deletion of the link, not its target.
+            HANDLE nativeHandle = PInvoke.CreateFile(
+                destination,
+                (uint)FILE_ACCESS_RIGHTS.FILE_GENERIC_READ,
+                FILE_SHARE_MODE.FILE_SHARE_READ | FILE_SHARE_MODE.FILE_SHARE_WRITE,
+                null,
+                FILE_CREATION_DISPOSITION.OPEN_EXISTING,
+                FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_OPEN_REPARSE_POINT,
+                HANDLE.Null);
+            using var handle = new SafeFileHandle((IntPtr)nativeHandle.Value, ownsHandle: true);
+            handle.IsInvalid.ShouldBeFalse($"Could not open the symbolic link. Win32 error: {Marshal.GetLastWin32Error()}.");
+
+            Should.Throw<IOException>(() => File.Delete(destination));
+            task.Execute().ShouldBeFalse();
+
+            engine.AssertLogContains("MSB3021");
+            engine.AssertLogContains(ResourceUtilities.FormatResourceStringStripCodeAndKeyword("Copy.DestinationNotDeleted", destination));
+            task.CopiedFiles.ShouldBeEmpty();
+            (File.GetAttributes(destination) & FileAttributes.ReparsePoint).ShouldBe(FileAttributes.ReparsePoint);
+            File.ReadAllText(target).ShouldBe(TargetContents);
+        }
+#endif
+
 #if !NETFRAMEWORK
         /// <summary>
         /// A non-writable parent directory prevents deletion but still allows in-place writes
@@ -1463,16 +1522,16 @@ namespace Microsoft.Build.UnitTests
 
 
         /// <summary>
-        /// The guard added for #14956 is behind Change Wave 18.12, so disabling that wave must
+        /// The guard added for #14956 is behind Change Wave 18.15, so disabling that wave must
         /// restore the previous behavior: the copy goes through and writes into the linked file.
         /// </summary>
         [WindowsOnlyFact]
-        public void WriteThroughHardLinkWhenWave18_12Disabled()
+        public void WriteThroughHardLinkWhenWave18_15Disabled()
         {
             using TestEnvironment env = TestEnvironment.Create(_testOutputHelper);
-            // TODO: Remove test when Wave18_12 rotates out
+            // TODO: Remove test when Wave18_15 rotates out
             ChangeWaves.ResetStateForTests();
-            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_12.ToString());
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
             TransientTestFolder folder = env.CreateFolder(createFolder: true);
             string linkedFile = Path.Combine(folder.Path, "linked.dll");
             string destination = Path.Combine(folder.Path, "destination.dll");

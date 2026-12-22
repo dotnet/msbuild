@@ -375,7 +375,7 @@ namespace Microsoft.Build.Tasks
                 // link and silently corrupt its target. On Unix, conservatively refuse any surviving
                 // destination because we cannot establish its hard-link count.
                 // Refuse instead, and let DoCopyWithRetries surface it like any other locked destination.
-                if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_12) &&
+                if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15) &&
                     destinationDeleteAttempted &&
                     DestinationCannotBeSafelyOverwritten(destinationFileState.Path))
                 {
@@ -415,7 +415,7 @@ namespace Microsoft.Build.Tasks
         /// Checks existence after every attempted delete. Attribute and hard-link checks are only
         /// reached when the destination still exists.
         /// </remarks>
-        private static bool DestinationCannotBeSafelyOverwritten(string path)
+        private static bool DestinationCannotBeSafelyOverwritten(AbsolutePath path)
         {
             if (!FileSystems.Default.FileExists(path))
             {
