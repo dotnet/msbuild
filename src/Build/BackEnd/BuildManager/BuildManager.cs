@@ -3266,10 +3266,9 @@ namespace Microsoft.Build.Execution
                         }
 
 #if FEATURE_REPORTFILEACCESSES
-                        if (_buildParameters!.ReportFileAccesses && response.BuildRequest.NodeRequestId != BackEnd.BuildRequest.ResultsTransferNodeRequestId)
+                        if (_buildParameters!.ReportFileAccesses)
                         {
-                            _componentFactories.GetComponent<FileAccessManager>(BuildComponentType.FileAccessManager)
-                                .RegisterRequest(response.NodeId, response.BuildRequest);
+                            ((FileAccessManager)((IBuildComponentHost)this).GetComponent(BuildComponentType.FileAccessManager)).RegisterRequest(response.BuildRequest);
                         }
 #endif
                         _nodeManager!.SendData(response.NodeId, response.BuildRequest);

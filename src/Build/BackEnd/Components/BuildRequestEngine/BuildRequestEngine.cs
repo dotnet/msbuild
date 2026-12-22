@@ -695,13 +695,6 @@ namespace Microsoft.Build.BackEnd
         /// <param name="newState">The event's new state.</param>
         private void BuildRequestEntry_StateChanged(BuildRequestEntry entry, BuildRequestEntryState newState)
         {
-#if FEATURE_REPORTFILEACCESSES
-            if (newState == BuildRequestEntryState.Waiting &&
-                _componentHost.BuildParameters is { IsOutOfProc: true, ReportFileAccesses: true })
-            {
-                FileAccessManager.WriteRequestMarker(FileAccessManager.RequestMarker.Block, entry.Request.GlobalRequestId);
-            }
-#endif
             QueueAction(() => { EvaluateRequestStates(); }, isLastTask: false);
         }
 
@@ -987,9 +980,9 @@ namespace Microsoft.Build.BackEnd
             Assumed.NotNull(_componentHost, "No host object set");
 
 #if FEATURE_REPORTFILEACCESSES
-            if (_componentHost.BuildParameters is { IsOutOfProc: true, ReportFileAccesses: true })
+            if (_componentHost.BuildParameters.ReportFileAccesses)
             {
-                FileAccessManager.WriteRequestMarker(FileAccessManager.RequestMarker.Activate, entry.Request.GlobalRequestId);
+                FileAccessManager.NotifyFileAccessActivation(entry.Request.GlobalRequestId);
             }
 #endif
             entry.RequestConfiguration.RetrieveFromCache();

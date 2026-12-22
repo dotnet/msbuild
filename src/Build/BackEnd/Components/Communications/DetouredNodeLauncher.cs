@@ -36,7 +36,7 @@ namespace Microsoft.Build.BackEnd
 
         public void InitializeComponent(IBuildComponentHost host)
         {
-            _fileAccessManager = host.GetComponent<FileAccessManager>(BuildComponentType.FileAccessManager);
+            _fileAccessManager = (FileAccessManager)host.GetComponent(BuildComponentType.FileAccessManager);
         }
 
         public void ShutdownComponent()
@@ -79,7 +79,7 @@ namespace Microsoft.Build.BackEnd
             exeName = CurrentHost.GetCurrentHost();
 #endif
 
-            var eventListener = new DetoursEventListener(_fileAccessManager.CreateNodeReportStream(nodeId));
+            var eventListener = new DetoursEventListener(_fileAccessManager);
             eventListener.SetMessageHandlingFlags(MessageHandlingFlags.DebugMessageNotify | MessageHandlingFlags.FileAccessNotify | MessageHandlingFlags.ProcessDataNotify | MessageHandlingFlags.ProcessDetoursStatusNotify);
 
             var info = new SandboxedProcessInfo(
@@ -159,13 +159,21 @@ namespace Microsoft.Build.BackEnd
             return BuildParameters.GetFactory().PopulateFromDictionary(envVars);
         }
 
-        private sealed class DetoursEventListener(FileAccessManager.NodeReportStream reportStream) : IDetoursEventListener
+        private sealed class DetoursEventListener : IDetoursEventListener
         {
+            private readonly FileAccessManager _fileAccessManager;
+            private BuildRequest _activeRequest;
+
+            public DetoursEventListener(FileAccessManager fileAccessManager)
+            {
+                _fileAccessManager = fileAccessManager;
+            }
+
             public override void HandleDebugMessage(DebugData debugData)
             {
             }
 
-            public override void HandleFileAccess(FileAccessData fileAccessData) => reportStream.ReportFileAccess(
+            public override void HandleFileAccess(FileAccessData fileAccessData) => _fileAccessManager.ReportFileAccess(
                 new Experimental.FileAccess.FileAccessData(
                     (Experimental.FileAccess.ReportedFileOperation)fileAccessData.Operation,
                     (Experimental.FileAccess.RequestedAccess)fileAccessData.RequestedAccess,
@@ -179,16 +187,18 @@ namespace Microsoft.Build.BackEnd
                     fileAccessData.ProcessArgs,
                     fileAccessData.IsAnAugmentedFileAccess,
                     fileAccessData.EnumeratePattern,
-                    (Experimental.FileAccess.FlagsAndAttributes)fileAccessData.OpenedFileOrDirectoryAttributes));
+                    (Experimental.FileAccess.FlagsAndAttributes)fileAccessData.OpenedFileOrDirectoryAttributes),
+                ref _activeRequest);
 
-            public override void HandleProcessData(ProcessData processData) => reportStream.ReportProcess(
+            public override void HandleProcessData(ProcessData processData) => _fileAccessManager.ReportProcess(
                 new Experimental.FileAccess.ProcessData(
                     processData.ProcessName,
                     processData.ProcessId,
                     processData.ParentProcessId,
                     processData.CreationDateTime,
                     processData.ExitDateTime,
-                    processData.ExitCode));
+                    processData.ExitCode),
+                _activeRequest);
 
             public override void HandleProcessDetouringStatus(ProcessDetouringStatusData data)
             {

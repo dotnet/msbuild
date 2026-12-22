@@ -722,16 +722,15 @@ namespace Microsoft.Build.UnitTests.BackEnd
             _scheduler.GetExecutingRequestByNode(1).ShouldBe(_defaultParentRequest);
 
             // Completing the last request leaves the node's entry in place with nothing against it. That is the exact
-            // state a file access arriving on another thread has to be able to observe without throwing.
+            // state a file access forwarded by the node has to be able to observe without throwing.
             _scheduler.ReportResult(1, CreateBuildResult(_defaultParentRequest, "", BuildResultUtilities.GetSuccessResult())).ToList();
 
             _scheduler.GetExecutingRequestByNode(1).ShouldBeNull();
         }
 
         /// <summary>
-        /// File accesses for detoured nodes are reported on the thread draining the sandbox's report pipe, which does
-        /// not hold the BuildManager's lock, so <see cref="Scheduler.GetExecutingRequestByNode"/> has to tolerate the
-        /// node's executing request being cleared underneath it instead of throwing.
+        /// <see cref="Scheduler.GetExecutingRequestByNode"/> has to tolerate the node's executing request being cleared
+        /// underneath it instead of throwing.
         /// </summary>
         [Fact]
         public void GetExecutingRequestByNodeToleratesConcurrentRequestCompletion()
