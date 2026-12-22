@@ -3767,6 +3767,23 @@ EndGlobal
             reason.ShouldBe(expectedReason);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SdkAutoServerSettingUsesServerAndIsConsumed(bool isMultiThreaded)
+        {
+            using TestEnvironment testEnvironment = TestEnvironment.Create();
+            testEnvironment.SetEnvironmentVariable("MSBUILDUSESERVER", "auto");
+
+            bool sdkRequestsServer = MSBuildApp.ConsumeSdkServerDefault();
+            bool useServer = MSBuildApp.ShouldUseMSBuildServer(isMultiThreaded, out string reason, sdkRequestsServer);
+
+            sdkRequestsServer.ShouldBeTrue();
+            Environment.GetEnvironmentVariable("MSBUILDUSESERVER").ShouldBeNull();
+            useServer.ShouldBeTrue();
+            reason.ShouldBe("EnvVar");
+        }
+
         private string CopyMSBuild()
         {
             string dest = null;

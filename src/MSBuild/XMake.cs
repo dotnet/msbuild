@@ -345,6 +345,9 @@ namespace Microsoft.Build.CommandLine
 
         private static int RunMain(string[] args)
         {
+            // Consume the SDK's server default before routing, so no build sees it.
+            bool sdkRequestsServer = ConsumeSdkServerDefault();
+
             using PerformanceLogEventListener eventListener = PerformanceLogEventListener.Create();
 
             if (Environment.GetEnvironmentVariable("MSBUILDDUMPPROCESSCOUNTERS") == "1")
@@ -367,7 +370,7 @@ namespace Microsoft.Build.CommandLine
                 out ServerNotUsedReason? serverDisabled);
 
             int exitCode;
-            bool shouldUseServer = ShouldUseMSBuildServer(multiThreaded, out string serverEnableReason);
+            bool shouldUseServer = ShouldUseMSBuildServer(multiThreaded, out string serverEnableReason, sdkRequestsServer);
             bool stdOutHatchPreventsServer = Traits.Instance.EscapeHatches.EnsureStdOutForChildNodesIsPrimaryStdout;
             if (
                 canRunServer &&
@@ -490,7 +493,7 @@ namespace Microsoft.Build.CommandLine
 
                 // Determine multithreaded mode from the fully-parsed switches (which include any
                 // response-file-provided switches) using the same logic as the in-proc build path.
-                multiThreaded = IsMultiThreadedEnabled(commandLineSwitches);
+                multiThreaded = IsMultiThreadedEnabled(commandLineSwitches, Traits.IsSdkMultiThreadedDefault);
 
                 bool nodeReuse = ProcessNodeReuseSwitch(commandLineSwitches[CommandLineSwitches.ParameterizedSwitch.NodeReuse]);
 
@@ -569,6 +572,7 @@ namespace Microsoft.Build.CommandLine
         /// Decision tree:
         /// <list type="bullet">
         ///   <item><c>MSBUILDUSESERVER=1</c> → use server (existing explicit opt-in).</item>
+        ///   <item>The SDK's <c>auto</c> value (consumed before this point) → use server, like <c>1</c>.</item>
         ///   <item><c>MSBUILDUSESERVER</c> set to any other non-empty value (e.g. <c>0</c>, <c>false</c>) →
         ///         do NOT use server (explicit opt-out, takes precedence over -mt). Only <c>1</c> opts in,
         ///         matching the pre-existing "only <c>1</c> enables the server" semantics.</item>
@@ -581,13 +585,15 @@ namespace Microsoft.Build.CommandLine
         /// <param name="isMultiThreaded">Whether this is a multithreaded (<c>-mt</c>) build, as determined by the
         /// authoritative response-file-aware parse in <see cref="CanRunServerBasedOnCommandLineSwitches"/>.</param>
         /// <param name="serverEnableReason">Telemetry-friendly reason: "EnvVar", "ImpliedByMt", or empty when not enabled.</param>
+        /// <param name="sdkRequestsServer">Whether the .NET SDK requested the server for this invocation with
+        /// <c>MSBUILDUSESERVER=auto</c>, as returned by <see cref="ConsumeSdkServerDefault"/>.</param>
         /// <returns>True if server should be used.</returns>
-        internal static bool ShouldUseMSBuildServer(bool isMultiThreaded, out string serverEnableReason)
+        internal static bool ShouldUseMSBuildServer(bool isMultiThreaded, out string serverEnableReason, bool sdkRequestsServer = false)
         {
             serverEnableReason = string.Empty;
             string envVar = Environment.GetEnvironmentVariable(Traits.UseMSBuildServerEnvVarName);
 
-            if (envVar == "1")
+            if (envVar == "1" || (sdkRequestsServer && string.IsNullOrEmpty(envVar)))
             {
                 serverEnableReason = "EnvVar";
                 return true;
@@ -606,6 +612,23 @@ namespace Microsoft.Build.CommandLine
             if (isMultiThreaded)
             {
                 serverEnableReason = "ImpliedByMt";
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Consumes the .NET SDK's <c>MSBUILDUSESERVER=auto</c> default before routing. <c>auto</c> requests the
+        /// server for this invocation only; clearing it keeps it from tasks, child processes and server builds.
+        /// Older MSBuild versions treat <c>auto</c> as an opt-out because only <c>1</c> enables the server.
+        /// </summary>
+        /// <returns>True if the SDK requested the server for this invocation.</returns>
+        internal static bool ConsumeSdkServerDefault()
+        {
+            if (Environment.GetEnvironmentVariable(Traits.UseMSBuildServerEnvVarName) == "auto")
+            {
+                Environment.SetEnvironmentVariable(Traits.UseMSBuildServerEnvVarName, null);
                 return true;
             }
 
@@ -899,6 +922,14 @@ namespace Microsoft.Build.CommandLine
             CommandLineSwitches preGatheredSwitchesFromAutoResponseFile,
             CommandLineSwitches preGatheredSwitchesNotFromAutoResponseFile)
         {
+            // Consume the SDK's default before evaluating projects or launching any build nodes.
+            // A server receives it from the client per request, not in its startup environment.
+            bool sdkMultiThreadedDefault = Traits.IsSdkMultiThreadedDefault;
+            if (sdkMultiThreadedDefault)
+            {
+                Environment.SetEnvironmentVariable(Traits.EnableMultiThreadedEnvVarName, null);
+            }
+
             DebuggerLaunchCheck();
 
             // Resets the build completion event, signaling that a new build process is starting.
@@ -1013,6 +1044,7 @@ namespace Microsoft.Build.CommandLine
                 bool buildCanBeInvoked = ProcessCommandLineSwitches(
                                             switchesFromAutoResponseFile,
                                             switchesNotFromAutoResponseFile,
+                                            sdkMultiThreadedDefault,
                                             ref projectFile,
                                             ref targets,
                                             ref toolsVersion,
@@ -2497,6 +2529,7 @@ namespace Microsoft.Build.CommandLine
         private static bool ProcessCommandLineSwitches(
             CommandLineSwitches switchesFromAutoResponseFile,
             CommandLineSwitches switchesNotFromAutoResponseFile,
+            bool sdkMultiThreadedDefault,
             ref string projectFile,
             ref string[] targets,
             ref string toolsVersion,
@@ -2658,6 +2691,7 @@ namespace Microsoft.Build.CommandLine
                         return ProcessCommandLineSwitches(
                                                            switchesFromAutoResponseFile,
                                                            switchesNotFromAutoResponseFile,
+                                                           sdkMultiThreadedDefault,
                                                            ref projectFile,
                                                            ref targets,
                                                            ref toolsVersion,
@@ -2753,7 +2787,7 @@ namespace Microsoft.Build.CommandLine
                     cpuCount = ProcessMaxCPUCountSwitch(commandLineSwitches[CommandLineSwitches.ParameterizedSwitch.MaxCPUCount]);
 
                     // figure out if we should use in-proc nodes for parallel build, effectively running the build multi-threaded
-                    multiThreaded = IsMultiThreadedEnabled(commandLineSwitches);
+                    multiThreaded = IsMultiThreadedEnabled(commandLineSwitches, sdkMultiThreadedDefault);
 
                     precompute = IsPrecomputeEnabled(commandLineSwitches);
 
@@ -2875,6 +2909,9 @@ namespace Microsoft.Build.CommandLine
         }
 
         internal static bool IsMultiThreadedEnabled(CommandLineSwitches commandLineSwitches)
+            => IsMultiThreadedEnabled(commandLineSwitches, sdkMultiThreadedDefault: false);
+
+        private static bool IsMultiThreadedEnabled(CommandLineSwitches commandLineSwitches, bool sdkMultiThreadedDefault)
         {
             // MSBUILDFORCEMULTITHREADED is authoritative: it wins over an explicit -mt:false.
             if (Traits.Instance.ForceMultiThreaded)
@@ -2890,7 +2927,7 @@ namespace Microsoft.Build.CommandLine
                     resourceName: "InvalidMultiThreadedValue");
             }
 
-            return Traits.Instance.EnableMultiThreaded;
+            return sdkMultiThreadedDefault || Traits.Instance.EnableMultiThreaded;
         }
 
         internal static bool IsPrecomputeEnabled(CommandLineSwitches commandLineSwitches)
