@@ -1,0 +1,73 @@
+name: Sync BootstrapSdkVersion on Dependabot SDK updates
+
+# Dependabot PRs get a read-only token by default; contents: write below is required.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+concurrency:
+  group: sync-bootstrap-sdk-version-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/dotnet_sdk/')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+    - name: Update BootstrapSdkVersion to match global.json
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 #v9.0.0
+      with:
+        script: |
+          const { owner, repo } = context.repo;
+          const { head } = context.payload.pull_request;
+          const propsPath = 'eng/Versions.props';
+
+          async function readFile(path) {
+            const { data } = await github.rest.repos.getContent({ owner, repo, path, ref: head.sha });
+            if (data.type !== 'file' || data.encoding !== 'base64') {
+              throw new Error(`Expected a file at ${path}`);
+            }
+            return Buffer.from(data.content, 'base64').toString('utf8');
+          }
+
+          const globalJson = await readFile('global.json');
+          const sdkVersion = JSON.parse(globalJson.replace(/^\uFEFF/, '')).sdk?.version;
+          if (typeof sdkVersion !== 'string' || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(sdkVersion)) {
+            throw new Error('Expected a valid sdk.version in global.json');
+          }
+
+          const props = await readFile(propsPath);
+          const pattern = /(<BootstrapSdkVersion>)([^<]*)(<\/BootstrapSdkVersion>)/g;
+          const matches = [...props.matchAll(pattern)];
+          if (matches.length !== 1) {
+            throw new Error(`Expected exactly one BootstrapSdkVersion in ${propsPath}`);
+          }
+
+          if (matches[0][2] === sdkVersion) {
+            core.info(`BootstrapSdkVersion is already ${sdkVersion}.`);
+            return;
+          }
+
+          const updated = props.replace(pattern, (_, open, oldVersion, close) => open + sdkVersion + close);
+          // Require the same PR head we read, so a concurrent rebase cannot receive a stale update.
+          await github.graphql(`
+            mutation ($input: CreateCommitOnBranchInput!) {
+              createCommitOnBranch(input: $input) { commit { oid } }
+            }
+          `, {
+            input: {
+              branch: { repositoryNameWithOwner: `${owner}/${repo}`, branchName: head.ref },
+              expectedHeadOid: head.sha,
+              // Let Dependabot rebase over this commit. The sync runs again after the rebase.
+              message: { headline: `[dependabot skip] Update BootstrapSdkVersion to ${sdkVersion}` },
+              fileChanges: {
+                additions: [{ path: propsPath, contents: Buffer.from(updated, 'utf8').toString('base64') }],
+              },
+            },
+          });
+          core.info(`Updated BootstrapSdkVersion to ${sdkVersion} on ${head.ref}.`);

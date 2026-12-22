@@ -301,7 +301,52 @@ namespace Microsoft.Build.CommandLine
             // Initialize new build telemetry and record start of this build.
             KnownTelemetry.PartialBuildTelemetry = new BuildTelemetry { StartAt = DateTime.UtcNow, IsStandaloneExecution = true };
 
-            TelemetryManager.Instance.Initialize(isStandalone: true);
+            // This process may create and own a telemetry session. It does so lazily, right before it builds
+            // (see InitializeTelemetryForInProcessBuild), or when it crashes (see CrashTelemetryRecorder).
+            TelemetryManager.IsStandaloneProcess = true;
+
+            try
+            {
+                return RunMain(args);
+            }
+            finally
+            {
+                // No-op if no session was created.
+                TelemetryManager.Instance.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Only the entry process and the server node report builds, so worker, task host and RAR nodes don't create a session for builds.
+        /// </summary>
+        /// <remarks>
+        /// The node mode comes from the command line (see <see cref="DebugUtils.GetProcessNodeMode"/>),
+        /// so a node mode that is supplied only through a response file is not detected and the process is treated as an entry process.
+        /// MSBuild itself always launches nodes with <c>/nodemode:N</c> on the command line.
+        /// </remarks>
+        internal static bool OwnsProcessTelemetrySession(NodeMode? nodeMode) => nodeMode is null or NodeMode.OutOfProcServerNode;
+
+        /// <summary>
+        /// Creates this process's telemetry session right before it runs a build in-process, unless the process doesn't report builds.
+        /// </summary>
+        /// <remarks>
+        /// Creating a session takes about 200 ms and, in automated environments, shutting it down can wait for the network.
+        /// So a process that doesn't report a build doesn't create one: worker, task host and RAR nodes (see <see cref="OwnsProcessTelemetrySession"/>),
+        /// and the thin client while the MSBuild server runs the build. The client creates its session only if it falls back to building in-process.
+        /// This is not done in <see cref="Execute(string[])"/> because tests call it in-process without wanting a session.
+        /// </remarks>
+        internal static void InitializeTelemetryForInProcessBuild()
+        {
+            if (OwnsProcessTelemetrySession(DebugUtils.GetProcessNodeMode()))
+            {
+                TelemetryManager.Instance.Initialize(isStandalone: true);
+            }
+        }
+
+        private static int RunMain(string[] args)
+        {
+            // Consume the SDK's server default before routing, so no build sees it.
+            bool sdkRequestsServer = ConsumeSdkServerDefault();
 
             using PerformanceLogEventListener eventListener = PerformanceLogEventListener.Create();
 
@@ -325,7 +370,7 @@ namespace Microsoft.Build.CommandLine
                 out ServerNotUsedReason? serverDisabled);
 
             int exitCode;
-            bool shouldUseServer = ShouldUseMSBuildServer(multiThreaded, out string serverEnableReason);
+            bool shouldUseServer = ShouldUseMSBuildServer(multiThreaded, out string serverEnableReason, sdkRequestsServer);
             bool stdOutHatchPreventsServer = Traits.Instance.EscapeHatches.EnsureStdOutForChildNodesIsPrimaryStdout;
             if (
                 canRunServer &&
@@ -360,6 +405,9 @@ namespace Microsoft.Build.CommandLine
                         : serverDisabled;
                 }
 
+                // This process builds, so (unless it is a worker, task host or RAR node) it reports the build and needs a telemetry session.
+                InitializeTelemetryForInProcessBuild();
+
                 // return 0 on success, non-zero on failure. Reuse the switches already gathered above (when the
                 // parse succeeded) so the command line is not parsed a second time; on parse failure they are null
                 // and Execute re-parses to surface the error.
@@ -370,8 +418,6 @@ namespace Microsoft.Build.CommandLine
             {
                 DumpCounters(false /* log to console */);
             }
-
-            TelemetryManager.Instance.Dispose();
 
             return exitCode;
         }
@@ -429,6 +475,8 @@ namespace Microsoft.Build.CommandLine
                     commandLineSwitches = CombineSwitchesRespectingPriority(switchesFromAutoResponseFile, switchesNotFromAutoResponseFile, fullCommandLine);
                 }
 
+                UpdateResponseFileTelemetry();
+
                 // From here the switches are fully gathered (including any project Directory.Build.rsp), so the
                 // in-proc build path can safely reuse them - and the gather's response-file bookkeeping
                 // (commandLineParser.IncludedResponseFiles) stays intact - even if a validation step below throws.
@@ -445,7 +493,7 @@ namespace Microsoft.Build.CommandLine
 
                 // Determine multithreaded mode from the fully-parsed switches (which include any
                 // response-file-provided switches) using the same logic as the in-proc build path.
-                multiThreaded = IsMultiThreadedEnabled(commandLineSwitches);
+                multiThreaded = IsMultiThreadedEnabled(commandLineSwitches, Traits.IsSdkMultiThreadedDefault);
 
                 bool nodeReuse = ProcessNodeReuseSwitch(commandLineSwitches[CommandLineSwitches.ParameterizedSwitch.NodeReuse]);
 
@@ -524,6 +572,7 @@ namespace Microsoft.Build.CommandLine
         /// Decision tree:
         /// <list type="bullet">
         ///   <item><c>MSBUILDUSESERVER=1</c> → use server (existing explicit opt-in).</item>
+        ///   <item>The SDK's <c>auto</c> value (consumed before this point) → use server, like <c>1</c>.</item>
         ///   <item><c>MSBUILDUSESERVER</c> set to any other non-empty value (e.g. <c>0</c>, <c>false</c>) →
         ///         do NOT use server (explicit opt-out, takes precedence over -mt). Only <c>1</c> opts in,
         ///         matching the pre-existing "only <c>1</c> enables the server" semantics.</item>
@@ -536,13 +585,15 @@ namespace Microsoft.Build.CommandLine
         /// <param name="isMultiThreaded">Whether this is a multithreaded (<c>-mt</c>) build, as determined by the
         /// authoritative response-file-aware parse in <see cref="CanRunServerBasedOnCommandLineSwitches"/>.</param>
         /// <param name="serverEnableReason">Telemetry-friendly reason: "EnvVar", "ImpliedByMt", or empty when not enabled.</param>
+        /// <param name="sdkRequestsServer">Whether the .NET SDK requested the server for this invocation with
+        /// <c>MSBUILDUSESERVER=auto</c>, as returned by <see cref="ConsumeSdkServerDefault"/>.</param>
         /// <returns>True if server should be used.</returns>
-        internal static bool ShouldUseMSBuildServer(bool isMultiThreaded, out string serverEnableReason)
+        internal static bool ShouldUseMSBuildServer(bool isMultiThreaded, out string serverEnableReason, bool sdkRequestsServer = false)
         {
             serverEnableReason = string.Empty;
             string envVar = Environment.GetEnvironmentVariable(Traits.UseMSBuildServerEnvVarName);
 
-            if (envVar == "1")
+            if (envVar == "1" || (sdkRequestsServer && string.IsNullOrEmpty(envVar)))
             {
                 serverEnableReason = "EnvVar";
                 return true;
@@ -561,6 +612,23 @@ namespace Microsoft.Build.CommandLine
             if (isMultiThreaded)
             {
                 serverEnableReason = "ImpliedByMt";
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Consumes the .NET SDK's <c>MSBUILDUSESERVER=auto</c> default before routing. <c>auto</c> requests the
+        /// server for this invocation only; clearing it keeps it from tasks, child processes and server builds.
+        /// Older MSBuild versions treat <c>auto</c> as an opt-out because only <c>1</c> enables the server.
+        /// </summary>
+        /// <returns>True if the SDK requested the server for this invocation.</returns>
+        internal static bool ConsumeSdkServerDefault()
+        {
+            if (Environment.GetEnvironmentVariable(Traits.UseMSBuildServerEnvVarName) == "auto")
+            {
+                Environment.SetEnvironmentVariable(Traits.UseMSBuildServerEnvVarName, null);
                 return true;
             }
 
@@ -798,7 +866,7 @@ namespace Microsoft.Build.CommandLine
                     break;
                 case "3":
                     // Value "3" debugs the main MSBuild process but skips debugging child TaskHost processes
-                    if (!FrameworkDebugUtils.IsInTaskHostNode())
+                    if (!DebugUtils.IsInTaskHostNode())
                     {
                         Debugger.Launch();
                     }
@@ -854,6 +922,14 @@ namespace Microsoft.Build.CommandLine
             CommandLineSwitches preGatheredSwitchesFromAutoResponseFile,
             CommandLineSwitches preGatheredSwitchesNotFromAutoResponseFile)
         {
+            // Consume the SDK's default before evaluating projects or launching any build nodes.
+            // A server receives it from the client per request, not in its startup environment.
+            bool sdkMultiThreadedDefault = Traits.IsSdkMultiThreadedDefault;
+            if (sdkMultiThreadedDefault)
+            {
+                Environment.SetEnvironmentVariable(Traits.EnableMultiThreadedEnvVarName, null);
+            }
+
             DebuggerLaunchCheck();
 
             // Resets the build completion event, signaling that a new build process is starting.
@@ -920,6 +996,7 @@ namespace Microsoft.Build.CommandLine
 #endif
                 int cpuCount = 1;
                 bool multiThreaded = false;
+                bool precompute = false;
                 bool enableNodeReuse = true;
                 bool detailedSummary = false;
                 ISet<string> warningsAsErrors = null;
@@ -967,6 +1044,7 @@ namespace Microsoft.Build.CommandLine
                 bool buildCanBeInvoked = ProcessCommandLineSwitches(
                                             switchesFromAutoResponseFile,
                                             switchesNotFromAutoResponseFile,
+                                            sdkMultiThreadedDefault,
                                             ref projectFile,
                                             ref targets,
                                             ref toolsVersion,
@@ -981,6 +1059,7 @@ namespace Microsoft.Build.CommandLine
 #endif
                                             ref cpuCount,
                                             ref multiThreaded,
+                                            ref precompute,
                                             ref enableNodeReuse,
                                             ref preprocessWriter,
                                             ref targetsWriter,
@@ -1013,6 +1092,7 @@ namespace Microsoft.Build.CommandLine
                                             string.Join(" ", commandLine),
                                             switchesAlreadyGathered);
 
+                UpdateResponseFileTelemetry();
                 CommandLineSwitches.SwitchesFromResponseFiles = null;
 
                 if (buildCanBeInvoked)
@@ -1143,6 +1223,7 @@ namespace Microsoft.Build.CommandLine
 #endif
                                     cpuCount,
                                     multiThreaded,
+                                    precompute,
                                     enableNodeReuse,
                                     preprocessWriter,
                                     targetsWriter,
@@ -1520,6 +1601,10 @@ namespace Microsoft.Build.CommandLine
                     // Server node shall terminate after it received CancelKey press.
                     if (s_isServerNode)
                     {
+                        // Environment.Exit skips the finally block of Main, so the server saves or uploads its telemetry here.
+                        // This is bounded by the shutdown budget, and a second call from Main waits for this one instead of repeating it.
+                        TelemetryManager.Instance.Dispose();
+
                         Environment.Exit(0); // the process can now be terminated as everything has already been gracefully cancelled.
                     }
                 }
@@ -1547,6 +1632,14 @@ namespace Microsoft.Build.CommandLine
                 }
                 // Restoring priority can fail due to platform permissions; priority changes are best effort.
                 catch (Win32Exception) { }
+            }
+        }
+
+        private static void UpdateResponseFileTelemetry()
+        {
+            if (KnownTelemetry.PartialBuildTelemetry is not null)
+            {
+                KnownTelemetry.PartialBuildTelemetry.ResponseFileUsed = commandLineParser.IncludedResponseFiles.Count > 0;
             }
         }
 
@@ -1603,6 +1696,7 @@ namespace Microsoft.Build.CommandLine
 #endif
             int cpuCount,
             bool multiThreaded,
+            bool precompute,
             bool enableNodeReuse,
             TextWriter preprocessWriter,
             TextWriter targetsWriter,
@@ -1819,6 +1913,7 @@ namespace Microsoft.Build.CommandLine
                     parameters.NodeExeLocation = BuildEnvironmentHelper.Instance.CurrentMSBuildExePath;
                     parameters.MaxNodeCount = cpuCount;
                     parameters.MultiThreaded = multiThreaded;
+                    parameters.Precompute = precompute;
                     parameters.Loggers = projectCollection.Loggers;
                     parameters.ForwardingLoggers = remoteLoggerRecords;
                     parameters.ToolsetDefinitionLocations = Microsoft.Build.Evaluation.ToolsetDefinitionLocations.ConfigurationFile | Microsoft.Build.Evaluation.ToolsetDefinitionLocations.Registry;
@@ -2143,7 +2238,7 @@ namespace Microsoft.Build.CommandLine
                     new BuildManager.DeferredBuildMessage(
                         ResourceUtilities.FormatResourceStringIgnoreCodeAndKeyword(
                         "MSBuildDebugPath",
-                        FrameworkDebugUtils.DebugPath),
+                        DebugUtils.DebugPath),
                         MessageImportance.High));
             }
 
@@ -2334,19 +2429,16 @@ namespace Microsoft.Build.CommandLine
                     && !CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("en", StringComparison.InvariantCultureIgnoreCase))
 #endif
                 {
-                    try
-                    {
-                        // Setting both encodings causes a change in the CHCP, making it so we don't need to P-Invoke CHCP ourselves.
-                        Console.OutputEncoding = Encoding.UTF8;
-                        // If the InputEncoding is not set, the encoding will work in CMD but not in PowerShell, as the raw CHCP page won't be changed.
-                        Console.InputEncoding = Encoding.UTF8;
-                    }
-                    catch (Exception ex) when (ex is IOException || ex is SecurityException)
-                    {
-                        // The encoding is unavailable. Do nothing.
-                    }
+                    EncodingUtilities.TrySetConsoleUtf8Encoding();
                 }
             }
+
+#if NETFRAMEWORK
+            if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+            {
+                EncodingUtilities.TryNormalizeUtf8ConsoleInputEncoding();
+            }
+#endif
 
             // Determine if the language can be displayed in the current console codepage, otherwise set to US English
             int codepage;
@@ -2437,6 +2529,7 @@ namespace Microsoft.Build.CommandLine
         private static bool ProcessCommandLineSwitches(
             CommandLineSwitches switchesFromAutoResponseFile,
             CommandLineSwitches switchesNotFromAutoResponseFile,
+            bool sdkMultiThreadedDefault,
             ref string projectFile,
             ref string[] targets,
             ref string toolsVersion,
@@ -2451,6 +2544,7 @@ namespace Microsoft.Build.CommandLine
 #endif
             ref int cpuCount,
             ref bool multiThreaded,
+            ref bool precompute,
             ref bool enableNodeReuse,
             ref TextWriter preprocessWriter,
             ref TextWriter targetsWriter,
@@ -2597,6 +2691,7 @@ namespace Microsoft.Build.CommandLine
                         return ProcessCommandLineSwitches(
                                                            switchesFromAutoResponseFile,
                                                            switchesNotFromAutoResponseFile,
+                                                           sdkMultiThreadedDefault,
                                                            ref projectFile,
                                                            ref targets,
                                                            ref toolsVersion,
@@ -2611,6 +2706,7 @@ namespace Microsoft.Build.CommandLine
 #endif
                                                            ref cpuCount,
                                                            ref multiThreaded,
+                                                           ref precompute,
                                                            ref enableNodeReuse,
                                                            ref preprocessWriter,
                                                            ref targetsWriter,
@@ -2691,7 +2787,9 @@ namespace Microsoft.Build.CommandLine
                     cpuCount = ProcessMaxCPUCountSwitch(commandLineSwitches[CommandLineSwitches.ParameterizedSwitch.MaxCPUCount]);
 
                     // figure out if we should use in-proc nodes for parallel build, effectively running the build multi-threaded
-                    multiThreaded = IsMultiThreadedEnabled(commandLineSwitches);
+                    multiThreaded = IsMultiThreadedEnabled(commandLineSwitches, sdkMultiThreadedDefault);
+
+                    precompute = IsPrecomputeEnabled(commandLineSwitches);
 
                     // figure out if we should reuse nodes
                     enableNodeReuse = ProcessNodeReuseSwitch(commandLineSwitches[CommandLineSwitches.ParameterizedSwitch.NodeReuse]);
@@ -2811,6 +2909,9 @@ namespace Microsoft.Build.CommandLine
         }
 
         internal static bool IsMultiThreadedEnabled(CommandLineSwitches commandLineSwitches)
+            => IsMultiThreadedEnabled(commandLineSwitches, sdkMultiThreadedDefault: false);
+
+        private static bool IsMultiThreadedEnabled(CommandLineSwitches commandLineSwitches, bool sdkMultiThreadedDefault)
         {
             // MSBUILDFORCEMULTITHREADED is authoritative: it wins over an explicit -mt:false.
             if (Traits.Instance.ForceMultiThreaded)
@@ -2826,7 +2927,20 @@ namespace Microsoft.Build.CommandLine
                     resourceName: "InvalidMultiThreadedValue");
             }
 
-            return Traits.Instance.EnableMultiThreaded;
+            return sdkMultiThreadedDefault || Traits.Instance.EnableMultiThreaded;
+        }
+
+        internal static bool IsPrecomputeEnabled(CommandLineSwitches commandLineSwitches)
+        {
+            if (commandLineSwitches.IsParameterizedSwitchSet(CommandLineSwitches.ParameterizedSwitch.Precompute))
+            {
+                return ProcessBooleanSwitch(
+                    commandLineSwitches[CommandLineSwitches.ParameterizedSwitch.Precompute],
+                    defaultValue: true,
+                    resourceName: "InvalidPrecomputeValue");
+            }
+
+            return false;
         }
 
 #if FEATURE_REPORTFILEACCESSES
@@ -2865,7 +2979,7 @@ namespace Microsoft.Build.CommandLine
             static bool CheckIfTerminalIsSupportedAndTryEnableAnsiColorCodes()
             {
                 // TerminalLogger is not used in automated environments (CI, GitHub Actions, GitHub Copilot, etc.)
-                if (IsAutomatedEnvironment())
+                if (BuildEnvironmentState.IsAutomatedEnvironment())
                 {
                     s_globalMessagesToLogInBuildLoggers.Add(
                         new BuildManager.DeferredBuildMessage(ResourceUtilities.GetResourceString("TerminalLoggerNotUsedAutomated"), MessageImportance.Low));
@@ -3044,39 +3158,6 @@ namespace Microsoft.Build.CommandLine
 
                 useTerminalLogger = CheckIfTerminalIsSupportedAndTryEnableAnsiColorCodes();
             }
-        }
-
-        /// <summary>
-        /// Determines if the current environment is an automated environment where terminal logger should be disabled.
-        /// This includes CI systems, GitHub Actions, GitHub Copilot, and other automated build environments.
-        /// </summary>
-        /// <returns>True if running in an automated environment, false otherwise.</returns>
-        private static bool IsAutomatedEnvironment()
-        {
-            // Check for common CI environment indicators that use boolean values
-            if (EnvironmentUtilities.IsValueOneOrTrue("CI") ||
-                EnvironmentUtilities.IsValueOneOrTrue("GITHUB_ACTIONS"))
-            {
-                return true;
-            }
-
-            // Check for environment variables that indicate automated environments
-            string[] automatedEnvironmentVariables =
-            {
-                "COPILOT_API_URL",    // GitHub Copilot
-                "BUILD_ID",           // Jenkins, Google Cloud Build
-                "BUILDKITE",          // Buildkite
-                "CIRCLECI",           // CircleCI
-                "TEAMCITY_VERSION",   // TeamCity
-                "TF_BUILD",           // Azure DevOps
-                "APPVEYOR",           // AppVeyor
-                "TRAVIS",             // Travis CI
-                "GITLAB_CI",          // GitLab CI
-                "JENKINS_URL",        // Jenkins
-                "BAMBOO_BUILD_NUMBER" // Atlassian Bamboo
-            };
-
-            return automatedEnvironmentVariables.Any(envVar => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(envVar)));
         }
 
         internal static CommandLineSwitches CombineSwitchesRespectingPriority(CommandLineSwitches switchesFromAutoResponseFile, CommandLineSwitches switchesNotFromAutoResponseFile, string commandLine)
@@ -3840,9 +3921,11 @@ namespace Microsoft.Build.CommandLine
                 Debug.Assert((parameterSections.Length >= 1) && (parameterSections.Length <= 2),
                     "String.Split() will return at least one string, and no more than two.");
 
-                // check that the property name is not blank, and the property has a value
-                CommandLineSwitchException.VerifyThrow((parameterSections[0].Length > 0) && (parameterSections.Length == 2),
-                    "InvalidPropertyError", parameter);
+                CommandLineSwitchException.VerifyThrow(parameterSections[0].Length > 0, "InvalidPropertyError", parameter);
+                if (parameterSections.Length == 1)
+                {
+                    CommandLineSwitchException.Throw("MissingPropertyValueError", null, parameter);
+                }
 
                 // Validation of whether the property has a reserved name will occur when
                 // we start to build: and it will be logged then, too.

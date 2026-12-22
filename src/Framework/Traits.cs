@@ -10,6 +10,10 @@ namespace Microsoft.Build.Framework
     /// </summary>
     internal class Traits
     {
+        internal const string EnableMultiThreadedEnvVarName = "MSBUILDENABLEMULTITHREADED";
+
+        internal static bool IsSdkMultiThreadedDefault => Environment.GetEnvironmentVariable(EnableMultiThreadedEnvVarName) == "auto";
+
         private static Traits _instance = new Traits();
 
         public static Traits Instance
@@ -49,7 +53,7 @@ namespace Microsoft.Build.Framework
         /// Enable MSBuild multi-threaded mode by default while allowing an explicit
         /// -multiThreaded:false / -mt:false command-line switch to disable it.
         /// </summary>
-        public readonly bool EnableMultiThreaded = Environment.GetEnvironmentVariable("MSBUILDENABLEMULTITHREADED") == "1";
+        public readonly bool EnableMultiThreaded = Environment.GetEnvironmentVariable(EnableMultiThreadedEnvVarName) == "1";
 
         /// <summary>
         /// Do not expand wildcards that match a certain pattern
@@ -138,15 +142,24 @@ namespace Microsoft.Build.Framework
 
         /// <summary>
         /// Size in bytes of the kernel buffers backing the named pipes used to communicate with out-of-process
-        /// .NET nodes (worker nodes and .NET TaskHosts). A larger buffer lets the sending side queue more (or
+        /// nodes (worker nodes and TaskHosts). A larger buffer lets the sending side queue more (or
         /// larger) packets before it blocks waiting for the receiver to drain, which removes most of the
         /// backpressure stalls when shipping large TaskHostConfiguration packets to sidecar TaskHosts in
         /// multi-threaded (-mt) builds. Tunable via MSBUILDNODECONNECTIONBUFFERSIZE; when unset it defaults to
-        /// 1 MB under change wave 18.9, falling back to the historical 128 KB when that wave is opted out.
+        /// 128 KB on .NET Framework. On .NET it defaults to 1 MB under change wave 18.9, falling back to
+        /// the historical 128 KB when that wave is opted out.
         /// Note: the legacy .NET Framework 3.5 task host (MSBuildTaskHost) uses its own endpoint and is
         /// intentionally unaffected by this setting - it keeps the historical 128 KB buffer.
         /// </summary>
         public readonly int NodeConnectionBufferSize = GetNodeConnectionBufferSize();
+
+        /// <summary>
+        /// Maximum combined size in bytes of outbound logging packets in one pipe write. Defaults to 64 KB;
+        /// zero disables batching. Values from zero through 1 MB are accepted, and invalid values use the default.
+        /// </summary>
+        internal const int DefaultLogPacketBatchSize = 64 * 1024;
+
+        public readonly int LogPacketBatchSize = GetLogPacketBatchSize();
 
         private static int GetNodeConnectionBufferSize()
         {
@@ -156,9 +169,19 @@ namespace Microsoft.Build.Framework
                 return configured;
             }
 
-            const int DefaultBufferSize = 1024 * 1024;
             const int LegacyBufferSize = 128 * 1024;
+#if NETFRAMEWORK
+            return LegacyBufferSize;
+#else
+            const int DefaultBufferSize = 1024 * 1024;
             return ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_9) ? DefaultBufferSize : LegacyBufferSize;
+#endif
+        }
+
+        private static int GetLogPacketBatchSize()
+        {
+            int configured = EnvironmentUtilities.GetValueAsInt32OrDefault("MSBUILDLOGPACKETBATCHSIZE", DefaultLogPacketBatchSize);
+            return configured is >= 0 and <= 1024 * 1024 ? configured : DefaultLogPacketBatchSize;
         }
 
         /// <summary>
@@ -234,6 +257,18 @@ namespace Microsoft.Build.Framework
         public bool FrameworkTelemetryOptOut = EnvironmentUtilities.IsValueOneOrTrue("MSBUILD_TELEMETRY_OPTOUT");
         public bool ExcludeTasksDetailsFromTelemetry = EnvironmentUtilities.IsValueOneOrTrue("MSBUILDTELEMETRYEXCLUDETASKSDETAILS");
         public bool FlushNodesTelemetryIntoConsole = EnvironmentUtilities.IsValueOneOrTrue("MSBUILDFLUSHNODESTELEMETRYINTOCONSOLE");
+        public bool TelemetryDiagnostics = EnvironmentUtilities.IsValueOneOrTrue("MSBUILD_TELEMETRY_DIAGNOSTICS");
+
+        /// <summary>
+        /// Milliseconds that MSBuild.exe waits on exit to save or upload telemetry. Negative or invalid values use the default.
+        /// </summary>
+        public readonly int TelemetryShutdownTimeoutMs = GetTelemetryShutdownTimeoutMs();
+
+        private static int GetTelemetryShutdownTimeoutMs()
+        {
+            int configured = EnvironmentUtilities.GetValueAsInt32OrDefault("MSBUILD_TELEMETRY_SHUTDOWN_TIMEOUT_MS", 10_000);
+            return configured >= 0 ? configured : 10_000;
+        }
 
         public bool EnableTargetOutputLogging = EnvironmentUtilities.IsValueOneOrTrue("MSBUILDTARGETOUTPUTLOGGING");
 

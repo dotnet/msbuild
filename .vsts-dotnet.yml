@@ -24,24 +24,32 @@ variables:
   # if OptProfDrop is not set, string '$(OptProfDrop)' will be passed to the build script.
   - name: OptProfDrop
     value: ''
-  # Hardcoded OptProf baseline: the latest known-good OptimizationData drop from main's
-  # MSBuild-OptProf pipeline. A freshly-cut vs* release branch has no OptProf data of its own,
-  # so it inherits this value (see the vs* block below) and its first official build succeeds
-  # without the manual OptProf bootstrap rerun. Refresh this each release in the main-bump PR
-  # (documentation/release-checklist.md, Phase 3) via scripts/Get-LatestOptProfDrop.ps1.
+  # Branch-cut release baseline: before creating a vs* branch, select and record this exact central
+  # VS OptimizationInputs drop, verified as consumed by a successful official main build, together
+  # with its finalization and retention evidence (see documentation/release-checklist.md, step 1.0).
+  # The new branch inherits this literal value and keeps it fixed throughout servicing.
+  # A later main change may prepare a future branch cut, but does not update existing release pins.
   - name: OptProfBaselineDrop
-    value: 'OptimizationData/DotNet-msbuild-Trusted/main/20260915.3/15344416/1'
+    value: 'OptimizationInputs/DevDiv/VS/8ace2b00ba8fc05e0db1f6f7b029bc9295d1bf53/16175544/dff82428-784c-53b9-024d-fabde72eea29/1'
+  # Target retention in days for the pinned central VS OptProf drop on vs* release branches.
+  # Official vs* builds check the pinned drop before building and extend it only when remaining
+  # lifetime falls below the rolling renewal threshold (default: max(floor(retention * 2/3),
+  # retention - 365), i.e. 730 days for 1095). Longer expirations and NoExpiration drops are left
+  # unchanged. 1095 days (3 years) covers VS Stable, VS LTSC (2 years), and .NET SDK LTS (3 years),
+  # and rolls forward across subsequent servicing builds on longer-lived LTSC branches (which can
+  # also raise this value if a longer unbuilt window is needed).
+  - name: OptProfDropRetentionDays
+    value: 1095
   - name: requireDefaultChannels
     value: false
   - name: SourceBranch
     value: $(IbcSourceBranchName)
-  # If we're not on a vs* branch, use main as our optprof collection branch
-  - ${{ if not(startsWith(variables['Build.SourceBranch'], 'refs/heads/vs')) }}:
+  # main resolves the current supported VS main central profiles in the build job.
+  - ${{ if eq(variables['Build.SourceBranch'], 'refs/heads/main') }}:
     - name: SourceBranch
-      value: main
+      value: ''
   # On a vs* release branch, seed OptProf from the hardcoded baseline above instead of trying to
-  # resolve branch-specific data that does not exist yet at branch-cut time. (main is unaffected:
-  # it keeps collecting and resolving its own OptProf via SourceBranch.)
+  # resolve branch-specific data that does not exist yet at branch-cut time.
   - ${{ if startsWith(variables['Build.SourceBranch'], 'refs/heads/vs') }}:
     - name: OptProfDrop
       value: $(OptProfBaselineDrop)
@@ -53,10 +61,11 @@ variables:
       value: ${{ parameters.OptProfDropName }}
     - name: SourceBranch
       value: ''
-  # Set SkipApplyOptimizationDataArg when disabling OptProf data collection
-  - ${{ if eq(parameters.enableOptProf, false) }}:
-    - name: SkipApplyOptimizationDataArg
+  - name: SkipApplyOptimizationDataArg
+    ${{ if eq(parameters.enableOptProf, false) }}:
       value: '/p:EnableNgenOptimization=false'
+    ${{ else }}:
+      value: ''
   - name: EnableReleaseOneLocBuild
     value: false
   - ${{ if eq(variables['Build.SourceBranch'], 'refs/heads/main') }}:
@@ -162,6 +171,9 @@ extends:
           enableComponentGovernance: true
           signTypeParameter: ${{ parameters.signTypeParameter }}
           enableOptProf: ${{ parameters.enableOptProf }}
+          useCentralOptProf: ${{ and(eq(variables['Build.SourceBranch'], 'refs/heads/main'), eq(parameters.OptProfDropName, 'default'), eq(parameters.enableOptProf, true)) }}
+          retainPinnedOptProfDrop: ${{ and(startsWith(variables['Build.SourceBranch'], 'refs/heads/vs'), eq(parameters.OptProfDropName, 'default'), eq(parameters.enableOptProf, true)) }}
+          optProfDropRetentionDays: ${{ variables.OptProfDropRetentionDays }}
 
     - template: /eng/common/templates-official/post-build/post-build.yml@self
       parameters:

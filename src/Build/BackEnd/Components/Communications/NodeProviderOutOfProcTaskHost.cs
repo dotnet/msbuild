@@ -633,6 +633,12 @@ namespace Microsoft.Build.BackEnd
                 }
             }
 
+            if (packet.Type == NodePacketType.LogMessage)
+            {
+                CommunicationsUtilities.Trace($"PacketReceived: dropping LogMessage from node {node} that arrived after its task completed.");
+                return;
+            }
+
             Assumed.Unreachable($"PacketReceived: no handler for node {node}, unexpected packet type {packet.Type}");
         }
 
@@ -1148,7 +1154,8 @@ namespace Microsoft.Build.BackEnd
                 this,
                 OnNodeContextCreated,
                 NodeContextTerminated,
-                1);
+                1,
+                out _);
 
             return nodeContexts.Count == 1;
         }
@@ -1186,7 +1193,7 @@ namespace Microsoft.Build.BackEnd
             }
 
             string normalizedPath = FileUtilities.NormalizePath(path);
-            return NativeMethodsShared.IsFileSystemCaseSensitive ? normalizedPath : normalizedPath.ToUpperInvariant();
+            return FileUtilities.IsFileSystemCaseSensitive ? normalizedPath : normalizedPath.ToUpperInvariant();
         }
 
         /// <summary>

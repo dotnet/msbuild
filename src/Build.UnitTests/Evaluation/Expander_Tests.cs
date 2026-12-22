@@ -2,12 +2,10 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
@@ -17,6 +15,7 @@ using Microsoft.Build.BackEnd;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Collections;
 using Microsoft.Build.Engine.UnitTests;
+using Microsoft.Build.Engine.UnitTests.Evaluation;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Experimental.BuildCheck;
@@ -40,6 +39,8 @@ namespace Microsoft.Build.UnitTests.Evaluation
 {
     public class Expander_Tests
     {
+        private const string EnableAllPropertyFunctionsSwitch = "Microsoft.Build.EnableAllPropertyFunctions";
+
         private readonly ITestOutputHelper _output;
         private string _dateToParse = new DateTime(2010, 12, 25).ToString(CultureInfo.CurrentCulture);
         private static readonly string s_rootPathPrefix = NativeMethodsShared.IsWindows ? "C:\\" : Path.VolumeSeparatorChar.ToString();
@@ -2024,136 +2025,123 @@ namespace Microsoft.Build.UnitTests.Evaluation
         [SupportedOSPlatform("windows")]
         public void RegistryPropertyString()
         {
-            try
-            {
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                key.SetValue("Value", "String", RegistryValueKind.String);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$(Registry:HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test@Value)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            registryKey.Key.SetValue("Value", "String", RegistryValueKind.String);
 
-                Assert.Equal("String", result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$(Registry:{registryKey.Name}@Value)",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal("String", result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void RegistryPropertyBinary()
         {
-            try
-            {
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                UTF8Encoding enc = new UTF8Encoding();
-                byte[] utfText = enc.GetBytes("String".ToCharArray());
+            byte[] utfText = Encoding.UTF8.GetBytes("String");
 
-                key.SetValue("Value", utfText, RegistryValueKind.Binary);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$(Registry:HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test@Value)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            registryKey.Key.SetValue("Value", utfText, RegistryValueKind.Binary);
 
-                Assert.Equal("83;116;114;105;110;103", result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$(Registry:{registryKey.Name}@Value)",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal("83;116;114;105;110;103", result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void RegistryPropertyDWord()
         {
-            try
-            {
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                key.SetValue("Value", 123456, RegistryValueKind.DWord);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$(Registry:HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test@Value)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            registryKey.Key.SetValue("Value", 123456, RegistryValueKind.DWord);
 
-                Assert.Equal("123456", result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$(Registry:{registryKey.Name}@Value)",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal("123456", result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void RegistryPropertyExpandString()
         {
-            try
-            {
-                string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                key.SetValue("Value", "%" + envVar + "%", RegistryValueKind.ExpandString);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$(Registry:HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test@Value)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            registryKey.Key.SetValue("Value", $"%{envVar}%", RegistryValueKind.ExpandString);
 
-                Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$(Registry:{registryKey.Name}@Value)",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void RegistryPropertyQWord()
         {
-            try
-            {
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                key.SetValue("Value", (long)123456789123456789, RegistryValueKind.QWord);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$(Registry:HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test@Value)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            registryKey.Key.SetValue("Value", 123456789123456789L, RegistryValueKind.QWord);
 
-                Assert.Equal("123456789123456789", result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$(Registry:{registryKey.Name}@Value)",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal("123456789123456789", result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void RegistryPropertyMultiString()
         {
-            try
-            {
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                key.SetValue("Value", new string[] { "A", "B", "C", "D" }, RegistryValueKind.MultiString);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$(Registry:HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test@Value)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            registryKey.Key.SetValue("Value", new[] { "A", "B", "C", "D" }, RegistryValueKind.MultiString);
 
-                Assert.Equal("A;B;C;D", result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$(Registry:{registryKey.Name}@Value)",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal("A;B;C;D", result);
         }
 
         [Fact]
@@ -2494,6 +2482,42 @@ namespace Microsoft.Build.UnitTests.Evaluation
         }
 
         /// <summary>
+        ///  Verifies conversion of property-function results across scalar, collection, and nested collection values.
+        /// </summary>
+        /// <param name="scenario">The property-value conversion scenario to exercise.</param>
+        /// <param name="expected">The expected escaped string representation.</param>
+        [Theory]
+        [InlineData("Null", "")]
+        [InlineData("EmptyString", "")]
+        [InlineData("String", "a%3bb")]
+        [InlineData("Scalar", "42")]
+        [InlineData("EmptyDictionary", "")]
+        [InlineData("EmptyArray", "")]
+        [InlineData("EmptyEnumerable", "")]
+        [InlineData("Dictionary", "a%3bb=c%25d")]
+        [InlineData("EnumerableWithEmptyElements", "a;;b%3bc")]
+        [InlineData("NonzeroLowerBoundArray", "a;b")]
+        [InlineData("MultidimensionalArray", "a;b;c;d")]
+        [InlineData("NestedEnumerable", "a%25253bb%253bc")]
+        [InlineData("NestedDictionary", "key=a%253bb%3bc")]
+        public void PropertyFunctionConvertsComplexValues(string scenario, string expected)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
+
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(properties, FileSystems.Default);
+            string typeName = typeof(PropertyValueConversionTestData).AssemblyQualifiedName;
+
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$([{typeName}]::GetValue(`{scenario}`))",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            result.ShouldBe(expected);
+        }
+
+        /// <summary>
         /// Expand property function that returns an array
         /// </summary>
         [Fact]
@@ -2779,26 +2803,22 @@ namespace Microsoft.Build.UnitTests.Evaluation
         }
 
         /// <summary>
-        /// Expand property function that creates an instance of a type
+        /// Expand a typed property-function result as an argument to another property function.
         /// </summary>
         [Fact]
-        public void PropertyFunctionConstructor1()
+        public void PropertyFunctionConstructorResultIsPreservedAsTypedArgument()
         {
             PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
             pg.Set(ProjectPropertyInstance.Create("ver1", @"1.2.3.4"));
 
             Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
 
-            object result = expander.ExpandPropertiesLeaveTypedAndEscaped(@"$([System.Version]::new($(ver1)))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                @"$([System.Version]::new($(ver1)).Equals($([System.Version]::new($(ver1)))))",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
 
-            Assert.IsType<Version>(result);
-
-            Version v = (Version)result;
-
-            Assert.Equal(1, v.Major);
-            Assert.Equal(2, v.Minor);
-            Assert.Equal(3, v.Build);
-            Assert.Equal(4, v.Revision);
+            result.ShouldBe(bool.TrueString);
         }
 
         /// <summary>
@@ -2819,29 +2839,26 @@ namespace Microsoft.Build.UnitTests.Evaluation
         }
 
         /// <summary>
-        /// Expand property function that is only available when MSBUILDENABLEALLPROPERTYFUNCTIONS=1
+        /// Expand a property function that is only available when all property functions are enabled.
         /// </summary>
         [WindowsFullFrameworkOnlyFact(additionalMessage: "https://github.com/dotnet/coreclr/issues/15662")]
         public void PropertyStaticFunctionAllEnabled()
         {
-            using (var env = TestEnvironment.Create())
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
+
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
+
+            try
             {
-                env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+                string result = expander.ExpandIntoStringLeaveEscaped("$([System.Type]::GetType(`System.Type`))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
 
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
-
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-
-                try
-                {
-                    string result = expander.ExpandIntoStringLeaveEscaped("$([System.Type]::GetType(`System.Type`))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
-
-                    Assert.Equal("System.Type", result);
-                }
-                finally
-                {
-                    AvailableStaticMethods.Reset_ForUnitTestsOnly();
-                }
+                Assert.Equal("System.Type", result);
+            }
+            finally
+            {
+                AvailableStaticMethods.Reset_ForUnitTestsOnly();
             }
         }
 
@@ -2851,25 +2868,21 @@ namespace Microsoft.Build.UnitTests.Evaluation
         [Fact]
         public void PropertyStaticFunctionLocatedFromAssemblyWithNamespaceName()
         {
-            PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
 
-            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-
-            AppContext.TryGetSwitch("Microsoft.Build.EnableAllPropertyFunctions", out bool originalSwitch);
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
             try
             {
-                AppContext.SetSwitch("Microsoft.Build.EnableAllPropertyFunctions", true);
-
                 string result = expander.ExpandIntoStringLeaveEscaped("$([System.Diagnostics.Process]::GetCurrentProcess().Id)", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
 
-                int pid;
-                Assert.True(int.TryParse(result, out pid));
+                Assert.True(int.TryParse(result, out int pid));
                 Assert.Equal(System.Diagnostics.Process.GetCurrentProcess().Id, pid);
             }
             finally
             {
-                AppContext.SetSwitch("Microsoft.Build.EnableAllPropertyFunctions", originalSwitch);
                 AvailableStaticMethods.Reset_ForUnitTestsOnly();
             }
         }
@@ -3616,23 +3629,23 @@ namespace Microsoft.Build.UnitTests.Evaluation
 
         private void AssertThrows(Expander<ProjectPropertyInstance, ProjectItemInstance> expander, string expression, string expectedMessage)
         {
-            var ex = Assert.Throws<InvalidProjectFileException>(
-                () => expander.ExpandPropertiesLeaveTypedAndEscaped(
+            InvalidProjectFileException ex = Should.Throw<InvalidProjectFileException>(
+                () => expander.ExpandIntoStringLeaveEscaped(
                     expression,
                     ExpanderOptions.ExpandProperties,
                     MockElementLocation.Instance));
 
-            Assert.Contains(expectedMessage, ex.Message);
+            ex.Message.ShouldContain(expectedMessage);
         }
 
         private void AssertSuccess(Expander<ProjectPropertyInstance, ProjectItemInstance> expander, object expected, string expression)
         {
-            var actual = expander.ExpandPropertiesLeaveTypedAndEscaped(
+            string actual = expander.ExpandIntoStringLeaveEscaped(
                 expression,
                 ExpanderOptions.ExpandProperties,
                 MockElementLocation.Instance);
 
-            Assert.Equal(expected, actual);
+            actual.ShouldBe(expected.ToString());
         }
 
         /// <summary>
@@ -3989,6 +4002,32 @@ namespace Microsoft.Build.UnitTests.Evaluation
         }
 
         /// <summary>
+        /// FileInfo and DirectoryInfo constructors are available without MSBUILDENABLEALLPROPERTYFUNCTIONS,
+        /// and their path argument is unescaped before the constructor is called.
+        /// </summary>
+        [Fact]
+        public void PropertyFunctionFileSystemInfoConstructors()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var folder = env.CreateFolder(createFolder: true);
+            var emptyFile = folder.CreateFile("empty;file.txt", contents: string.Empty);
+            var file = folder.CreateFile("data.txt", "content");
+
+            var pg = new PropertyDictionary<ProjectPropertyInstance>();
+            pg.Set(ProjectPropertyInstance.Create("EmptyFile", EscapingUtilities.Escape(emptyFile.Path)));
+            pg.Set(ProjectPropertyInstance.Create("File", file.Path));
+            pg.Set(ProjectPropertyInstance.Create("Folder", folder.Path));
+            var expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
+
+            string Expand(string expression) => expander.ExpandIntoStringLeaveEscaped(expression, ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+
+            Expand("$([System.IO.FileInfo]::new('$(EmptyFile)').Length)").ShouldBe("0");
+            Expand("$([System.IO.FileInfo]::NEW('$(File)').Length)").ShouldBe("7");
+            Expand("$([System.IO.DirectoryInfo]::new('$(Folder)').Exists)").ShouldBe("True");
+            Expand("$([System.IO.FileInfo]::new('$(File)').Directory.FullName)").ShouldBe(folder.Path);
+        }
+
+        /// <summary>
         /// Expand intrinsic property function calls a static arithmetic method
         /// </summary>
         [Fact]
@@ -4079,96 +4118,92 @@ namespace Microsoft.Build.UnitTests.Evaluation
         [SupportedOSPlatform("windows")]
         public void PropertyFunctionGetRegitryValue()
         {
-            try
-            {
-                string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
-                pg.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            properties.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
 
-                key.SetValue("Value", "%" + envVar + "%", RegistryValueKind.ExpandString);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$([MSBuild]::GetRegistryValue('HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test', '$(SomeProperty)'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            registryKey.Key.SetValue("Value", $"%{envVar}%", RegistryValueKind.ExpandString);
+
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$([MSBuild]::GetRegistryValue('{registryKey.Name}', '$(SomeProperty)'))",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void PropertyFunctionGetRegitryValueDefault()
         {
-            try
-            {
-                string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
-                pg.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            properties.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
 
-                key.SetValue(String.Empty, "%" + envVar + "%", RegistryValueKind.ExpandString);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$([MSBuild]::GetRegistryValue('HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test', null))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            registryKey.Key.SetValue(string.Empty, $"%{envVar}%", RegistryValueKind.ExpandString);
+
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$([MSBuild]::GetRegistryValue('{registryKey.Name}', null))",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void PropertyFunctionGetRegistryValueFromView1()
         {
-            try
-            {
-                string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
-                pg.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            properties.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
 
-                key.SetValue(String.Empty, "%" + envVar + "%", RegistryValueKind.ExpandString);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$([MSBuild]::GetRegistryValueFromView('HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test', null, null, RegistryView.Default, RegistryView.Default))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            registryKey.Key.SetValue(string.Empty, $"%{envVar}%", RegistryValueKind.ExpandString);
+
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$([MSBuild]::GetRegistryValueFromView('{registryKey.Name}', null, null, RegistryView.Default, RegistryView.Default))",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
         }
 
         [WindowsOnlyFact]
         [SupportedOSPlatform("windows")]
         public void PropertyFunctionGetRegistryValueFromView2()
         {
-            try
-            {
-                string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
-                PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
-                pg.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestRegistryKey registryKey = env.CreateRegistryKey();
 
-                Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\MSBuild_test");
+            string envVar = NativeMethodsShared.IsWindows ? "TEMP" : "USER";
+            PropertyDictionary<ProjectPropertyInstance> properties = new();
+            properties.Set(ProjectPropertyInstance.Create("SomeProperty", "Value"));
 
-                key.SetValue(String.Empty, "%" + envVar + "%", RegistryValueKind.ExpandString);
-                string result = expander.ExpandIntoStringLeaveEscaped(@"$([MSBuild]::GetRegistryValueFromView('HKEY_CURRENT_USER\Software\Microsoft\MSBuild_test', null, null, Microsoft.Win32.RegistryView.Default))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(properties, FileSystems.Default);
 
-                Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
-            }
-            finally
-            {
-                Registry.CurrentUser.DeleteSubKey(@"Software\Microsoft\MSBuild_test");
-            }
+            registryKey.Key.SetValue(string.Empty, $"%{envVar}%", RegistryValueKind.ExpandString);
+
+            string result = expander.ExpandIntoStringLeaveEscaped(
+                $"$([MSBuild]::GetRegistryValueFromView('{registryKey.Name}', null, null, Microsoft.Win32.RegistryView.Default))",
+                ExpanderOptions.ExpandProperties,
+                MockElementLocation.Instance);
+
+            Assert.Equal(Environment.GetEnvironmentVariable(envVar), result);
         }
 
         /// <summary>
@@ -4240,8 +4275,11 @@ namespace Microsoft.Build.UnitTests.Evaluation
                 "cat1s"
             };
             string hashTypeString = hashType == null ? "" : $", '{hashType}'";
-            object[] hashes = stringsToHash.Select(toHash =>
-                expander.ExpandPropertiesLeaveTypedAndEscaped($"$([MSBuild]::StableStringHash('{toHash}'{hashTypeString}))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance))
+            string[] hashes = stringsToHash.Select(toHash =>
+                expander.ExpandIntoStringLeaveEscaped(
+                    $"$([MSBuild]::StableStringHash('{toHash}'{hashTypeString}))",
+                    ExpanderOptions.ExpandProperties,
+                    MockElementLocation.Instance))
                 .ToArray();
             for (int a = 0; a < hashes.Length; a++)
             {
@@ -4261,13 +4299,9 @@ namespace Microsoft.Build.UnitTests.Evaluation
 
         [Theory]
         [MemberData(nameof(GetHashAlgoTypes))]
-        public void PropertyFunctionHashCodeReturnsExpectedType(string hashType)
+        public void StableStringHashReturnsExpectedType(string hashType)
         {
-            PropertyDictionary<ProjectPropertyInstance> pg = new PropertyDictionary<ProjectPropertyInstance>();
-            Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new Expander<ProjectPropertyInstance, ProjectItemInstance>(pg, FileSystems.Default);
-            Type expectedType;
-
-            expectedType = hashType switch
+            Type expectedType = hashType switch
             {
                 null => typeof(int),
                 "Legacy" => typeof(int),
@@ -4276,14 +4310,18 @@ namespace Microsoft.Build.UnitTests.Evaluation
                 "Fnv1a64bit" => typeof(long),
                 "Fnv1a64bitFast" => typeof(long),
                 "Sha256" => typeof(string),
-                _ => throw new ArgumentOutOfRangeException(nameof(hashType))
+
+                _ => Assumed.Unreachable<Type>(),
             };
 
-
-            string hashTypeString = hashType == null ? "" : $", '{hashType}'";
-            object hashValue = expander.ExpandPropertiesLeaveTypedAndEscaped($"$([MSBuild]::StableStringHash('FooBar'{hashTypeString}))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+            object hashValue = hashType is null
+                ? IntrinsicFunctions.StableStringHash("FooBar")
+                : IntrinsicFunctions.StableStringHash("FooBar", ParseHashType(hashType));
 
             hashValue.ShouldBeOfType(expectedType);
+
+            static IntrinsicFunctions.StringHashingAlgorithm ParseHashType(string hashType)
+                => (IntrinsicFunctions.StringHashingAlgorithm)Enum.Parse(typeof(IntrinsicFunctions.StringHashingAlgorithm), hashType);
         }
 
         [Theory]
@@ -4294,9 +4332,9 @@ namespace Microsoft.Build.UnitTests.Evaluation
         {
             PropertyDictionary<ProjectPropertyInstance> pg = new();
             Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(pg, FileSystems.Default);
-            string intermediate = expander.ExpandPropertiesLeaveTypedAndEscaped($"$([MSBuild]::ConvertToBase64('{testCase}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance) as string;
+            string intermediate = expander.ExpandIntoStringLeaveEscaped($"$([MSBuild]::ConvertToBase64('{testCase}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
             intermediate.Trim('=').All(c => char.IsLetterOrDigit(c) || c == '+' || c == '/').ShouldBeTrue();
-            string original = expander.ExpandPropertiesLeaveTypedAndEscaped($"$([MSBuild]::ConvertFromBase64('{intermediate}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance) as string;
+            string original = expander.ExpandIntoStringLeaveEscaped($"$([MSBuild]::ConvertFromBase64('{intermediate}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
             original.ShouldBe(testCase);
         }
 
@@ -4308,7 +4346,7 @@ namespace Microsoft.Build.UnitTests.Evaluation
         {
             PropertyDictionary<ProjectPropertyInstance> pg = new();
             Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(pg, FileSystems.Default);
-            string intermediate = expander.ExpandPropertiesLeaveTypedAndEscaped($"$([MSBuild]::ConvertToBase64('{plaintext}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance) as string;
+            string intermediate = expander.ExpandIntoStringLeaveEscaped($"$([MSBuild]::ConvertToBase64('{plaintext}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
             intermediate.ShouldBe(base64);
         }
 
@@ -4320,7 +4358,7 @@ namespace Microsoft.Build.UnitTests.Evaluation
         {
             PropertyDictionary<ProjectPropertyInstance> pg = new();
             Expander<ProjectPropertyInstance, ProjectItemInstance> expander = new(pg, FileSystems.Default);
-            string original = expander.ExpandPropertiesLeaveTypedAndEscaped($"$([MSBuild]::ConvertFromBase64('{base64}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance) as string;
+            string original = expander.ExpandIntoStringLeaveEscaped($"$([MSBuild]::ConvertFromBase64('{base64}'))", ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
             original.ShouldBe(plaintext);
         }
 
@@ -5365,31 +5403,26 @@ $(
         [InlineData("gettype")]
         public void GetTypeMethod_ShouldBeAllowed_EnabledByEnvVariable(string methodName)
         {
-            using (var env = TestEnvironment.Create())
-            {
-                // This is the one test that vets the environment-variable opt-in actually flows through
-                // to the feature check. Mimic a prior test having set the AppContext switch (which cannot
-                // be returned to "unset" via the public API), then clear it reflectively so FeatureSwitches
-                // falls back to the variable. Doing both makes the test deterministic regardless of test
-                // ordering and self-validates the reflective unset on every runtime (.NET Core and .NET
-                // Framework store the switch in different internal fields).
-                AppContext.SetSwitch("Microsoft.Build.EnableAllPropertyFunctions", false);
-                UnsetAppContextSwitch("Microsoft.Build.EnableAllPropertyFunctions");
-                env.SetEnvironmentVariable("MSBUILDENABLEALLPROPERTYFUNCTIONS", "1");
-                var root = env.CreateFolder();
+            using TestEnvironment env = TestEnvironment.Create(_output);
 
-                var projectFile = env.CreateFile(root, ".proj",
-                    @$"<Project>
-    <PropertyGroup>
-        <foo>aa</foo>
-        <typeval>$(foo.{methodName}().FullName)</typeval>
-    </PropertyGroup>
-</Project>");
-                Should.NotThrow(() =>
-                {
-                    new ProjectInstance(projectFile.Path);
-                });
-            }
+            // This is the one test that verifies the environment-variable opt-in reaches the feature check.
+            // Clear the AppContext switch so FeatureSwitches falls back to the environment variable.
+            env.ClearAppContextSwitch(EnableAllPropertyFunctionsSwitch);
+            env.SetEnvironmentVariable("MSBUILDENABLEALLPROPERTYFUNCTIONS", "1");
+            var root = env.CreateFolder();
+
+            var projectFile = root.CreateFile(".proj", $"""
+                <Project>
+                    <PropertyGroup>
+                        <foo>aa</foo>
+                        <typeval>$(foo.{methodName}().FullName)</typeval>
+                    </PropertyGroup>
+                </Project>
+                """);
+            Should.NotThrow(() =>
+            {
+                new ProjectInstance(projectFile.Path);
+            });
         }
 
         [Theory]
@@ -5397,34 +5430,91 @@ $(
         [InlineData("$([System.Text.RegularExpressions.Regex]::Replace('abc123def', 'abc', ''))")]
         [InlineData("$([System.String]::new('Hi').Equals('Hello'))")]
         [InlineData("$([System.IO.Path]::GetFileNameWithoutExtension('C:\\folder\\file.txt'))")]
-        [InlineData("$([System.Int32]::new(123).ToString('mm')")]
         [InlineData("$([Microsoft.Build.Evaluation.IntrinsicFunctions]::NormalizeDirectory('C:/folder1/./folder2/'))")]
+        [InlineData("$([MSBuild]::NormalizeDirectory('C:/folder1/', 'folder2'))")]
+        [InlineData("$([MSBuild]::NormalizeDirectory('C:/folder1/', 'folder2', 'folder3'))")]
+        [InlineData("$([MSBuild]::MakeRelative('C:/folder1/', 'C:/folder1/folder2/file.txt'))")]
         [InlineData("$([Microsoft.Build.Evaluation.IntrinsicFunctions]::IsOSPlatform('Windows'))")]
         public void FastPathValidationTest(string methodInvocationMetadata)
         {
-            using (var env = TestEnvironment.Create())
-            {
-                // Setting this env variable allows to track if expander was using reflection for a function invocation.
-                env.SetEnvironmentVariable("MSBuildLogPropertyFunctionsRequiringReflection", "1");
+            using TestEnvironment env = TestEnvironment.Create(_output);
 
-                var logger = new MockLogger();
-                ILoggingService loggingService = LoggingService.CreateLoggingService(LoggerMode.Synchronous, 1);
-                loggingService.RegisterLogger(logger);
-                var loggingContext = new MockLoggingContext(
-                    loggingService,
-                    new BuildEventContext(0, 0, BuildEventContext.InvalidProjectContextId, 0, 0));
+            // The fast path was successfully resolved without reflection.
+            ExpandAndReadReflectionLog(env, methodInvocationMetadata).ShouldBeEmpty();
+        }
 
-                _ = new Expander<ProjectPropertyInstance, ProjectItemInstance>(
-                    new PropertyDictionary<ProjectPropertyInstance>(),
-                    FileSystems.Default,
-                    loggingContext)
-                    .ExpandIntoStringLeaveEscaped(methodInvocationMetadata, ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+        [Theory]
+        [InlineData("$([System.String]::new('abc').ToUpper())", "ReceiverType=System.String; ObjectInstanceType=System.String; MethodName=ToUpper()")]
+        [InlineData("$([System.IO.Path]::GetExtension('a.txt'))", "ReceiverType=System.IO.Path; ObjectInstanceType=; MethodName=GetExtension(String)")]
+        [InlineData("$([MSBuild]::IsOsUnixLike())", "ReceiverType=Microsoft.Build.Evaluation.IntrinsicFunctions; ObjectInstanceType=; MethodName=IsOsUnixLike()")]
+        [InlineData("$([System.Version]::new('1.0'))", "ReceiverType=System.Version; ObjectInstanceType=; MethodName=new(String)")]
+        public void ReflectionLog_RecordsCallsInvokedByReflection(string expression, string expectedLine)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
 
-                string reflectionInfoPath = Path.Combine(Directory.GetCurrentDirectory(), "PropertyFunctionsRequiringReflection");
+            // The .NET SDK's EvaluatorFastPathTests compares these lines exactly.
+            ExpandAndReadReflectionLog(env, expression).ShouldHaveSingleItem().ShouldBe(expectedLine);
+        }
 
-                // the fast path was successfully resolved without reflection.
-                File.Exists(reflectionInfoPath).ShouldBeFalse();
-            }
+        [Theory]
+        [InlineData("$([MSBuild]::NormalizeDirectory('C:/folder1/', null))")]
+        [InlineData("$([MSBuild]::MakeRelative(null, 'C:/folder1/'))")]
+        public void ReflectionLog_NullArgumentFailsWithoutReflection(string expression)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+
+            // The well-known implementation passes null through, so the function itself throws
+            // ArgumentNullException, which is reported as a project error, as it was through reflection.
+            Should.Throw<InvalidProjectFileException>(() => ExpandAndReadReflectionLog(env, expression));
+
+            // ExpandAndReadReflectionLog switched to an empty folder before expanding.
+            File.Exists("PropertyFunctionsRequiringReflection").ShouldBeFalse();
+        }
+
+        [Fact]
+        public void ReflectionLog_OmitsRegisterBuildCheck()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFile dummyAssemblyFile = env.CreateFile(env.CreateFolder(), "test.dll");
+
+            // RegisterBuildCheck is handled by the well-known call that needs properties, which runs
+            // after the first well-known attempt declines, so it never reaches reflection.
+            ExpandAndReadReflectionLog(env, $"$([MSBuild]::RegisterBuildCheck({dummyAssemblyFile.Path}))").ShouldBeEmpty();
+        }
+
+        /// <summary>
+        ///  Expands <paramref name="expression"/> with reflection logging enabled.
+        /// </summary>
+        /// <param name="env">The test environment that restores the environment variable and current directory.</param>
+        /// <param name="expression">The expression to expand.</param>
+        /// <returns>
+        ///  The lines written to the reflection log, or an empty array when nothing was invoked by reflection.
+        /// </returns>
+        private string[] ExpandAndReadReflectionLog(TestEnvironment env, string expression)
+        {
+            // Setting this environment variable logs every property-function call invoked by reflection.
+            env.SetEnvironmentVariable("MSBuildLogPropertyFunctionsRequiringReflection", "1");
+
+            // The log is written to the current directory and never deleted, so start in an empty folder.
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            env.SetCurrentDirectory(folder.Path);
+
+            var logger = new MockLogger(_output);
+            ILoggingService loggingService = LoggingService.CreateLoggingService(LoggerMode.Synchronous, 1);
+            loggingService.RegisterLogger(logger);
+            var loggingContext = new MockLoggingContext(
+                loggingService,
+                new BuildEventContext(0, 0, BuildEventContext.InvalidProjectContextId, 0, 0));
+
+            _ = new Expander<ProjectPropertyInstance, ProjectItemInstance>(
+                new PropertyDictionary<ProjectPropertyInstance>(),
+                FileSystems.Default,
+                loggingContext)
+                .ExpandIntoStringLeaveEscaped(expression, ExpanderOptions.ExpandProperties, MockElementLocation.Instance);
+
+            string logPath = Path.Combine(folder.Path, "PropertyFunctionsRequiringReflection");
+
+            return File.Exists(logPath) ? File.ReadAllLines(logPath) : [];
         }
 
         [Fact]
@@ -5497,49 +5587,6 @@ $(
             public override void Revert()
             {
                 FileUtilities.CurrentThreadWorkingDirectory = _originalValue;
-            }
-        }
-
-        /// <summary>
-        /// TransientTestState that flips the EnableAllPropertyFunctions AppContext switch on and restores
-        /// its original value on revert (deterministic; does not stick across tests).
-        /// </summary>
-        private sealed class TransientEnableAllPropertyFunctions : TransientTestState
-        {
-            private readonly bool _original;
-
-            public TransientEnableAllPropertyFunctions()
-            {
-                AppContext.TryGetSwitch("Microsoft.Build.EnableAllPropertyFunctions", out _original);
-                AppContext.SetSwitch("Microsoft.Build.EnableAllPropertyFunctions", true);
-            }
-
-            public override void Revert() => AppContext.SetSwitch("Microsoft.Build.EnableAllPropertyFunctions", _original);
-        }
-
-        /// <summary>
-        /// Returns an AppContext switch to the "unset" state so that the FeatureSwitches check falls
-        /// back to the environment variable. AppContext can only set a switch true or false (never
-        /// unset), so the entry is removed reflectively from the runtime's private switch table. The
-        /// backing field differs by runtime (.NET Core uses `s_switches`, .NET Framework uses
-        /// `s_switchMap`), so this scans the non-public static dictionaries and clears the key from
-        /// whichever one holds it rather than hard-coding a field name.
-        /// </summary>
-        private static void UnsetAppContextSwitch(string switchName)
-        {
-            foreach (FieldInfo field in typeof(AppContext).GetFields(BindingFlags.NonPublic | BindingFlags.Static))
-            {
-                if (field.GetValue(null) is IDictionary switches)
-                {
-                    lock (switches)
-                    {
-                        if (switches.Contains(switchName))
-                        {
-                            switches.Remove(switchName);
-                            return;
-                        }
-                    }
-                }
             }
         }
 
@@ -5849,6 +5896,202 @@ $(
         }
 
         [Fact]
+        public void MakeRelative_RelativeBaseDirectory_ResolvesFromThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            Directory.CreateDirectory(Path.Combine(correctDir.Path, "obj"));
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                $"$([MSBuild]::MakeRelative('obj', '{Path.Combine(correctDir.Path, "obj", "sub", "file.txt")}'))",
+                correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.Combine("sub", "file.txt"));
+        }
+
+        [Fact]
+        public void MakeRelative_RelativeTarget_RemainsRelative()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                $"$([MSBuild]::MakeRelative('{wrongDir.Path}', 'sub/file.txt'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe("sub/file.txt");
+        }
+
+        [Fact]
+        public void PathGetFullPath_RelativePath_ResolvesFromThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            Directory.CreateDirectory(Path.Combine(correctDir.Path, "obj"));
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                "$([System.IO.Path]::GetFullPath('obj'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.Combine(correctDir.Path, "obj"));
+        }
+
+        [Fact]
+        public void PathGetFullPath_EmptyPath_Throws()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+
+            var expected = Should.Throw<ArgumentException>(() => Path.GetFullPath(string.Empty));
+            var actual = Should.Throw<InvalidProjectFileException>(() => ExpandWithThreadWorkingDirectory(env,
+                "$([System.IO.Path]::GetFullPath('$(UndefinedProperty)'))", correctDir.Path, wrongDir.Path));
+
+            actual.BaseMessage.ShouldContain(expected.Message.Replace("\r\n", " "));
+        }
+
+        [Fact]
+        public void PathGetFullPath_EmptyPath_ReturnsThreadWorkingDirectoryWhenWaveDisabled()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                "$([System.IO.Path]::GetFullPath('$(UndefinedProperty)'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.GetFullPath(correctDir.Path));
+        }
+
+#if NET
+        [Fact]
+        public void PathGetRelativePath_RelativeBasePath_ResolvesFromThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                $"$([System.IO.Path]::GetRelativePath('obj', '{Path.Combine(correctDir.Path, "bin", "file.txt")}'))",
+                correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.Combine("..", "bin", "file.txt"));
+        }
+
+        [Fact]
+        public void PathGetRelativePath_RelativePath_ResolvesFromThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                $"$([System.IO.Path]::GetRelativePath('{correctDir.Path}', 'bin/file.txt'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.Combine("bin", "file.txt"));
+        }
+
+        [Fact]
+        public void PathExists_RelativePath_ResolvesFromThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            Directory.CreateDirectory(Path.Combine(correctDir.Path, "obj"));
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                "$([System.IO.Path]::Exists('obj'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(bool.TrueString);
+        }
+#endif
+
+        [WindowsOnlyFact]
+        public void PathGetFullPath_DriveRelativePath_ResolvesFromThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            string drive = Path.GetPathRoot(correctDir.Path).Substring(0, 2);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                $"$([System.IO.Path]::GetFullPath('{drive}obj'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.Combine(correctDir.Path, "obj"));
+        }
+
+        [WindowsOnlyFact]
+        public void PathGetFullPath_DriveRelativePath_UsesProcessWorkingDirectoryWhenWaveDisabled()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            string drive = Path.GetPathRoot(correctDir.Path).Substring(0, 2);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            string result = ExpandWithThreadWorkingDirectory(env,
+                $"$([System.IO.Path]::GetFullPath('{drive}obj'))", correctDir.Path, wrongDir.Path);
+
+            result.ShouldBe(Path.Combine(wrongDir.Path, "obj"));
+        }
+
+        [Fact]
+        public void LogPropertyFunctionsRequiringReflection_WritesToThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            env.SetEnvironmentVariable("MSBuildLogPropertyFunctionsRequiringReflection", "1");
+
+            ExpandWithThreadWorkingDirectory(env,
+                "$([System.Convert]::ToString(5))", correctDir.Path, wrongDir.Path);
+
+            File.Exists(Path.Combine(correctDir.Path, "PropertyFunctionsRequiringReflection")).ShouldBeTrue();
+            File.Exists(Path.Combine(wrongDir.Path, "PropertyFunctionsRequiringReflection")).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void LogPropertyFunctionsRequiringReflection_WritesToProcessWorkingDirectoryWhenWaveDisabled()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+            env.SetEnvironmentVariable("MSBuildLogPropertyFunctionsRequiringReflection", "1");
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            ExpandWithThreadWorkingDirectory(env,
+                "$([System.Convert]::ToString(5))", correctDir.Path, wrongDir.Path);
+
+            File.Exists(Path.Combine(wrongDir.Path, "PropertyFunctionsRequiringReflection")).ShouldBeTrue();
+            File.Exists(Path.Combine(correctDir.Path, "PropertyFunctionsRequiringReflection")).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void FileSystemInfoConstructors_RelativePath_ResolveFromThreadWorkingDirectory()
+        {
+            using var env = TestEnvironment.Create(_output);
+            var correctDir = env.CreateFolder(createFolder: true);
+            var wrongDir = env.CreateFolder(createFolder: true);
+
+            correctDir.CreateFile("notes.txt", "correct");
+            wrongDir.CreateFile("notes.txt", "wrong content");
+
+            ExpandWithThreadWorkingDirectory(env,
+                "$([System.IO.FileInfo]::new('notes.txt').Length)", correctDir.Path, wrongDir.Path).ShouldBe("7");
+            ExpandWithThreadWorkingDirectory(env,
+                "$([System.IO.DirectoryInfo]::new('.').FullName)", correctDir.Path, wrongDir.Path).ShouldBe(correctDir.Path);
+        }
+
+        [Fact]
         public void FileReadAllText_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
@@ -6060,7 +6303,7 @@ $(
         public void FileReadAllLines_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6092,7 +6335,7 @@ $(
         public void FileWriteAllText_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6108,7 +6351,7 @@ $(
         public void FileAppendAllText_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6124,7 +6367,7 @@ $(
         public void FileDelete_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6178,7 +6421,7 @@ $(
         public void FileGetLastAccessTimeUtc_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6200,7 +6443,7 @@ $(
         public void DirectoryCreateDirectory_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6215,7 +6458,7 @@ $(
         public void DirectoryDelete_RelativePath_ResolvesFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6324,7 +6567,7 @@ $(
         public void FileCopy_TwoRelativePaths_BothResolveFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6342,7 +6585,7 @@ $(
         public void FileMove_TwoRelativePaths_BothResolveFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 
@@ -6360,7 +6603,7 @@ $(
         public void DirectoryMove_TwoRelativePaths_BothResolveFromThreadWorkingDirectory()
         {
             using var env = TestEnvironment.Create(_output);
-            env.WithTransientTestState(new TransientEnableAllPropertyFunctions());
+            env.SetAppContextSwitch(EnableAllPropertyFunctionsSwitch, true);
             var correctDir = env.CreateFolder(createFolder: true);
             var wrongDir = env.CreateFolder(createFolder: true);
 

@@ -336,6 +336,14 @@ absolute path from project or engine code. When constructing a nested task, pass
 `TaskEnvironment` to it. Child MSBuild processes also use strict checks when they run
 multi-threaded and change wave 18.12 is enabled. A change-wave setting does not itself enable MT.
 
+## Evaluation working directory
+
+Under `-mt`, relative paths that evaluation resolves against the current directory, for example in
+property functions, resolve as in a non-MT build. For project files they resolve against the startup
+directory. For solution wrappers and static graphs they resolve against the directory the build
+started in. This applies with or without strict mode. MSBuild uses an async-local directory for this,
+not the process CWD, and restores it before targets and tasks run, which still use the project directory.
+
 ## Interaction with `DisableInProcNode`
 
 We need to ensure the support for multithreaded mode in Visual Studio builds. Currently, the entry node for MSBuild runs entirely within the devenv process, but the majority of the build operation are run in the MSBuild worker processes, because project systems set `BuildParameters.DisableInProcNode=true`. In multithreaded mode, all of the task execution must continue to be out of process. To address this, unlike the CLI scenario, we will move all thread nodes to the out-of-process MSBuild process, keeping only the scheduler in devenv.
@@ -400,6 +408,10 @@ When this is a `-mt` (`-multithreaded`) build and `MSBUILDUSESERVER` is unset, M
 | unset | no | No | — |
 
 `-mt` is detected from the full, response-file-aware command-line parse, so it counts wherever it is supplied — command line, auto-response file, a project `Directory.Build.rsp`, or an `@response` file. `MSBUILDENABLEMULTITHREADED=1` enables the mode by default, while an explicit `-mt:false` disables it. `MSBUILDFORCEMULTITHREADED=1` is authoritative and enables the mode regardless of the command-line value. The resulting value decides whether an engaged server is launched with [Server GC](../../MSBuild-Server.md#garbage-collection).
+
+The .NET SDK host uses `MSBUILDENABLEMULTITHREADED=auto` as a default for the current build only. Explicit switches still take precedence. MSBuild consumes the value before running the build so it is not inherited by tasks or child processes. Older MSBuild versions ignore `auto`. This value is an SDK host implementation detail, not a user setting.
+
+Similarly, when `MSBUILDUSESERVER` is unset, the SDK host passes `MSBUILDUSESERVER=auto` (or `0` when its server default is disabled). MSBuild consumes `auto` before routing the build and uses the server for that invocation, as with `1`, so the SDK's default server behavior is unchanged while tasks, child processes and server builds don't see the SDK value. Older MSBuild versions treat `auto` as an opt-out because only `1` enables the server. Explicit `MSBUILDUSESERVER` values keep their existing meaning and remain in the build environment, so child builds can honor the user's setting.
 
 The proposed resident/transient routing and TaskHost lifetime model are
 specified in [MT Request Routing and TaskHost Ownership](server-taskhost-ownership.md).

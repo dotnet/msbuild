@@ -44,7 +44,10 @@ internal sealed class NoEnvironmentVariablePropertyCheck : Check
             _isVerboseEnvVarOutput = isVerboseEnvVarOutput.HasValue && isVerboseEnvVarOutput.Value;
         }
 
-        CheckScopeClassifier.NotifyOnScopingReadiness += HandleScopeReadiness;
+        if (!CheckScopeClassifier.IsScopingReady(_scope))
+        {
+            CheckScopeClassifier.NotifyOnScopingReadiness += HandleScopeReadiness;
+        }
     }
 
     public override void RegisterActions(IBuildCheckRegistrationContext registrationContext) => registrationContext.RegisterEnvironmentVariableReadAction(ProcessEnvironmentVariableReadAction);

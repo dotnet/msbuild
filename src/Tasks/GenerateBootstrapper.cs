@@ -110,7 +110,7 @@ namespace Microsoft.Build.Tasks
                 foreach (ITaskItem bootstrapperItem in BootstrapperItems)
                 {
                     string installAttribute = bootstrapperItem.GetMetadata("Install");
-                    if (String.IsNullOrEmpty(installAttribute) || Shared.ConversionUtilities.ConvertStringToBool(installAttribute))
+                    if (String.IsNullOrEmpty(installAttribute) || Shared.ConversionUtilities.ConvertToBoolean(installAttribute))
                     {
                         if (!items.ContainsKey(bootstrapperItem.ItemSpec))
                         {

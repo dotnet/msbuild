@@ -6,11 +6,17 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+#if !FEATURE_PIPEOPTIONS_CURRENTUSERONLY
+using System.Security.Principal;
+#endif
 using System.Threading;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Framework.Coordinator;
 using Microsoft.Build.Shared;
+#if NET11_0_OR_GREATER
+using Microsoft.Win32.SafeHandles;
+#endif
 using Constants = Microsoft.Build.Framework.Coordinator.Constants;
 
 namespace Microsoft.Build.BackEnd;
@@ -115,13 +121,13 @@ internal sealed partial class CoordinatorClient : IDisposable
         NamedPipeClientStream? pipeStream = null;
         try
         {
-            pipeStream = new NamedPipeClientStream(".", settings.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            pipeStream = CreatePipe(settings.PipeName);
 
             output.WriteLine($"CoordinatorClient: Connecting to pipe '{settings.PipeName}'");
 
             // Fast probe: use a short timeout to check if a coordinator is already running.
             // If no pipe exists, this fails quickly (~200ms) instead of waiting the full 5s.
-            if (!TryConnectToPipe(pipeStream, settings.InitialConnectionTimeoutMs))
+            if (!TryConnectToPipe(pipeStream, settings.InitialConnectionTimeoutMs, output))
             {
                 output.WriteLine("CoordinatorClient: No coordinator running, attempting to launch");
 
@@ -232,11 +238,11 @@ internal sealed partial class CoordinatorClient : IDisposable
         }
 
         // Wait for the coordinator to be ready by connecting to its pipe.
-        NamedPipeClientStream? pipeStream = new(".", settings.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        NamedPipeClientStream? pipeStream = CreatePipe(settings.PipeName);
 
         try
         {
-            if (!TryConnectToPipe(pipeStream, settings.ConnectionTimeoutMs))
+            if (!TryConnectToPipe(pipeStream, settings.ConnectionTimeoutMs, output))
             {
                 output.WriteLine("CoordinatorClient: Failed to connect to coordinator");
                 loggingService.LogComment(BuildEventContext.Invalid, MessageImportance.Normal, "CoordinatorFailedToConnect");
@@ -444,11 +450,27 @@ internal sealed partial class CoordinatorClient : IDisposable
         ICoordinatorDebugOutput output)
         => new(connection, grant.GrantId, grant.GrantedNodes, GrantOwnership.Nested, heartbeatIntervalMs, output);
 
-    private static bool TryConnectToPipe(NamedPipeClientStream pipeStream, int timeoutMs)
+    private static NamedPipeClientStream CreatePipe(string pipeName) =>
+#pragma warning disable SA1111, SA1009 // Closing parenthesis should be on line of last parameter
+        new(
+            ".",
+            pipeName,
+            PipeDirection.InOut,
+            PipeOptions.Asynchronous
+#if FEATURE_PIPEOPTIONS_CURRENTUSERONLY
+            | PipeOptions.CurrentUserOnly
+#endif
+        );
+#pragma warning restore SA1111, SA1009 // Closing parenthesis should be on line of last parameter
+
+    private static bool TryConnectToPipe(NamedPipeClientStream pipeStream, int timeoutMs, ICoordinatorDebugOutput output)
     {
         try
         {
             pipeStream.Connect(timeoutMs);
+#if !FEATURE_PIPEOPTIONS_CURRENTUSERONLY
+            ValidateRemotePipeOwner(pipeStream, output);
+#endif
             return true;
         }
         catch (TimeoutException)
@@ -456,6 +478,21 @@ internal sealed partial class CoordinatorClient : IDisposable
             return false;
         }
     }
+
+#if !FEATURE_PIPEOPTIONS_CURRENTUSERONLY
+    private static void ValidateRemotePipeOwner(NamedPipeClientStream pipeStream, ICoordinatorDebugOutput output)
+    {
+        SecurityIdentifier identifier = WindowsIdentity.GetCurrent().Owner;
+        PipeSecurity remoteSecurity = pipeStream.GetAccessControl();
+        IdentityReference remoteOwner = remoteSecurity.GetOwner(typeof(SecurityIdentifier));
+
+        if (remoteOwner != identifier)
+        {
+            output.WriteLine($"CoordinatorClient: The remote pipe owner {remoteOwner.Value} does not match {identifier.Value}");
+            throw new UnauthorizedAccessException();
+        }
+    }
+#endif
 
     private static bool TryLaunchCoordinator(ILoggingService loggingService, ICoordinatorDebugOutput output)
     {
@@ -468,10 +505,29 @@ internal sealed partial class CoordinatorClient : IDisposable
                 return false;
             }
 
-            output.WriteLine($"CoordinatorClient: Launching coordinator: {startInfo.FileName} {startInfo.Arguments}");
+#if NET11_0_OR_GREATER
+            string arguments = startInfo.ArgumentList.Count == 0 ? startInfo.Arguments : $"\"{startInfo.ArgumentList[0]}\"";
+#else
+            string arguments = startInfo.Arguments;
+#endif
+            output.WriteLine($"CoordinatorClient: Launching coordinator: {startInfo.FileName} {arguments}");
 
-            Process? process = Process.Start(startInfo);
+#if NET11_0_OR_GREATER
+            // The coordinator is a long-lived daemon shared by builds. It gets null standard handles so it does not keep
+            // a redirected parent stdout/stderr open.
+            using SafeFileHandle nullHandle = File.OpenNullHandle();
+            // Windows only: on Unix StartDetached calls setsid(), and the coordinator's mutexes are scoped to the POSIX session.
+            startInfo.StartDetached = OperatingSystem.IsWindows();
+            startInfo.StandardInputHandle = nullHandle;
+            startInfo.StandardOutputHandle = nullHandle;
+            startInfo.StandardErrorHandle = nullHandle;
+
+            using SafeProcessHandle process = SafeProcessHandle.Start(startInfo);
+            return true;
+#else
+            using Process? process = Process.Start(startInfo);
             return process is not null;
+#endif
         }
         catch (Exception ex) when (!Debugger.IsAttached)
         {
@@ -495,8 +551,13 @@ internal sealed partial class CoordinatorClient : IDisposable
             return new ProcessStartInfo
             {
                 FileName = dotnetHost,
+#if NET11_0_OR_GREATER
+                ArgumentList = { coordinatorDll },
+                InheritedHandles = [],
+#else
                 Arguments = $"\"{coordinatorDll}\"",
                 UseShellExecute = false,
+#endif
                 CreateNoWindow = true,
             };
         }
@@ -507,7 +568,11 @@ internal sealed partial class CoordinatorClient : IDisposable
             return new ProcessStartInfo
             {
                 FileName = coordinatorExe,
+#if NET11_0_OR_GREATER
+                InheritedHandles = [],
+#else
                 UseShellExecute = false,
+#endif
                 CreateNoWindow = true,
             };
         }

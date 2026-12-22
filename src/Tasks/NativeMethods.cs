@@ -492,19 +492,18 @@ namespace Microsoft.Build.Tasks
                 if (FileSystems.Default.DirectoryExists(path))
                 {
                     // Since we have a strong name, create the path to the dll
-                    path = Path.Combine(
-                        path,
-                        string.Format(
-                            "{0}_{1}_{2}",
-                            assemblyNameVersion.Version.ToString(4),
-                            assemblyNameVersion.CultureName != "neutral" ? assemblyNameVersion.CultureName : string.Empty,
-#if NET
-                            Convert.ToHexStringLower(assemblyNameVersion.GetPublicKeyToken())),
-#else
-                            assemblyNameVersion.GetPublicKeyToken()
-                                .Aggregate(new StringBuilder(), (builder, v) => builder.Append(v.ToString("x2")))),
-#endif
-                        assemblyNameVersion.Name + ".dll");
+                    string version = assemblyNameVersion.Version.ToString(fieldCount: 4);
+                    string cultureName = assemblyNameVersion.CultureName;
+
+                    if (cultureName == "neutral")
+                    {
+                        cultureName = string.Empty;
+                    }
+
+                    string publicKeyToken = Convert.ToHexStringLower(assemblyNameVersion.GetPublicKeyToken());
+                    string folderName = $"{version}_{cultureName}_{publicKeyToken}";
+
+                    path = Path.Combine(path, folderName, $"{assemblyNameVersion.Name}.dll");
 
                     if (FileSystems.Default.FileExists(path))
                     {

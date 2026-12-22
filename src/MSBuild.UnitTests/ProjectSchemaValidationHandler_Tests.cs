@@ -20,6 +20,13 @@ namespace Microsoft.Build.UnitTests
 {
     public class ProjectSchemaValidationHandlerTest
     {
+        private readonly ITestOutputHelper _output;
+
+        public ProjectSchemaValidationHandlerTest(ITestOutputHelper output)
+        {
+            _output = output;
+        }
+
         /***********************************************************************
          *
          * Test:        ProjectSchemaValidationHandlerTest.VerifyProjectSchema
@@ -219,6 +226,85 @@ namespace Microsoft.Build.UnitTests
                 CleanupSchemaFiles(msbuildTempXsdFilenames);
                 Environment.SetEnvironmentVariable("MSBuildOldOM", oldValueForMSBuildOldOM);
                 Environment.SetEnvironmentVariable("MSBuildLoadMicrosoftTargetsReadOnly", oldValueForMSBuildLoadMicrosoftTargetsReadOnly);
+            }
+        }
+
+        [Theory]
+        [InlineData("none", true)]
+        [InlineData("none-none", true)]
+        [InlineData("none-all", true)]
+        [InlineData("latest-all", true)]
+        [InlineData("preview-default", true)]
+        [InlineData("5.0", true)]
+        [InlineData("10", true)]
+        [InlineData("10-recommended", true)]
+        [InlineData("11.0-none", true)]
+        [InlineData("12", true)]
+        [InlineData("12.0-recommended", true)]
+        [InlineData("lastest", false)]
+        [InlineData("latest-bogus", false)]
+        [InlineData("10-bogus", false)]
+        [InlineData("12-bogus", false)]
+        [InlineData("10.", false)]
+        public void VerifyAnalysisLevelSchema(string analysisLevel, bool isValid)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            TransientTestFolder root = env.CreateFolder();
+            TransientTestFolder schemaDirectory = env.CreateFolder(Path.Combine(root.Path, "MSBuild"));
+            string[] schemaNames = ["Microsoft.Build.xsd", "Microsoft.Build.Core.xsd", "Microsoft.Build.CommonTypes.xsd"];
+
+            foreach (string name in schemaNames)
+            {
+                using Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"Microsoft.Build.CommandLine.UnitTests.{name}");
+                using var reader = new StreamReader(stream);
+                env.CreateFile(name == "Microsoft.Build.xsd" ? root : schemaDirectory, name, reader.ReadToEnd());
+            }
+
+            TransientTestFile project = env.CreateFile(root, "test.proj", CleanupFileContents($"""
+                <Project xmlns="msbuildnamespace">
+                    <PropertyGroup>
+                        <AnalysisLevel>{analysisLevel}</AnalysisLevel>
+                    </PropertyGroup>
+                    <Target Name="Build" />
+                </Project>
+                """));
+
+            env.SetEnvironmentVariable("MSBuildOldOM", "");
+            env.SetEnvironmentVariable("MSBuildLoadMicrosoftTargetsReadOnly", Environment.GetEnvironmentVariable("MSBuildLoadMicrosoftTargetsReadOnly"));
+
+            MSBuildApp.Execute([@"c:\foo\msbuild.exe", $"\"{project.Path}\"", $"/validate:\"{Path.Combine(root.Path, "Microsoft.Build.xsd")}\""])
+                .ShouldBe(isValid ? MSBuildApp.ExitType.Success : MSBuildApp.ExitType.InitializationError);
+        }
+
+        [Fact]
+        public void AnalysisLevelSchemaSuggestsUsefulValues()
+        {
+            using Stream schemaStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Microsoft.Build.CommandLine.UnitTests.Microsoft.Build.CommonTypes.xsd");
+            using XmlReader reader = XmlReader.Create(schemaStream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            var schema = new XmlDocument();
+            schema.Load(reader);
+            var namespaces = new XmlNamespaceManager(schema.NameTable);
+            namespaces.AddNamespace("xs", "http://www.w3.org/2001/XMLSchema");
+            string[] suffixes = ["", "-none", "-default", "-minimum", "-recommended", "-all"];
+
+            foreach (int version in new[] { 5, 6, 7, 8, 9, 10, 11 })
+            {
+                foreach (string suffix in suffixes)
+                {
+                    schema.SelectSingleNode($"//xs:element[@name='AnalysisLevel']//xs:enumeration[@value='{version}{suffix}']", namespaces)
+                        .ShouldNotBeNull();
+                    schema.SelectSingleNode($"//xs:element[@name='AnalysisLevel']//xs:enumeration[@value='{version}.0{suffix}']", namespaces)
+                        .ShouldBeNull();
+                }
+            }
+
+            schema.SelectSingleNode("//xs:element[@name='AnalysisLevel']//xs:enumeration[@value='none']", namespaces)
+                .ShouldNotBeNull();
+            string[] modes = ["none", "default", "minimum", "recommended", "all"];
+            foreach (string mode in modes)
+            {
+                schema.SelectSingleNode($"//xs:element[@name='AnalysisLevel']//xs:enumeration[@value='none-{mode}']", namespaces)
+                    .ShouldBeNull();
             }
         }
 

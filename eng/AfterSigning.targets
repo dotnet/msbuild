@@ -1,15 +1,15 @@
 <Project>
-    <!-- Don't attempt to copy the PDBs at all when building on core on non-windows platforms. -->
-    <Target Name="CopyAMD64Symbols" Condition="'$(OfficialBuild)' == 'true' AND $([MSBuild]::IsOSPlatform('windows'))" BeforeTargets="Build">
+    <!-- Don't attempt to copy the PDBs at all when building on core on non-windows platforms.
+         The .NET product build (VMR) doesn't build the x64 flavor of MSBuild: only MSBuild.VSSetup and MSBuild.Bootstrap
+         build it, and the product build builds neither. -->
+    <Target Name="CopyAMD64Symbols" Condition="'$(OfficialBuild)' == 'true' AND $([MSBuild]::IsOSPlatform('windows')) AND '$(DotNetBuild)' != 'true'" BeforeTargets="Build">
         <Copy
             SourceFiles="$(ArtifactsBinDir)MSBuild\x64\Release\net472\MSBuild.pdb"
             DestinationFolder="$(ArtifactsSymStoreDirectory)\MSBuild\net472\amd64"
             />
-        <!-- Excluded when building using msbuild core because msbuild core doesn't support targeting 3.5
-             See src\MSBuildTaskHost\MSBuildTaskHost.csproj-->
         <Copy
             SourceFiles="$(ArtifactsBinDir)MSBuildTaskHost\x64\Release\net35\MSBuildTaskHost.pdb"
             DestinationFolder="$(ArtifactsSymStoreDirectory)\MSBuildTaskHost\net35\amd64"
-            Condition="'$(MSBuildRuntimeType)' != 'Core'"/>
+            />
     </Target>
 </Project>

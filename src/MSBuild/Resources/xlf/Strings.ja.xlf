@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <xliff xmlns="urn:oasis:names:tc:xliff:document:1.2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="1.2" xsi:schemaLocation="urn:oasis:names:tc:xliff:document:1.2 xliff-core-1.2-transitional.xsd">
   <file datatype="xml" source-language="en" target-language="ja" original="../Strings.resx">
     <body>
@@ -296,6 +296,19 @@
     LOCALIZATION: None of the lines should be longer than a standard width console window, eg 80 chars.
   </note>
       </trans-unit>
+      <trans-unit id="HelpMessage_PrecomputeSwitch">
+        <source>  -precompute[:true|false]
+                     Enables EXPERIMENTAL precompute mode, which
+                     separates creation of the build graph from execution
+                     of that graph.
+    </source>
+        <target state="translated">  -precompute[:true|false]
+                     試験段階の事前計算モードを有効にします。これにより、
+                     そのグラフの実行からビルド グラフの作成が
+                     分離されます。
+    </target>
+        <note />
+      </trans-unit>
       <trans-unit id="InvalidLowPriorityValue">
         <source>MSBUILD : error MSB1064: Low priority value is not valid. {0}</source>
         <target state="translated">MSBUILD : error MSB1064: 低優先度値が無効です。 {0}</target>
@@ -323,6 +336,16 @@
       {StrBegin="MSBUILD : error MSB1071: "}
       UE: This message does not need in-line parameters because the exception takes care of displaying the invalid arg.
       This error is shown when a user specifies a value for the nologo parameter that is not equivalent to Boolean.TrueString or Boolean.FalseString.
+      LOCALIZATION: The prefix "MSBUILD : error MSBxxxx:" should not be localized.
+    </note>
+      </trans-unit>
+      <trans-unit id="InvalidPrecomputeValue">
+        <source>MSBUILD : error MSB1074: Precompute mode value is not valid. {0}</source>
+        <target state="translated">MSBUILD : error MSB1074: 事前計算モードの値が無効です。{0}</target>
+        <note>
+      {StrBegin="MSBUILD : error MSB1074: "}
+      UE: This message does not need in-line parameters because the exception takes care of displaying the invalid arg.
+      This error is shown when a user specifies a value for the -precompute parameter that is not equivalent to Boolean.TrueString or Boolean.FalseString.
       LOCALIZATION: The prefix "MSBUILD : error MSBxxxx:" should not be localized.
     </note>
       </trans-unit>
@@ -1062,9 +1085,9 @@
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean
-                             -p:Configuration=Debug;TargetFrameworkVersion=v3.5
+                             -p:Configuration=Debug;EnableFeatureX=true
     </source>
-        <target state="translated">例:
+        <target state="needs-review-translation">例:
 
        MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
        MSBuild MyApp.csproj -t:Clean
@@ -1521,12 +1544,10 @@
       </trans-unit>
       <trans-unit id="InvalidPropertyError">
         <source>MSBUILD : error MSB1006: Property is not valid.</source>
-        <target state="translated">MSBUILD : error MSB1006: プロパティが無効です。</target>
+        <target state="needs-review-translation">MSBUILD : error MSB1006: プロパティが無効です。</target>
         <note>
       {StrBegin="MSBUILD : error MSB1006: "}UE: This message does not need in-line parameters because the exception takes care of displaying the invalid arg.
-      This error is shown if the user does any of the following:
-      msbuild.exe -property:foo              (missing property value)
-      msbuild.exe -property:=4               (missing property name)
+      This error is shown if the user specifies a property switch with no property name, as in "msbuild.exe -property:=4".
       The user must pass in an actual property name and value following the switch, as in "msbuild.exe -property:Configuration=Debug".
       LOCALIZATION: The prefix "MSBUILD : error MSBxxxx:" should not be localized.
     </note>
@@ -1690,6 +1711,11 @@
       LOCALIZATION: The prefix "MSBUILD : error MSBxxxx:" should not be localized.
     </note>
       </trans-unit>
+      <trans-unit id="MissingPropertyValueError">
+        <source>MSBUILD : error MSB1086: No value was given for property "{0}" defined on the command line.</source>
+        <target state="new">MSBUILD : error MSB1086: No value was given for property "{0}" defined on the command line.</target>
+        <note>{StrBegin="MSBUILD : error MSB1086: "}LOCALIZATION: {0} is the property name, as in "msbuild.exe -property:Configuration".</note>
+      </trans-unit>
       <trans-unit id="MissingResponseFileError">
         <source>MSBUILD : error MSB1012: Specify a response file.</source>
         <target state="translated">MSBUILD : error MSB1012: 応答ファイルを指定してください。</target>
@@ -1841,32 +1867,32 @@
       </trans-unit>
       <trans-unit id="ReplayFilterCanceled">
         <source>MSBUILD : error MSB1082: Filtered binary log replay was canceled. No output was published.</source>
-        <target state="new">MSBUILD : error MSB1082: Filtered binary log replay was canceled. No output was published.</target>
+        <target state="translated">MSBUILD : error MSB1082: フィルター処理されたバイナリ ログの再生がキャンセルされました。出力が発行されませんでした。</target>
         <note>{StrBegin="MSBUILD : error MSB1082: "}</note>
       </trans-unit>
       <trans-unit id="ReplayFilterFailed">
         <source>MSBUILD : error MSB1081: Filtered binary log replay failed. {0}</source>
-        <target state="new">MSBUILD : error MSB1081: Filtered binary log replay failed. {0}</target>
+        <target state="translated">MSBUILD : error MSB1081: フィルター処理されたバイナリ ログの再生に失敗しました。{0}</target>
         <note>{StrBegin="MSBUILD : error MSB1081: "}{0} is the exception, including inner exceptions.</note>
       </trans-unit>
       <trans-unit id="ReplayFilterInvalidOutput">
         <source>MSBUILD : error MSB1085: Invalid filtered binary log output path. {0}</source>
-        <target state="new">MSBUILD : error MSB1085: Invalid filtered binary log output path. {0}</target>
+        <target state="translated">MSBUILD : error MSB1085: フィルター処理されたバイナリ ログの出力パスが無効です。{0}</target>
         <note>{StrBegin="MSBUILD : error MSB1085: "}{0} is the path error.</note>
       </trans-unit>
       <trans-unit id="ReplayFilterOutputExists">
         <source>MSBUILD : error MSB1080: The binary log destination already exists or is specified more than once. Choose a new output path.</source>
-        <target state="new">MSBUILD : error MSB1080: The binary log destination already exists or is specified more than once. Choose a new output path.</target>
+        <target state="translated">MSBUILD : error MSB1080: バイナリ ログの宛先は既に存在するか、複数回指定されています。新しい出力パスを選択してください。</target>
         <note>{StrBegin="MSBUILD : error MSB1080: "}</note>
       </trans-unit>
       <trans-unit id="ReplayFilterUnsupportedSwitch">
         <source>MSBUILD : error MSB1077: This switch is not supported when replaying a binary log with Exclude=.</source>
-        <target state="new">MSBUILD : error MSB1077: This switch is not supported when replaying a binary log with Exclude=.</target>
+        <target state="translated">MSBUILD : error MSB1077: Exclude= を使用してバイナリ ログを再生する場合、このスイッチはサポートされません。</target>
         <note>{StrBegin="MSBUILD : error MSB1077: "}Do not localize Exclude=.</note>
       </trans-unit>
       <trans-unit id="ReplayFilterZipNotSupported">
         <source>MSBUILD : error MSB1084: Filtered replay supports ProjectImports=Embed or ProjectImports=None, not ProjectImports=ZipFile.</source>
-        <target state="new">MSBUILD : error MSB1084: Filtered replay supports ProjectImports=Embed or ProjectImports=None, not ProjectImports=ZipFile.</target>
+        <target state="translated">MSBUILD : error MSB1084: フィルター処理された再生でサポートされるのは ProjectImports=Embed または ProjectImports=None であり、ProjectImports=ZipFile はサポートされません。</target>
         <note>{StrBegin="MSBUILD : error MSB1084: "}Do not localize ProjectImports values.</note>
       </trans-unit>
       <trans-unit id="ReportFileAccessesIncompatibleWithMultiThreaded">
@@ -2082,11 +2108,6 @@
         <target state="translated">ビルドを開始しました。</target>
         <note />
       </trans-unit>
-      <trans-unit id="FileLocation">
-        <source>{0} ({1},{2})</source>
-        <target state="translated">{0} ({1},{2})</target>
-        <note>A file location to be embedded in a string.</note>
-      </trans-unit>
       <trans-unit id="AmbiguousProjectDirectoryError">
         <source>MSBUILD : error MSB1050: Specify which project or solution file to use because the folder "{0}" contains more than one project or solution file.</source>
         <target state="translated">MSBUILD : error MSB1050: フォルダー "{0}" は複数のプロジェクトまたはソリューション ファイルを含んでいるため、使用するプロジェクトまたはソリューション ファイルを指定してください。</target>
@@ -2232,8 +2253,8 @@
                        -bl:..\..\custom.binlog
                        -binaryLogger
     </source>
-        <target state="needs-review-translation">  -binaryLogger[:[LogFile=]output.binlog[;ProjectImports={None,Embed,ZipFile}]]
-                     すべてのビルド イベントを圧縮バイナリ ファイルにシリアル化します。
+        <target state="translated">  -binaryLogger[:[LogFile=]output.binlog[;ProjectImports={None,Embed,ZipFile}]]
+                     ビルド イベントを圧縮バイナリ ファイルにシリアル化します。
                      既定では、ファイルは現在のディレクトリにあり、
                      "msbuild.binlog" という名前が付けられます。バイナリ ログはビルド プロセスの詳細な説明であり、
                      後でテキスト ログを再構築したり、他の分析ツールで使用
@@ -2242,18 +2263,31 @@
                      大きさですが、より多くの情報が含まれています。
                      (短い形式: -bl)
 
+                     Exclude=kind[,kind...] は、名前付きイベントの種類を
+                     ビルドと再生中にこのバイナリ ロガーから省略します。コンソールと
+                     他のロガーは影響を受けません。名前の大文字と小文字は区別されません。
+                     ロガーごとに Exclude を 1 回指定してください。選択内容は、すべての派生メッセージまたは警告
+                     イベントではなく、正確なレコードの種類と一致します。
+                     ビルド、プロジェクト、ターゲット、タスクのライフサイクル イベントは
+                     保護されます。ProjectEvaluationStarted と ProjectEvaluationFinished の
+                     両方を一緒に除外するか、どちらも除外しないでください。
+                     例: -bl:"out.binlog;Exclude=Message,Warning"
+                     フィルター処理された再生には新しい出力パスが必要であり、
+                     ProjectImports=ZipFile はサポートしていません。
+                     フィルター処理は編集ではありません。埋め込みファイルは独立しています。
+
                      省略可能な LogFile は、バイナリ ログが保存される
-                     パスを指定します。ビルドごとに個別のログ ファイルを
-                     生成するには、パスにトークン "{}" を追加します 
-                     (例: LogFile=output-{}-log.binlog)。ログ パス内の
-                     各 "{}" は、タイムスタンプ、実行中のプロセス ID、
-                     ランダム文字列スタンプを使用して一意の文字列に
+                     パスを指定します。ビルドごとに個別のログ ファイルを生成するには、
+                     パスにトークン "{}" を追加します 
+                     (例: LogFile=output-{}-log.binlog)。各 "{}" は、タイムスタンプ、
+                     実行中のプロセス ID、ランダム文字列スタンプを使用して
+                     一意の文字列に
                      置き換えられます。
 
-                     バイナリ ロガーでは、既定でプロジェクト ファイルのソース 
-                     テキストが収集されます。これには、ビルド中に読み込まれた
+                     バイナリ ロガーでは、既定でプロジェクト ファイルの
+                     ソース テキストが収集されます。これには、ビルド中に読み込まれた
                      すべてのインポート プロジェクトやターゲット ファイルが含まれます。省略可能な
-                     ProjectImports スイッチはこの動作を制御します:
+                     ProjectImports スイッチは、この動作を制御します:
 
                       ProjectImports=None     - プロジェクトのインポートを
                                                 収集しません。
@@ -2432,16 +2466,6 @@
         <source>  Setting '{0}' to '{1}' rather than the parent environment's value, '{2}'.</source>
         <target state="translated">  '{0}' を親環境の値 '{2}' ではなく '{1}' に設定しています。</target>
         <note>Only ever used when MSBuild is run under a "secret" environment variable switch, MSBuildTaskHostUpdateEnvironmentAndLog=1</note>
-      </trans-unit>
-      <trans-unit id="SubCategoryForSchemaValidationErrors">
-        <source>Schema validation</source>
-        <target state="translated">スキーマの検証</target>
-        <note>
-      UE: this fragment is used to describe errors that are caused by schema validation. For example, if a normal error is
-      displayed like this: "MSBUILD : error MSB0000: This is an error.", then an error from schema validation would look like this:
-      "MSBUILD : Schema validation error MSB0000: This is an error."
-      LOCALIZATION: This fragment needs to be localized.
-    </note>
       </trans-unit>
     </body>
   </file>

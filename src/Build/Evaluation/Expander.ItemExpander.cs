@@ -10,6 +10,7 @@ using System.Text;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
+using Microsoft.Build.Shared.FileSystem;
 #if NET
 using Microsoft.Build.Utilities;
 #endif
@@ -164,7 +165,13 @@ internal partial class Expander<P, I>
                         Transforms.Count(input, output);
                         break;
                     case TransformKind.Exists:
-                        Transforms.Exists(input, output, arguments, functionName, elementLocation);
+                        Transforms.Exists(
+                            input,
+                            output,
+                            arguments,
+                            functionName,
+                            elementLocation,
+                            ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15) ? expander._fileSystem : FileSystems.Default);
                         break;
                     case TransformKind.Combine:
                         Transforms.Combine(input, output, arguments, functionName, elementLocation);

@@ -1597,30 +1597,9 @@ namespace Microsoft.Build.Tasks.Deployment.Bootstrapper
             }
         }
 
-        private static string ByteArrayToString(byte[] byteArray)
-        {
-            if (byteArray == null)
-            {
-                return null;
-            }
-
-#if NET
-            return Convert.ToHexString(byteArray);
-#else
-            var output = new StringBuilder(byteArray.Length * 2);
-            foreach (byte byteValue in byteArray)
-            {
-                output.Append(byteValue.ToString("X02", CultureInfo.InvariantCulture));
-            }
-
-            return output.ToString();
-#endif
-        }
-
         private static string GetFileHash(string filePath)
         {
             var fi = new FileInfo(filePath);
-            String retVal;
 
             // Bootstrapper is always signed with the SHA-256 algorithm, no matter which version of
             // the .NET Framework we are targeting.  In ideal situations, bootstrapper files will be
@@ -1634,11 +1613,8 @@ namespace Microsoft.Build.Tasks.Deployment.Bootstrapper
                 );
 #pragma warning restore SA1111, SA1009 // Closing parenthesis should be on line of last parameter
 
-            using (Stream s = fi.OpenRead())
-            {
-                retVal = ByteArrayToString(sha.ComputeHash(s));
-            }
-            return retVal;
+            using Stream s = fi.OpenRead();
+            return Convert.ToHexString(sha.ComputeHash(s));
         }
 
         private void ReplaceAttributeString(XmlNode node, string attributeName, XmlNode stringsNode)

@@ -4,7 +4,7 @@ MSBuild can be successfully built on Windows, OS X 10.13, Ubuntu 14.04, and Ubun
 
 ## Build
 
-`build.cmd -msbuildEngine dotnet`
+`build.cmd`
 
 ## Tests
 

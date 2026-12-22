@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <xliff xmlns="urn:oasis:names:tc:xliff:document:1.2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="1.2" xsi:schemaLocation="urn:oasis:names:tc:xliff:document:1.2 xliff-core-1.2-transitional.xsd">
   <file datatype="xml" source-language="en" target-language="tr" original="../Strings.resx">
     <body>
@@ -296,6 +296,19 @@
     LOCALIZATION: None of the lines should be longer than a standard width console window, eg 80 chars.
   </note>
       </trans-unit>
+      <trans-unit id="HelpMessage_PrecomputeSwitch">
+        <source>  -precompute[:true|false]
+                     Enables EXPERIMENTAL precompute mode, which
+                     separates creation of the build graph from execution
+                     of that graph.
+    </source>
+        <target state="translated">  -precompute[:true|false]
+                     Deneysel önceden hesaplama modunu etkinleştirir; bu mod, derleme grafiğinin oluşturulmasını
+                     bu grafiğin yürütülmesinden
+                     ayırır.
+    </target>
+        <note />
+      </trans-unit>
       <trans-unit id="InvalidLowPriorityValue">
         <source>MSBUILD : error MSB1064: Low priority value is not valid. {0}</source>
         <target state="translated">MSBUILD : error MSB1064: Düşük öncelikli değer geçerli değil. {0}</target>
@@ -323,6 +336,16 @@
       {StrBegin="MSBUILD : error MSB1071: "}
       UE: This message does not need in-line parameters because the exception takes care of displaying the invalid arg.
       This error is shown when a user specifies a value for the nologo parameter that is not equivalent to Boolean.TrueString or Boolean.FalseString.
+      LOCALIZATION: The prefix "MSBUILD : error MSBxxxx:" should not be localized.
+    </note>
+      </trans-unit>
+      <trans-unit id="InvalidPrecomputeValue">
+        <source>MSBUILD : error MSB1074: Precompute mode value is not valid. {0}</source>
+        <target state="translated">MSBUILD : error MSB1074: Precompute modu değeri geçerli değil. {0}</target>
+        <note>
+      {StrBegin="MSBUILD : error MSB1074: "}
+      UE: This message does not need in-line parameters because the exception takes care of displaying the invalid arg.
+      This error is shown when a user specifies a value for the -precompute parameter that is not equivalent to Boolean.TrueString or Boolean.FalseString.
       LOCALIZATION: The prefix "MSBUILD : error MSBxxxx:" should not be localized.
     </note>
       </trans-unit>
@@ -1062,9 +1085,9 @@
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean
-                             -p:Configuration=Debug;TargetFrameworkVersion=v3.5
+                             -p:Configuration=Debug;EnableFeatureX=true
     </source>
-        <target state="translated">Örnekler:
+        <target state="needs-review-translation">Örnekler:
 
         MSBuild MyApp.sln -t:Rebuild -p:Configuration=Release
         MSBuild MyApp.csproj -t:Clean
@@ -1525,12 +1548,10 @@
       </trans-unit>
       <trans-unit id="InvalidPropertyError">
         <source>MSBUILD : error MSB1006: Property is not valid.</source>
-        <target state="translated">MSBUILD : error MSB1006: Özellik geçerli değil.</target>
+        <target state="needs-review-translation">MSBUILD : error MSB1006: Özellik geçerli değil.</target>
         <note>
       {StrBegin="MSBUILD : error MSB1006: "}UE: This message does not need in-line parameters because the exception takes care of displaying the invalid arg.
-      This error is shown if the user does any of the following:
-      msbuild.exe -property:foo              (missing property value)
-      msbuild.exe -property:=4               (missing property name)
+      This error is shown if the user specifies a property switch with no property name, as in "msbuild.exe -property:=4".
       The user must pass in an actual property name and value following the switch, as in "msbuild.exe -property:Configuration=Debug".
       LOCALIZATION: The prefix "MSBUILD : error MSBxxxx:" should not be localized.
     </note>
@@ -1694,6 +1715,11 @@
       LOCALIZATION: The prefix "MSBUILD : error MSBxxxx:" should not be localized.
     </note>
       </trans-unit>
+      <trans-unit id="MissingPropertyValueError">
+        <source>MSBUILD : error MSB1086: No value was given for property "{0}" defined on the command line.</source>
+        <target state="new">MSBUILD : error MSB1086: No value was given for property "{0}" defined on the command line.</target>
+        <note>{StrBegin="MSBUILD : error MSB1086: "}LOCALIZATION: {0} is the property name, as in "msbuild.exe -property:Configuration".</note>
+      </trans-unit>
       <trans-unit id="MissingResponseFileError">
         <source>MSBUILD : error MSB1012: Specify a response file.</source>
         <target state="translated">MSBUILD : error MSB1012: Bir yanıt dosyası belirtin.</target>
@@ -1845,32 +1871,32 @@
       </trans-unit>
       <trans-unit id="ReplayFilterCanceled">
         <source>MSBUILD : error MSB1082: Filtered binary log replay was canceled. No output was published.</source>
-        <target state="new">MSBUILD : error MSB1082: Filtered binary log replay was canceled. No output was published.</target>
+        <target state="translated">MSBUILD : error MSB1082: Filtrelenmiş ikili günlük yeniden yürütme iptal edildi. Hiçbir çıktı yayımlanmadı.</target>
         <note>{StrBegin="MSBUILD : error MSB1082: "}</note>
       </trans-unit>
       <trans-unit id="ReplayFilterFailed">
         <source>MSBUILD : error MSB1081: Filtered binary log replay failed. {0}</source>
-        <target state="new">MSBUILD : error MSB1081: Filtered binary log replay failed. {0}</target>
+        <target state="translated">MSBUILD : error MSB1081: Filtrelenmiş ikili günlük yeniden yürütme başarısız oldu. {0}</target>
         <note>{StrBegin="MSBUILD : error MSB1081: "}{0} is the exception, including inner exceptions.</note>
       </trans-unit>
       <trans-unit id="ReplayFilterInvalidOutput">
         <source>MSBUILD : error MSB1085: Invalid filtered binary log output path. {0}</source>
-        <target state="new">MSBUILD : error MSB1085: Invalid filtered binary log output path. {0}</target>
+        <target state="translated">MSBUILD : error MSB1085: Geçersiz filtrelenmiş ikili günlük çıkış yolu. {0}</target>
         <note>{StrBegin="MSBUILD : error MSB1085: "}{0} is the path error.</note>
       </trans-unit>
       <trans-unit id="ReplayFilterOutputExists">
         <source>MSBUILD : error MSB1080: The binary log destination already exists or is specified more than once. Choose a new output path.</source>
-        <target state="new">MSBUILD : error MSB1080: The binary log destination already exists or is specified more than once. Choose a new output path.</target>
+        <target state="translated">MSBUILD : error MSB1080: İkili günlük hedefi zaten var veya birden çok kez belirtilmiş. Yeni bir çıkış yolu seçin.</target>
         <note>{StrBegin="MSBUILD : error MSB1080: "}</note>
       </trans-unit>
       <trans-unit id="ReplayFilterUnsupportedSwitch">
         <source>MSBUILD : error MSB1077: This switch is not supported when replaying a binary log with Exclude=.</source>
-        <target state="new">MSBUILD : error MSB1077: This switch is not supported when replaying a binary log with Exclude=.</target>
+        <target state="translated">MSBUILD : error MSB1077: Exclude= kullanılarak ikili günlük yeniden yürütülürken bu anahtar desteklenmez.</target>
         <note>{StrBegin="MSBUILD : error MSB1077: "}Do not localize Exclude=.</note>
       </trans-unit>
       <trans-unit id="ReplayFilterZipNotSupported">
         <source>MSBUILD : error MSB1084: Filtered replay supports ProjectImports=Embed or ProjectImports=None, not ProjectImports=ZipFile.</source>
-        <target state="new">MSBUILD : error MSB1084: Filtered replay supports ProjectImports=Embed or ProjectImports=None, not ProjectImports=ZipFile.</target>
+        <target state="translated">MSBUILD : error MSB1084: Filtrelenmiş yeniden yürütme, ProjectImports=Embed veya ProjectImports=None değerlerini destekler, ProjectImports=ZipFile değerini desteklemez.</target>
         <note>{StrBegin="MSBUILD : error MSB1084: "}Do not localize ProjectImports values.</note>
       </trans-unit>
       <trans-unit id="ReportFileAccessesIncompatibleWithMultiThreaded">
@@ -2086,11 +2112,6 @@
         <target state="translated">Oluşturma başlatıldı.</target>
         <note />
       </trans-unit>
-      <trans-unit id="FileLocation">
-        <source>{0} ({1},{2})</source>
-        <target state="translated">{0} ({1},{2})</target>
-        <note>A file location to be embedded in a string.</note>
-      </trans-unit>
       <trans-unit id="AmbiguousProjectDirectoryError">
         <source>MSBUILD : error MSB1050: Specify which project or solution file to use because the folder "{0}" contains more than one project or solution file.</source>
         <target state="translated">MSBUILD : error MSB1050: "{0}" klasöründe birden fazla proje veya çözüm dosyası var. Lütfen hangi projenin veya çözüm dosyasının kullanılacağını belirtin.</target>
@@ -2236,15 +2257,28 @@
                        -bl:..\..\custom.binlog
                        -binaryLogger
     </source>
-        <target state="needs-review-translation">  -binaryLogger[:[LogFile=]output.binlog[;ProjectImports={None,Embed,ZipFile}]]
-                     Tüm derleme olaylarını sıkıştırılmış bir ikili dosyada seri hale getirir.
+        <target state="translated">  -binaryLogger[:[LogFile=]output.binlog[;ProjectImports={None,Embed,ZipFile}]]
+                     Derleme olaylarını sıkıştırılmış bir ikili dosyada seri hale getirir.
                      Varsayılan olarak, dosya geçerli dizinde bulunur ve "msbuild.binlog"
                      olarak adlandırılır. Daha sonra metin günlüklerini yeniden
                      yapılandırmak için kullanılabilen ve diğer analiz araçları tarafından
                      kullanılan ikili günlüğü, derleme işleminin ayrıntılı bir açıklamasıdır. İkili günlüğü genellikle, en ayrıntılı metin tanılama düzeyi günlüklerden
                      10-20 kat küçüktür ancak daha fazla bilgi içerir.
                      (Kısa biçim: -bl)
-                     
+                     (Kısa biçim: -bl)
+
+                     Exclude=kind[,kind...], adlandırılmış olay türlerini
+                     derlemeler ve yeniden yürütme sırasında bu ikili kaydediciden atlar. Konsol ve
+                     diğer kaydediciler etkilenmez. Adlar büyük/küçük harfe duyar değildir.
+                     Exclude değerini her günlükçü için bir kez belirtin. Seçim tam olarak
+                     türetilen tüm ileti veya uyarı olaylarını değil, kayıt türleriyle eşleşir.
+                     Derleme, proje, hedef ve görev yaşam döngüsü olayları
+                     korunuyor. ProjectEvaluationStarted ve
+                     ProjectEvaluationFinished birlikte veya hiçbirini hariç tut.
+                     Örnek: -bl:"out.binlog;Exclude=Message,Warning"
+                     Filtrelenmiş yeniden oynatma yeni çıkış yolları gerektirir ve
+                     ProjectImports=ZipFile desteklemez.
+                     Filtreleme, sansürleme değildir: eklenen dosyalar bağımsızdır.
 
                      İsteğe bağlı LogFile ikili günlüğün kaydedileceği yolu
                      belirtir. Ayrı bir günlük dosyası oluşturmak için
@@ -2436,16 +2470,6 @@
         <source>  Setting '{0}' to '{1}' rather than the parent environment's value, '{2}'.</source>
         <target state="translated">  '{0}', üst ortamında değeri olan '{2}' yerine '{1}' değerine ayarlanıyor.</target>
         <note>Only ever used when MSBuild is run under a "secret" environment variable switch, MSBuildTaskHostUpdateEnvironmentAndLog=1</note>
-      </trans-unit>
-      <trans-unit id="SubCategoryForSchemaValidationErrors">
-        <source>Schema validation</source>
-        <target state="translated">Şema doğrulama</target>
-        <note>
-      UE: this fragment is used to describe errors that are caused by schema validation. For example, if a normal error is
-      displayed like this: "MSBUILD : error MSB0000: This is an error.", then an error from schema validation would look like this:
-      "MSBUILD : Schema validation error MSB0000: This is an error."
-      LOCALIZATION: This fragment needs to be localized.
-    </note>
       </trans-unit>
     </body>
   </file>

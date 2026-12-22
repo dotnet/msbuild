@@ -805,18 +805,16 @@ namespace Microsoft.Build.Tasks
                                 // the ActiveX control and so will transitively turn this wrapper into a reference as well. We need to know to
                                 // make the wrapper CopyLocal=true later so switch to EmbedInteropTypes=false now.
                                 string embedInteropTypes = tlbRefInfo.taskItem.GetMetadata(ItemMetadataNames.embedInteropTypes);
-                                if (ConversionUtilities.CanConvertStringToBool(embedInteropTypes))
+                                if (ConversionUtilities.IsTrue(embedInteropTypes))
                                 {
-                                    if (ConversionUtilities.ConvertStringToBool(embedInteropTypes))
+                                    if (!Silent)
                                     {
-                                        if (!Silent)
-                                        {
-                                            Log.LogMessageFromResources(MessageImportance.High, "ResolveComReference.TreatingTlbOfActiveXAsNonEmbedded", tlbRefInfo.taskItem.ItemSpec, axRefInfo.taskItem.ItemSpec);
-                                        }
-
-                                        tlbRefInfo.taskItem.SetMetadata(ItemMetadataNames.embedInteropTypes, "false");
+                                        Log.LogMessageFromResources(MessageImportance.High, "ResolveComReference.TreatingTlbOfActiveXAsNonEmbedded", tlbRefInfo.taskItem.ItemSpec, axRefInfo.taskItem.ItemSpec);
                                     }
+
+                                    tlbRefInfo.taskItem.SetMetadata(ItemMetadataNames.embedInteropTypes, "false");
                                 }
+
                                 axRefInfo.primaryOfAxImpRef = tlbRefInfo;
                                 matchingTlbRefPresent = true;
                                 break;

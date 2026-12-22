@@ -485,6 +485,47 @@ public class FileUtilities_Tests
         });
     }
 
+    [Theory]
+    [InlineData("reference.dll")]
+    [InlineData("obj/../reference.dll")]
+    [InlineData("./reference.dll")]
+    public void GetFullPathNoThrowWithBaseDirectoryResolvesRelativePaths(string path)
+    {
+        string baseDirectory = NativeMethodsShared.IsWindows ? @"C:\project" : "/project";
+        string expectedPath = NativeMethodsShared.IsWindows ? @"C:\project\reference.dll" : "/project/reference.dll";
+
+        FileUtilities.GetFullPathNoThrow(path, new AbsolutePath(baseDirectory)).ShouldBe(expectedPath);
+    }
+
+    [Fact]
+    public void GetFullPathNoThrowWithBaseDirectoryPreservesAbsolutePath()
+    {
+        string baseDirectory = NativeMethodsShared.IsWindows ? @"C:\project" : "/project";
+        string absolutePath = NativeMethodsShared.IsWindows ? @"C:\other\reference.dll" : "/other/reference.dll";
+
+        FileUtilities.GetFullPathNoThrow(absolutePath, new AbsolutePath(baseDirectory)).ShouldBe(absolutePath);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("invalid\0path")]
+    public void GetFullPathNoThrowWithBaseDirectoryPreservesInvalidPaths(string path)
+    {
+        FileUtilities.GetFullPathNoThrow(path, new AbsolutePath(AppContext.BaseDirectory)).ShouldBe(path);
+    }
+
+    [Fact]
+    public void GetFullPathNoThrowWithBaseDirectoryPreservesNullException()
+    {
+        Should.Throw<ArgumentNullException>(() => FileUtilities.GetFullPathNoThrow(null, new AbsolutePath(AppContext.BaseDirectory)));
+    }
+
+    [WindowsOnlyFact]
+    public void GetFullPathNoThrowWithBaseDirectoryPreservesBlankWindowsPath()
+    {
+        FileUtilities.GetFullPathNoThrow("   ", new AbsolutePath(AppContext.BaseDirectory)).ShouldBe("   ");
+    }
+
     [WindowsOnlyFact]
     public void NormalizePathGoodUNC()
     {
@@ -505,6 +546,38 @@ public class FileUtilities_Tests
 
         Assert.NotEqual("C:\\work\\sdk3\\artifacts\\tmp\\Debug\\SimpleNamesWi---6143883E\\NETFrameworkLibrary\\bin\\Debug\\net462\\NETFrameworkLibrary.dll", FileUtilities.NormalizePath(filePath));
     }
+
+    [Fact]
+    public void PathIsInvalid_RejectsInvalidPathCharacters()
+    {
+        FileUtilities.PathIsInvalid(@"c:\foo\|||").ShouldBeTrue();
+    }
+
+    [Fact]
+    public void PathIsInvalid_DoesNotRejectLongPaths()
+    {
+        string longSegment = new string('a', 300);
+        FileUtilities.PathIsInvalid($@"c:\{longSegment}\file.txt").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void PathIsInvalid_DoesNotRejectLeadingOrTrailingWhitespace()
+    {
+        FileUtilities.PathIsInvalid("  c:\\temp\\file.txt  ").ShouldBeFalse();
+    }
+
+#if NETFRAMEWORK
+    [WindowsOnlyFact]
+    public void NormalizePath_OnNetFramework_UsesMicrosoftIoGetFullPath()
+    {
+        // System.IO.Path.GetFullPath on .NET Framework rejects a ':' outside the volume separator
+        // position (e.g. alternate data streams), while Microsoft.IO.Path.GetFullPath accepts it.
+        // Using such a path ensures the test fails if NormalizePath falls back to System.IO.Path.
+        string path = @"c:\temp\subdir\..\file.txt:stream";
+        Should.Throw<NotSupportedException>(() => System.IO.Path.GetFullPath(path));
+        FileUtilities.NormalizePath(path).ShouldBe(Microsoft.IO.Path.GetFullPath(path));
+    }
+#endif
 
     [Fact]
     public void FileOrDirectoryExistsNoThrow()
@@ -968,6 +1041,36 @@ public class FileUtilities_Tests
             Directory.SetCurrentDirectory(oldCWD);
             File.Delete(filePath);
         }
+    }
+
+    [UnixOnlyFact]
+    public void MaybeAdjustFilePath_WithoutBackslashes_ReturnsInputUnchanged()
+    {
+        using TestEnvironment env = TestEnvironment.Create();
+        TransientTestFolder baseFolder = env.CreateFolder(createFolder: true);
+
+        // The first segment exists, so without the fast path the value would look like a Unix file path.
+        env.CreateFolder(Path.Combine(baseFolder.Path, "first"));
+
+        string value = "first/second/file.txt";
+        ReadOnlyMemory<char> memory = "'first/second/file.txt'".AsMemory(1, value.Length);
+
+        FileUtilities.MaybeAdjustFilePath(value, baseFolder.Path).ShouldBeSameAs(value);
+        FileUtilities.MaybeAdjustFilePath(memory, baseFolder.Path).Equals(memory).ShouldBeTrue();
+    }
+
+    [UnixOnlyFact]
+    public void MaybeAdjustFilePath_ConvertsValueLongerThanStackBuffer()
+    {
+        using TestEnvironment env = TestEnvironment.Create();
+        TransientTestFolder baseFolder = env.CreateFolder(createFolder: true);
+        env.CreateFolder(Path.Combine(baseFolder.Path, "first"));
+
+        string value = "first\\" + new string('a', 300) + "\\file.txt";
+        string expected = value.Replace('\\', '/');
+
+        FileUtilities.MaybeAdjustFilePath(value, baseFolder.Path).ShouldBe(expected);
+        FileUtilities.MaybeAdjustFilePath(value.AsMemory(), baseFolder.Path).ToString().ShouldBe(expected);
     }
 
     private static string SystemSpecificAbsolutePath => typeof(BuildEnvironmentHelper).GetAssemblyPath();

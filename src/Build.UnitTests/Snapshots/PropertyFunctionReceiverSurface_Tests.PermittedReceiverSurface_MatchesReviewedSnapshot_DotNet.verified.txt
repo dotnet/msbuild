@@ -1,0 +1,849 @@
+﻿# Instance members of property-function receiver types, generated from PropertyFunctionReceiver.
+# '+' means that a chained property function can call the member. '-' means that the policy rejects it.
+# A property line applies to access by property name. Accessor methods such as set_X are listed separately.
+# Primitive, enum, and array receivers are permitted by rule and are not listed.
+
+## System.DateTime
++ method System.DateTime Add(System.TimeSpan)
++ method System.DateTime AddDays(System.Double)
++ method System.DateTime AddHours(System.Double)
++ method System.DateTime AddMicroseconds(System.Double)
++ method System.DateTime AddMilliseconds(System.Double)
++ method System.DateTime AddMinutes(System.Double)
++ method System.DateTime AddMonths(System.Int32)
++ method System.DateTime AddSeconds(System.Double)
++ method System.DateTime AddTicks(System.Int64)
++ method System.DateTime AddYears(System.Int32)
++ method System.Int32 CompareTo(System.DateTime)
++ method System.Int32 CompareTo(System.Object)
++ property System.DateTime Date { get; }
++ property System.Int32 Day { get; }
++ property System.DayOfWeek DayOfWeek { get; }
++ property System.Int32 DayOfYear { get; }
++ method System.Void Deconstruct(out System.DateOnly, out System.TimeOnly)
++ method System.Void Deconstruct(out System.Int32, out System.Int32, out System.Int32)
++ method System.Boolean Equals(System.DateTime)
++ method System.Boolean Equals(System.Object)
++ method System.String[] GetDateTimeFormats()
++ method System.String[] GetDateTimeFormats(System.Char)
++ method System.String[] GetDateTimeFormats(System.Char, System.IFormatProvider)
++ method System.String[] GetDateTimeFormats(System.IFormatProvider)
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ method System.TypeCode GetTypeCode()
++ property System.Int32 Hour { get; }
++ method System.Boolean IsDaylightSavingTime()
++ property System.DateTimeKind Kind { get; }
++ property System.Int32 Microsecond { get; }
++ property System.Int32 Millisecond { get; }
++ property System.Int32 Minute { get; }
++ property System.Int32 Month { get; }
++ property System.Int32 Nanosecond { get; }
++ property System.Int32 Second { get; }
++ method System.DateTime Subtract(System.TimeSpan)
++ method System.TimeSpan Subtract(System.DateTime)
++ property System.Int64 Ticks { get; }
++ property System.TimeSpan TimeOfDay { get; }
++ method System.Int64 ToBinary()
++ method System.Int64 ToFileTime()
++ method System.Int64 ToFileTimeUtc()
++ method System.DateTime ToLocalTime()
++ method System.String ToLongDateString()
++ method System.String ToLongTimeString()
++ method System.Double ToOADate()
++ method System.String ToShortDateString()
++ method System.String ToShortTimeString()
++ method System.String ToString()
++ method System.String ToString(System.IFormatProvider)
++ method System.String ToString(System.String)
++ method System.String ToString(System.String, System.IFormatProvider)
++ method System.DateTime ToUniversalTime()
++ method System.Boolean TryFormat(System.Span<System.Byte>, out System.Int32, System.ReadOnlySpan<System.Char>, System.IFormatProvider)
++ method System.Boolean TryFormat(System.Span<System.Char>, out System.Int32, System.ReadOnlySpan<System.Char>, System.IFormatProvider)
++ property System.Int32 Year { get; }
++ method System.DateTime get_Date()
++ method System.Int32 get_Day()
++ method System.DayOfWeek get_DayOfWeek()
++ method System.Int32 get_DayOfYear()
++ method System.Int32 get_Hour()
++ method System.DateTimeKind get_Kind()
++ method System.Int32 get_Microsecond()
++ method System.Int32 get_Millisecond()
++ method System.Int32 get_Minute()
++ method System.Int32 get_Month()
++ method System.Int32 get_Nanosecond()
++ method System.Int32 get_Second()
++ method System.Int64 get_Ticks()
++ method System.TimeSpan get_TimeOfDay()
++ method System.Int32 get_Year()
+
+## System.DateTimeOffset
++ method System.DateTimeOffset Add(System.TimeSpan)
++ method System.DateTimeOffset AddDays(System.Double)
++ method System.DateTimeOffset AddHours(System.Double)
++ method System.DateTimeOffset AddMicroseconds(System.Double)
++ method System.DateTimeOffset AddMilliseconds(System.Double)
++ method System.DateTimeOffset AddMinutes(System.Double)
++ method System.DateTimeOffset AddMonths(System.Int32)
++ method System.DateTimeOffset AddSeconds(System.Double)
++ method System.DateTimeOffset AddTicks(System.Int64)
++ method System.DateTimeOffset AddYears(System.Int32)
++ method System.Int32 CompareTo(System.DateTimeOffset)
++ property System.DateTime Date { get; }
++ property System.DateTime DateTime { get; }
++ property System.Int32 Day { get; }
++ property System.DayOfWeek DayOfWeek { get; }
++ property System.Int32 DayOfYear { get; }
++ method System.Void Deconstruct(out System.DateOnly, out System.TimeOnly, out System.TimeSpan)
++ method System.Boolean Equals(System.DateTimeOffset)
++ method System.Boolean Equals(System.Object)
++ method System.Boolean EqualsExact(System.DateTimeOffset)
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ property System.Int32 Hour { get; }
++ property System.DateTime LocalDateTime { get; }
++ property System.Int32 Microsecond { get; }
++ property System.Int32 Millisecond { get; }
++ property System.Int32 Minute { get; }
++ property System.Int32 Month { get; }
++ property System.Int32 Nanosecond { get; }
++ property System.TimeSpan Offset { get; }
++ property System.Int32 Second { get; }
++ method System.DateTimeOffset Subtract(System.TimeSpan)
++ method System.TimeSpan Subtract(System.DateTimeOffset)
++ property System.Int64 Ticks { get; }
++ property System.TimeSpan TimeOfDay { get; }
++ method System.Int64 ToFileTime()
++ method System.DateTimeOffset ToLocalTime()
++ method System.DateTimeOffset ToOffset(System.TimeSpan)
++ method System.String ToString()
++ method System.String ToString(System.IFormatProvider)
++ method System.String ToString(System.String)
++ method System.String ToString(System.String, System.IFormatProvider)
++ method System.DateTimeOffset ToUniversalTime()
++ method System.Int64 ToUnixTimeMilliseconds()
++ method System.Int64 ToUnixTimeSeconds()
++ property System.Int32 TotalOffsetMinutes { get; }
++ method System.Boolean TryFormat(System.Span<System.Byte>, out System.Int32, System.ReadOnlySpan<System.Char>, System.IFormatProvider)
++ method System.Boolean TryFormat(System.Span<System.Char>, out System.Int32, System.ReadOnlySpan<System.Char>, System.IFormatProvider)
++ property System.DateTime UtcDateTime { get; }
++ property System.Int64 UtcTicks { get; }
++ property System.Int32 Year { get; }
++ method System.DateTime get_Date()
++ method System.DateTime get_DateTime()
++ method System.Int32 get_Day()
++ method System.DayOfWeek get_DayOfWeek()
++ method System.Int32 get_DayOfYear()
++ method System.Int32 get_Hour()
++ method System.DateTime get_LocalDateTime()
++ method System.Int32 get_Microsecond()
++ method System.Int32 get_Millisecond()
++ method System.Int32 get_Minute()
++ method System.Int32 get_Month()
++ method System.Int32 get_Nanosecond()
++ method System.TimeSpan get_Offset()
++ method System.Int32 get_Second()
++ method System.Int64 get_Ticks()
++ method System.TimeSpan get_TimeOfDay()
++ method System.Int32 get_TotalOffsetMinutes()
++ method System.DateTime get_UtcDateTime()
++ method System.Int64 get_UtcTicks()
++ method System.Int32 get_Year()
+
+## System.Decimal
++ method System.Int32 CompareTo(System.Decimal)
++ method System.Int32 CompareTo(System.Object)
++ method System.Boolean Equals(System.Decimal)
++ method System.Boolean Equals(System.Object)
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ method System.TypeCode GetTypeCode()
++ property System.Byte Scale { get; }
++ method System.String ToString()
++ method System.String ToString(System.IFormatProvider)
++ method System.String ToString(System.String)
++ method System.String ToString(System.String, System.IFormatProvider)
++ method System.Boolean TryFormat(System.Span<System.Byte>, out System.Int32, System.ReadOnlySpan<System.Char>, System.IFormatProvider)
++ method System.Boolean TryFormat(System.Span<System.Char>, out System.Int32, System.ReadOnlySpan<System.Char>, System.IFormatProvider)
++ method System.Byte get_Scale()
+
+## System.Globalization.CultureInfo
++ property System.Globalization.Calendar Calendar { get; }
++ method System.Void ClearCachedData()
++ method System.Object Clone()
++ property System.Globalization.CompareInfo CompareInfo { get; }
++ property System.Globalization.CultureTypes CultureTypes { get; }
++ property System.Globalization.DateTimeFormatInfo DateTimeFormat { get; set; }
++ property System.String DisplayName { get; }
++ property System.String EnglishName { get; }
++ method System.Boolean Equals(System.Object)
++ method System.Globalization.CultureInfo GetConsoleFallbackUICulture()
++ method System.Object GetFormat(System.Type)
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ property System.String IetfLanguageTag { get; }
++ property System.Boolean IsNeutralCulture { get; }
++ property System.Boolean IsReadOnly { get; }
++ property System.Int32 KeyboardLayoutId { get; }
++ property System.Int32 LCID { get; }
++ property System.String Name { get; }
++ property System.String NativeName { get; }
++ property System.Globalization.NumberFormatInfo NumberFormat { get; set; }
++ property System.Globalization.Calendar[] OptionalCalendars { get; }
++ property System.Globalization.CultureInfo Parent { get; }
++ property System.Globalization.TextInfo TextInfo { get; }
++ property System.String ThreeLetterISOLanguageName { get; }
++ property System.String ThreeLetterWindowsLanguageName { get; }
++ method System.String ToString()
++ property System.String TwoLetterISOLanguageName { get; }
++ property System.Boolean UseUserOverride { get; }
++ method System.Globalization.Calendar get_Calendar()
++ method System.Globalization.CompareInfo get_CompareInfo()
++ method System.Globalization.CultureTypes get_CultureTypes()
++ method System.Globalization.DateTimeFormatInfo get_DateTimeFormat()
++ method System.String get_DisplayName()
++ method System.String get_EnglishName()
++ method System.String get_IetfLanguageTag()
++ method System.Boolean get_IsNeutralCulture()
++ method System.Boolean get_IsReadOnly()
++ method System.Int32 get_KeyboardLayoutId()
++ method System.Int32 get_LCID()
++ method System.String get_Name()
++ method System.String get_NativeName()
++ method System.Globalization.NumberFormatInfo get_NumberFormat()
++ method System.Globalization.Calendar[] get_OptionalCalendars()
++ method System.Globalization.CultureInfo get_Parent()
++ method System.Globalization.TextInfo get_TextInfo()
++ method System.String get_ThreeLetterISOLanguageName()
++ method System.String get_ThreeLetterWindowsLanguageName()
++ method System.String get_TwoLetterISOLanguageName()
++ method System.Boolean get_UseUserOverride()
++ method System.Void set_DateTimeFormat(System.Globalization.DateTimeFormatInfo)
++ method System.Void set_NumberFormat(System.Globalization.NumberFormatInfo)
+
+## System.Guid
++ method System.Int32 CompareTo(System.Guid)
++ method System.Int32 CompareTo(System.Object)
++ method System.Boolean Equals(System.Guid)
++ method System.Boolean Equals(System.Object)
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ method System.Byte[] ToByteArray()
++ method System.Byte[] ToByteArray(System.Boolean)
++ method System.String ToString()
++ method System.String ToString(System.String)
++ method System.String ToString(System.String, System.IFormatProvider)
++ method System.Boolean TryFormat(System.Span<System.Byte>, out System.Int32, System.ReadOnlySpan<System.Char>)
++ method System.Boolean TryFormat(System.Span<System.Char>, out System.Int32, System.ReadOnlySpan<System.Char>)
++ method System.Boolean TryWriteBytes(System.Span<System.Byte>)
++ method System.Boolean TryWriteBytes(System.Span<System.Byte>, System.Boolean, out System.Int32)
++ property System.Int32 Variant { get; }
++ property System.Int32 Version { get; }
++ method System.Int32 get_Variant()
++ method System.Int32 get_Version()
+
+## System.IO.DirectoryInfo
++ property System.IO.FileAttributes Attributes { get; set; }
+- method System.Void Create()
+- method System.Void CreateAsSymbolicLink(System.String)
+- method System.IO.DirectoryInfo CreateSubdirectory(System.String)
++ property System.DateTime CreationTime { get; set; }
++ property System.DateTime CreationTimeUtc { get; set; }
+- method System.Void Delete()
+- method System.Void Delete(System.Boolean)
+- method System.Collections.Generic.IEnumerable<System.IO.DirectoryInfo> EnumerateDirectories()
+- method System.Collections.Generic.IEnumerable<System.IO.DirectoryInfo> EnumerateDirectories(System.String)
+- method System.Collections.Generic.IEnumerable<System.IO.DirectoryInfo> EnumerateDirectories(System.String, System.IO.EnumerationOptions)
+- method System.Collections.Generic.IEnumerable<System.IO.DirectoryInfo> EnumerateDirectories(System.String, System.IO.SearchOption)
+- method System.Collections.Generic.IEnumerable<System.IO.FileSystemInfo> EnumerateFileSystemInfos()
+- method System.Collections.Generic.IEnumerable<System.IO.FileSystemInfo> EnumerateFileSystemInfos(System.String)
+- method System.Collections.Generic.IEnumerable<System.IO.FileSystemInfo> EnumerateFileSystemInfos(System.String, System.IO.EnumerationOptions)
+- method System.Collections.Generic.IEnumerable<System.IO.FileSystemInfo> EnumerateFileSystemInfos(System.String, System.IO.SearchOption)
+- method System.Collections.Generic.IEnumerable<System.IO.FileInfo> EnumerateFiles()
+- method System.Collections.Generic.IEnumerable<System.IO.FileInfo> EnumerateFiles(System.String)
+- method System.Collections.Generic.IEnumerable<System.IO.FileInfo> EnumerateFiles(System.String, System.IO.EnumerationOptions)
+- method System.Collections.Generic.IEnumerable<System.IO.FileInfo> EnumerateFiles(System.String, System.IO.SearchOption)
+- method System.Boolean Equals(System.Object)
++ property System.Boolean Exists { get; }
++ property System.String Extension { get; }
++ property System.String FullName { get; }
+- method System.IO.DirectoryInfo[] GetDirectories()
+- method System.IO.DirectoryInfo[] GetDirectories(System.String)
+- method System.IO.DirectoryInfo[] GetDirectories(System.String, System.IO.EnumerationOptions)
+- method System.IO.DirectoryInfo[] GetDirectories(System.String, System.IO.SearchOption)
+- method System.IO.FileSystemInfo[] GetFileSystemInfos()
+- method System.IO.FileSystemInfo[] GetFileSystemInfos(System.String)
+- method System.IO.FileSystemInfo[] GetFileSystemInfos(System.String, System.IO.EnumerationOptions)
+- method System.IO.FileSystemInfo[] GetFileSystemInfos(System.String, System.IO.SearchOption)
+- method System.IO.FileInfo[] GetFiles()
+- method System.IO.FileInfo[] GetFiles(System.String)
+- method System.IO.FileInfo[] GetFiles(System.String, System.IO.EnumerationOptions)
+- method System.IO.FileInfo[] GetFiles(System.String, System.IO.SearchOption)
+- method System.Int32 GetHashCode()
+- method System.Object GetLifetimeService()
+- method System.Void GetObjectData(System.Runtime.Serialization.SerializationInfo, System.Runtime.Serialization.StreamingContext)
+- method System.Type GetType()
+- method System.Object InitializeLifetimeService()
++ property System.DateTime LastAccessTime { get; set; }
++ property System.DateTime LastAccessTimeUtc { get; set; }
++ property System.DateTime LastWriteTime { get; set; }
++ property System.DateTime LastWriteTimeUtc { get; set; }
++ property System.String LinkTarget { get; }
+- method System.Void MoveTo(System.String)
++ property System.String Name { get; }
++ property System.IO.DirectoryInfo Parent { get; }
+- method System.Void Refresh()
+- method System.IO.FileSystemInfo ResolveLinkTarget(System.Boolean)
++ property System.IO.DirectoryInfo Root { get; }
++ method System.String ToString()
+- property System.IO.UnixFileMode UnixFileMode { get; set; }
+- method System.IO.FileAttributes get_Attributes()
+- method System.DateTime get_CreationTime()
+- method System.DateTime get_CreationTimeUtc()
+- method System.Boolean get_Exists()
+- method System.String get_Extension()
+- method System.String get_FullName()
+- method System.DateTime get_LastAccessTime()
+- method System.DateTime get_LastAccessTimeUtc()
+- method System.DateTime get_LastWriteTime()
+- method System.DateTime get_LastWriteTimeUtc()
+- method System.String get_LinkTarget()
+- method System.String get_Name()
+- method System.IO.DirectoryInfo get_Parent()
+- method System.IO.DirectoryInfo get_Root()
+- method System.IO.UnixFileMode get_UnixFileMode()
+- method System.Void set_Attributes(System.IO.FileAttributes)
+- method System.Void set_CreationTime(System.DateTime)
+- method System.Void set_CreationTimeUtc(System.DateTime)
+- method System.Void set_LastAccessTime(System.DateTime)
+- method System.Void set_LastAccessTimeUtc(System.DateTime)
+- method System.Void set_LastWriteTime(System.DateTime)
+- method System.Void set_LastWriteTimeUtc(System.DateTime)
+- method System.Void set_UnixFileMode(System.IO.UnixFileMode)
+
+## System.IO.FileInfo
+- method System.IO.StreamWriter AppendText()
++ property System.IO.FileAttributes Attributes { get; set; }
+- method System.IO.FileInfo CopyTo(System.String)
+- method System.IO.FileInfo CopyTo(System.String, System.Boolean)
+- method System.IO.FileStream Create()
+- method System.Void CreateAsHardLink(System.String)
+- method System.Void CreateAsSymbolicLink(System.String)
+- method System.IO.StreamWriter CreateText()
++ property System.DateTime CreationTime { get; set; }
++ property System.DateTime CreationTimeUtc { get; set; }
+- method System.Void Decrypt()
+- method System.Void Delete()
++ property System.IO.DirectoryInfo Directory { get; }
++ property System.String DirectoryName { get; }
+- method System.Void Encrypt()
+- method System.Boolean Equals(System.Object)
++ property System.Boolean Exists { get; }
++ property System.String Extension { get; }
++ property System.String FullName { get; }
+- method System.Int32 GetHashCode()
+- method System.Object GetLifetimeService()
+- method System.Void GetObjectData(System.Runtime.Serialization.SerializationInfo, System.Runtime.Serialization.StreamingContext)
+- method System.Type GetType()
+- method System.Object InitializeLifetimeService()
++ property System.Boolean IsReadOnly { get; set; }
++ property System.DateTime LastAccessTime { get; set; }
++ property System.DateTime LastAccessTimeUtc { get; set; }
++ property System.DateTime LastWriteTime { get; set; }
++ property System.DateTime LastWriteTimeUtc { get; set; }
++ property System.Int64 Length { get; }
++ property System.String LinkTarget { get; }
+- method System.Void MoveTo(System.String)
+- method System.Void MoveTo(System.String, System.Boolean)
++ property System.String Name { get; }
+- method System.IO.FileStream Open(System.IO.FileMode)
+- method System.IO.FileStream Open(System.IO.FileMode, System.IO.FileAccess)
+- method System.IO.FileStream Open(System.IO.FileMode, System.IO.FileAccess, System.IO.FileShare)
+- method System.IO.FileStream Open(System.IO.FileStreamOptions)
+- method System.IO.FileStream OpenRead()
+- method System.IO.StreamReader OpenText()
+- method System.IO.FileStream OpenWrite()
+- method System.Void Refresh()
+- method System.IO.FileInfo Replace(System.String, System.String)
+- method System.IO.FileInfo Replace(System.String, System.String, System.Boolean)
+- method System.IO.FileSystemInfo ResolveLinkTarget(System.Boolean)
++ method System.String ToString()
+- property System.IO.UnixFileMode UnixFileMode { get; set; }
+- method System.IO.FileAttributes get_Attributes()
+- method System.DateTime get_CreationTime()
+- method System.DateTime get_CreationTimeUtc()
+- method System.IO.DirectoryInfo get_Directory()
+- method System.String get_DirectoryName()
+- method System.Boolean get_Exists()
+- method System.String get_Extension()
+- method System.String get_FullName()
+- method System.Boolean get_IsReadOnly()
+- method System.DateTime get_LastAccessTime()
+- method System.DateTime get_LastAccessTimeUtc()
+- method System.DateTime get_LastWriteTime()
+- method System.DateTime get_LastWriteTimeUtc()
+- method System.Int64 get_Length()
+- method System.String get_LinkTarget()
+- method System.String get_Name()
+- method System.IO.UnixFileMode get_UnixFileMode()
+- method System.Void set_Attributes(System.IO.FileAttributes)
+- method System.Void set_CreationTime(System.DateTime)
+- method System.Void set_CreationTimeUtc(System.DateTime)
+- method System.Void set_IsReadOnly(System.Boolean)
+- method System.Void set_LastAccessTime(System.DateTime)
+- method System.Void set_LastAccessTimeUtc(System.DateTime)
+- method System.Void set_LastWriteTime(System.DateTime)
+- method System.Void set_LastWriteTimeUtc(System.DateTime)
+- method System.Void set_UnixFileMode(System.IO.UnixFileMode)
+
+## System.Runtime.InteropServices.OSPlatform
++ method System.Boolean Equals(System.Object)
++ method System.Boolean Equals(System.Runtime.InteropServices.OSPlatform)
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ method System.String ToString()
+
+## System.String
++ property System.Char Chars[System.Int32] { get; }
++ method System.Object Clone()
++ method System.Int32 CompareTo(System.Object)
++ method System.Int32 CompareTo(System.String)
++ method System.Boolean Contains(System.Char)
++ method System.Boolean Contains(System.Char, System.StringComparison)
++ method System.Boolean Contains(System.String)
++ method System.Boolean Contains(System.String, System.StringComparison)
++ method System.Boolean Contains(System.Text.Rune)
++ method System.Boolean Contains(System.Text.Rune, System.StringComparison)
++ method System.Void CopyTo(System.Int32, System.Char[], System.Int32, System.Int32)
++ method System.Void CopyTo(System.Span<System.Char>)
++ method System.Boolean EndsWith(System.Char)
++ method System.Boolean EndsWith(System.Char, System.StringComparison)
++ method System.Boolean EndsWith(System.String)
++ method System.Boolean EndsWith(System.String, System.Boolean, System.Globalization.CultureInfo)
++ method System.Boolean EndsWith(System.String, System.StringComparison)
++ method System.Boolean EndsWith(System.Text.Rune)
++ method System.Boolean EndsWith(System.Text.Rune, System.StringComparison)
++ method System.Text.StringRuneEnumerator EnumerateRunes()
++ method System.Boolean Equals(System.Object)
++ method System.Boolean Equals(System.String)
++ method System.Boolean Equals(System.String, System.StringComparison)
++ method System.CharEnumerator GetEnumerator()
++ method System.Int32 GetHashCode()
++ method System.Int32 GetHashCode(System.StringComparison)
++ method ref System.Char GetPinnableReference()
+- method System.Type GetType()
++ method System.TypeCode GetTypeCode()
++ method System.Int32 IndexOf(System.Char)
++ method System.Int32 IndexOf(System.Char, System.Int32)
++ method System.Int32 IndexOf(System.Char, System.Int32, System.Int32)
++ method System.Int32 IndexOf(System.Char, System.Int32, System.Int32, System.StringComparison)
++ method System.Int32 IndexOf(System.Char, System.Int32, System.StringComparison)
++ method System.Int32 IndexOf(System.Char, System.StringComparison)
++ method System.Int32 IndexOf(System.String)
++ method System.Int32 IndexOf(System.String, System.Int32)
++ method System.Int32 IndexOf(System.String, System.Int32, System.Int32)
++ method System.Int32 IndexOf(System.String, System.Int32, System.Int32, System.StringComparison)
++ method System.Int32 IndexOf(System.String, System.Int32, System.StringComparison)
++ method System.Int32 IndexOf(System.String, System.StringComparison)
++ method System.Int32 IndexOf(System.Text.Rune)
++ method System.Int32 IndexOf(System.Text.Rune, System.Int32)
++ method System.Int32 IndexOf(System.Text.Rune, System.Int32, System.Int32)
++ method System.Int32 IndexOf(System.Text.Rune, System.Int32, System.Int32, System.StringComparison)
++ method System.Int32 IndexOf(System.Text.Rune, System.Int32, System.StringComparison)
++ method System.Int32 IndexOf(System.Text.Rune, System.StringComparison)
++ method System.Int32 IndexOfAny(System.Char[])
++ method System.Int32 IndexOfAny(System.Char[], System.Int32)
++ method System.Int32 IndexOfAny(System.Char[], System.Int32, System.Int32)
++ method System.String Insert(System.Int32, System.String)
++ method System.Boolean IsNormalized()
++ method System.Boolean IsNormalized(System.Text.NormalizationForm)
++ method System.Int32 LastIndexOf(System.Char)
++ method System.Int32 LastIndexOf(System.Char, System.Int32)
++ method System.Int32 LastIndexOf(System.Char, System.Int32, System.Int32)
++ method System.Int32 LastIndexOf(System.Char, System.Int32, System.Int32, System.StringComparison)
++ method System.Int32 LastIndexOf(System.Char, System.Int32, System.StringComparison)
++ method System.Int32 LastIndexOf(System.Char, System.StringComparison)
++ method System.Int32 LastIndexOf(System.String)
++ method System.Int32 LastIndexOf(System.String, System.Int32)
++ method System.Int32 LastIndexOf(System.String, System.Int32, System.Int32)
++ method System.Int32 LastIndexOf(System.String, System.Int32, System.Int32, System.StringComparison)
++ method System.Int32 LastIndexOf(System.String, System.Int32, System.StringComparison)
++ method System.Int32 LastIndexOf(System.String, System.StringComparison)
++ method System.Int32 LastIndexOf(System.Text.Rune)
++ method System.Int32 LastIndexOf(System.Text.Rune, System.Int32)
++ method System.Int32 LastIndexOf(System.Text.Rune, System.Int32, System.Int32)
++ method System.Int32 LastIndexOf(System.Text.Rune, System.Int32, System.Int32, System.StringComparison)
++ method System.Int32 LastIndexOf(System.Text.Rune, System.Int32, System.StringComparison)
++ method System.Int32 LastIndexOf(System.Text.Rune, System.StringComparison)
++ method System.Int32 LastIndexOfAny(System.Char[])
++ method System.Int32 LastIndexOfAny(System.Char[], System.Int32)
++ method System.Int32 LastIndexOfAny(System.Char[], System.Int32, System.Int32)
++ property System.Int32 Length { get; }
++ method System.String Normalize()
++ method System.String Normalize(System.Text.NormalizationForm)
++ method System.String PadLeft(System.Int32)
++ method System.String PadLeft(System.Int32, System.Char)
++ method System.String PadRight(System.Int32)
++ method System.String PadRight(System.Int32, System.Char)
++ method System.String Remove(System.Int32)
++ method System.String Remove(System.Int32, System.Int32)
++ method System.String Replace(System.Char, System.Char)
++ method System.String Replace(System.String, System.String)
++ method System.String Replace(System.String, System.String, System.Boolean, System.Globalization.CultureInfo)
++ method System.String Replace(System.String, System.String, System.StringComparison)
++ method System.String Replace(System.Text.Rune, System.Text.Rune)
++ method System.String ReplaceLineEndings()
++ method System.String ReplaceLineEndings(System.String)
++ method System.String[] Split(System.Char, System.Int32, System.StringSplitOptions)
++ method System.String[] Split(System.Char, System.StringSplitOptions)
++ method System.String[] Split(System.Char[], System.Int32)
++ method System.String[] Split(System.Char[], System.Int32, System.StringSplitOptions)
++ method System.String[] Split(System.Char[], System.StringSplitOptions)
++ method System.String[] Split(System.ReadOnlySpan<System.Char>)
++ method System.String[] Split(System.String, System.Int32, System.StringSplitOptions)
++ method System.String[] Split(System.String, System.StringSplitOptions)
++ method System.String[] Split(System.String[], System.Int32, System.StringSplitOptions)
++ method System.String[] Split(System.String[], System.StringSplitOptions)
++ method System.String[] Split(System.Text.Rune, System.Int32, System.StringSplitOptions)
++ method System.String[] Split(System.Text.Rune, System.StringSplitOptions)
++ method System.String[] Split(params System.Char[])
++ method System.Boolean StartsWith(System.Char)
++ method System.Boolean StartsWith(System.Char, System.StringComparison)
++ method System.Boolean StartsWith(System.String)
++ method System.Boolean StartsWith(System.String, System.Boolean, System.Globalization.CultureInfo)
++ method System.Boolean StartsWith(System.String, System.StringComparison)
++ method System.Boolean StartsWith(System.Text.Rune)
++ method System.Boolean StartsWith(System.Text.Rune, System.StringComparison)
++ method System.String Substring(System.Int32)
++ method System.String Substring(System.Int32, System.Int32)
++ method System.Char[] ToCharArray()
++ method System.Char[] ToCharArray(System.Int32, System.Int32)
++ method System.String ToLower()
++ method System.String ToLower(System.Globalization.CultureInfo)
++ method System.String ToLowerInvariant()
++ method System.String ToLowerOrdinal()
++ method System.String ToString()
++ method System.String ToString(System.IFormatProvider)
++ method System.String ToUpper()
++ method System.String ToUpper(System.Globalization.CultureInfo)
++ method System.String ToUpperInvariant()
++ method System.String ToUpperOrdinal()
++ method System.String Trim()
++ method System.String Trim(System.Char)
++ method System.String Trim(System.ReadOnlySpan<System.Char>)
++ method System.String Trim(System.Text.Rune)
++ method System.String Trim(params System.Char[])
++ method System.String TrimEnd()
++ method System.String TrimEnd(System.Char)
++ method System.String TrimEnd(System.ReadOnlySpan<System.Char>)
++ method System.String TrimEnd(System.Text.Rune)
++ method System.String TrimEnd(params System.Char[])
++ method System.String TrimStart()
++ method System.String TrimStart(System.Char)
++ method System.String TrimStart(System.ReadOnlySpan<System.Char>)
++ method System.String TrimStart(System.Text.Rune)
++ method System.String TrimStart(params System.Char[])
++ method System.Boolean TryCopyTo(System.Span<System.Char>)
++ method System.Char get_Chars(System.Int32)
++ method System.Int32 get_Length()
+
+## System.Text.RegularExpressions.Capture
++ method System.Boolean Equals(System.Object)
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ property System.Int32 Index { get; }
++ property System.Int32 Length { get; }
++ method System.String ToString()
++ property System.String Value { get; }
++ property System.ReadOnlySpan<System.Char> ValueSpan { get; }
++ method System.Int32 get_Index()
++ method System.Int32 get_Length()
++ method System.String get_Value()
++ method System.ReadOnlySpan<System.Char> get_ValueSpan()
+
+## System.Text.RegularExpressions.CaptureCollection
++ method System.Void CopyTo(System.Array, System.Int32)
++ method System.Void CopyTo(System.Text.RegularExpressions.Capture[], System.Int32)
++ property System.Int32 Count { get; }
++ method System.Boolean Equals(System.Object)
++ method System.Collections.IEnumerator GetEnumerator()
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ property System.Boolean IsReadOnly { get; }
++ property System.Boolean IsSynchronized { get; }
++ property System.Text.RegularExpressions.Capture Item[System.Int32] { get; }
++ property System.Object SyncRoot { get; }
++ method System.String ToString()
++ method System.Int32 get_Count()
++ method System.Boolean get_IsReadOnly()
++ method System.Boolean get_IsSynchronized()
++ method System.Text.RegularExpressions.Capture get_Item(System.Int32)
++ method System.Object get_SyncRoot()
+
+## System.Text.RegularExpressions.Group
++ property System.Text.RegularExpressions.CaptureCollection Captures { get; }
++ method System.Boolean Equals(System.Object)
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ property System.Int32 Index { get; }
++ property System.Int32 Length { get; }
++ property System.String Name { get; }
++ property System.Boolean Success { get; }
++ method System.String ToString()
++ property System.String Value { get; }
++ property System.ReadOnlySpan<System.Char> ValueSpan { get; }
++ method System.Text.RegularExpressions.CaptureCollection get_Captures()
++ method System.Int32 get_Index()
++ method System.Int32 get_Length()
++ method System.String get_Name()
++ method System.Boolean get_Success()
++ method System.String get_Value()
++ method System.ReadOnlySpan<System.Char> get_ValueSpan()
+
+## System.Text.RegularExpressions.GroupCollection
++ method System.Boolean ContainsKey(System.String)
++ method System.Void CopyTo(System.Array, System.Int32)
++ method System.Void CopyTo(System.Text.RegularExpressions.Group[], System.Int32)
++ property System.Int32 Count { get; }
++ method System.Boolean Equals(System.Object)
++ method System.Collections.IEnumerator GetEnumerator()
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ property System.Boolean IsReadOnly { get; }
++ property System.Boolean IsSynchronized { get; }
++ property System.Text.RegularExpressions.Group Item[System.Int32] { get; }
++ property System.Text.RegularExpressions.Group Item[System.String] { get; }
++ property System.Collections.Generic.IEnumerable<System.String> Keys { get; }
++ property System.Object SyncRoot { get; }
++ method System.String ToString()
++ method System.Boolean TryGetValue(System.String, out System.Text.RegularExpressions.Group)
++ property System.Collections.Generic.IEnumerable<System.Text.RegularExpressions.Group> Values { get; }
++ method System.Int32 get_Count()
++ method System.Boolean get_IsReadOnly()
++ method System.Boolean get_IsSynchronized()
++ method System.Text.RegularExpressions.Group get_Item(System.Int32)
++ method System.Text.RegularExpressions.Group get_Item(System.String)
++ method System.Collections.Generic.IEnumerable<System.String> get_Keys()
++ method System.Object get_SyncRoot()
++ method System.Collections.Generic.IEnumerable<System.Text.RegularExpressions.Group> get_Values()
+
+## System.Text.RegularExpressions.Match
+bound non-public subtype: System.Text.RegularExpressions.MatchSparse
++ property System.Text.RegularExpressions.CaptureCollection Captures { get; }
++ method System.Boolean Equals(System.Object)
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ property System.Text.RegularExpressions.GroupCollection Groups { get; }
++ property System.Int32 Index { get; }
++ property System.Int32 Length { get; }
++ property System.String Name { get; }
++ method System.Text.RegularExpressions.Match NextMatch()
++ method System.String Result(System.String)
++ property System.Boolean Success { get; }
++ method System.String ToString()
++ property System.String Value { get; }
++ property System.ReadOnlySpan<System.Char> ValueSpan { get; }
++ method System.Text.RegularExpressions.CaptureCollection get_Captures()
++ method System.Text.RegularExpressions.GroupCollection get_Groups()
++ method System.Int32 get_Index()
++ method System.Int32 get_Length()
++ method System.String get_Name()
++ method System.Boolean get_Success()
++ method System.String get_Value()
++ method System.ReadOnlySpan<System.Char> get_ValueSpan()
+
+## System.Text.RegularExpressions.MatchCollection
++ method System.Void CopyTo(System.Array, System.Int32)
++ method System.Void CopyTo(System.Text.RegularExpressions.Match[], System.Int32)
++ property System.Int32 Count { get; }
++ method System.Boolean Equals(System.Object)
++ method System.Collections.IEnumerator GetEnumerator()
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ property System.Boolean IsReadOnly { get; }
++ property System.Boolean IsSynchronized { get; }
++ property System.Text.RegularExpressions.Match Item[System.Int32] { get; }
++ property System.Object SyncRoot { get; }
++ method System.String ToString()
++ method System.Int32 get_Count()
++ method System.Boolean get_IsReadOnly()
++ method System.Boolean get_IsSynchronized()
++ method System.Text.RegularExpressions.Match get_Item(System.Int32)
++ method System.Object get_SyncRoot()
+
+## System.Text.RegularExpressions.Regex
++ method System.Int32 Count(System.ReadOnlySpan<System.Char>)
++ method System.Int32 Count(System.ReadOnlySpan<System.Char>, System.Int32)
++ method System.Int32 Count(System.String)
++ method System.Text.RegularExpressions.Regex.ValueMatchEnumerator EnumerateMatches(System.ReadOnlySpan<System.Char>)
++ method System.Text.RegularExpressions.Regex.ValueMatchEnumerator EnumerateMatches(System.ReadOnlySpan<System.Char>, System.Int32)
++ method System.Text.RegularExpressions.Regex.ValueSplitEnumerator EnumerateSplits(System.ReadOnlySpan<System.Char>)
++ method System.Text.RegularExpressions.Regex.ValueSplitEnumerator EnumerateSplits(System.ReadOnlySpan<System.Char>, System.Int32)
++ method System.Text.RegularExpressions.Regex.ValueSplitEnumerator EnumerateSplits(System.ReadOnlySpan<System.Char>, System.Int32, System.Int32)
++ method System.Boolean Equals(System.Object)
++ method System.String[] GetGroupNames()
++ method System.Int32[] GetGroupNumbers()
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ method System.String GroupNameFromNumber(System.Int32)
++ method System.Int32 GroupNumberFromName(System.String)
++ method System.Boolean IsMatch(System.ReadOnlySpan<System.Char>)
++ method System.Boolean IsMatch(System.ReadOnlySpan<System.Char>, System.Int32)
++ method System.Boolean IsMatch(System.String)
++ method System.Boolean IsMatch(System.String, System.Int32)
++ method System.Text.RegularExpressions.Match Match(System.String)
++ method System.Text.RegularExpressions.Match Match(System.String, System.Int32)
++ method System.Text.RegularExpressions.Match Match(System.String, System.Int32, System.Int32)
++ property System.TimeSpan MatchTimeout { get; }
++ method System.Text.RegularExpressions.MatchCollection Matches(System.String)
++ method System.Text.RegularExpressions.MatchCollection Matches(System.String, System.Int32)
++ property System.Text.RegularExpressions.RegexOptions Options { get; }
++ method System.String Replace(System.String, System.String)
++ method System.String Replace(System.String, System.String, System.Int32)
++ method System.String Replace(System.String, System.String, System.Int32, System.Int32)
++ method System.String Replace(System.String, System.Text.RegularExpressions.MatchEvaluator)
++ method System.String Replace(System.String, System.Text.RegularExpressions.MatchEvaluator, System.Int32)
++ method System.String Replace(System.String, System.Text.RegularExpressions.MatchEvaluator, System.Int32, System.Int32)
++ property System.Boolean RightToLeft { get; }
++ method System.String[] Split(System.String)
++ method System.String[] Split(System.String, System.Int32)
++ method System.String[] Split(System.String, System.Int32, System.Int32)
++ method System.String ToString()
++ method System.TimeSpan get_MatchTimeout()
++ method System.Text.RegularExpressions.RegexOptions get_Options()
++ method System.Boolean get_RightToLeft()
+
+## System.TimeSpan
++ method System.TimeSpan Add(System.TimeSpan)
++ method System.Int32 CompareTo(System.Object)
++ method System.Int32 CompareTo(System.TimeSpan)
++ property System.Int32 Days { get; }
++ method System.Double Divide(System.TimeSpan)
++ method System.TimeSpan Divide(System.Double)
++ method System.TimeSpan Duration()
++ method System.Boolean Equals(System.Object)
++ method System.Boolean Equals(System.TimeSpan)
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ property System.Int32 Hours { get; }
++ property System.Int32 Microseconds { get; }
++ property System.Int32 Milliseconds { get; }
++ property System.Int32 Minutes { get; }
++ method System.TimeSpan Multiply(System.Double)
++ property System.Int32 Nanoseconds { get; }
++ method System.TimeSpan Negate()
++ property System.Int32 Seconds { get; }
++ method System.TimeSpan Subtract(System.TimeSpan)
++ property System.Int64 Ticks { get; }
++ method System.String ToString()
++ method System.String ToString(System.String)
++ method System.String ToString(System.String, System.IFormatProvider)
++ property System.Double TotalDays { get; }
++ property System.Double TotalHours { get; }
++ property System.Double TotalMicroseconds { get; }
++ property System.Double TotalMilliseconds { get; }
++ property System.Double TotalMinutes { get; }
++ property System.Double TotalNanoseconds { get; }
++ property System.Double TotalSeconds { get; }
++ method System.Boolean TryFormat(System.Span<System.Byte>, out System.Int32, System.ReadOnlySpan<System.Char>, System.IFormatProvider)
++ method System.Boolean TryFormat(System.Span<System.Char>, out System.Int32, System.ReadOnlySpan<System.Char>, System.IFormatProvider)
++ method System.Int32 get_Days()
++ method System.Int32 get_Hours()
++ method System.Int32 get_Microseconds()
++ method System.Int32 get_Milliseconds()
++ method System.Int32 get_Minutes()
++ method System.Int32 get_Nanoseconds()
++ method System.Int32 get_Seconds()
++ method System.Int64 get_Ticks()
++ method System.Double get_TotalDays()
++ method System.Double get_TotalHours()
++ method System.Double get_TotalMicroseconds()
++ method System.Double get_TotalMilliseconds()
++ method System.Double get_TotalMinutes()
++ method System.Double get_TotalNanoseconds()
++ method System.Double get_TotalSeconds()
+
+## System.Uri
++ property System.String AbsolutePath { get; }
++ property System.String AbsoluteUri { get; }
++ property System.String Authority { get; }
++ property System.String DnsSafeHost { get; }
++ method System.Boolean Equals(System.Object)
++ method System.Boolean Equals(System.Uri)
++ property System.String Fragment { get; }
++ method System.String GetComponents(System.UriComponents, System.UriFormat)
++ method System.Int32 GetHashCode()
++ method System.String GetLeftPart(System.UriPartial)
+- method System.Type GetType()
++ property System.String Host { get; }
++ property System.UriHostNameType HostNameType { get; }
++ property System.String IdnHost { get; }
++ property System.Boolean IsAbsoluteUri { get; }
++ method System.Boolean IsBaseOf(System.Uri)
++ property System.Boolean IsDefaultPort { get; }
++ property System.Boolean IsFile { get; }
++ property System.Boolean IsLoopback { get; }
++ property System.Boolean IsUnc { get; }
++ method System.Boolean IsWellFormedOriginalString()
++ property System.String LocalPath { get; }
++ method System.String MakeRelative(System.Uri)
++ method System.Uri MakeRelativeUri(System.Uri)
++ property System.String OriginalString { get; }
++ property System.String PathAndQuery { get; }
++ property System.Int32 Port { get; }
++ property System.String Query { get; }
++ property System.String Scheme { get; }
++ property System.String[] Segments { get; }
++ method System.String ToString()
++ method System.Boolean TryFormat(System.Span<System.Char>, out System.Int32)
++ property System.Boolean UserEscaped { get; }
++ property System.String UserInfo { get; }
++ method System.String get_AbsolutePath()
++ method System.String get_AbsoluteUri()
++ method System.String get_Authority()
++ method System.String get_DnsSafeHost()
++ method System.String get_Fragment()
++ method System.String get_Host()
++ method System.UriHostNameType get_HostNameType()
++ method System.String get_IdnHost()
++ method System.Boolean get_IsAbsoluteUri()
++ method System.Boolean get_IsDefaultPort()
++ method System.Boolean get_IsFile()
++ method System.Boolean get_IsLoopback()
++ method System.Boolean get_IsUnc()
++ method System.String get_LocalPath()
++ method System.String get_OriginalString()
++ method System.String get_PathAndQuery()
++ method System.Int32 get_Port()
++ method System.String get_Query()
++ method System.String get_Scheme()
++ method System.String[] get_Segments()
++ method System.Boolean get_UserEscaped()
++ method System.String get_UserInfo()
+
+## System.Version
++ property System.Int32 Build { get; }
++ method System.Object Clone()
++ method System.Int32 CompareTo(System.Object)
++ method System.Int32 CompareTo(System.Version)
++ method System.Boolean Equals(System.Object)
++ method System.Boolean Equals(System.Version)
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ property System.Int32 Major { get; }
++ property System.Int16 MajorRevision { get; }
++ property System.Int32 Minor { get; }
++ property System.Int16 MinorRevision { get; }
++ property System.Int32 Revision { get; }
++ method System.String ToString()
++ method System.String ToString(System.Int32)
++ method System.Boolean TryFormat(System.Span<System.Byte>, System.Int32, out System.Int32)
++ method System.Boolean TryFormat(System.Span<System.Byte>, out System.Int32)
++ method System.Boolean TryFormat(System.Span<System.Char>, System.Int32, out System.Int32)
++ method System.Boolean TryFormat(System.Span<System.Char>, out System.Int32)
++ method System.Int32 get_Build()
++ method System.Int32 get_Major()
++ method System.Int16 get_MajorRevision()
++ method System.Int32 get_Minor()
++ method System.Int16 get_MinorRevision()
++ method System.Int32 get_Revision()

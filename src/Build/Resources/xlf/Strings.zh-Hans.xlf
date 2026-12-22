@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <xliff xmlns="urn:oasis:names:tc:xliff:document:1.2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="1.2" xsi:schemaLocation="urn:oasis:names:tc:xliff:document:1.2 xliff-core-1.2-transitional.xsd">
   <file datatype="xml" source-language="en" target-language="zh-Hans" original="../Strings.resx">
     <body>
@@ -58,13 +58,18 @@
       </trans-unit>
       <trans-unit id="Binlog_EventFilterThrew">
         <source>The binary log event filter threw an exception.</source>
-        <target state="new">The binary log event filter threw an exception.</target>
+        <target state="translated">二进制日志事件筛选器引发了异常。</target>
         <note />
       </trans-unit>
       <trans-unit id="Binlog_EventFilterThrewWithContext">
         <source>The binary log event filter threw an exception for record {0} ({1}) in file format version {2}. Build context: [{3}]. Original build context: [{4}]. See the inner exception for details.</source>
-        <target state="new">The binary log event filter threw an exception for record {0} ({1}) in file format version {2}. Build context: [{3}]. Original build context: [{4}]. See the inner exception for details.</target>
+        <target state="translated">二进制日志事件筛选器在文件格式版本 {2} 中引发了记录 {0} ({1})的异常。生成上下文: [{3}]。原始生成上下文: [{4}]。请参阅内部异常以了解详细信息。</target>
         <note>LOCALIZATION: {0} is the zero-based record number (including auxiliary records), {1} is the record kind, {2} is the binary log file format version, and {3} and {4} are build contexts (empty if unavailable).</note>
+      </trans-unit>
+      <trans-unit id="Binlog_FilteredLog">
+        <source>This binary log is filtered. Excluded event kinds: {0}.</source>
+        <target state="translated">此二进制日志已筛选。排除的事件类型: {0}。</target>
+        <note>LOCALIZATION: {0} is a comma-separated list of binary log event kind names. Do not localize the event kind names.</note>
       </trans-unit>
       <trans-unit id="Binlog_FwdCompatUnsupported">
         <source>Forward compatible reading is not supported for file format version {0} (needs &gt;= 18).</source>
@@ -295,6 +300,16 @@
         <source>Downloads folder is untrusted for projects building.</source>
         <target state="translated">生成项目不信任下载文件夹。</target>
         <note />
+      </trans-unit>
+      <trans-unit id="BuildCheck_BC0303_MessageFmt">
+        <source>The 'WriteLinesToFile' task in project {0} does not specify the 'Overwrite' parameter. Set it explicitly to 'true' to overwrite the file or 'false' to append to it.</source>
+        <target state="translated">项目 {0} 中的 'WriteLinesToFile' 任务未指定 'Overwrite' 参数。将其显式设置为 'true' 以覆盖文件，或设为 'false' 以追加到该文件。</target>
+        <note>Terms in quotes are not to be translated.</note>
+      </trans-unit>
+      <trans-unit id="BuildCheck_BC0303_Title">
+        <source>The 'Overwrite' parameter should be specified when using the 'WriteLinesToFile' task.</source>
+        <target state="translated">使用 'WriteLinesToFile' 任务时，应指定 'Overwrite' 参数。</target>
+        <note>Terms in quotes are not to be translated.</note>
       </trans-unit>
       <trans-unit id="BuildFinished">
         <source>Build {0} in {1}s</source>
@@ -592,6 +607,21 @@
         <target state="translated">任务“{0}”无法获取其主机对象。{1} 请与任务的作者联系以报告此问题。</target>
         <note>{0} is the task name, {1} is the detailed error message from the HostObjectException. This error occurs when a task that expects a host object (typically from an IDE like Visual Studio) cannot obtain it, often due to COM interop issues, incorrect moniker registration, or platform incompatibility. The user should contact the task author as this is typically a task implementation issue.</note>
       </trans-unit>
+      <trans-unit id="IllFormedItemMetadataCloseParenthesisInCondition">
+        <source>MSB4291: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the closing parenthesis?</source>
+        <target state="new">MSB4291: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the closing parenthesis?</target>
+        <note>{StrBegin="MSB4291: "}{0} is the condition expression; {1} is the error position.</note>
+      </trans-unit>
+      <trans-unit id="IllFormedItemMetadataOpenParenthesisInCondition">
+        <source>MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the opening parenthesis after the '%'? To use a literal '%', put the value in single quotes. If the '%' is followed by '(', escape it as '%25'.</source>
+        <target state="new">MSB4292: Expected an item metadata reference at position {1} in condition "{0}". Did you forget the opening parenthesis after the '%'? To use a literal '%', put the value in single quotes. If the '%' is followed by '(', escape it as '%25'.</target>
+        <note>{StrBegin="MSB4292: "}{0} is the condition expression; {1} is the error position. Do not localize '%', '(', or '%25'.</note>
+      </trans-unit>
+      <trans-unit id="IllFormedItemMetadataSpaceInCondition">
+        <source>MSB4293: Unexpected space in an item metadata reference at position "{1}" of condition "{0}". Did you forget to remove a space?</source>
+        <target state="new">MSB4293: Unexpected space in an item metadata reference at position "{1}" of condition "{0}". Did you forget to remove a space?</target>
+        <note>{StrBegin="MSB4293: "}{0} is the condition expression; {1} is the error position.</note>
+      </trans-unit>
       <trans-unit id="IllFormedPropertySpaceInCondition">
         <source>MSB4259: Unexpected space at position "{1}" of condition "{0}". Did you forget to remove a space?</source>
         <target state="translated">MSB4259: 在条件“{0}”的位置“{1}”处出现意外空格。是否忘记了删除空格?</target>
@@ -614,7 +644,7 @@
       </trans-unit>
       <trans-unit id="InvalidBinaryLoggerEventFilter">
         <source>MSB4234: Invalid binary logger event filter: "{0}". Specify Exclude= once per logger, followed by comma-separated event kind names. Empty, numeric, unknown, auxiliary, and protected lifecycle kinds are not allowed. Exclude ProjectEvaluationStarted and ProjectEvaluationFinished together, or neither.</source>
-        <target state="new">MSB4234: Invalid binary logger event filter: "{0}". Specify Exclude= once per logger, followed by comma-separated event kind names. Empty, numeric, unknown, auxiliary, and protected lifecycle kinds are not allowed. Exclude ProjectEvaluationStarted and ProjectEvaluationFinished together, or neither.</target>
+        <target state="translated">MSB4234: 二进制记录器事件筛选器无效:“{0}”。指定 Exclude= 每个记录器一次，后跟逗号分隔的事件类型名称。不允许使用空、数值、未知、辅助和受保护的生命周期类型。将 ProjectEvaluationStarted 和 ProjectEvaluationFinished 一起排除，或者两者均不排除。</target>
         <note>{StrBegin="MSB4234: "}Do not localize Exclude= or the event kind names.</note>
       </trans-unit>
       <trans-unit id="InvalidVersionFormat">
@@ -720,6 +750,16 @@
         <source>MSB4270: No project cache plugins found in assembly "{0}". Expected one.</source>
         <target state="translated">MSB4270: 在程序集 "{0}" 中未找到项目缓存插件。应有一个插件。</target>
         <note />
+      </trans-unit>
+      <trans-unit id="NodeConnectionFailed">
+        <source>The last attempt to connect to process {0} through "{1}" failed: {2}</source>
+        <target state="new">The last attempt to connect to process {0} through "{1}" failed: {2}</target>
+        <note>{0} is a process ID. {1} is the name of a named pipe or the path of a Unix domain socket. {2} is the error message, which ends with a period.</note>
+      </trans-unit>
+      <trans-unit id="NodeConnectionFailedProcessExited">
+        <source>The last attempt to connect to process {0} through "{1}" failed: {2} The process exited with code {3}.</source>
+        <target state="new">The last attempt to connect to process {0} through "{1}" failed: {2} The process exited with code {3}.</target>
+        <note>{0} is a process ID. {1} is the name of a named pipe or the path of a Unix domain socket. {2} is the error message, which ends with a period. {3} is the exit code of the process.</note>
       </trans-unit>
       <trans-unit id="NodeReused">
         <source>Reusing node {0} (PID: {1}).</source>
@@ -1272,6 +1312,11 @@ Errors: {3}</source>
         <target state="translated">{1} 无法理解日志记录类型 {0}。</target>
         <note />
       </trans-unit>
+      <trans-unit id="UnquotedEscapeSequenceInCondition">
+        <source>MSB4294: An escape sequence at position {1} in condition "{0}" is not allowed outside a quoted string. Enclose the value in single quotes.</source>
+        <target state="new">MSB4294: An escape sequence at position {1} in condition "{0}" is not allowed outside a quoted string. Enclose the value in single quotes.</target>
+        <note>{StrBegin="MSB4294: "}{0} is the condition expression; {1} is the position of the escape sequence.</note>
+      </trans-unit>
       <trans-unit id="UsingInputCaches">
         <source>Using input build results caches: {0}</source>
         <target state="translated">Using 输入生成结果缓存: {0}</target>
@@ -1377,9 +1422,9 @@ Errors: {3}</source>
         <note>{StrBegin="MSB4193: "}</note>
       </trans-unit>
       <trans-unit id="CouldNotConnectToMSBuildExe">
-        <source>MSB4218: Failed to successfully launch or connect to a child MSBuild.exe process. Verify that the MSBuild.exe "{0}" launches successfully, and that it is loading the same microsoft.build.dll that the launching process loaded. If the location seems incorrect, try specifying the correct location in the BuildParameters object, or with the MSBUILD_EXE_PATH environment variable.</source>
-        <target state="translated">MSB4218: 无法成功启动或连接到子 MSBuild.exe 进程。请确认 MSBuild.exe“{0}”成功启动，并且它正在加载启动进程已加载的相同 microsoft.build.dll。如果认为位置不正确，请尝试在 BuildParameters 对象中或使用 MSBUILD_EXE_PATH 环境变量指定正确的位置。</target>
-        <note>{StrBegin="MSB4218: "}</note>
+        <source>MSB4218: Failed to successfully launch or connect to a child MSBuild.exe process. {1} Verify that the MSBuild.exe "{0}" launches successfully, and that it is loading the same microsoft.build.dll that the launching process loaded. If the location seems incorrect, try specifying the correct location in the BuildParameters object, or with the MSBUILD_EXE_PATH environment variable. If the build runs in a sandbox or in another environment that restricts communication between processes, use the -maxCpuCount:1 switch to build in a single process. To log the communication with child processes, set the MSBUILDDEBUGCOMM environment variable to 1.</source>
+        <target state="new">MSB4218: Failed to successfully launch or connect to a child MSBuild.exe process. {1} Verify that the MSBuild.exe "{0}" launches successfully, and that it is loading the same microsoft.build.dll that the launching process loaded. If the location seems incorrect, try specifying the correct location in the BuildParameters object, or with the MSBUILD_EXE_PATH environment variable. If the build runs in a sandbox or in another environment that restricts communication between processes, use the -maxCpuCount:1 switch to build in a single process. To log the communication with child processes, set the MSBUILDDEBUGCOMM environment variable to 1.</target>
+        <note>{StrBegin="MSB4218: "} {0} is the path to MSBuild. {1} is the reason for the last failed connection attempt (see NodeConnectionFailed), or empty. Do not translate "-maxCpuCount:1", "MSBUILDDEBUGCOMM", "MSBUILD_EXE_PATH" or "BuildParameters".</note>
       </trans-unit>
       <trans-unit id="CannotModifyReservedItem">
         <source>MSB4117: The "{0}" item name is reserved, and cannot be used.</source>
@@ -1670,9 +1715,9 @@ Errors: {3}</source>
         <note>{StrBegin="MSB4106: "}</note>
       </trans-unit>
       <trans-unit id="IllFormedItemListOpenParenthesisInCondition">
-        <source>MSB4107: Expected an item list at position {1} in condition "{0}". Did you forget the opening parenthesis after the '@'? To use a literal '@', use '%40' instead.</source>
-        <target state="translated">MSB4107: 条件“{0}”中的位置 {1} 处应为项列表。是否忘记了“@”后面的左括号?若要使用“@”，请改用“%40”。</target>
-        <note>{StrBegin="MSB4107: "}</note>
+        <source>MSB4107: Expected an item list at position {1} in condition "{0}". Did you forget the opening parenthesis after the '@'? To use a literal '@', put the value in single quotes. If the '@' is followed by '(', escape it as '%40'.</source>
+        <target state="needs-review-translation">MSB4107: 条件“{0}”中的位置 {1} 处应为项列表。是否忘记了“@”后面的左括号?若要使用“@”，请改用“%40”。</target>
+        <note>{StrBegin="MSB4107: "}{0} is the condition expression; {1} is the error position. Do not localize '@', '(', or '%40'.</note>
       </trans-unit>
       <trans-unit id="IllFormedItemListQuoteInCondition">
         <source>MSB4108: Expected an item list at position {1} in condition "{0}". Did you forget to close a quote inside the item list expression?</source>
@@ -1685,9 +1730,9 @@ Errors: {3}</source>
         <note>{StrBegin="MSB4109: "}</note>
       </trans-unit>
       <trans-unit id="IllFormedPropertyOpenParenthesisInCondition">
-        <source>MSB4110: Expected a property at position {1} in condition "{0}". Did you forget the opening parenthesis after the '$'? To use a literal '$', use '%24' instead.</source>
-        <target state="translated">MSB4110: 条件“{0}”中的位置 {1} 处应为属性。是否忘记了“$”后面的左括号?若要使用“$”，请改用“%24”。</target>
-        <note>{StrBegin="MSB4110: "}</note>
+        <source>MSB4110: Expected a property at position {1} in condition "{0}". Did you forget the opening parenthesis after the '$'? To use a literal '$', put the value in single quotes. If the '$' is followed by '(', escape it as '%24'.</source>
+        <target state="needs-review-translation">MSB4110: 条件“{0}”中的位置 {1} 处应为属性。是否忘记了“$”后面的左括号?若要使用“$”，请改用“%24”。</target>
+        <note>{StrBegin="MSB4110: "}{0} is the condition expression; {1} is the error position. Do not localize '$', '(', or '%24'.</note>
       </trans-unit>
       <trans-unit id="IllFormedQuotedStringInCondition">
         <source>MSB4101: Expected a closing quote after position {1} in condition "{0}".</source>
@@ -3074,11 +3119,6 @@ Utilization:          {0} Average Utilization: {1:###.0}</source>
         <target state="translated">已启动生成。</target>
         <note />
       </trans-unit>
-      <trans-unit id="FileLocation">
-        <source>{0} ({1},{2})</source>
-        <target state="translated">{0} ({1},{2})</target>
-        <note>A file location to be embedded in a string.</note>
-      </trans-unit>
       <trans-unit id="MSBuild.CannotRebaseOutputItemPath">
         <source>MSB3203: The output path "{0}" cannot be rebased. {1}</source>
         <target state="translated">MSB3203: 无法为输出路径“{0}”重定基本值。{1}</target>
@@ -3232,7 +3272,7 @@ Utilization:          {0} Average Utilization: {1:###.0}</source>
       </trans-unit>
       <trans-unit id="InvalidBinaryLoggerParameters">
         <source>MSB4234: Invalid binary logger parameter(s): "{0}". Expected: ProjectImports={{None,Embed,ZipFile}}, OmitInitialInfo, Exclude=kind[,kind...], and/or [LogFile=]filePath.binlog (the log file name or path, must have the ".binlog" extension).</source>
-        <target state="needs-review-translation">MSB4234: 无效的二进制记录器参数: “{0}”。 预期应为: ProjectImports={{None,Embed,ZipFile}} 和/或 [LogFile=]filePath.binlog (日志文件名称或路径必须包含“.binlog” 扩展名)。</target>
+        <target state="translated">MSB4234: 无效的二进制记录器参数:“{0}”。应为: ProjectImports={{None,Embed,ZipFile}}，OmitInitialInfo，Exclude=kind[,kind...] 和/或 [LogFile=]filePath.binlog (日志文件名或路径，必须包含 ".binlog" 扩展)。</target>
         <note />
       </trans-unit>
       <trans-unit id="IncludeRemoveOrUpdate">
@@ -3491,14 +3531,6 @@ Utilization:          {0} Average Utilization: {1:###.0}</source>
         <source>MSB5015: The properties could not be read from the WebsiteProperties section of the "{0}" project.</source>
         <target state="translated">MSB5015: 未能从“{0}”项目的 WebsiteProperties 节中读取属性。</target>
         <note>{StrBegin="MSB5015: "}UE: The solution filename is provided separately to loggers.</note>
-      </trans-unit>
-      <trans-unit id="SubCategoryForSolutionParsingErrors">
-        <source>Solution file</source>
-        <target state="translated">解决方案文件</target>
-        <note>UE: this fragment is used to describe errors found while parsing solution files. For example, if a normal error is
-      displayed like this: "MSBUILD : error MSB0000: This is an error.", then an error from solution parsing would look like this:
-      "MSBUILD : Solution file error MSB0000: This is an error."
-      LOCALIZATION: This fragment needs to be localized.</note>
       </trans-unit>
       <trans-unit id="UnrecognizedSolutionComment">
         <source>Unrecognized solution version "{0}", attempting to continue.</source>

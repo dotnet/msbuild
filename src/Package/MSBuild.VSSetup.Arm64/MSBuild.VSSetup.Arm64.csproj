@@ -6,7 +6,8 @@
     <TargetVsixContainerName>Microsoft.Build.Arm64.vsix</TargetVsixContainerName>
     <VisualStudioInsertionComponent>Microsoft.Build.Arm64</VisualStudioInsertionComponent>
 
-    <ExcludeFromBuild Condition="'$(MSBuildRuntimeType)' != 'Full'">true</ExcludeFromBuild>
+    <!-- Visual Studio setup outputs are only built on Windows outside .NET product builds. -->
+    <ExcludeFromBuild Condition="!$([MSBuild]::IsOSPlatform('Windows')) or '$(DotNetBuild)' == 'true'">true</ExcludeFromBuild>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,9 +18,7 @@
     <SwrProperty Include="ThirdPartyNotice=$(ThirdPartyNotice)" />
     <SwrProperty Include="SourceDir=$(RepoRoot)\src\" />
 
-    <!-- Only add the swr file when building on full framework msbuild, otherwise,
-    this triggers a build of the swixproj, which is not supported in core msbuild. -->
-    <SwrFile Include="files.arm64.swr" Condition=" '$(MSBuildRuntimeType)' == 'Full' " />
+    <SwrFile Include="files.arm64.swr" />
   </ItemGroup>
 
   <Import Project="..\GetBinPaths.Arm64.targets" Condition="'$(ExcludeFromBuild)' != 'true'" />
