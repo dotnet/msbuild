@@ -372,17 +372,26 @@ namespace Microsoft.Build.Tasks
             {
                 // DeleteNoThrow swallows its failures. If the delete above did not actually remove
                 // the destination, File.Copy(..., overwrite: true) could write through a surviving
-                // link and silently corrupt its target. On Unix, conservatively refuse any surviving
-                // destination because we cannot establish its hard-link count.
-                // Refuse instead, and let DoCopyWithRetries surface it like any other locked destination.
+                // link and silently corrupt its target. Refuse instead.
                 if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15) &&
                     destinationDeleteAttempted &&
                     DestinationCannotBeSafelyOverwritten(destinationFileState.Path))
                 {
                     destinationFileState.Reset();
-                    throw new IOException(ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
-                        "Copy.DestinationNotDeleted",
-                        destinationFileState.Path.OriginalValue));
+
+                    if (NativeMethodsShared.IsWindows)
+                    {
+                        // A failed delete on Windows is usually a sharing violation, which can clear up, so
+                        // let DoCopyWithRetries surface it like any other locked destination.
+                        throw new IOException(ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                            "Copy.DestinationNotDeleted",
+                            destinationFileState.Path.OriginalValue));
+                    }
+
+                    // On Unix, unlink fails for permission reasons that do not change between attempts, so retrying
+                    // would only stall the build.
+                    Log.LogErrorWithCodeFromResources("Copy.DestinationNotDeleted", destinationFileState.Path.OriginalValue);
+                    return false;
                 }
 
                 // Do not log a fake command line as well, as it's superfluous, and also potentially expensive
@@ -407,13 +416,15 @@ namespace Microsoft.Build.Tasks
         }
 
         /// <summary>
-        /// Returns true when <paramref name="path"/> survived the attempt to delete it and cannot
-        /// be established to be safe to overwrite in place. On Windows, checks for symbolic links,
-        /// reparse points and multiple hard links. On Unix, conservatively refuses any surviving file.
+        /// Returns true when <paramref name="path"/> survived the attempt to delete it and is a link
+        /// that must not be overwritten in place. On Windows, checks for symbolic links, reparse points
+        /// and multiple hard links. On Unix, checks for symbolic links only.
         /// </summary>
         /// <remarks>
         /// Checks existence after every attempted delete. Attribute and hard-link checks are only
-        /// reached when the destination still exists.
+        /// reached when the destination still exists. The BCL does not expose the hard-link count on
+        /// Unix, and a plain file in a directory that is not writable can legitimately be overwritten
+        /// in place, so such a file is not refused.
         /// </remarks>
         private static bool DestinationCannotBeSafelyOverwritten(AbsolutePath path)
         {
@@ -433,7 +444,7 @@ namespace Microsoft.Build.Tasks
             }
             catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
             {
-                // Could not read the attributes; fall through to the hard link check.
+                // Could not read the attributes; on Windows the hard link check below still applies.
             }
 
 #if FEATURE_WINDOWSINTEROP
@@ -443,11 +454,7 @@ namespace Microsoft.Build.Tasks
             }
 #endif
 
-            // On Unix the BCL does not expose the hard-link count. For example, a non-writable
-            // containing directory can prevent unlink() while still permitting an in-place copy
-            // into a writable file. Conservatively refuse any surviving destination rather than
-            // risk changing the contents of other names sharing it.
-            return true;
+            return false;
         }
 
 #if FEATURE_WINDOWSINTEROP

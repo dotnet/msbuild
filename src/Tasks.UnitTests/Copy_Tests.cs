@@ -1422,13 +1422,12 @@ namespace Microsoft.Build.UnitTests
 
 #if !NETFRAMEWORK
         /// <summary>
-        /// A non-writable parent directory prevents deletion but still allows in-place writes
-        /// to writable files. On Unix, reject a surviving destination even if it is a regular file,
-        /// because determining its hard-link count is not supported.
+        /// A non-writable parent directory prevents deleting a destination symlink, but File.Copy would
+        /// still write through it into the link target. Unix fails immediately instead of retrying,
+        /// because the permission problem does not clear up between attempts.
         /// </summary>
-        [UnixOnlyTheory]
-        [MemberData(nameof(GetHardLinksSymLinks))]
-        public void DoNotWriteThroughDestinationWhenParentDirectoryIsNotWritable(bool useHardLink, bool useSymbolicLink)
+        [UnixOnlyFact]
+        public void DoNotWriteThroughSymbolicLinkWhenParentDirectoryIsNotWritable()
         {
             if (!Tasks.UnitTests.Unzip_Tests.NotRunningAsRoot())
             {
@@ -1459,40 +1458,38 @@ namespace Microsoft.Build.UnitTests
                 TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
                 BuildEngine = engine,
                 RetryDelayMilliseconds = 1,
-                Retries = 0,
+                Retries = 3,
                 SourceFiles = [new TaskItem(source)],
                 DestinationFiles = [new TaskItem(destination)],
             };
 
-            CreateDestination(destination, linkedFile);
-            CreateDestination(probeDestination, probeLinkedFile);
+            string linkError = string.Empty;
+            NativeMethodsShared.MakeSymbolicLink(destination, linkedFile, ref linkError).ShouldBeTrue(linkError);
+            NativeMethodsShared.MakeSymbolicLink(probeDestination, probeLinkedFile, ref linkError).ShouldBeTrue(linkError);
 
-#pragma warning disable CA1416 // UnixFileMode APIs are guarded by [UnixOnlyTheory].
+#pragma warning disable CA1416 // UnixFileMode APIs are guarded by [UnixOnlyFact].
             UnixFileMode originalMode = File.GetUnixFileMode(destinationFolder);
             try
             {
                 File.SetUnixFileMode(destinationFolder, originalMode & ~(UnixFileMode.UserWrite | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
 
                 // Verify that the permissions prevent deletion while still allowing the
-                // in-place copy that would corrupt a linked file without the guard.
+                // write-through copy that would corrupt the link target without the guard.
                 Should.Throw<UnauthorizedAccessException>(() => File.Delete(destination));
-                // Linux allows in-place overwrite here. macOS may instead reject its clonefile
+                // Linux writes through the link. macOS may instead reject its clonefile
                 // optimization before falling back to a copy, so do not require it to succeed there.
                 if (NativeMethodsShared.IsLinux)
                 {
                     File.Copy(source, probeDestination, overwrite: true);
-                    File.ReadAllText(probeDestination).ShouldBe(SourceContents);
-                    if (useHardLink || useSymbolicLink)
-                    {
-                        File.ReadAllText(probeLinkedFile).ShouldBe(SourceContents);
-                    }
+                    File.ReadAllText(probeLinkedFile).ShouldBe(SourceContents);
                 }
 
                 task.Execute().ShouldBeFalse();
-                engine.AssertLogContains("MSB3021");
+                engine.AssertLogContains("MSB3897");
                 engine.AssertLogContains(ResourceUtilities.FormatResourceStringStripCodeAndKeyword("Copy.DestinationNotDeleted", destination));
+                engine.Warnings.ShouldBe(0, "A permission failure is not transient, so Copy must not retry.");
                 task.CopiedFiles.ShouldBeEmpty();
-                File.ReadAllText(destination).ShouldBe(LinkedContents);
+                (File.GetAttributes(destination) & FileAttributes.ReparsePoint).ShouldBe(FileAttributes.ReparsePoint);
                 File.ReadAllText(linkedFile).ShouldBe(LinkedContents);
             }
             finally
@@ -1500,23 +1497,68 @@ namespace Microsoft.Build.UnitTests
                 File.SetUnixFileMode(destinationFolder, originalMode);
             }
 #pragma warning restore CA1416
+        }
 
-            void CreateDestination(string path, string target)
+        /// <summary>
+        /// The BCL cannot report a hard-link count on Unix, so a plain file that cannot be deleted
+        /// is still overwritten in place, as it was before the guard was added.
+        /// </summary>
+        [UnixOnlyFact]
+        public void OverwriteRegularFileInPlaceWhenParentDirectoryIsNotWritable()
+        {
+            if (!Tasks.UnitTests.Unzip_Tests.NotRunningAsRoot())
             {
-                string linkError = string.Empty;
-                if (useHardLink)
-                {
-                    Tasks.NativeMethods.MakeHardLink(path, target, ref linkError, task.Log).ShouldBeTrue(linkError);
-                }
-                else if (useSymbolicLink)
-                {
-                    NativeMethodsShared.MakeSymbolicLink(path, target, ref linkError).ShouldBeTrue(linkError);
-                }
-                else
-                {
-                    File.WriteAllText(path, LinkedContents);
-                }
+                Assert.Skip("root can delete files in non-writable directories.");
             }
+
+            if (!NativeMethodsShared.IsLinux)
+            {
+                Assert.Skip("macOS may reject overwriting a file in a non-writable directory.");
+            }
+
+            using TestEnvironment env = TestEnvironment.Create(_testOutputHelper);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            string destinationFolder = Path.Combine(folder.Path, "destination");
+            Directory.CreateDirectory(destinationFolder);
+            string destination = Path.Combine(destinationFolder, "destination.dll");
+            string source = Path.Combine(folder.Path, "source.dll");
+
+            const string DestinationContents = "This is the stale destination file.";
+            const string SourceContents = "This is a completely different file.";
+            File.WriteAllText(destination, DestinationContents);
+            File.WriteAllText(source, SourceContents);
+
+            var engine = new MockEngine(_testOutputHelper);
+            var task = new Copy
+            {
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                BuildEngine = engine,
+                RetryDelayMilliseconds = 1,
+                Retries = 0,
+                SourceFiles = [new TaskItem(source)],
+                DestinationFiles = [new TaskItem(destination)],
+            };
+
+#pragma warning disable CA1416 // UnixFileMode APIs are guarded by [UnixOnlyFact].
+            UnixFileMode originalMode = File.GetUnixFileMode(destinationFolder);
+            try
+            {
+                File.SetUnixFileMode(destinationFolder, originalMode & ~(UnixFileMode.UserWrite | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
+
+                Should.Throw<UnauthorizedAccessException>(() => File.Delete(destination));
+
+                task.Execute().ShouldBeTrue();
+                engine.Errors.ShouldBe(0);
+                task.CopiedFiles.Length.ShouldBe(1);
+                File.ReadAllText(destination).ShouldBe(SourceContents);
+            }
+            finally
+            {
+                File.SetUnixFileMode(destinationFolder, originalMode);
+            }
+#pragma warning restore CA1416
         }
 #endif
 
