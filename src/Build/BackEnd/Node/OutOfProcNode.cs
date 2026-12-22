@@ -402,17 +402,16 @@ namespace Microsoft.Build.Execution
         /// </summary>
         private void OnRequestComplete(BuildRequest request, BuildResult result)
         {
+#if FEATURE_REPORTFILEACCESSES
+            if (_buildParameters.ReportFileAccesses)
+            {
+                FileAccessManager.WriteRequestMarker(FileAccessManager.RequestMarker.Complete, result.GlobalRequestId);
+            }
+#endif
             if (_nodeEndpoint.LinkStatus == LinkStatus.Active)
             {
                 _nodeEndpoint.SendData(result);
             }
-
-#if FEATURE_REPORTFILEACCESSES
-            if (_buildParameters.ReportFileAccesses)
-            {
-                FileAccessManager.NotifyFileAccessCompletion(result.GlobalRequestId);
-            }
-#endif
         }
 
         /// <summary>

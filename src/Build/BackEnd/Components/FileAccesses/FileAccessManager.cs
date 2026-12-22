@@ -4,6 +4,8 @@
 #if FEATURE_REPORTFILEACCESSES
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.Versioning;
 using System.Threading;
 using Microsoft.Build.BackEnd;
@@ -18,11 +20,9 @@ namespace Microsoft.Build.FileAccesses
     {
         private record Handlers(Action<BuildRequest, FileAccessData> FileAccessHander, Action<BuildRequest, ProcessData> ProcessHandler);
 
-        // In order to synchronize between the node communication and the file access reporting, a special file access
-        // is used to mark when the file accesses should be considered complete. Only after both this special file access is seen
-        // and the build result is reported can plugins be notified about project completion.
+        // Request boundaries travel on the same pipe as the accesses they delimit.
         // NOTE! This is currently Windows-specific and will need to change once this feature is opened up to more scenarios.
-        private static readonly string FileAccessCompletionPrefix = $@"{BuildParameters.StartupDirectory[0]}:\{{MSBuildFileAccessCompletion}}\";
+        private const string RequestMarkerDirectory = @"\{MSBuildFileAccessRequest}\";
 
         private IScheduler? _scheduler;
         private IConfigCache? _configCache;
@@ -33,6 +33,7 @@ namespace Microsoft.Build.FileAccesses
 
         // Keyed on global request id
         private readonly ConcurrentDictionary<int, ManualResetEventSlim> _fileAccessCompletionWaitHandles = new();
+        private readonly ConcurrentDictionary<int, NodeReportStream> _nodeReportStreams = new();
 
         public static IBuildComponent CreateComponent(BuildComponentType type)
         {
@@ -53,46 +54,42 @@ namespace Microsoft.Build.FileAccesses
             _configCache = null;
             _tempDirectory = null;
             _fileAccessCompletionWaitHandles.Clear();
+            _nodeReportStreams.Clear();
         }
 
-        public void ReportFileAccess(FileAccessData fileAccessData, int nodeId)
+        internal NodeReportStream CreateNodeReportStream(int nodeId)
         {
-            string fileAccessPath = fileAccessData.Path;
+            NodeReportStream stream = new(this);
+            _nodeReportStreams[nodeId] = stream;
+            return stream;
+        }
 
-            // Intercept and avoid forwarding the file access completion
-            if (fileAccessPath.StartsWith(FileAccessCompletionPrefix, StringComparison.Ordinal))
-            {
-                // Parse out the global request id. Note, this must match what NotifyFileAccessCompletion does.
-                int globalRequestId = int.Parse(fileAccessPath.Substring(FileAccessCompletionPrefix.Length));
+        internal void RegisterRequest(int nodeId, BuildRequest request) =>
+            _nodeReportStreams[nodeId].RegisterRequest(request);
 
-                ManualResetEventSlim handle = _fileAccessCompletionWaitHandles.GetOrAdd(globalRequestId, static _ => new ManualResetEventSlim());
-                handle.Set();
-            }
-            else if (_tempDirectory != null && fileAccessPath.StartsWith(_tempDirectory, FileUtilities.PathComparison))
+        // Reports forwarded over the node's packet channel retain their existing attribution path.
+        public void ReportFileAccess(FileAccessData fileAccessData, int nodeId) =>
+            ReportFileAccess(fileAccessData, GetBuildRequest(nodeId));
+
+        private void ReportFileAccess(FileAccessData fileAccessData, BuildRequest? buildRequest)
+        {
+            // MSBuild's own temporary files are not project inputs. This is not the system temp directory.
+            if (buildRequest is not null && (_tempDirectory is null || !fileAccessData.Path.StartsWith(_tempDirectory, FileUtilities.PathComparison)))
             {
-                // Ignore MSBuild's temp directory as these are related to internal MSBuild functionality and not always directly related to the execution of the project itself,
-                // so should not be exposed to handlers. Note that this is not %TEMP% but instead a subdir under %TEMP% which is only expected to be used by MSBuild.
-                return;
-            }
-            else
-            {
-                // Forward the file access to handlers.
-                BuildRequest? buildRequest = GetBuildRequest(nodeId);
-                if (buildRequest != null)
+                Handlers[] localHandlers = _handlers;
+                foreach (Handlers handlers in localHandlers)
                 {
-                    Handlers[] localHandlers = _handlers;
-                    foreach (Handlers handlers in localHandlers)
-                    {
-                        handlers.FileAccessHander.Invoke(buildRequest, fileAccessData);
-                    }
+                    handlers.FileAccessHander.Invoke(buildRequest, fileAccessData);
                 }
             }
         }
 
-        public void ReportProcess(ProcessData processData, int nodeId)
+        public void ReportProcess(ProcessData processData, int nodeId) =>
+            ReportProcess(processData, GetBuildRequest(nodeId));
+
+        private void ReportProcess(ProcessData processData, BuildRequest? buildRequest)
         {
-            BuildRequest? buildRequest = GetBuildRequest(nodeId);
-            if (buildRequest != null)
+            if (buildRequest is not null)
             {
                 Handlers[] localHandlers = _handlers;
                 foreach (Handlers handlers in localHandlers)
@@ -137,15 +134,14 @@ namespace Microsoft.Build.FileAccesses
             }
         }
 
-        // The [SupportedOSPlatform] attribute is a safeguard to ensure that the comment on FileAccessCompletionPrefix regarding being Windows-only gets addressed.
+        // The [SupportedOSPlatform] attribute is a safeguard to ensure that the comment on RequestMarkerDirectory regarding being Windows-only gets addressed.
         // [SupportedOSPlatform] doesn't apply to fields, so using it here as a reasonable proxy.
         [SupportedOSPlatform("windows")]
-        public static void NotifyFileAccessCompletion(int globalRequestId)
-        {
-            // Make a dummy file access to use as a notification that the file accesses should be completed for a project.
-            string filePath = FileAccessCompletionPrefix + globalRequestId.ToString();
-            _ = FileSystems.Default.FileExists(filePath);
-        }
+        internal static void WriteRequestMarker(RequestMarker marker, int globalRequestId) =>
+            _ = FileSystems.Default.FileExists(GetRequestMarkerPath(marker, globalRequestId));
+
+        internal static string GetRequestMarkerPath(RequestMarker marker, int globalRequestId) =>
+            $"{BuildParameters.StartupDirectory[0]}:{RequestMarkerDirectory}{(char)marker}{globalRequestId.ToString(CultureInfo.InvariantCulture)}";
 
         public void WaitForFileAccessReportCompletion(int globalRequestId, CancellationToken cancellationToken)
         {
@@ -165,6 +161,77 @@ namespace Microsoft.Build.FileAccesses
 
             // Note: If the node isn't executing anything it may be accessing binaries required to run, eg. the MSBuild binaries
             return _scheduler!.GetExecutingRequestByNode(nodeId);
+        }
+
+        internal enum RequestMarker
+        {
+            Activate = 'A',
+            Block = 'B',
+            Complete = 'C',
+        }
+
+        internal sealed class NodeReportStream(FileAccessManager manager)
+        {
+            // The main node registers requests in packet send order. Only the sandbox pipe reader consumes them
+            // and updates the active/suspended requests, so it never observes changes ahead of queued reports.
+            private readonly ConcurrentQueue<BuildRequest> _pendingRequests = new();
+            private readonly Dictionary<int, BuildRequest> _startedRequests = new();
+            private BuildRequest? _activeRequest;
+
+            internal void RegisterRequest(BuildRequest request) => _pendingRequests.Enqueue(request);
+
+            internal void ReportFileAccess(FileAccessData fileAccessData)
+            {
+                string path = fileAccessData.Path;
+                if (path.Length <= 3 || path[3] != '{' || path[1] != ':' ||
+                    !path.AsSpan(2).StartsWith(RequestMarkerDirectory.AsSpan(), StringComparison.OrdinalIgnoreCase))
+                {
+                    manager.ReportFileAccess(fileAccessData, _activeRequest);
+                    return;
+                }
+
+                int markerIndex = 2 + RequestMarkerDirectory.Length;
+                if (path.Length <= markerIndex + 1 ||
+                    !int.TryParse(path.Substring(markerIndex + 1), NumberStyles.None, CultureInfo.InvariantCulture, out int requestId))
+                {
+                    return;
+                }
+
+                RequestMarker marker = (RequestMarker)path[markerIndex];
+                switch (marker)
+                {
+                    case RequestMarker.Activate:
+                        if (_startedRequests.TryGetValue(requestId, out BuildRequest? startedRequest))
+                        {
+                            _activeRequest = startedRequest;
+                        }
+                        else if (_pendingRequests.TryPeek(out BuildRequest? pendingRequest) && pendingRequest.GlobalRequestId == requestId)
+                        {
+                            _pendingRequests.TryDequeue(out _);
+                            _startedRequests.Add(requestId, pendingRequest);
+                            _activeRequest = pendingRequest;
+                        }
+
+                        break;
+
+                    case RequestMarker.Block:
+                    case RequestMarker.Complete:
+                        if (_activeRequest?.GlobalRequestId == requestId)
+                        {
+                            _activeRequest = null;
+                        }
+
+                        if (marker == RequestMarker.Complete)
+                        {
+                            _startedRequests.Remove(requestId);
+                            manager._fileAccessCompletionWaitHandles.GetOrAdd(requestId, static _ => new ManualResetEventSlim()).Set();
+                        }
+
+                        break;
+                }
+            }
+
+            internal void ReportProcess(ProcessData processData) => manager.ReportProcess(processData, _activeRequest);
         }
 
         internal readonly struct HandlerRegistration : IDisposable

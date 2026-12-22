@@ -16,6 +16,9 @@ using Microsoft.Build.Framework.Utilities;
 using Microsoft.Build.Shared.Debugging;
 using Microsoft.Build.TelemetryInfra;
 using Microsoft.NET.StringTools;
+#if FEATURE_REPORTFILEACCESSES
+using Microsoft.Build.FileAccesses;
+#endif
 #if FEATURE_WINDOWSINTEROP
 using Microsoft.Build.Shared;
 using Windows.Win32.System.SystemInformation;
@@ -692,6 +695,13 @@ namespace Microsoft.Build.BackEnd
         /// <param name="newState">The event's new state.</param>
         private void BuildRequestEntry_StateChanged(BuildRequestEntry entry, BuildRequestEntryState newState)
         {
+#if FEATURE_REPORTFILEACCESSES
+            if (newState == BuildRequestEntryState.Waiting &&
+                _componentHost.BuildParameters is { IsOutOfProc: true, ReportFileAccesses: true })
+            {
+                FileAccessManager.WriteRequestMarker(FileAccessManager.RequestMarker.Block, entry.Request.GlobalRequestId);
+            }
+#endif
             QueueAction(() => { EvaluateRequestStates(); }, isLastTask: false);
         }
 
@@ -976,6 +986,12 @@ namespace Microsoft.Build.BackEnd
         {
             Assumed.NotNull(_componentHost, "No host object set");
 
+#if FEATURE_REPORTFILEACCESSES
+            if (_componentHost.BuildParameters is { IsOutOfProc: true, ReportFileAccesses: true })
+            {
+                FileAccessManager.WriteRequestMarker(FileAccessManager.RequestMarker.Activate, entry.Request.GlobalRequestId);
+            }
+#endif
             entry.RequestConfiguration.RetrieveFromCache();
 
             // First, determine if we have a loaded project for this entry

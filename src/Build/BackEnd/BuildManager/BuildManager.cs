@@ -3265,6 +3265,13 @@ namespace Microsoft.Build.Execution
                             }
                         }
 
+#if FEATURE_REPORTFILEACCESSES
+                        if (_buildParameters!.ReportFileAccesses && response.BuildRequest.NodeRequestId != BackEnd.BuildRequest.ResultsTransferNodeRequestId)
+                        {
+                            _componentFactories.GetComponent<FileAccessManager>(BuildComponentType.FileAccessManager)
+                                .RegisterRequest(response.NodeId, response.BuildRequest);
+                        }
+#endif
                         _nodeManager!.SendData(response.NodeId, response.BuildRequest);
                         break;
 
