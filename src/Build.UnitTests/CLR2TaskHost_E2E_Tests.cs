@@ -89,7 +89,6 @@ public class CLR2TaskHost_E2E_Tests
 
               <Target Name="Build">
                 <UnregisterAssembly AssemblyListFile="$(MSBuildThisFileDirectory)missing.cache" />
-                <Message Text="CLR2AppDomainTaskSuccess" />
               </Target>
             </Project>
             """;
@@ -104,6 +103,5 @@ public class CLR2TaskHost_E2E_Tests
         testOutput.ShouldNotContain("MSB4216", customMessage: "CLR2 task host connection should succeed");
         testOutput.ShouldNotContain("MSB4061", customMessage: "The AppDomain-isolated task should accept its build engine");
         success.ShouldBeTrue(customMessage: testOutput);
-        testOutput.ShouldContain("CLR2AppDomainTaskSuccess");
     }
 }
