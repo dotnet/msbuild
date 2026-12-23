@@ -95,6 +95,10 @@ It computes `git merge-base origin/main origin/vs{{THIS_RELEASE_VERSION}}`, find
 
 Publish with the [`msbuild-nuget-release`](https://dev.azure.com/dnceng/internal/_build?definitionId=1700) pipeline in dnceng/internal; it replaces emailing the .NET Release Team. Pass `msbuildBuildId` (a pipeline 9434 build id) and run `validateOnly: true` first. The source build must publish a `ReleasePackages` artifact ([#15407](https://github.com/dotnet/msbuild/pull/15407), backported per branch). If the SDK/VS-shipped commit predates that, publish a later same-`VersionPrefix` build whose diff is infra-only, and tag that build's commit.
 
+## Servicing Backports
+
+A product backport to a `vs*` branch, including one created by `/backport to vsX.Y`, must bump the patch `VersionPrefix` in the same PR; infra-only PRs on `vs18.10`+ don't need a bump. See [Servicing version bumps](../../../documentation/release.md#servicing-version-bumps).
+
 ## DARC Batching
 
 DARC write commands push to the [maestro-configuration](https://dev.azure.com/dnceng/internal/_git/maestro-configuration) repo. Batch related changes into **one PR**:

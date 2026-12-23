@@ -23,6 +23,19 @@ Update this list when cutting or retiring a branch.
 
 Check Stable promotions and the published [LTSC baseline](https://learn.microsoft.com/visualstudio/releases/2026/servicing-vs) at each audit; confirm planned SDK deadlines at GA.
 
+## Servicing version bumps
+
+On a `vs*` release branch, decide whether a PR must increment the patch component of `VersionPrefix` in [`eng/Versions.props`](../eng/Versions.props) (`X.Y.Z` → `X.Y.(Z+1)`) by what it changes:
+
+| PR changes | `vs18.10` and newer | Older than `vs18.10` |
+|---|---|---|
+| **Product** — anything that changes what ships: `src/` product code, shipped `.props`/`.targets`, or package dependency versions (for example, runtime CVE bumps) | **Bump** | **Bump** |
+| **Infra only** — Arcade/dependency updates that change only build tooling, `global.json`, pipeline YAML, tests, or documentation | No bump | **Bump** |
+
+- Include the bump in the same PR as the change.
+- Backports created by `/backport to vsX.Y` don't include the bump; add it to the generated PR before merging.
+- `main` never takes a patch bump; it only moves to the next `X.Y.0` in release Phase 3.
+
 ## How MSBuild releases flow into VS
 
 MSBuild is a **component** inserted into Visual Studio. VS ships monthly; MSBuild must branch and prepare its bits **before** VS is ready to take them.
