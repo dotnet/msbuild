@@ -233,7 +233,7 @@ namespace Microsoft.Build.BackEnd.Logging
         /// <summary>
         /// A list of build submission IDs that have logged errors through buildcheck.  If an error is logged outside of a submission, the submission ID is <see cref="BuildEventContext.InvalidSubmissionId"/>.
         /// </summary>
-        private readonly ISet<int> _buildSubmissionIdsThatHaveLoggedBuildcheckErrors = new HashSet<int>();
+        private readonly ConcurrentDictionary<int, byte> _buildSubmissionIdsThatHaveLoggedBuildcheckErrors = new();
 
         /// <summary>
         /// Tracker for build error telemetry.
@@ -681,7 +681,7 @@ namespace Microsoft.Build.BackEnd.Logging
         /// <returns><code>true</code> if the build submission logged an errors, otherwise <code>false</code>.</returns>
         public bool HasBuildSubmissionLoggedErrors(int submissionId)
         {
-            if (_buildSubmissionIdsThatHaveLoggedBuildcheckErrors.Contains(submissionId))
+            if (_buildSubmissionIdsThatHaveLoggedBuildcheckErrors.ContainsKey(submissionId))
             {
                 return true;
             }
@@ -1389,6 +1389,21 @@ namespace Microsoft.Build.BackEnd.Logging
             }
 
             Assumed.NotNull(buildEvent, "buildEvent is null");
+
+            // BuildCheck can emit an error from a logger callback, queueing it behind ProjectFinished.
+            // Record it before enqueueing so submission completion cannot miss it while delivery is pending.
+            BuildCheckResultError buildCheckError = buildEvent switch
+            {
+                BuildCheckResultError error => error,
+                KeyValuePair<int, BuildEventArgs> { Value: BuildCheckResultError error } => error,
+                _ => null,
+            };
+            if (buildCheckError is not null)
+            {
+                int submissionId = buildCheckError.BuildEventContext?.SubmissionId ?? BuildEventContext.InvalidSubmissionId;
+                _buildSubmissionIdsThatHaveLoggedBuildcheckErrors.TryAdd(submissionId, 0);
+            }
+
             if (_logMode == LoggerMode.Asynchronous)
             {
                 // Capture local references to prevent race with CleanLoggingEventProcessing
@@ -1907,15 +1922,10 @@ namespace Microsoft.Build.BackEnd.Logging
 
             if (buildEventArgs is BuildErrorEventArgs errorEvent)
             {
-                int submissionId = errorEvent.BuildEventContext?.SubmissionId ?? BuildEventContext.InvalidSubmissionId;
-
-                if (buildEventArgs is BuildCheckResultError)
-                {
-                    _buildSubmissionIdsThatHaveLoggedBuildcheckErrors.Add(submissionId);
-                }
-                else
+                if (errorEvent is not BuildCheckResultError)
                 {
                     // Keep track of build submissions that have logged errors.  If there is no build context, add BuildEventContext.InvalidSubmissionId.
+                    int submissionId = errorEvent.BuildEventContext?.SubmissionId ?? BuildEventContext.InvalidSubmissionId;
                     _buildSubmissionIdsThatHaveLoggedErrors.Add(submissionId);
                 }
 

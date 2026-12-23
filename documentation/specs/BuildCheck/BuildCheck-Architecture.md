@@ -118,6 +118,7 @@ Planned model:
 * At that point of time checks are prepared for receiving data and performing their work. MSBuild will start calling `BuildCheckManager` callbacks (mostly pumping `BuildEventArgs`), passed data will be translated into BuildCheck OM and passed to checks.
 * Checks may decide to report results of their findings (via `BuildCheckDataContext.ReportResult`), the infrastructure will then perform post-processing (filter out reports for `Rule`s that are disabled, set the severity based on configuration) and send the result via the standard MSBuild logging infrastructure.
 * Checks result might hence be reported after project's final `ProjectFinishedEventArgs`
+* The logging service records BuildCheck errors when it receives them, before queueing them for delivery. A central check can emit an error while the logging thread processes an evaluation event, placing the error behind an already-queued `ProjectFinishedEventArgs`. Recording the error only when it is dequeued would allow submission completion to return success before noticing the error. Error accounting is thread-safe; delivery to loggers remains asynchronous and non-reentrant.
 * Final status of the build should not be reported (and `BuildFinishedEventArgs` logged) until all checks are done processing and their results are accounted for.
 
 # Configuration
