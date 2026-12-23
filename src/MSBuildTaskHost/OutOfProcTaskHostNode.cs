@@ -18,7 +18,7 @@ namespace Microsoft.Build.TaskHost;
 /// <summary>
 /// This class represents an implementation of INode for out-of-proc node for hosting tasks.
 /// </summary>
-internal class OutOfProcTaskHostNode : INodePacketFactory, INodePacketHandler, IBuildEngine2
+internal class OutOfProcTaskHostNode : MarshalByRefObject, INodePacketFactory, INodePacketHandler, IBuildEngine2
 {
     /// <summary>
     /// Keeps a record of all environment variables that, on startup of the task host, have a different
