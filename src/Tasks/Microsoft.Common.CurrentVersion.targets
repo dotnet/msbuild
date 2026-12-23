@@ -3880,6 +3880,89 @@ Copyright (C) Microsoft Corporation. All rights reserved.
     ============================================================
     -->
   <Target Name="_GenerateCompileDependencyCache" Condition="'$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' == 'true'" DependsOnTargets="ResolveAssemblyReferences;_GenerateCompileInputs">
+      <!-- Compiler option values can be case-sensitive even when file paths are not. -->
+      <ItemGroup>
+        <_CoreCompileOption Include="Optimize=$(Optimize)" />
+        <_CoreCompileOption Include="CheckForOverflowUnderflow=$(CheckForOverflowUnderflow)" />
+        <_CoreCompileOption Include="RemoveIntegerChecks=$(RemoveIntegerChecks)" />
+        <_CoreCompileOption Include="DebugType=$(DebugType)" />
+        <_CoreCompileOption Include="DebugSymbols=$(DebugSymbols)" />
+        <_CoreCompileOption Include="ChecksumAlgorithm=$(ChecksumAlgorithm)" />
+        <_CoreCompileOption Include="EmbedAllSources=$(EmbedAllSources)" />
+        <_CoreCompileOption Include="AllowUnsafeBlocks=$(AllowUnsafeBlocks)" />
+        <_CoreCompileOption Include="Nullable=$(Nullable)" />
+        <_CoreCompileOption Include="Features=$(Features)" />
+        <_CoreCompileOption Include="InterceptorsNamespaces=$(InterceptorsNamespaces)" />
+        <_CoreCompileOption Include="InterceptorsPreviewNamespaces=$(InterceptorsPreviewNamespaces)" />
+        <_CoreCompileOption Include="FinalDefineConstants=$(FinalDefineConstants)" />
+        <_CoreCompileOption Include="OptionCompare=$(OptionCompare)" />
+        <_CoreCompileOption Include="OptionExplicit=$(OptionExplicit)" />
+        <_CoreCompileOption Include="OptionInfer=$(OptionInfer)" />
+        <_CoreCompileOption Include="OptionStrict=$(OptionStrict)" />
+        <_CoreCompileOption Include="OptionStrictType=$(OptionStrictType)" />
+        <_CoreCompileOption Include="RootNamespace=$(RootNamespace)" />
+        <_CoreCompileOption Include="BaseAddress=$(BaseAddress)" />
+        <_CoreCompileOption Include="CodePage=$(CodePage)" />
+        <_CoreCompileOption Include="FileAlignment=$(FileAlignment)" />
+        <_CoreCompileOption Include="HighEntropyVA=$(HighEntropyVA)" />
+        <_CoreCompileOption Include="Instrument=$(Instrument)" />
+        <_CoreCompileOption Include="KeyContainerName=$(KeyContainerName)" />
+        <_CoreCompileOption Include="KeyOriginatorFile=$(KeyOriginatorFile)" />
+        <_CoreCompileOption Include="DelaySign=$(DelaySign)" />
+        <_CoreCompileOption Include="PublicSign=$(PublicSign)" />
+        <_CoreCompileOption Include="StartupObject=$(StartupObject)" />
+        <_CoreCompileOption Include="ModuleAssemblyName=$(ModuleAssemblyName)" />
+        <_CoreCompileOption Include="NoCompilerStandardLib=$(NoCompilerStandardLib)" />
+        <_CoreCompileOption Include="NoVBRuntimeReference=$(NoVBRuntimeReference)" />
+        <_CoreCompileOption Include="NoWin32Manifest=$(NoWin32Manifest)" />
+        <_CoreCompileOption Include="PlatformTarget=$(PlatformTarget)" />
+        <_CoreCompileOption Include="Prefer32Bit=$(Prefer32Bit)" />
+        <_CoreCompileOption Include="ProduceOnlyReferenceAssembly=$(ProduceOnlyReferenceAssembly)" />
+        <_CoreCompileOption Include="RuntimeMetadataVersion=$(RuntimeMetadataVersion)" />
+        <_CoreCompileOption Include="SubsystemVersion=$(SubsystemVersion)" />
+        <_CoreCompileOption Include="OutputType=$(OutputType)" />
+        <_CoreCompileOption Include="TargetCompactFramework=$(TargetCompactFramework)" />
+        <_CoreCompileOption Include="VBRuntime=$(VBRuntime)" />
+        <_CoreCompileOption Include="VBRuntimePath=$(VBRuntimePath)" />
+        <_CoreCompileOption Include="AdditionalLibPaths=$(AdditionalLibPaths)" />
+        <_CoreCompileOption Include="AppConfigForCompiler=$(AppConfigForCompiler)" />
+        <_CoreCompileOption Include="AppConfig=$(AppConfig)" />
+        <_CoreCompileOption Include="UseAppConfigForCompiler=$(UseAppConfigForCompiler)" />
+        <_CoreCompileOption Include="DisableSdkPath=$(DisableSdkPath)" />
+        <_CoreCompileOption Include="FrameworkPathOverride=$(FrameworkPathOverride)" />
+        <_CoreCompileOption Include="CompilerResponseFile=$(CompilerResponseFile)" />
+        <_CoreCompileOption Include="PdbFile=$(PdbFile)" />
+        <_CoreCompileOption Include="DocumentationFile=$(DocumentationFile)" />
+        <_CoreCompileOption Include="GenerateDocumentation=$(GenerateDocumentation)" />
+        <_CoreCompileOption Include="CompilerGeneratedFilesOutputPath=$(CompilerGeneratedFilesOutputPath)" />
+        <_CoreCompileOption Include="ApplicationIcon=$(ApplicationIcon)" />
+        <_CoreCompileOption Include="Win32Manifest=$(Win32Manifest)" />
+        <_CoreCompileOption Include="Win32Resource=$(Win32Resource)" />
+        <_CoreCompileOption Include="SourceLink=$(SourceLink)" />
+        <_CoreCompileOption Include="NoWarn=$(NoWarn)" />
+        <_CoreCompileOption Include="WarningLevel=$(WarningLevel)" />
+        <_CoreCompileOption Include="TreatWarningsAsErrors=$(TreatWarningsAsErrors)" />
+        <_CoreCompileOption Include="WarningsAsErrors=$(WarningsAsErrors)" />
+        <_CoreCompileOption Include="WarningsNotAsErrors=$(WarningsNotAsErrors)" />
+        <_CoreCompileOption Include="ErrorLog=$(ErrorLog)" />
+        <_CoreCompileOption Include="ErrorEndLocation=$(ErrorEndLocation)" />
+        <_CoreCompileOption Include="ReportAnalyzer=$(ReportAnalyzer)" />
+        <_CoreCompileOption Include="ReportIVTs=$(ReportIVTs)" />
+        <_CoreCompileOption Include="@(Import->'Import=%(Identity)')" />
+        <_CoreCompileOption Include="@(AddModules->'AddModules=%(Identity)')" />
+        <_CoreCompileOption Include="@(LinkResource->'LinkResource=%(Identity)')" />
+        <_CoreCompileOption Include="@(ReferencePathWithRefAssemblies->'ReferencePathWithRefAssemblies=%(Identity)')" />
+        <_CoreCompileOption Include="@(CompiledLicenseFile->'CompiledLicenseFile=%(Identity)')" />
+        <_CoreCompileOption Include="@(Analyzer->'Analyzer=%(Identity)')" />
+        <_CoreCompileOption Include="@(AdditionalFiles->'AdditionalFiles=%(Identity)')" />
+        <_CoreCompileOption Include="@(EmbeddedFiles->'EmbeddedFiles=%(Identity)')" />
+        <_CoreCompileOption Include="@(EditorConfigFiles->'EditorConfigFiles=%(Identity)')" />
+      </ItemGroup>
+
+      <Hash ItemsToHash="@(_CoreCompileOption)" IgnoreCase="false">
+        <Output TaskParameter="HashResult" PropertyName="_CoreCompileOptionsHash" />
+      </Hash>
+
     <ItemGroup>
       <CustomAdditionalCompileInputs Include="$(IntermediateOutputPath)$(MSBuildProjectFile).CoreCompileInputs.cache" />
       <CoreCompileCache Include="@(Compile)" />
@@ -3889,6 +3972,7 @@ Copyright (C) Microsoft Corporation. All rights reserved.
       <CoreCompileCache Include="$(Deterministic)" />
       <CoreCompileCache Include="$(PathMap)" />
       <CoreCompileCache Include="@(_CoreCompileResourceInputs)"/>
+      <CoreCompileCache Include="$(_CoreCompileOptionsHash)" />
     </ItemGroup>
 
     <Hash
