@@ -43,7 +43,9 @@ namespace Microsoft.Build.UnitTests
                 appDomainSetup: null,
 #endif
                 hostServicesData: null,
-                taskParams: new Dictionary<string, TaskParameter>());
+                taskParams: new Dictionary<string, TaskParameter>(),
+                executionSource: new TaskHostExecutionSource.LegacyAssembly(
+                    "ThisTaskTypeDoesNotExistInTheAssembly", typeof(OutOfProcTaskAppDomainWrapper_Tests).Assembly.Location));
 
             result.ShouldNotBeNull();
             result.Result.ShouldBe(TaskCompleteType.CrashedDuringInitialization);
@@ -75,7 +77,8 @@ namespace Microsoft.Build.UnitTests
                 taskParams: new Dictionary<string, TaskParameter>
                 {
                     [nameof(TaskWithoutEnvironmentInitializer.InputPath)] = new TaskParameter("input.txt")
-                });
+                },
+                executionSource: new TaskHostExecutionSource.LegacyAssembly(taskType.FullName, taskType.Assembly.Location));
 
             result.TaskException.ShouldBeNull();
             result.Result.ShouldBe(TaskCompleteType.Success);
@@ -105,7 +108,8 @@ namespace Microsoft.Build.UnitTests
                 appDomainSetup: null,
 #endif
                 hostServicesData: new HostServicesData([]),
-                taskParams: new Dictionary<string, TaskParameter>());
+                taskParams: new Dictionary<string, TaskParameter>(),
+                executionSource: new TaskHostExecutionSource.LegacyAssembly(taskType.FullName, taskType.Assembly.Location));
 
             result.TaskException.ShouldBeNull();
             result.Result.ShouldBe(TaskCompleteType.Success);

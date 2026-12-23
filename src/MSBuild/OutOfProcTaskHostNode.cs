@@ -30,7 +30,7 @@ namespace Microsoft.Build.CommandLine
     /// <summary>
     /// This class represents an implementation of INode for out-of-proc node for hosting tasks.
     /// </summary>
-    internal class OutOfProcTaskHostNode :
+    internal partial class OutOfProcTaskHostNode :
 #if FEATURE_APPDOMAIN
         MarshalByRefObject,
 #endif
@@ -286,6 +286,7 @@ namespace Microsoft.Build.CommandLine
             INodePacketFactory thisINodePacketFactory = (INodePacketFactory)this;
 
             thisINodePacketFactory.RegisterPacketHandler(NodePacketType.TaskHostConfiguration, TaskHostConfiguration.FactoryForDeserialization, this);
+            thisINodePacketFactory.RegisterPacketHandler(NodePacketType.TaskHostPrepareTaskRequest, TaskHostPrepareTaskRequest.FactoryForDeserialization, this);
             thisINodePacketFactory.RegisterPacketHandler(NodePacketType.TaskHostTaskCancelled, TaskHostTaskCancelled.FactoryForDeserialization, this);
             thisINodePacketFactory.RegisterPacketHandler(NodePacketType.NodeBuildComplete, NodeBuildComplete.FactoryForDeserialization, this);
             thisINodePacketFactory.RegisterPacketHandler(NodePacketType.TaskHostIsRunningMultipleNodesResponse, TaskHostIsRunningMultipleNodesResponse.FactoryForDeserialization, this);
@@ -964,6 +965,9 @@ namespace Microsoft.Build.CommandLine
             {
                 case NodePacketType.TaskHostConfiguration:
                     HandleTaskHostConfiguration(packet as TaskHostConfiguration);
+                    break;
+                case NodePacketType.TaskHostPrepareTaskRequest:
+                    HandleTaskHostPrepareTaskRequest(packet);
                     break;
                 case NodePacketType.TaskHostTaskCancelled:
                     _taskCancelledEvent.Set();
@@ -1718,7 +1722,16 @@ namespace Microsoft.Build.CommandLine
                 string taskName = taskConfiguration.TaskName;
                 string taskLocation = taskConfiguration.TaskLocation;
 
-                TaskFactoryUtilities.RegisterAssemblyResolveHandlersFromManifest(taskLocation);
+                TaskHostExecutionSource executionSource;
+                if (taskConfiguration.ExecutionReference is TaskHostExecutionReference.Prepared preparedReference)
+                {
+                    executionSource = _preparedRemoteTasks.GetForExecution(preparedReference.Handle);
+                }
+                else
+                {
+                    TaskFactoryUtilities.RegisterAssemblyResolveHandlersFromManifest(taskLocation);
+                    executionSource = new TaskHostExecutionSource.LegacyAssembly(taskName, taskLocation);
+                }
 
                 // We will not create an appdomain now because of a bug
                 // As a fix, we will create the class directly without wrapping it in a domain
@@ -1744,7 +1757,8 @@ namespace Microsoft.Build.CommandLine
                     taskConfiguration.AppDomainSetup,
 #endif
                     taskConfiguration.HostServices,
-                    taskParams);
+                    taskParams,
+                    executionSource);
             }
             catch (ThreadAbortException)
             {
