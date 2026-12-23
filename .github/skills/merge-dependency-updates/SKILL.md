@@ -128,8 +128,6 @@ Bump the patch `VersionPrefix` on `vs*` branches based on what the PR changes:
 - **Product change** — changes what ships: `src/` product code, shipped `.props`/`.targets`, or package dependency versions that ship with MSBuild (for example, runtime CVE bumps). **Bump on every `vs*` branch.**
 - **Infra-only change** — Arcade/build tooling, `global.json`, pipeline YAML, tests, or documentation. **No bump on `vs18.10` and newer**; bump on branches older than `vs18.10`.
 
-Put the bump in the same PR. Backports created by `/backport to vsX.Y` don't include it; add it before merging. `main` never takes a patch bump.
-
 1. Read `<VersionPrefix>X.Y.Z</VersionPrefix>` from the **target branch's** `eng/Versions.props`
 2. Increment patch: `X.Y.Z` → `X.Y.(Z+1)`
 3. Checkout the PR branch, update the version, commit, push:
