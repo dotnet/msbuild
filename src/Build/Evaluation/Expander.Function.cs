@@ -285,7 +285,7 @@ internal partial class Expander<P, I>
 
                 var methodStartIndex = indexerEndIndex + 1;
 
-                functionBuilder.SetReceiverType(GetReceiverBindingType(propertyValue.GetType()));
+                functionBuilder.SetReceiverType(propertyValue.GetType());
 
                 ConstructIndexerFunction(expressionFunction, elementLocation, propertyValue, methodStartIndex, indexerEndIndex, ref functionBuilder);
             }
@@ -316,7 +316,7 @@ internal partial class Expander<P, I>
 
                 // If we are recursively acting on a type that has been already produced then pass that type inwards (e.g. we are interpreting a function call chain)
                 // Otherwise, the receiver of the function is a string
-                var receiverType = propertyValue is null ? typeof(string) : GetReceiverBindingType(propertyValue.GetType());
+                var receiverType = propertyValue is null ? typeof(string) : propertyValue.GetType();
 
                 functionBuilder.Receiver = functionReceiver;
                 functionBuilder.SetReceiverType(receiverType);
@@ -405,12 +405,14 @@ internal partial class Expander<P, I>
                 }
                 else
                 {
-                    // Check that the function that we're going to call is valid to call
-                    if (!IsInstanceMethodAvailable(_receiverType, _methodMethodName))
+                    // Check that the function that we're going to call is valid to call and resolve its lookup type.
+                    Type lookupType = ResolveInstanceLookupType(_receiverType, _methodMethodName);
+                    if (lookupType is null)
                     {
                         ProjectErrorUtilities.ThrowInvalidProject(elementLocation, "InvalidFunctionMethodUnavailable", _methodMethodName, _receiverType.FullName);
                     }
 
+                    _receiverType = lookupType;
                     _bindingFlags |= BindingFlags.Instance;
 
                     // The object that we're about to call methods on may have escaped characters
@@ -1200,50 +1202,41 @@ internal partial class Expander<P, I>
             => (receiverType == typeof(System.IO.FileInfo) || receiverType == typeof(System.IO.DirectoryInfo))
                 && string.Equals("new", methodName, StringComparison.OrdinalIgnoreCase);
 
-        private static bool IsInstanceMethodAvailable(Type receiverType, string methodName)
+        /// <summary>
+        /// Resolves the type to search for <paramref name="methodName"/> on a chained receiver of runtime type
+        /// <paramref name="runtimeType"/>, or returns <see langword="null"/> if the call is not allowed.
+        /// </summary>
+        private static Type ResolveInstanceLookupType(Type runtimeType, string methodName)
         {
-            // GetType is excluded outside the escape hatch: it returns an open-ended Type that would
-            // make the reachable member surface unpredictable.
-            if (!PropertyFunctionReceiver.IsAlwaysExcluded(methodName))
+            // Disabling Wave 18.15 does not restore GetType. Only the escape hatch allows it.
+            if (PropertyFunctionReceiver.IsAlwaysExcluded(methodName))
             {
-                // Fast path: decide allowed calls without the escape hatch, whose feature switch can fall
-                // back to a live environment-variable read. Members permitted by the restricted policy are
-                // also permitted in the unrestricted mode.
-                if (receiverType == typeof(string) || PropertyFunctionReceiver.IsAllowed(receiverType, methodName))
-                {
-                    return true;
-                }
-
-                // Restriction limits instance "dotting in" to curated receiver types so the members
-                // reachable by reflection are predictable and statically known. It applies when Change
-                // Wave 18.15 is enabled or RestrictPropertyFunctionReceivers is set. The wave provides a
-                // temporary compatibility opt-out for untrimmed hosts. The feature switch remains
-                // independently sufficient: trimming substitutes true, so only allowlisted receivers
-                // pass and this unrestricted branch is removed even when the wave is disabled at runtime.
-                if (!FeatureSwitches.RestrictPropertyFunctionReceivers
-                    && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
-                {
-                    return true;
-                }
+                return FeatureSwitches.EnableAllPropertyFunctions ? runtimeType : null;
             }
 
-            // The escape hatch opens everything (this preserves the historical behavior, including
-            // allowing GetType). The feature switch also preserves the legacy
-            // MSBUILDENABLEALLPROPERTYFUNCTIONS environment-variable behavior in untrimmed builds; under
-            // trimming it is substituted false, so this wide gate is removed.
-            return FeatureSwitches.EnableAllPropertyFunctions;
-        }
+            if (PropertyFunctionReceiver.TryResolveLookupType(runtimeType, methodName, out Type lookupType))
+            {
+                // When lookup maps a subtype to an allowed base type (for example, MatchSparse -> Match),
+                // keep the runtime type if the receiver restriction is not active. Skip the switch checks
+                // when the type is unchanged.
+                if (lookupType != runtimeType
+                    && ((!FeatureSwitches.RestrictPropertyFunctionReceivers && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+                        || FeatureSwitches.EnableAllPropertyFunctions))
+                {
+                    return runtimeType;
+                }
 
-        /// <summary>
-        /// Returns the type to bind a chained receiver against. A non-public receiver type is mapped
-        /// only while the receiver restriction is active, so unrestricted modes keep the runtime type.
-        /// </summary>
-        private static Type GetReceiverBindingType(Type runtimeType)
-            => runtimeType.IsVisible
-                || (!FeatureSwitches.RestrictPropertyFunctionReceivers && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+                return lookupType;
+            }
+
+            // Disabling Wave 18.15 restores legacy behavior in untrimmed builds unless the restriction
+            // switch is on. The trimmer sets that switch to true and the escape hatch to false,
+            // removing both paths to unrestricted calls.
+            return (!FeatureSwitches.RestrictPropertyFunctionReceivers && !ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
                 || FeatureSwitches.EnableAllPropertyFunctions
-                    ? runtimeType
-                    : PropertyFunctionReceiver.GetBindingType(runtimeType);
+                ? runtimeType
+                : null;
+        }
 
         /// <summary>
         /// Finds a public method on the receiver type by name (case-insensitive) and exact
