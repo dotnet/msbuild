@@ -1562,6 +1562,13 @@
       LOCALIZATION: "-reportFileAccesses" and "-mt:false" are command-line switches, and "MSBUILDFORCEMULTITHREADED" and "MSBUILDENABLEMULTITHREADED" are environment variables. They should not be localized.
     </comment>
   </data>
+  <data name="MultiThreadedIncompatibleWithNoInProcNode" xml:space="preserve">
+    <value>MSBUILD : error MSB1087: Multi-threaded mode cannot be used when the MSBUILDNOINPROCNODE environment variable is set to 1. Multi-threaded mode builds every project on in-proc nodes, but MSBUILDNOINPROCNODE requires every project to be built on an out-of-proc node. Unset MSBUILDNOINPROCNODE, or disable multi-threaded mode with -mt:false. If MSBUILDFORCEMULTITHREADED is set, unset it first; MSBUILDENABLEMULTITHREADED can be overridden by -mt:false.</value>
+    <comment>
+      {StrBegin="MSBUILD : error MSB1087: "}
+      LOCALIZATION: "-mt:false" is a command-line switch, and "MSBUILDNOINPROCNODE", "MSBUILDFORCEMULTITHREADED" and "MSBUILDENABLEMULTITHREADED" are environment variables. They should not be localized.
+    </comment>
+  </data>
   <data name="InvalidIsolateProjectsValue" xml:space="preserve">
     <value>MSBUILD : error MSB1056: Isolate projects value is not valid. {0}</value>
     <comment>
@@ -1882,7 +1889,7 @@
     <!--
         The command line message bucket is: MSB1001 - MSB1999
 
-        Next error code should be MSB1087.
+        Next error code should be MSB1088.
 
         Don't forget to update this comment after using the new code.
   -->

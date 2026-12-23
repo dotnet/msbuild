@@ -8,6 +8,10 @@ This is a description of changes that will enable MSBuild to run multiple projec
 
 Because `/reportfileaccesses` requires detoured out-of-proc worker processes and attributes accesses to the single project executing on each node, it cannot be combined with multithreaded mode.
 
+### Disabling the in-proc node
+
+Multithreaded mode schedules every project on in-proc nodes. It therefore cannot be combined with the `MSBUILDNOINPROCNODE=1` environment variable or `BuildParameters.DisableInProcNode`, which require every project to be built out of proc. The command line reports `MSB1087` and `BuildManager.BeginBuild` throws `InvalidOperationException`; unset `MSBUILDNOINPROCNODE` or pass `-mt:false`.
+
 ## Current state
 
 Currently, MSBuild supports parallel builds (a critical feature for a build system) by spawning worker processes. This made adoption easier because it didn't impose any requirements on tasks: they continue to own the whole process while they are executing, just like they did when the build was single-threaded and running one task at a time. But it's a pretty strange design decision in the modern age, where we assume things are multithreaded and async.
