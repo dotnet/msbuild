@@ -41,6 +41,7 @@ namespace Microsoft.Build.Engine.UnitTests.TestData
                 removeMetadata: $"rm{stringCounter}",
                 keepDuplicates: $"kd{stringCounter}",
                 condition: $"c{stringCounter}",
+                msbuildPhase: $"p{stringCounter}",
                 location: new MockElementLocation($"location{stringCounter}"),
                 includeLocation: new MockElementLocation($"include{stringCounter}"),
                 excludeLocation: new MockElementLocation($"remove{stringCounter}"),
@@ -51,6 +52,7 @@ namespace Microsoft.Build.Engine.UnitTests.TestData
                 removeMetadataLocation: new MockElementLocation($"rm{stringCounter}"),
                 keepDuplicatesLocation: new MockElementLocation($"kd{stringCounter}"),
                 conditionLocation: new MockElementLocation($"cl{stringCounter}"),
+                msbuildPhaseLocation: new MockElementLocation($"pl{stringCounter}"),
                 metadata: metadata);
         }
 
@@ -88,8 +90,10 @@ namespace Microsoft.Build.Engine.UnitTests.TestData
                 $"n{stringCounter}",
                 $"v{stringCounter}",
                 $"c{stringCounter}",
+                $"p{stringCounter}",
                 new MockElementLocation($"location{stringCounter}"),
-                new MockElementLocation($"conditionLocation{stringCounter}"));
+                new MockElementLocation($"conditionLocation{stringCounter}"),
+                new MockElementLocation($"phaseLocation{stringCounter}"));
         }
 
         public static ProjectOnErrorInstance CreateTargetOnError(int? counter = null)
