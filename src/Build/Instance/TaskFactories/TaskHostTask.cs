@@ -164,10 +164,21 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private readonly TaskEnvironment _taskEnvironment;
 
+#if NET
+        private string _parentMSBuildExePath;
+        private string _taskHostMSBuildExePath;
+        private bool _parentHasMSBuildExePath;
+#endif
+
         private ParameterConversionRequirement? _parameterConversionRequirement;
 
         internal bool IsNetTaskHost =>
             string.Equals(_taskHostParameters.Runtime, XMakeAttributes.MSBuildRuntimeValues.net, StringComparison.OrdinalIgnoreCase);
+
+#if NET
+        internal bool IsFrameworkTaskHost =>
+            string.Equals(_taskHostParameters.Runtime, XMakeAttributes.MSBuildRuntimeValues.clr4, StringComparison.OrdinalIgnoreCase);
+#endif
 
         internal bool RequiresParameterConversion => _parameterConversionRequirement.HasValue;
 
@@ -352,6 +363,8 @@ namespace Microsoft.Build.BackEnd
         public bool Execute()
         {
             MSBuildEventSource.Log.TaskHostDispatchStart(_taskType.Type.FullName);
+            NodeProviderOutOfProcTaskHost.VisualStudioTaskHostResolution visualStudioResolution =
+                NodeProviderOutOfProcTaskHost.VisualStudioTaskHostResolution.NotApplicable.Instance;
             try
             {
                 _taskLoggingContext.LogComment(
@@ -377,6 +390,9 @@ namespace Microsoft.Build.BackEnd
                 }
 
                 TaskHostConfiguration hostConfiguration = CreateConfiguration(taskLocation);
+#if NET
+                _parentHasMSBuildExePath = hostConfiguration.BuildProcessEnvironment.TryGetValue("MSBUILD_EXE_PATH", out _parentMSBuildExePath);
+#endif
 
                 try
                 {
@@ -405,7 +421,18 @@ namespace Microsoft.Build.BackEnd
                             out parameterConversionUnsupported,
                             out hostProcessId,
                             out wasNewlyCreated,
-                            out _taskHostConnection);
+                            out _taskHostConnection,
+                            out visualStudioResolution);
+
+#if NET
+                        if (_connectedToTaskHost
+                            && NativeMethodsShared.IsWindows
+                            && !Handshake.IsHandshakeOptionEnabled(_requiredContext, HandshakeOptions.NET)
+                            && !Handshake.IsHandshakeOptionEnabled(_requiredContext, HandshakeOptions.CLR2))
+                        {
+                            _taskHostMSBuildExePath = hostConfiguration.BuildProcessEnvironment["MSBUILD_EXE_PATH"];
+                        }
+#endif
                     }
 
                     if (parameterConversionUnsupported)
@@ -448,16 +475,16 @@ namespace Microsoft.Build.BackEnd
                     }
                     else
                     {
-                        LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, null);
+                        LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, null, visualStudioResolution);
                     }
                 }
                 catch (BuildAbortedException ex)
                 {
-                    LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, ex);
+                    LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, ex, visualStudioResolution);
                 }
                 catch (NodeFailedToLaunchException e)
                 {
-                    LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, e);
+                    LogErrorUnableToCreateTaskHost(_requiredContext, _taskHostParameters.Runtime, _taskHostParameters.Architecture, e, visualStudioResolution);
                 }
             }
             finally
@@ -700,7 +727,25 @@ namespace Microsoft.Build.BackEnd
             // back here.
             if (taskHostTaskComplete.EnvironmentMode != InvariantPayloadTransferMode.Identical)
             {
-                _taskEnvironment.SetEnvironment(taskHostTaskComplete.BuildProcessEnvironment);
+                IDictionary<string, string> environment = taskHostTaskComplete.BuildProcessEnvironment;
+#if NET
+                if (_taskHostMSBuildExePath is not null
+                    && environment.TryGetValue("MSBUILD_EXE_PATH", out string value)
+                    && string.Equals(value, _taskHostMSBuildExePath, StringComparison.Ordinal))
+                {
+                    // Only propagate a task's changes, not the host-specific value sent with the configuration.
+                    environment = new Dictionary<string, string>(environment, StringComparer.OrdinalIgnoreCase);
+                    if (_parentHasMSBuildExePath)
+                    {
+                        environment["MSBUILD_EXE_PATH"] = _parentMSBuildExePath;
+                    }
+                    else
+                    {
+                        environment.Remove("MSBUILD_EXE_PATH");
+                    }
+                }
+#endif
+                _taskEnvironment.SetEnvironment(environment);
             }
 
             // If it crashed during the execution phase, then we can effectively replicate the inproc task execution
@@ -916,8 +961,36 @@ namespace Microsoft.Build.BackEnd
         /// Since we log that we weren't able to connect to the task host in a couple of different places,
         /// extract it out into a separate method.
         /// </summary>
-        private void LogErrorUnableToCreateTaskHost(HandshakeOptions requiredContext, string runtime, string architecture, Exception e)
+        private void LogErrorUnableToCreateTaskHost(
+            HandshakeOptions requiredContext,
+            string runtime,
+            string architecture,
+            Exception e,
+            NodeProviderOutOfProcTaskHost.VisualStudioTaskHostResolution visualStudioResolution)
         {
+#if RUNTIME_TYPE_NETCORE
+            if (e is null)
+            {
+                switch (visualStudioResolution)
+                {
+                    case NodeProviderOutOfProcTaskHost.VisualStudioTaskHostResolution.NotFound:
+                        _taskLoggingContext.LogError(_taskLocation, "TaskHostVisualStudioNotFound", _taskType.Type.Name, runtime, architecture, MSBuildConstants.CurrentVisualStudioVersion);
+                        return;
+
+                    case NodeProviderOutOfProcTaskHost.VisualStudioTaskHostResolution.MultipleFound multipleFound:
+                        _taskLoggingContext.LogError(
+                            _taskLocation,
+                            "TaskHostMultipleVisualStudioFound",
+                            _taskType.Type.Name,
+                            runtime,
+                            architecture,
+                            MSBuildConstants.CurrentVisualStudioVersion,
+                            NodeProviderOutOfProcTaskHost.FormatVisualStudioInstallations(multipleFound.Installations));
+                        return;
+                }
+            }
+#endif
+
             string taskHostLocation = null;
 
             if (Handshake.IsHandshakeOptionEnabled(requiredContext, HandshakeOptions.NET))
@@ -930,7 +1003,17 @@ namespace Microsoft.Build.BackEnd
             }
             else
             {
+#if RUNTIME_TYPE_NETCORE
+                taskHostLocation = visualStudioResolution switch
+                {
+                    NodeProviderOutOfProcTaskHost.VisualStudioTaskHostResolution.Found found => found.TaskHostExecutablePath,
+                    NodeProviderOutOfProcTaskHost.VisualStudioTaskHostResolution.NotFound
+                        or NodeProviderOutOfProcTaskHost.VisualStudioTaskHostResolution.MultipleFound => null,
+                    _ => NodeProviderOutOfProcTaskHost.GetMSBuildExecutablePathForNonNETRuntimes(requiredContext),
+                };
+#else
                 taskHostLocation = NodeProviderOutOfProcTaskHost.GetMSBuildExecutablePathForNonNETRuntimes(requiredContext);
+#endif
             }
 
             string msbuildLocation = taskHostLocation ??
