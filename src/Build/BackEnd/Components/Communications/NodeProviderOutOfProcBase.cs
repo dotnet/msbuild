@@ -252,6 +252,7 @@ namespace Microsoft.Build.BackEnd
         /// <param name="terminateNode">Callback when a node terminates.</param>
         /// <param name="numberOfNodesToCreate">Number of nodes to create.</param>
         /// <param name="lastConnectionFailure">A description of the last failed attempt for a node that exhausted its retries, or null if every node connected.</param>
+        /// <param name="propagateNodeLaunchFailure">Propagate a single node launch failure to the caller.</param>
         protected IList<NodeContext> GetNodes(
             NodeLaunchData nodeLaunchData,
             int nextNodeId,
@@ -259,7 +260,8 @@ namespace Microsoft.Build.BackEnd
             NodeContextCreatedDelegate createNode,
             NodeContextTerminateDelegate terminateNode,
             int numberOfNodesToCreate,
-            out string lastConnectionFailure)
+            out string lastConnectionFailure,
+            bool propagateNodeLaunchFailure = false)
         {
             string commandLineArgs = nodeLaunchData.CommandLineArgs;
 #if DEBUG
@@ -365,6 +367,12 @@ namespace Microsoft.Build.BackEnd
             });
             if (!exceptions.IsEmpty)
             {
+                if (propagateNodeLaunchFailure && numberOfNodesToCreate == 1
+                    && exceptions.TryPeek(out Exception exception) && exception is NodeFailedToLaunchException)
+                {
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception).Throw();
+                }
+
                 InternalError.Throw(
                     $"Cannot acquire required number of nodes. MSBuildLocation: '{msbuildLocation}', CommandLineArgs: '{commandLineArgs}', NumberOfNodesToCreate: {numberOfNodesToCreate}, NextNodeId: {nextNodeId}.",
                     new AggregateException(exceptions.ToArray()));

@@ -80,6 +80,44 @@ namespace Microsoft.Build.UnitTests.BackEnd
             error.Message.ShouldContain(reason);
         }
 
+        [Fact]
+        public void TaskHostLaunchFailure_LogsLaunchErrorInsteadOfInternalError()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            string taskAssembly = typeof(TaskBuilderTestTask).Assembly.Location;
+            string projectFile = env.CreateFile("taskhost.proj", $"""
+                <Project>
+                    <UsingTask TaskName="{nameof(TaskBuilderTestTask)}" AssemblyFile="{taskAssembly}" TaskFactory="TaskHostFactory" />
+                    <Target Name="Build">
+                        <TaskBuilderTestTask ExecuteReturnParam="true" />
+                    </Target>
+                </Project>
+                """).Path;
+            using BuildManager buildManager = new();
+            ((IBuildComponentHost)buildManager).RegisterFactory(BuildComponentType.NodeLauncher, _ => new FailingNodeLauncher());
+            MockLogger logger = new(_output);
+
+            BuildResult result = buildManager.Build(
+                new BuildParameters { MaxNodeCount = 1, EnableNodeReuse = false, Loggers = [logger] },
+                new BuildRequestData(projectFile, new Dictionary<string, string>(), null, ["Build"], null));
+
+            result.OverallResult.ShouldBe(BuildResultCode.Failure);
+            BuildErrorEventArgs error = logger.Errors.ShouldHaveSingleItem();
+            error.Code.ShouldBe("MSB4221");
+            error.Message.ShouldContain("5");
+            error.Message.ShouldContain("simulated launch failure");
+        }
+
+        private sealed class FailingNodeLauncher : INodeLauncher, IBuildComponent
+        {
+            public void InitializeComponent(IBuildComponentHost host) { }
+
+            public void ShutdownComponent() { }
+
+            public Process Start(NodeLaunchData launchData, int nodeId)
+                => throw new NodeFailedToLaunchException("5", "simulated launch failure");
+        }
+
         /// <summary>
         /// When only some of the requested nodes connect, the build stops too.
         /// The error must still tell why the other nodes did not connect.

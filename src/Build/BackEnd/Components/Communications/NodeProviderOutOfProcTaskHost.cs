@@ -1155,7 +1155,8 @@ namespace Microsoft.Build.BackEnd
                 OnNodeContextCreated,
                 NodeContextTerminated,
                 1,
-                out _);
+                out _,
+                propagateNodeLaunchFailure: true);
 
             return nodeContexts.Count == 1;
         }
