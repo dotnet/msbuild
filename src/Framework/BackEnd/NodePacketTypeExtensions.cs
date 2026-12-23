@@ -81,17 +81,38 @@ internal static class NodePacketTypeExtensions
     /// <summary>
     /// Create a packet type byte with an extended header for versioned task-host packets.
     /// </summary>
-    /// <param name="handshakeOptions">Handshake options to check.</param>
+    /// <param name="handshake">The handshake that determines the packet format.</param>
     /// <param name="type">Base packet type.</param>
     /// <param name="extendedheader">Output byte with flag set if applicable.</param>
     /// <param name="negotiatedVersion">Version negotiated with the child TaskHost.</param>
     /// <returns>True if extended header flag was set, false otherwise.</returns>
-    public static bool TryCreateExtendedHeaderType(HandshakeOptions handshakeOptions, NodePacketType type, out byte extendedheader, byte negotiatedVersion = 0)
+    /// <remarks>
+    /// Node contexts hold either a <see cref="WorkerNodeHandshake"/> or a <see cref="TaskHostHandshake"/>.
+    /// The task-host decision switches over the union so that a new task-host case must choose its framing.
+    /// The method is generic so that a union handshake is not boxed for each packet.
+    /// </remarks>
+    public static bool TryCreateExtendedHeaderType<THandshake>(THandshake handshake, NodePacketType type, out byte extendedheader, byte negotiatedVersion = 0)
+        where THandshake : ILaunchableNodeHandshake
     {
-        if (Handshake.IsHandshakeOptionEnabled(handshakeOptions, HandshakeOptions.TaskHost)
-            && (Handshake.IsHandshakeOptionEnabled(handshakeOptions, HandshakeOptions.NET)
-                || (type == NodePacketType.NodeBuildComplete && negotiatedVersion >= TaskHostOwnershipMinVersion)
-                || (type == NodePacketType.TaskHostConsoleConfiguration && negotiatedVersion >= ConsoleOutputForwardingMinVersion)))
+        bool hasExtendedHeader = handshake switch
+        {
+            // Worker nodes do not use extended headers.
+            WorkerNodeHandshake => false,
+            TaskHostHandshake taskHost => taskHost switch
+            {
+                // .NET task hosts version every packet.
+                NetTaskHostHandshake => true,
+
+                // .NET Framework task hosts version only packets added after they first shipped,
+                // and only once the child has reported support for them.
+                FrameworkTaskHostHandshake or Clr2TaskHostHandshake =>
+                    (type == NodePacketType.NodeBuildComplete && negotiatedVersion >= TaskHostOwnershipMinVersion)
+                    || (type == NodePacketType.TaskHostConsoleConfiguration && negotiatedVersion >= ConsoleOutputForwardingMinVersion),
+            },
+            _ => Assumed.Unreachable<bool>("Node contexts use a worker or task-host handshake."),
+        };
+
+        if (hasExtendedHeader)
         {
             extendedheader = (byte)((byte)type | ExtendedHeaderFlag);
             return true;
@@ -100,6 +121,27 @@ internal static class NodePacketTypeExtensions
         extendedheader = (byte)type;
         return false;
     }
+
+    /// <summary>
+    /// Gets the packet version to use when a packet is written without an extended header.
+    /// </summary>
+    /// <param name="handshake">The handshake that determines the packet format.</param>
+    /// <returns>
+    /// <see langword="null"/> for CLR2 task hosts, which do not contain version-dependent fields, so no
+    /// version is set; otherwise 0, so that the version-dependent fields that every other peer supports are written.
+    /// </returns>
+    public static byte? GetPacketVersionWithoutExtendedHeader<THandshake>(THandshake handshake)
+        where THandshake : ILaunchableNodeHandshake
+        => handshake switch
+        {
+            WorkerNodeHandshake => 0,
+            TaskHostHandshake taskHost => taskHost switch
+            {
+                Clr2TaskHostHandshake => null,
+                NetTaskHostHandshake or FrameworkTaskHostHandshake => 0,
+            },
+            _ => Assumed.Unreachable<byte?>("Node contexts use a worker or task-host handshake."),
+        };
 
     /// <summary>
     /// Reads the protocol version from an extended header in the stream.

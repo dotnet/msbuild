@@ -181,25 +181,13 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         [Fact]
         public void Handshake_ExternalPathCanMismatch_DefaultAlwaysMatches()
         {
-            // Use explicit NET runtime and current architecture to ensure the NET
-            // HandshakeOptions flag is set, which is required for passing toolsDirectory
-            // to the Handshake constructor.
-            var netTaskHostParams = new TaskHostParameters(
-                runtime: XMakeAttributes.MSBuildRuntimeValues.net,
-                architecture: XMakeAttributes.GetCurrentMSBuildArchitecture(),
-                dotnetHostPath: null,
-                msBuildAssemblyPath: null);
-
-            HandshakeOptions options = CommunicationsUtilities.GetHandshakeOptions(
-                taskHost: true,
-                taskHostParameters: netTaskHostParams,
-                nodeReuse: false);
+            NetTaskHostRequest request = CommunicationsUtilities.GetNetTaskHostRequest();
 
             // Simulate child: no explicit toolsDirectory → defaults to BuildEnvironmentHelper.
-            var childHandshake = new Handshake(options);
+            NetTaskHostHandshake childHandshake = request.CreateHandshake();
 
             // After the fix: parent also omits toolsDirectory → same default → must match.
-            var parentFixedHandshake = new Handshake(options);
+            NetTaskHostHandshake parentFixedHandshake = request.CreateHandshake();
             parentFixedHandshake.GetKey().ShouldBe(childHandshake.GetKey(),
                 "When both parent and child omit toolsDirectory, they must produce " +
                 "identical handshake keys (both default to BuildEnvironmentHelper).");
@@ -208,7 +196,7 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
             // If that path differs from BuildEnvironmentHelper (e.g. symlinks),
             // the handshake would mismatch.
             string externalPath = Path.Combine(Path.GetTempPath(), $"different_path_{Guid.NewGuid():N}");
-            var parentBrokenHandshake = new Handshake(options, externalPath);
+            NetTaskHostHandshake parentBrokenHandshake = request.CreateHandshake(externalPath);
             parentBrokenHandshake.GetKey().ShouldNotBe(childHandshake.GetKey(),
                 "An arbitrary external toolsDirectory should produce a different handshake " +
                 "than the BuildEnvironmentHelper default, proving the mismatch scenario.");
@@ -226,12 +214,12 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         [WindowsOnlyFact]
         public void Handshake_NetTaskHost_AcceptsDriveLetterCasingDifference()
         {
-            HandshakeOptions options = GetNetTaskHostHandshakeOptions();
+            NetTaskHostRequest request = CommunicationsUtilities.GetNetTaskHostRequest();
 
             // The child resolved its own location with one drive-letter casing; the parent supplied
             // the same directory with the opposite casing.
-            var child = new Handshake(options, @"d:\agent\_work\sdk\11.0.100");
-            var parent = new Handshake(options, @"D:\agent\_work\sdk\11.0.100");
+            NetTaskHostHandshake child = request.CreateHandshake(@"d:\agent\_work\sdk\11.0.100");
+            NetTaskHostHandshake parent = request.CreateHandshake(@"D:\agent\_work\sdk\11.0.100");
 
             int childSalt = child.RetrieveHandshakeComponents().Salt;
             int parentSalt = parent.RetrieveHandshakeComponents().Salt;
@@ -254,10 +242,10 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         [WindowsOnlyFact]
         public void Handshake_NetTaskHost_RejectsUnrelatedToolsDirectory()
         {
-            HandshakeOptions options = GetNetTaskHostHandshakeOptions();
+            NetTaskHostRequest request = CommunicationsUtilities.GetNetTaskHostRequest();
 
-            var child = new Handshake(options, @"d:\agent\_work\sdk\11.0.100");
-            var unrelated = new Handshake(options, @"d:\agent\_work\sdk\10.0.200");
+            NetTaskHostHandshake child = request.CreateHandshake(@"d:\agent\_work\sdk\11.0.100");
+            NetTaskHostHandshake unrelated = request.CreateHandshake(@"d:\agent\_work\sdk\10.0.200");
 
             child.IsNetTaskHostSaltMatch(unrelated.RetrieveHandshakeComponents().Salt).ShouldBeFalse(
                 "A different SDK directory is not a drive-letter casing variant and must not be accepted.");
@@ -270,29 +258,13 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
         [WindowsOnlyFact]
         public void Handshake_NonNetTaskHost_DoesNotWidenSaltAcceptance()
         {
-            var handshake = new Handshake(HandshakeOptions.NodeReuse);
+            var handshake = new WorkerNodeHandshake(nodeReuse: true);
 
             // Even the node's own salt must not be treated as a drive-letter variant match, because
             // a non-.NET-task-host node never computes an alternate-casing salt.
             handshake.IsNetTaskHostSaltMatch(handshake.RetrieveHandshakeComponents().Salt).ShouldBeFalse(
                 "Only the .NET task host computes an alternate-casing salt; other node types must " +
                 "not widen salt acceptance.");
-        }
-
-        private static HandshakeOptions GetNetTaskHostHandshakeOptions()
-        {
-            // Use explicit NET runtime and current architecture to ensure the NET HandshakeOptions
-            // flag is set, which is required for passing toolsDirectory to the Handshake constructor.
-            var netTaskHostParams = new TaskHostParameters(
-                runtime: XMakeAttributes.MSBuildRuntimeValues.net,
-                architecture: XMakeAttributes.GetCurrentMSBuildArchitecture(),
-                dotnetHostPath: null,
-                msBuildAssemblyPath: null);
-
-            return CommunicationsUtilities.GetHandshakeOptions(
-                taskHost: true,
-                taskHostParameters: netTaskHostParams,
-                nodeReuse: false);
         }
 #endif
 
@@ -317,16 +289,13 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
                 Directory.CreateDirectory(realDir);
                 Directory.CreateSymbolicLink(symlinkDir, realDir);
 
-                HandshakeOptions options = CommunicationsUtilities.GetHandshakeOptions(
-                    taskHost: true,
-                    taskHostParameters: TaskHostParameters.Empty,
-                    nodeReuse: false);
+                NetTaskHostRequest request = CommunicationsUtilities.GetNetTaskHostRequest();
 
                 // Parent using the symlink path (like $(MSBuildThisFileDirectory) would on macOS /tmp)
-                var symlinkHandshake = new Handshake(options, symlinkDir);
+                NetTaskHostHandshake symlinkHandshake = request.CreateHandshake(symlinkDir);
 
                 // Child using the resolved real path (like AppContext.BaseDirectory resolves /private/tmp)
-                var realHandshake = new Handshake(options, realDir);
+                NetTaskHostHandshake realHandshake = request.CreateHandshake(realDir);
 
                 // These produce DIFFERENT keys — this is the bug.
                 // If these were used as parent vs child toolsDirectory, the pipe names would
@@ -340,8 +309,8 @@ namespace Microsoft.Build.Engine.UnitTests.BackEnd
                 // Using the SAME source (MSBuildToolsDirectoryRoot) on both sides always matches,
                 // regardless of symlinks, because both compute it from AppContext.BaseDirectory.
                 string consistentDir = BuildEnvironmentHelper.Instance.MSBuildToolsDirectoryRoot;
-                var parentFixed = new Handshake(options, consistentDir);
-                var childDefault = new Handshake(options);
+                NetTaskHostHandshake parentFixed = request.CreateHandshake(consistentDir);
+                NetTaskHostHandshake childDefault = request.CreateHandshake();
 
                 parentFixed.GetKey().ShouldBe(childDefault.GetKey(),
                     "Using MSBuildToolsDirectoryRoot on both sides must produce matching keys.");
