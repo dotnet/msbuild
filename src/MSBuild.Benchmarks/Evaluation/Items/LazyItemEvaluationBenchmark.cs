@@ -19,7 +19,6 @@ namespace MSBuild.Benchmarks;
 ///  to be served from the operating system's filesystem cache during measurement.
 /// </remarks>
 [BenchmarkCategory("Items", "ItemEvaluation")]
-[MemoryDiagnoser]
 public class LazyItemEvaluationBenchmark
 {
     private string _wildcardProjectPath = null!;

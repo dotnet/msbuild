@@ -9,7 +9,6 @@ using Microsoft.Build.Shared.FileSystem;
 
 namespace MSBuild.Benchmarks;
 
-[MemoryDiagnoser]
 [CategoriesColumn]
 [GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 public class FileMatcherBenchmark

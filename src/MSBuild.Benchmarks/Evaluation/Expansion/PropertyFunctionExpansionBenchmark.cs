@@ -11,7 +11,6 @@ namespace MSBuild.Benchmarks;
 ///  Benchmarks property-function parsing, overload binding, invocation, and result conversion.
 /// </summary>
 [BenchmarkCategory("Expansion", "PropertyExpansion", "PropertyFunctions")]
-[MemoryDiagnoser]
 public class PropertyFunctionExpansionBenchmark
 {
     private const string PropertyBaseline = "$(Text)";

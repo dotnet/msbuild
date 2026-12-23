@@ -14,7 +14,6 @@ namespace MSBuild.Benchmarks;
 /// <summary>
 /// Measures complete project evaluation for SDK-style item globs with default excludes.
 /// </summary>
-[MemoryDiagnoser]
 [CategoriesColumn]
 [GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 public class ProjectEvaluationGlobBenchmark

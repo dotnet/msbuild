@@ -20,7 +20,6 @@ namespace MSBuild.Benchmarks;
 /// instead; they are negative controls for changes isolated to the invariant path.
 /// </remarks>
 [BenchmarkCategory("Items", "ItemEvaluation", "InvariantMetadata")]
-[MemoryDiagnoser]
 public class InvariantItemMetadataEvaluationBenchmark
 {
     private const int OperationCount = 64;
