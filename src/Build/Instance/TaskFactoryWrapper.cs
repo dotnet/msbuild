@@ -15,6 +15,42 @@ namespace Microsoft.Build.Execution
     /// </summary>
     internal sealed class TaskFactoryWrapper
     {
+        /// <summary>
+        /// Determines whether a task factory can be used when multithreaded mode requires task isolation.
+        /// </summary>
+        /// <remarks>
+        /// The .NET CodeTaskFactory and XamlTaskFactory stubs must reach Initialize so they can report MSB4801.
+        /// They do not support task execution and therefore do not implement IOutOfProcTaskFactory.
+        /// </remarks>
+        internal static bool IsSupportedInMultiThreadedMode(Type taskFactoryType)
+        {
+            if (taskFactoryType is null)
+            {
+                return false;
+            }
+
+            return taskFactoryType == typeof(Microsoft.Build.BackEnd.AssemblyTaskFactory)
+                || typeof(IOutOfProcTaskFactory).IsAssignableFrom(taskFactoryType)
+                || IsBuiltInUnavailableTaskFactory(taskFactoryType);
+        }
+
+        private static bool IsBuiltInUnavailableTaskFactory(Type taskFactoryType)
+        {
+            if (taskFactoryType.FullName is not ("Microsoft.Build.Tasks.CodeTaskFactory" or "Microsoft.Build.Tasks.XamlTaskFactory"))
+            {
+                return false;
+            }
+
+            AssemblyName taskFactoryAssemblyName = taskFactoryType.Assembly.GetName();
+            byte[]? taskFactoryPublicKeyToken = taskFactoryAssemblyName.GetPublicKeyToken();
+            byte[]? frameworkPublicKeyToken = typeof(ITaskFactory).Assembly.GetName().GetPublicKeyToken();
+
+            return String.Equals(taskFactoryAssemblyName.Name, "Microsoft.Build.Tasks.Core", StringComparison.Ordinal)
+                && taskFactoryPublicKeyToken is { Length: > 0 }
+                && frameworkPublicKeyToken is not null
+                && taskFactoryPublicKeyToken.AsSpan().SequenceEqual(frameworkPublicKeyToken);
+        }
+
         #region Data
 
         private struct PropertyData
