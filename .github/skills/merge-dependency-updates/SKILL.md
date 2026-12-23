@@ -123,10 +123,12 @@ gh api graphql -f query='
 
 #### 3b. Bump VersionPrefix (when required)
 
-Apply the [servicing version bump rule](../../../documentation/release.md#servicing-version-bumps):
+Bump the patch `VersionPrefix` on `vs*` branches based on what the PR changes:
 
-- **Branches older than `vs18.10`:** bump for every dependency update.
-- **`vs18.10` and newer:** skip the bump for infra-only updates (Arcade, build tooling, `global.json`). Bump only if the PR changes what ships — for example, a runtime/CVE package version that flows into MSBuild packages, or any `src/` change.
+- **Product change** — changes what ships: `src/` product code, shipped `.props`/`.targets`, or package dependency versions that ship with MSBuild (for example, runtime CVE bumps). **Bump on every `vs*` branch.**
+- **Infra-only change** — Arcade/build tooling, `global.json`, pipeline YAML, tests, or documentation. **No bump on `vs18.10` and newer**; bump on branches older than `vs18.10`.
+
+Put the bump in the same PR. Backports created by `/backport to vsX.Y` don't include it; add it before merging. `main` never takes a patch bump.
 
 1. Read `<VersionPrefix>X.Y.Z</VersionPrefix>` from the **target branch's** `eng/Versions.props`
 2. Increment patch: `X.Y.Z` → `X.Y.(Z+1)`
@@ -192,8 +194,6 @@ The version is defined in `eng/Versions.props`:
 | `main`        | `Major.Minor.0`     | Never       |
 | `vs*` older than `vs18.10` | `Major.Minor.Patch` | Every PR (+1) |
 | `vs18.10` and newer | `Major.Minor.Patch` | Product changes only (+1); not infra-only updates |
-
-See [Servicing version bumps](../../../documentation/release.md#servicing-version-bumps) for what counts as a product change.
 
 ## Troubleshooting
 
