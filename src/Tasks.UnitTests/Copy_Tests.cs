@@ -7,10 +7,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Threading;
-#if FEATURE_SECURITY_PERMISSIONS
 using System.Security.AccessControl;
-#endif
+using System.Security.Principal;
+using System.Threading;
 
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
@@ -21,6 +20,14 @@ using Shouldly;
 
 using Xunit;
 using Microsoft.Build.UnitTests.Shared;
+
+#if FEATURE_WINDOWSINTEROP
+using System.Runtime.Versioning;
+using Microsoft.Win32.SafeHandles;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Storage.FileSystem;
+#endif
 
 #nullable disable
 
@@ -1105,6 +1112,499 @@ namespace Microsoft.Build.UnitTests
                 File.Delete(destination2);
                 FileUtilities.DeleteWithoutTrailingBackslash(destinationFolder, true);
             }
+        }
+
+
+        /// <summary>
+        /// Regression test for silent corruption of a hard-linked source file.
+        ///
+        /// The Copy task deletes an existing destination before copying, so that it replaces the
+        /// directory entry instead of writing through a hard/symbolic link (fix for #8273). That
+        /// delete uses FileUtilities.DeleteNoThrow, whose failure is swallowed, and the subsequent
+        /// File.Copy(..., overwrite: true) then writes *through* the surviving link.
+        ///
+        /// If the destination is a hard link into the NuGet global packages folder, this silently
+        /// rewrites the package file while the build still reports success.
+        ///
+        /// A process holding the destination open without FileShare.Delete is enough to make
+        /// the delete fail while leaving the copy possible, even when reading is not shared.
+        /// </summary>
+        [WindowsOnlyTheory]
+        [InlineData(FileAccess.ReadWrite, FileShare.ReadWrite)]
+        [InlineData(FileAccess.Read, FileShare.Write)]
+        [InlineData(FileAccess.Write, FileShare.Write)]
+        [InlineData(FileAccess.ReadWrite, FileShare.Write)]
+        public void DoNotWriteThroughHardLinkWhenDestinationCannotBeDeleted(FileAccess access, FileShare share)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_testOutputHelper);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            string linkedFile = Path.Combine(folder.Path, "linked.dll");   // stands in for the NuGet cache file
+            string destination = Path.Combine(folder.Path, "destination.dll");
+            string source = Path.Combine(folder.Path, "source.dll");
+
+            const string LinkedContents = "This file is shared with the NuGet cache.";
+            const string SourceContents = "This is a completely different file.";
+
+            File.WriteAllText(linkedFile, LinkedContents);
+            File.WriteAllText(source, SourceContents);
+
+            var engine = new MockEngine(_testOutputHelper);
+            var task = new Copy
+            {
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                BuildEngine = engine,
+                RetryDelayMilliseconds = 1, // speed up tests!
+                Retries = 0,
+                SourceFiles = [new TaskItem(source)],
+                DestinationFiles = [new TaskItem(destination)],
+            };
+
+            string linkError = string.Empty;
+            Tasks.NativeMethods.MakeHardLink(destination, linkedFile, ref linkError, task.Log).ShouldBeTrue(linkError);
+
+            // Neither sharing mode includes FileShare.Delete, so deletion fails with
+            // a sharing violation while an in-place copy would still succeed.
+            using (File.Open(destination, FileMode.Open, access, share))
+            {
+                Should.Throw<IOException>(() => File.Delete(destination));
+                task.Execute().ShouldBeFalse();
+            }
+
+            engine.AssertLogContains("MSB3021");
+            engine.AssertLogContains(ResourceUtilities.FormatResourceStringStripCodeAndKeyword("Copy.DestinationNotDeleted", destination));
+            task.CopiedFiles.ShouldBeEmpty();
+            File.ReadAllText(destination).ShouldBe(LinkedContents);
+            File.ReadAllText(linkedFile).ShouldBe(
+                LinkedContents,
+                "Copy overwrote the destination in place and corrupted the file it was hard linked to.");
+        }
+
+        /// <summary>
+        /// An ordinary destination can remain writable when a sharing mode prevents both deletion
+        /// and reading its contents. Inspecting its link count must not require read-data access.
+        /// </summary>
+        [WindowsOnlyTheory]
+        [InlineData(FileAccess.Read)]
+        [InlineData(FileAccess.Write)]
+        [InlineData(FileAccess.ReadWrite)]
+        public void CopyToSingleLinkWhenDestinationDoesNotShareReadAccess(FileAccess access)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_testOutputHelper);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            string destination = Path.Combine(folder.Path, "destination.dll");
+            string source = Path.Combine(folder.Path, "source.dll");
+
+            const string SourceContents = "This is a completely different file.";
+            File.WriteAllText(destination, "This is an ordinary destination file.");
+            File.WriteAllText(source, SourceContents);
+
+            var engine = new MockEngine(_testOutputHelper);
+            var task = new Copy
+            {
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                BuildEngine = engine,
+                Retries = 0,
+                SourceFiles = [new TaskItem(source)],
+                DestinationFiles = [new TaskItem(destination)],
+            };
+
+            using (File.Open(destination, FileMode.Open, access, FileShare.Write))
+            {
+                Should.Throw<IOException>(() => File.Delete(destination));
+                Should.Throw<IOException>(() =>
+                {
+                    using FileStream stream = File.Open(destination, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                });
+                task.Execute().ShouldBeTrue();
+            }
+
+            engine.Errors.ShouldBe(0);
+            engine.Warnings.ShouldBe(0);
+            task.CopiedFiles.Length.ShouldBe(1);
+            task.WroteAtLeastOneFile.ShouldBeTrue();
+            File.ReadAllText(destination).ShouldBe(SourceContents);
+        }
+
+        /// <summary>
+        /// Denying read-data access through the ACL must still allow copying to an ordinary file,
+        /// while protecting a hard-linked destination whose deletion is blocked by an open handle.
+        /// </summary>
+#pragma warning disable CA1416 // Windows ACL APIs are guarded by [WindowsOnlyTheory].
+        [WindowsOnlyTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CopyWhenDestinationAclDeniesReadData(bool useHardLink)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_testOutputHelper);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            string destination = Path.Combine(folder.Path, "destination.dll");
+            string source = Path.Combine(folder.Path, "source.dll");
+            string linkedFile = Path.Combine(folder.Path, "linked.dll");
+
+            const string DestinationContents = "This is the existing destination file.";
+            const string SourceContents = "This is a completely different file.";
+            File.WriteAllText(useHardLink ? linkedFile : destination, DestinationContents);
+            File.WriteAllText(source, SourceContents);
+
+            var engine = new MockEngine(_testOutputHelper);
+            var task = new Copy
+            {
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                BuildEngine = engine,
+                Retries = 0,
+                SourceFiles = [new TaskItem(source)],
+                DestinationFiles = [new TaskItem(destination)],
+            };
+
+            if (useHardLink)
+            {
+                string linkError = string.Empty;
+                Tasks.NativeMethods.MakeHardLink(destination, linkedFile, ref linkError, task.Log).ShouldBeTrue(linkError);
+            }
+
+            var destinationInfo = new FileInfo(destination);
+            FileSecurity originalSecurity = destinationInfo.GetAccessControl(AccessControlSections.Access);
+            FileSecurity deniedSecurity = destinationInfo.GetAccessControl(AccessControlSections.Access);
+            using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+            deniedSecurity.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.ReadData, AccessControlType.Deny));
+            TransientFileAccessControl accessControl = env.WithTransientTestState(new TransientFileAccessControl(destinationInfo, originalSecurity));
+
+            using (File.Open(destination, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+            {
+                destinationInfo.SetAccessControl(deniedSecurity);
+                Should.Throw<IOException>(() => File.Delete(destination));
+                Should.Throw<UnauthorizedAccessException>(() =>
+                {
+                    using FileStream stream = File.Open(destination, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                });
+                task.Execute().ShouldBe(!useHardLink);
+            }
+
+            accessControl.Revert();
+            engine.Warnings.ShouldBe(0);
+            if (useHardLink)
+            {
+                engine.Errors.ShouldBe(1);
+                engine.AssertLogContains("MSB3021");
+                engine.AssertLogContains(ResourceUtilities.FormatResourceStringStripCodeAndKeyword("Copy.DestinationNotDeleted", destination));
+                task.CopiedFiles.ShouldBeEmpty();
+                task.WroteAtLeastOneFile.ShouldBeFalse();
+                File.ReadAllText(linkedFile).ShouldBe(DestinationContents);
+            }
+            else
+            {
+                engine.Errors.ShouldBe(0);
+                task.CopiedFiles.Length.ShouldBe(1);
+                task.WroteAtLeastOneFile.ShouldBeTrue();
+            }
+
+            File.ReadAllText(destination).ShouldBe(useHardLink ? DestinationContents : SourceContents);
+        }
+
+        private sealed class TransientFileAccessControl(FileInfo file, FileSecurity originalSecurity) : TransientTestState
+        {
+            public override void Revert()
+            {
+                // SetAccessControl only persists modified sections, so mark the original DACL
+                // as modified in a fresh FileSecurity instance before restoring it.
+                FileSecurity security = new();
+                security.SetSecurityDescriptorBinaryForm(originalSecurity.GetSecurityDescriptorBinaryForm(), AccessControlSections.Access);
+                file.SetAccessControl(security);
+            }
+        }
+#pragma warning restore CA1416
+
+        /// <summary>
+        /// Replacing a symbolic link must preserve the file that it points to, including when
+        /// that file is open without FileShare.Delete. Opening a symbolic link follows its target.
+        /// </summary>
+        [RequiresSymbolicLinksFact]
+        public void DoNotWriteThroughSymbolicLinkWhenTargetIsOpen()
+        {
+            if (!NativeMethodsShared.IsWindows)
+            {
+                Assert.Skip("FileShare.Delete controls deletion on Windows only.");
+            }
+
+            using TestEnvironment env = TestEnvironment.Create(_testOutputHelper);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            string linkedFile = Path.Combine(folder.Path, "linked.dll");
+            string destination = Path.Combine(folder.Path, "destination.dll");
+            string source = Path.Combine(folder.Path, "source.dll");
+
+            const string LinkedContents = "This file is shared with the NuGet cache.";
+            const string SourceContents = "This is a completely different file.";
+            File.WriteAllText(linkedFile, LinkedContents);
+            File.WriteAllText(source, SourceContents);
+
+            var task = new Copy
+            {
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                BuildEngine = new MockEngine(_testOutputHelper),
+                Retries = 0,
+                SourceFiles = [new TaskItem(source)],
+                DestinationFiles = [new TaskItem(destination)],
+            };
+
+            string linkError = string.Empty;
+            NativeMethodsShared.MakeSymbolicLink(destination, linkedFile, ref linkError).ShouldBeTrue(linkError);
+            (File.GetAttributes(destination) & FileAttributes.ReparsePoint).ShouldBe(FileAttributes.ReparsePoint);
+
+            using (File.Open(destination, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+            {
+                task.Execute().ShouldBeTrue();
+            }
+
+            File.ReadAllText(destination).ShouldBe(SourceContents);
+            File.ReadAllText(linkedFile).ShouldBe(LinkedContents);
+            (File.GetAttributes(destination) & FileAttributes.ReparsePoint).ShouldBe((FileAttributes)0);
+            task.CopiedFiles.Length.ShouldBe(1);
+        }
+
+#if FEATURE_WINDOWSINTEROP
+        [RequiresSymbolicLinksFact]
+        [SkipOnPlatform(TestPlatforms.AnyUnix, "File sharing controls deletion on Windows only.")]
+        [SupportedOSPlatform("windows6.1")]
+        public unsafe void DoNotWriteThroughSymbolicLinkWhenDestinationCannotBeDeleted()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_testOutputHelper);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+
+            const string TargetContents = "Original target contents.";
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            string target = folder.CreateFile("target.txt", TargetContents).Path;
+            string source = folder.CreateFile("source.txt", "New source contents.").Path;
+            string destination = Path.Combine(folder.Path, "destination.txt");
+            string linkError = string.Empty;
+            NativeMethodsShared.MakeSymbolicLink(destination, target, ref linkError).ShouldBeTrue(linkError);
+
+            var engine = new MockEngine(_testOutputHelper);
+            var task = new Copy
+            {
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                BuildEngine = engine,
+                Retries = 0,
+                SourceFiles = [new TaskItem(source)],
+                DestinationFiles = [new TaskItem(destination)],
+            };
+
+            // Open the link itself so the handle prevents deletion of the link, not its target.
+            HANDLE nativeHandle = PInvoke.CreateFile(
+                destination,
+                (uint)FILE_ACCESS_RIGHTS.FILE_GENERIC_READ,
+                FILE_SHARE_MODE.FILE_SHARE_READ | FILE_SHARE_MODE.FILE_SHARE_WRITE,
+                null,
+                FILE_CREATION_DISPOSITION.OPEN_EXISTING,
+                FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_OPEN_REPARSE_POINT,
+                HANDLE.Null);
+            using var handle = new SafeFileHandle((IntPtr)nativeHandle.Value, ownsHandle: true);
+            handle.IsInvalid.ShouldBeFalse($"Could not open the symbolic link. Win32 error: {Marshal.GetLastWin32Error()}.");
+
+            Should.Throw<IOException>(() => File.Delete(destination));
+            task.Execute().ShouldBeFalse();
+
+            engine.AssertLogContains("MSB3021");
+            engine.AssertLogContains(ResourceUtilities.FormatResourceStringStripCodeAndKeyword("Copy.DestinationNotDeleted", destination));
+            task.CopiedFiles.ShouldBeEmpty();
+            (File.GetAttributes(destination) & FileAttributes.ReparsePoint).ShouldBe(FileAttributes.ReparsePoint);
+            File.ReadAllText(target).ShouldBe(TargetContents);
+        }
+#endif
+
+#if !NETFRAMEWORK
+        /// <summary>
+        /// A non-writable parent directory prevents deleting a destination symlink, but File.Copy would
+        /// still write through it into the link target. Unix fails immediately instead of retrying,
+        /// because the permission problem does not clear up between attempts.
+        /// </summary>
+        [UnixOnlyFact]
+        public void DoNotWriteThroughSymbolicLinkWhenParentDirectoryIsNotWritable()
+        {
+            if (!Tasks.UnitTests.Unzip_Tests.NotRunningAsRoot())
+            {
+                Assert.Skip("root can delete files in non-writable directories.");
+            }
+
+            using TestEnvironment env = TestEnvironment.Create(_testOutputHelper);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            string destinationFolder = Path.Combine(folder.Path, "destination");
+            Directory.CreateDirectory(destinationFolder);
+            string destination = Path.Combine(destinationFolder, "destination.dll");
+            string probeDestination = Path.Combine(destinationFolder, "probe.dll");
+            string linkedFile = Path.Combine(folder.Path, "linked.dll");
+            string probeLinkedFile = Path.Combine(folder.Path, "probe-linked.dll");
+            string source = Path.Combine(folder.Path, "source.dll");
+
+            const string LinkedContents = "This file is shared with the NuGet cache.";
+            const string SourceContents = "This is a completely different file.";
+            File.WriteAllText(linkedFile, LinkedContents);
+            File.WriteAllText(probeLinkedFile, LinkedContents);
+            File.WriteAllText(source, SourceContents);
+
+            var engine = new MockEngine(_testOutputHelper);
+            var task = new Copy
+            {
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                BuildEngine = engine,
+                RetryDelayMilliseconds = 1,
+                Retries = 3,
+                SourceFiles = [new TaskItem(source)],
+                DestinationFiles = [new TaskItem(destination)],
+            };
+
+            string linkError = string.Empty;
+            NativeMethodsShared.MakeSymbolicLink(destination, linkedFile, ref linkError).ShouldBeTrue(linkError);
+            NativeMethodsShared.MakeSymbolicLink(probeDestination, probeLinkedFile, ref linkError).ShouldBeTrue(linkError);
+
+#pragma warning disable CA1416 // UnixFileMode APIs are guarded by [UnixOnlyFact].
+            UnixFileMode originalMode = File.GetUnixFileMode(destinationFolder);
+            try
+            {
+                File.SetUnixFileMode(destinationFolder, originalMode & ~(UnixFileMode.UserWrite | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
+
+                // Verify that the permissions prevent deletion while still allowing the
+                // write-through copy that would corrupt the link target without the guard.
+                Should.Throw<UnauthorizedAccessException>(() => File.Delete(destination));
+                // Linux writes through the link. macOS may instead reject its clonefile
+                // optimization before falling back to a copy, so do not require it to succeed there.
+                if (NativeMethodsShared.IsLinux)
+                {
+                    File.Copy(source, probeDestination, overwrite: true);
+                    File.ReadAllText(probeLinkedFile).ShouldBe(SourceContents);
+                }
+
+                task.Execute().ShouldBeFalse();
+                engine.AssertLogContains("MSB3897");
+                engine.AssertLogContains(ResourceUtilities.FormatResourceStringStripCodeAndKeyword("Copy.DestinationNotDeleted", destination));
+                engine.Warnings.ShouldBe(0, "A permission failure is not transient, so Copy must not retry.");
+                task.CopiedFiles.ShouldBeEmpty();
+                (File.GetAttributes(destination) & FileAttributes.ReparsePoint).ShouldBe(FileAttributes.ReparsePoint);
+                File.ReadAllText(linkedFile).ShouldBe(LinkedContents);
+            }
+            finally
+            {
+                File.SetUnixFileMode(destinationFolder, originalMode);
+            }
+#pragma warning restore CA1416
+        }
+
+        /// <summary>
+        /// The BCL cannot report a hard-link count on Unix, so a plain file that cannot be deleted
+        /// is still overwritten in place, as it was before the guard was added.
+        /// </summary>
+        [UnixOnlyFact]
+        public void OverwriteRegularFileInPlaceWhenParentDirectoryIsNotWritable()
+        {
+            if (!Tasks.UnitTests.Unzip_Tests.NotRunningAsRoot())
+            {
+                Assert.Skip("root can delete files in non-writable directories.");
+            }
+
+            if (!NativeMethodsShared.IsLinux)
+            {
+                Assert.Skip("macOS may reject overwriting a file in a non-writable directory.");
+            }
+
+            using TestEnvironment env = TestEnvironment.Create(_testOutputHelper);
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            string destinationFolder = Path.Combine(folder.Path, "destination");
+            Directory.CreateDirectory(destinationFolder);
+            string destination = Path.Combine(destinationFolder, "destination.dll");
+            string source = Path.Combine(folder.Path, "source.dll");
+
+            const string DestinationContents = "This is the stale destination file.";
+            const string SourceContents = "This is a completely different file.";
+            File.WriteAllText(destination, DestinationContents);
+            File.WriteAllText(source, SourceContents);
+
+            var engine = new MockEngine(_testOutputHelper);
+            var task = new Copy
+            {
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                BuildEngine = engine,
+                RetryDelayMilliseconds = 1,
+                Retries = 0,
+                SourceFiles = [new TaskItem(source)],
+                DestinationFiles = [new TaskItem(destination)],
+            };
+
+#pragma warning disable CA1416 // UnixFileMode APIs are guarded by [UnixOnlyFact].
+            UnixFileMode originalMode = File.GetUnixFileMode(destinationFolder);
+            try
+            {
+                File.SetUnixFileMode(destinationFolder, originalMode & ~(UnixFileMode.UserWrite | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
+
+                Should.Throw<UnauthorizedAccessException>(() => File.Delete(destination));
+
+                task.Execute().ShouldBeTrue();
+                engine.Errors.ShouldBe(0);
+                task.CopiedFiles.Length.ShouldBe(1);
+                File.ReadAllText(destination).ShouldBe(SourceContents);
+            }
+            finally
+            {
+                File.SetUnixFileMode(destinationFolder, originalMode);
+            }
+#pragma warning restore CA1416
+        }
+#endif
+
+
+        /// <summary>
+        /// The guard added for #14956 is behind Change Wave 18.15, so disabling that wave must
+        /// restore the previous behavior: the copy goes through and writes into the linked file.
+        /// </summary>
+        [WindowsOnlyFact]
+        public void WriteThroughHardLinkWhenWave18_15Disabled()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_testOutputHelper);
+            // TODO: Remove test when Wave18_15 rotates out
+            ChangeWaves.ResetStateForTests();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            TransientTestFolder folder = env.CreateFolder(createFolder: true);
+            string linkedFile = Path.Combine(folder.Path, "linked.dll");
+            string destination = Path.Combine(folder.Path, "destination.dll");
+            string source = Path.Combine(folder.Path, "source.dll");
+
+            const string LinkedContents = "This file is shared with the NuGet cache.";
+            const string SourceContents = "This is a completely different file.";
+
+            File.WriteAllText(linkedFile, LinkedContents);
+            File.WriteAllText(source, SourceContents);
+
+            var task = new Copy
+            {
+                TaskEnvironment = TaskEnvironmentHelper.CreateForTest(),
+                BuildEngine = new MockEngine(_testOutputHelper),
+                RetryDelayMilliseconds = 1, // speed up tests!
+                Retries = 0,
+                SourceFiles = new ITaskItem[] { new TaskItem(source) },
+                DestinationFiles = new ITaskItem[] { new TaskItem(destination) },
+            };
+
+            string linkError = string.Empty;
+            Tasks.NativeMethods.MakeHardLink(destination, linkedFile, ref linkError, task.Log).ShouldBeTrue(linkError);
+
+            using (File.Open(destination, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+            {
+                task.Execute().ShouldBeTrue();
+            }
+
+            // Pre-wave behavior: the copy wrote through the hard link.
+            File.ReadAllText(linkedFile).ShouldBe(SourceContents);
         }
 
         /*
