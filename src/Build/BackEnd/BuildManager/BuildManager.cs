@@ -2458,14 +2458,43 @@ namespace Microsoft.Build.Execution
                     "StaticGraphConstructionStarted"));
 
             var projectGraph = submission.BuildRequestData.ProjectGraph;
+            IReadOnlyDictionary<ProjectGraphNode, ImmutableList<string>>? targetsPerNode = null;
             if (projectGraph == null)
+            {
+                bool predictRidAgnosticReferences = _buildParameters!.ProjectIsolationMode == ProjectIsolationMode.True
+                    && submission.BuildRequestData.GraphBuildOptions.Build
+                    && submission.BuildRequestData.TargetNames.All(target => target.Equals("Build", StringComparison.OrdinalIgnoreCase))
+                    && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15);
+                projectGraph = CreateProjectGraph(predictRidAgnosticReferences);
+
+                if (projectGraph.RidAgnosticPredictionRequesters.Count > 0)
+                {
+                    // The prediction mirrors the reference protocol of Build only. If a requester runs other
+                    // targets (e.g. default targets or custom entry targets), fall back to the unpredicted graph.
+                    targetsPerNode = projectGraph.GetTargetLists(submission.BuildRequestData.TargetNames);
+                    foreach (ProjectGraphNode requester in projectGraph.RidAgnosticPredictionRequesters)
+                    {
+                        if (!targetsPerNode.TryGetValue(requester, out ImmutableList<string>? targets)
+                            || targets.Count != 1
+                            || !targets[0].Equals("Build", StringComparison.OrdinalIgnoreCase))
+                        {
+                            projectGraph = CreateProjectGraph(predictRidAgnosticReferences: false);
+                            targetsPerNode = null;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            ProjectGraph CreateProjectGraph(bool predictRidAgnosticReferences)
             {
                 // Graph workers inherit the host evaluation directory before request environments exist.
                 using EvaluationDirectoryScope evaluationDirectory = new(_multiThreadedStrictModeScope?.BuildEntryDirectory);
-                projectGraph = new ProjectGraph(
-                    submission.BuildRequestData.ProjectGraphEntryPoints,
-                    ProjectCollection.GlobalProjectCollection,
-                    (path, properties, collection) =>
+                return new ProjectGraph(new ProjectGraphOptions
+                {
+                    EntryPoints = submission.BuildRequestData.ProjectGraphEntryPoints!,
+                    PredictRidAgnosticReferences = predictRidAgnosticReferences,
+                    ProjectInstanceFactoryFunc = (path, properties, collection) =>
                     {
                         ProjectLoadSettings projectLoadSettings = _buildParameters!.ProjectLoadSettings;
                         if (submission.BuildRequestData.Flags.HasFlag(BuildRequestDataFlags.IgnoreMissingEmptyAndInvalidImports))
@@ -2495,7 +2524,8 @@ namespace Microsoft.Build.Execution
                             SdkResolverService,
                             submission.SubmissionId,
                             projectLoadSettings);
-                    });
+                    }
+                });
             }
 
             LogMessage(
@@ -2511,9 +2541,9 @@ namespace Microsoft.Build.Execution
             {
                 _projectCacheService!.InitializePluginsForGraph(projectGraph, submission.BuildRequestData.TargetNames, _executionCancellationTokenSource!.Token);
 
-                IReadOnlyDictionary<ProjectGraphNode, ImmutableList<string>> targetsPerNode = projectGraph.GetTargetLists(submission.BuildRequestData.TargetNames);
+                IReadOnlyDictionary<ProjectGraphNode, ImmutableList<string>> targetLists = targetsPerNode ?? projectGraph.GetTargetLists(submission.BuildRequestData.TargetNames);
 
-                DumpGraph(projectGraph, targetsPerNode);
+                DumpGraph(projectGraph, targetLists);
 
                 // Non-graph builds verify this in RequestBuilder, but for graph builds we need to disambiguate
                 // between entry nodes and other nodes in the graph since only entry nodes should error. Just do
@@ -2523,7 +2553,7 @@ namespace Microsoft.Build.Execution
                     ProjectErrorUtilities.VerifyThrowInvalidProject(entryPointNode.ProjectInstance.Targets.Count > 0, entryPointNode.ProjectInstance.ProjectFileLocation, "NoTargetSpecified");
                 }
 
-                resultsPerNode = BuildGraph(projectGraph, targetsPerNode, submission.BuildRequestData);
+                resultsPerNode = BuildGraph(projectGraph, targetLists, submission.BuildRequestData);
             }
             else
             {
