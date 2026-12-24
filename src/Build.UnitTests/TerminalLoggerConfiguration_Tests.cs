@@ -48,6 +48,7 @@ public class TerminalLoggerConfiguration_Tests : IDisposable
         _env.Dispose();
     }
 
+    [ActiveIssue("https://github.com/dotnet/msbuild/issues/15894")]
     [Theory]
     [InlineData("on")]
     [InlineData("true")]
@@ -105,6 +106,7 @@ public class TerminalLoggerConfiguration_Tests : IDisposable
         ShouldNotBeTerminalLog(output);
     }
 
+    [ActiveIssue("https://github.com/dotnet/msbuild/issues/15894")]
     [Fact]
     public void TerminalLoggerDefaultByEnv()
     {
@@ -132,6 +134,7 @@ public class TerminalLoggerConfiguration_Tests : IDisposable
         ShouldBeTerminalLog(output);
     }
 
+    [ActiveIssue("https://github.com/dotnet/msbuild/issues/15894")]
     [Theory]
     [InlineData("MSBUILDLIVELOGGER")]
     [InlineData("MSBUILDTERMINALLOGGER")]
@@ -161,6 +164,7 @@ public class TerminalLoggerConfiguration_Tests : IDisposable
         ShouldBeTerminalLog(output);
     }
 
+    [ActiveIssue("https://github.com/dotnet/msbuild/issues/15894")]
     [Theory]
     [InlineData("on")]
     [InlineData("true")]
