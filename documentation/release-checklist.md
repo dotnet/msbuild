@@ -30,7 +30,7 @@ Fill in these values before starting. Version increments are irregular — they 
 | `{{PREVIOUS_RELEASE_VERSION}}` | Version being replaced as latest | |
 | `{{PREVIOUS_RELEASE_EXACT_VERSION}}` | The `VersionPrefix` the **previous** release actually shipped as — used by Phase 5.3a to look up its tag. Read it from the previous release's tracking issue, or from `git tag --list 'v{{PREVIOUS_RELEASE_VERSION}}.*'`. | |
 | `{{THIS_RELEASE_VERSION}}` | Version being released now | |
-| `{{THIS_RELEASE_EXACT_VERSION}}` | The `VersionPrefix` that **actually shipped** to customers — determined in Phase 5.1a, **not** assumed. It is usually `{{THIS_RELEASE_VERSION}}.0`, but servicing insertions routinely ship a higher patch. **Not known when first instantiating this checklist — leave blank until Phase 5.1a confirms it.** | |
+| `{{THIS_RELEASE_EXACT_VERSION}}` | The MSBuild `VersionPrefix` that shipped at GA, which can differ from the Visual Studio version. Leave blank until Phase 5.1a confirms it. | |
 | `{{NEXT_VERSION}}` | Version that main will be bumped to | |
 | `{{BRANCH_SNAP_DATE}}` | Date we create `vs{{THIS_RELEASE_VERSION}}` from `main`. | |
 | `{{INSIDERS_SNAP_DATE}}` | Date VS snaps `main` → `rel/insiders`. Final-branded MSBuild must be in VS `main` **before** this date. From [VS-Dates wiki](https://dev.azure.com/devdiv/DevDiv/_wiki/wikis/DevDiv.wiki/49807/VS-Dates) | |
@@ -225,7 +225,7 @@ This is a human release check, not an official-build, artifact-publishing, or au
 - [ ] **4.3** Get M2 or QB approval as necessary per the VS schedule. \
 _**Only required if we are behind the VS schedule** — i.e. the insertion didn't land in VS `main` before `{{INSIDERS_SNAP_DATE}}` (4.4 was missed) and a milestone-gate approval is now needed. If the insertion made the schedule, **skip this step**._
 - [ ] **4.4** Babysit the VS insertion PR from `vs{{THIS_RELEASE_VERSION}}` into VS `main` (auto-generated at https://devdiv.visualstudio.com/DevDiv/_git/VS/pullrequests). The inserted bits must be in VS `main` **before** `{{INSIDERS_SNAP_DATE}}` so they are included when VS snaps to `rel/insiders`: {{URL_OF_VS_INSERTION}} \
-The insertion PR contains the inserted package versions — useful for the nuget.org publishing step.
+Do not use this PR to pick the Phase 5 version. Later insertions can supersede it before GA; use 5.1a to find what shipped.
 
 - [ ] **4.4a** After Insiders snap and before stable promotion/GA, use the telemetry evidence procedure to confirm ordinary telemetry attributable to the actual final/Insiders candidate for each path shipping in this release. Check Visual Studio and SDK separately because they can carry different MSBuild versions: {{FINAL_TELEMETRY_EVIDENCE_AND_DECISION}}
 
@@ -262,14 +262,17 @@ Steps are **mostly parallel** unless noted.
 
   > **How publishing works:** Run the [`msbuild-nuget-release`](https://dev.azure.com/dnceng/internal/_build?definitionId=1700) pipeline (dnceng/internal) with the official build id. It reads the build's `ReleasePackages` pipeline artifact and pushes it to nuget.org through the isolated NuGet publishing pipeline. Do not email the .NET Release Team. Example: [build 3132822](https://dev.azure.com/dnceng/internal/_build/results?buildId=3132822) published `18.12.2`.
 
-  - [ ] **5.1a** Determine the exact MSBuild version that actually shipped to customers. \
-  ⚠️ **VS and the SDK might ship _different_ patch versions off the same `vs{{THIS_RELEASE_VERSION}}` branch during servicing — so this must be looked up, never inferred from `eng/Versions.props` at branch HEAD or from the Phase 4.4 insertion PR.**
-    - **First, decide whether this release is coupled with an SDK release:** \
+  - [ ] **5.1a** Find the MSBuild version and commit that shipped at GA.
+    - **Check whether the SDK shipped this MSBuild release.** Run \
     `darc get-subscriptions --target-repo https://github.com/dotnet/msbuild --target-branch vs{{THIS_RELEASE_VERSION}} --source-repo https://github.com/dotnet/dotnet` \
-    If that returns a source-enabled subscription from a `.NET <X.Y.Zxx> SDK` channel, the release **is** SDK-coupled.
-    - **If SDK-coupled: the SDK is the source of truth** — look up the MSBuild version baked into the shipped SDK build of that band. It wins over VS `rel/stable`.
-    - **Otherwise**, read the **authoritative GA'd value from VS `rel/stable`**: the `Microsoft.Build` component version in [`.corext/Configs/msbuild-components.json`](https://devdiv.visualstudio.com/DevDiv/_git/VS?path=/.corext/Configs/msbuild-components.json&version=GBrel/stable) (e.g. `18.7.1-servicing-NNNNN-NN+<sha>`). Extract just the **numeric `VersionPrefix`** from that string — drop the `-servicing-NNNNN-NN+<sha>` suffix — and use it as `{{THIS_RELEASE_EXACT_VERSION}}` (e.g. `18.7.1`). **Do not** rely solely on the VS insertion PR — that PR targets VS `main` and can be superseded by a later servicing insertion before GA, whereas `rel/stable` reflects what actually shipped.
-  - [ ] **5.1b** In the [MSBuild official build pipeline](https://devdiv.visualstudio.com/DevDiv/_build?definitionId=9434), filter to the `vs{{THIS_RELEASE_VERSION}}` branch and locate the build whose output version matches the one identified in 5.1a (e.g. `{{THIS_RELEASE_EXACT_VERSION}}`, such as `18.6.3`). Take the latest build that produced the matching versioned artifacts **and** has a `ReleasePackages` pipeline artifact. Builds before [#15407](https://github.com/dotnet/msbuild/pull/15407) or its branch backport (e.g. [#15302](https://github.com/dotnet/msbuild/pull/15302) for `vs18.12`) lack it. If the SDK/VS-shipped commit predates the backport, use a later build with the same `VersionPrefix` whose diff from the shipped commit is infra-only (Arcade, `global.json`, pipeline YAML). Record that build's source SHA for 5.3b.
+    If there is an enabled, source-enabled `.NET <X.Y.Zxx> SDK` subscription, open `src/msbuild/eng/Versions.props` in `dotnet/dotnet` at the band's first GA release tag (e.g. `v11.0.100`). If its `VersionPrefix` starts with `{{THIS_RELEASE_VERSION}}.`, use that version and the `msbuild` entry's `commitSha` in `src/source-manifest.json` at the same tag. Otherwise use VS.
+    - **For VS:** Find the GA build number in [Visual Studio Release History](https://learn.microsoft.com/visualstudio/releases/2026/release-history#release-dates-and-build-numbers). Open [`msbuild-components.json` on `rel/stable`](https://devdiv.visualstudio.com/DevDiv/_git/VS?path=%2F.corext%2FConfigs%2Fmsbuild-components.json&version=GBrel%2Fstable), then switch to the VS commit used for that GA build, not the current branch tip:
+      1. If the [Stable channel manifest](https://aka.ms/vs/stable/channel) shows that build number in `info.buildVersion`, copy `info.commitId` and replace `version=GBrel%2Fstable` in the file URL with `version=GC<VS-commit>`. If Stable has moved on, select the `release/vs/{{THIS_RELEASE_VERSION}}` tag and check its `BuildNumber` against the release history.
+      2. In `Microsoft.Build.version`, the part before `-` is `{{THIS_RELEASE_EXACT_VERSION}}` and the hash after `+` is the MSBuild commit. `Microsoft.Build.url` names the run. For example, VS 18.13.0 GA shipped `18.13.1-1.26561.2+ed0dd0e9b4...` from `vs18.13/20261111.2`, not the `18.13.2` inserted after GA.
+    - Record the MSBuild version and commit in the tracking issue.
+  - [ ] **5.1b** Filter the [MSBuild official build pipeline](https://devdiv.visualstudio.com/DevDiv/_build?definitionId=9434) to `vs{{THIS_RELEASE_VERSION}}`. Find the successful run whose **Source version** matches the MSBuild commit from 5.1a. For VS, use the run name from `Microsoft.Build.url` to find it. Open **Artifacts** and look for `ReleasePackages`.
+    - If that run lacks `ReleasePackages`, use a later successful run with the artifact only if its `VersionPrefix` matches and `git diff <shipped-sha> <candidate-sha>` shows only infrastructure changes (e.g. Arcade, SDK pins, pipeline YAML). If none qualifies, stop and ask the release owner.
+    - Record the chosen run in **Release Output** and its source SHA for 5.3b.
   - [ ] **5.1c** Open `https://devdiv.visualstudio.com/DevDiv/_build/results?buildId=<BUILD_ID>&view=artifacts&type=publishedArtifacts` and verify `ReleasePackages` contains all of:
     - `Microsoft.Build.Utilities.Core.{{THIS_RELEASE_EXACT_VERSION}}.nupkg`
     - `Microsoft.Build.{{THIS_RELEASE_EXACT_VERSION}}.nupkg`
@@ -282,7 +285,7 @@ Steps are **mostly parallel** unless noted.
   - [ ] **5.1d** Queue [`msbuild-nuget-release`](https://dev.azure.com/dnceng/internal/_build?definitionId=1700) with `msbuildBuildId` = the build id from 5.1b. Set `validateOnly` to `true` for a dry run, then `false` to publish. Retrying a failed run is rejected; queue a new run instead.
   - [ ] **5.1e** Verify all seven packages list `{{THIS_RELEASE_EXACT_VERSION}}` on nuget.org, e.g. `https://api.nuget.org/v3-flatcontainer/microsoft.build/index.json`. Record the publish run in **Release Output**.
 
-- [ ] **5.2** Publish docs
+- [ ] **5.2** Publish docs. **Start only after 5.1e confirms the packages are on nuget.org.** The vendor generates the docs from the published NuGet packages, so a ticket filed earlier has nothing to build from.
 
   > **How publishing works:** The reference-publishing vendor team generates Microsoft Learn reference pages from the shipped MSBuild assemblies/xmldoc and then sends us a docs-repo PR with the regenerated content.
 
@@ -301,8 +304,6 @@ Steps are **mostly parallel** unless noted.
     ```
     Tag the source commit directly; no checkout or detached HEAD is needed.
   - [ ] **5.3d** Create release at https://github.com/dotnet/msbuild/releases/new — use `Generate Release Notes` to prepopulate, with `v{{PREVIOUS_RELEASE_EXACT_VERSION}}` as the previous tag.
-- [ ] **5.4** Update `BootstrapSdkVersion` in [`eng/Versions.props`](https://github.com/dotnet/msbuild/blob/main/eng/Versions.props) if a fresh SDK was released. Check https://dotnet.microsoft.com/download/visual-studio-sdks — always verify the details for the targeted .NET version.
-- [ ] **5.4b** Update `tools.dotnet` in [`global.json`](https://github.com/dotnet/msbuild/blob/main/global.json) to the latest released SDK in the targeted band.
 - [ ] **5.5** Verify the overall subscription map across **every branch retaining routine dependency automation** — each `vsXX.Y` branch has an Arcade subscription matching its targeted .NET band, and each branch's outbound subscriptions land in the right downstream (e.g. SDK band, VMR). Refresh the [maintained-branch list](./release.md#maintained-branches) from its linked lifecycle sources; do not recreate explicitly retired subscriptions. \
   You can find more info [here](https://dev.azure.com/devdiv/DevDiv/_wiki/wikis/DevDiv.wiki/52573/MSBuild-Maestro-Flow).
 - [ ] **5.6** Review this tracking issue for any process deviations. If the process changed, create a PR to update `documentation/release-checklist.md` with the improvements.
