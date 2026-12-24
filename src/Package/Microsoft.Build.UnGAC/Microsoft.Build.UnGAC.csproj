@@ -5,6 +5,7 @@
     <!-- Set as an exe because this project publishes its own output. -->
     <OutputType>Exe</OutputType>
     <!-- VS Insertion -->
+    <ExcludeFromDotNetBuild>true</ExcludeFromDotNetBuild>
     <VisualStudioInsertionComponent>Microsoft.Build.UnGAC</VisualStudioInsertionComponent>
     <TargetVsixContainerType>Exe</TargetVsixContainerType>
   </PropertyGroup>
