@@ -121,6 +121,72 @@ public class BuildCheckCentralContext_Tests
         enabledActionRuns.ShouldBe(1);
     }
 
+    [Theory]
+    [InlineData(CheckResultSeverity.None, new[] { "B.csproj" })]
+    [InlineData(CheckResultSeverity.Suggestion, new[] { "A.csproj", "B.csproj" })]
+    public void ProjectScopedActionIgnoresCommonConfigFromAnotherProject(CheckResultSeverity projectASeverity, string[] expectedProjects)
+    {
+        var context = new BuildCheckCentralContext(
+            new ProjectSelectiveConfigurationProvider("A.csproj", projectASeverity),
+            (_, _) => { });
+        using var checkRule = new CheckRuleMock("Rule");
+        var check = new CheckWrapper(checkRule, s_resultReporter);
+        // Simulate B materializing the check first so CommonConfig is set to Warning while A was never passed to StartNewProject.
+        check.StartNewProject(
+            "B.csproj",
+            [new CheckConfigurationEffective("X01234", EvaluationCheckScope.ProjectFileOnly, CheckResultSeverity.Warning)],
+            [CheckConfiguration.Null]);
+        check.CommonConfig.ShouldNotBeNull("precondition: CommonConfig is populated from B");
+        check.CommonConfig.IsEnabled.ShouldBeTrue();
+
+        List<string> observedProjects = [];
+        int buildFinishedRuns = 0;
+        context.RegisterEvaluatedPropertiesAction(check, data => observedProjects.Add(data.Data.ProjectFilePath));
+        context.RegisterBuildFinishedAction(check, _ => buildFinishedRuns++);
+
+        context.RunEvaluatedPropertiesActions(
+            new EvaluatedPropertiesCheckData("A.csproj", null, new Dictionary<string, string>(), new Dictionary<string, string>()),
+            s_checkContext,
+            (_, _, _, _) => { });
+        context.RunEvaluatedPropertiesActions(
+            new EvaluatedPropertiesCheckData("B.csproj", null, new Dictionary<string, string>(), new Dictionary<string, string>()),
+            s_checkContext,
+            (_, _, _, _) => { });
+        context.RunBuildFinishedActions(new BuildFinishedCheckData(), s_checkContext, (_, _, _, _) => { });
+
+        observedProjects.ShouldBe(expectedProjects);
+        buildFinishedRuns.ShouldBe(1, "late project resolution for A must not disturb B's CommonConfig for BuildFinished");
+    }
+
+    [Fact]
+    public void InvalidConfigurationDuringDispatchDisablesCheckWithoutThrowing()
+    {
+        List<CheckWrapper> removed = [];
+        var context = new BuildCheckCentralContext(
+            new ThrowingConfigurationProvider("invalid severity for A"),
+            (checks, _) =>
+            {
+                if (checks is not null)
+                {
+                    removed.AddRange(checks);
+                }
+            });
+        using var checkRule = new CheckRuleMock("Rule");
+        var check = new CheckWrapper(checkRule, s_resultReporter);
+        int actionRuns = 0;
+        context.RegisterEvaluatedPropertiesAction(check, _ => actionRuns++);
+
+        var recordingContext = new RecordingWarningCheckContext();
+        context.RunEvaluatedPropertiesActions(
+            new EvaluatedPropertiesCheckData("A.csproj", null, new Dictionary<string, string>(), new Dictionary<string, string>()),
+            recordingContext,
+            (_, _, _, _) => { });
+
+        actionRuns.ShouldBe(0);
+        removed.ShouldBe([check]);
+        recordingContext.Warnings.ShouldHaveSingleItem().ShouldBe("invalid severity for A");
+    }
+
     [Fact]
     public void DeregisterCheckClearsEveryCallbackRegistry()
     {
@@ -234,6 +300,73 @@ public class BuildCheckCentralContext_Tests
             => GetMergedConfigurations(string.Empty, check);
 
         public CheckConfiguration[] GetUserConfigurations(string projectFullPath, IReadOnlyList<string> ruleIds) => [];
+    }
+
+    private sealed class ProjectSelectiveConfigurationProvider(string overrideProjectPath, CheckResultSeverity overrideSeverity) : IConfigurationProvider
+    {
+        public void CheckCustomConfigurationDataValidity(string projectFullPath, string ruleId) { }
+
+        public CustomConfigurationData[] GetCustomConfigurations(string projectFullPath, IReadOnlyList<string> ruleIds) => [];
+
+        public CheckConfigurationEffective[] GetMergedConfigurations(string projectFullPath, Check check)
+        {
+            if (string.IsNullOrEmpty(projectFullPath))
+            {
+                throw new BuildCheckConfigurationException("BuildFinished must use CommonConfig rather than resolving empty path");
+            }
+
+            return
+            [
+                new(
+                    "X01234",
+                    EvaluationCheckScope.ProjectFileOnly,
+                    string.Equals(projectFullPath, overrideProjectPath, StringComparison.OrdinalIgnoreCase)
+                        ? overrideSeverity
+                        : CheckResultSeverity.Warning),
+            ];
+        }
+
+        public CheckConfigurationEffective[] GetMergedConfigurations(CheckConfiguration[] userConfigs, Check check)
+            => throw new NotSupportedException();
+
+        public CheckConfiguration[] GetUserConfigurations(string projectFullPath, IReadOnlyList<string> ruleIds) => [];
+    }
+
+    private sealed class ThrowingConfigurationProvider(string message) : IConfigurationProvider
+    {
+        public void CheckCustomConfigurationDataValidity(string projectFullPath, string ruleId) { }
+
+        public CustomConfigurationData[] GetCustomConfigurations(string projectFullPath, IReadOnlyList<string> ruleIds) => [];
+
+        public CheckConfigurationEffective[] GetMergedConfigurations(string projectFullPath, Check check)
+            => throw new BuildCheckConfigurationException(message);
+
+        public CheckConfigurationEffective[] GetMergedConfigurations(CheckConfiguration[] userConfigs, Check check)
+            => throw new BuildCheckConfigurationException(message);
+
+        public CheckConfiguration[] GetUserConfigurations(string projectFullPath, IReadOnlyList<string> ruleIds) => [];
+    }
+
+    private sealed class RecordingWarningCheckContext : ICheckContext
+    {
+        public List<string> Warnings { get; } = [];
+
+        public BuildEventContext BuildEventContext => BuildEventContext.Invalid;
+
+        public void DispatchAsComment(MessageImportance importance, string messageResourceName, params object?[] messageArgs) { }
+
+        public void DispatchBuildEvent(BuildEventArgs buildEvent) { }
+
+        public void DispatchAsErrorFromText(DiagnosticSubcategory subcategory, string? errorCode, string? helpKeyword, IElementLocation location, string message) { }
+
+        public void DispatchAsCommentFromText(MessageImportance importance, string message) { }
+
+        public void DispatchAsWarningFromText(DiagnosticSubcategory subcategory, string? warningCode, string? helpKeyword, IElementLocation location, string message)
+            => Warnings.Add(message);
+
+        public void DispatchFailedAcquisitionTelemetry(string assemblyName, Exception exception) { }
+
+        public void DispatchTelemetry(BuildCheckTracingData data) { }
     }
 
     private sealed class NullResultReporter : IResultReporter
