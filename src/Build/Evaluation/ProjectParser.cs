@@ -138,8 +138,15 @@ namespace Microsoft.Build.Construction
             {
                 ProjectErrorUtilities.ThrowInvalidProject(ElementLocation.Create(_document.FullPath), "NoRootProjectElement", XMakeElements.project);
             }
-            ProjectErrorUtilities.VerifyThrowInvalidProject(element.Name != XMakeElements.visualStudioProject, element.Location, "ProjectUpgradeNeeded", _project.FullPath);
-            ProjectErrorUtilities.VerifyThrowInvalidProject(element.LocalName == XMakeElements.project, element.Location, "UnrecognizedElement", element.Name);
+            if (element.Name == XMakeElements.visualStudioProject)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "ProjectUpgradeNeeded", _project.FullPath);
+            }
+
+            if (element.LocalName != XMakeElements.project)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "UnrecognizedElement", element.Name);
+            }
 
             // If a namespace was specified it must be the default MSBuild namespace.
             if (!ProjectXmlUtilities.VerifyValidProjectNamespace(element))
@@ -232,7 +239,10 @@ namespace Microsoft.Build.Construction
             {
                 ProjectXmlUtilities.VerifyThrowProjectAttributes(childElement, ValidAttributesOnlyConditionAndLabel, _ParserIgnoreConfiguration, ParserIgnoreConfiguration.GenericPropertyElement);
                 XmlUtilities.VerifyThrowProjectValidElementName(childElement);
-                ProjectErrorUtilities.VerifyThrowInvalidProject(!XMakeElements.ReservedItemNames.Contains(childElement.Name) && !ReservedPropertyNames.IsReservedProperty(childElement.Name), childElement.Location, "CannotModifyReservedProperty", childElement.Name);
+                if (XMakeElements.ReservedItemNames.Contains(childElement.Name) || ReservedPropertyNames.IsReservedProperty(childElement.Name))
+                {
+                    ProjectErrorUtilities.ThrowInvalidProject(childElement.Location, "CannotModifyReservedProperty", childElement.Name);
+                }
 
                 // All children inside a property are ignored, since they are only part of its value
                 ProjectPropertyElement property = new ProjectPropertyElement(childElement, propertyGroup, _project);
@@ -301,22 +311,40 @@ namespace Microsoft.Build.Construction
             }
 
             // Include, remove, or update must be present unless inside a target
-            ProjectErrorUtilities.VerifyThrowInvalidProject(exclusiveAttributeCount == 1 || belowTarget, element.Location, "IncludeRemoveOrUpdate", exclusiveItemOperation, itemType);
+            if (exclusiveAttributeCount != 1 && !belowTarget)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "IncludeRemoveOrUpdate", exclusiveItemOperation, itemType);
+            }
 
             // Exclude must be missing, unless Include exists
-            ProjectXmlUtilities.VerifyThrowProjectInvalidAttribute(exclude.Length == 0 || include.Length > 0, (XmlAttributeWithLocation)element.Attributes[XMakeAttributes.exclude]);
+            if (exclude.Length > 0 && include.Length == 0)
+            {
+                ProjectXmlUtilities.ThrowProjectInvalidAttribute((XmlAttributeWithLocation)element.Attributes[XMakeAttributes.exclude]);
+            }
 
             // If we have an Include attribute at all, it must have non-zero length
-            ProjectErrorUtilities.VerifyThrowInvalidProject(include.Length > 0 || element.Attributes[XMakeAttributes.include] == null, element.Location, "MissingRequiredAttribute", XMakeAttributes.include, itemType);
+            if (include.Length == 0 && element.Attributes[XMakeAttributes.include] != null)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "MissingRequiredAttribute", XMakeAttributes.include, itemType);
+            }
 
             // If we have a Remove attribute at all, it must have non-zero length
-            ProjectErrorUtilities.VerifyThrowInvalidProject(remove.Length > 0 || element.Attributes[XMakeAttributes.remove] == null, element.Location, "MissingRequiredAttribute", XMakeAttributes.remove, itemType);
+            if (remove.Length == 0 && element.Attributes[XMakeAttributes.remove] != null)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "MissingRequiredAttribute", XMakeAttributes.remove, itemType);
+            }
 
             // If we have an Update attribute at all, it must have non-zero length
-            ProjectErrorUtilities.VerifyThrowInvalidProject(update.Length > 0 || element.Attributes[XMakeAttributes.update] == null, element.Location, "MissingRequiredAttribute", XMakeAttributes.update, itemType);
+            if (update.Length == 0 && element.Attributes[XMakeAttributes.update] != null)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "MissingRequiredAttribute", XMakeAttributes.update, itemType);
+            }
 
             XmlUtilities.VerifyThrowProjectValidElementName(element);
-            ProjectErrorUtilities.VerifyThrowInvalidProject(!XMakeElements.ReservedItemNames.Contains(itemType), element.Location, "CannotModifyReservedItem", itemType);
+            if (XMakeElements.ReservedItemNames.Contains(itemType))
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "CannotModifyReservedItem", itemType);
+            }
 
             ProjectItemElement item = new ProjectItemElement(element, parent, _project);
 
@@ -408,17 +436,30 @@ namespace Microsoft.Build.Construction
 
             XmlUtilities.VerifyThrowProjectValidElementName(element);
 
-            ProjectErrorUtilities.VerifyThrowInvalidProject(!(parent is ProjectItemElement) || ((ProjectItemElement)parent).Remove.Length == 0, element.Location, "ChildElementsBelowRemoveNotAllowed", element.Name);
-            ProjectErrorUtilities.VerifyThrowInvalidProject(!ItemSpecModifiers.IsItemSpecModifier(element.Name), element.Location, "ItemSpecModifierCannotBeCustomMetadata", element.Name);
-            ProjectErrorUtilities.VerifyThrowInvalidProject(!XMakeElements.ReservedItemNames.Contains(element.Name), element.Location, "CannotModifyReservedItemMetadata", element.Name);
+            if (parent is ProjectItemElement itemParent && itemParent.Remove.Length > 0)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "ChildElementsBelowRemoveNotAllowed", element.Name);
+            }
+
+            if (ItemSpecModifiers.IsItemSpecModifier(element.Name))
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "ItemSpecModifierCannotBeCustomMetadata", element.Name);
+            }
+
+            if (XMakeElements.ReservedItemNames.Contains(element.Name))
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "CannotModifyReservedItemMetadata", element.Name);
+            }
 
             ProjectMetadataElement metadatum = new ProjectMetadataElement(element, parent, _project);
 
             // If the parent is an item definition, we don't allow expressions like @(foo) in the value, as no items exist at that point
             if (parent is ProjectItemDefinitionElement)
             {
-                bool containsItemVector = Expander.ExpressionContainsItemVector(metadatum.Value);
-                ProjectErrorUtilities.VerifyThrowInvalidProject(!containsItemVector, element.Location, "MetadataDefinitionCannotContainItemVectorExpression", metadatum.Value, metadatum.Name);
+                if (Expander.ExpressionContainsItemVector(metadatum.Value))
+                {
+                    ProjectErrorUtilities.ThrowInvalidProject(element.Location, "MetadataDefinitionCannotContainItemVectorExpression", metadatum.Value, metadatum.Name);
+                }
             }
 
             return metadatum;
@@ -465,12 +506,14 @@ namespace Microsoft.Build.Construction
         /// </summary>
         private ProjectImportElement ParseProjectImportElement(XmlElementWithLocation element, ProjectElementContainer parent)
         {
-            ProjectErrorUtilities.VerifyThrowInvalidProject(
-                parent is ProjectRootElement || parent is ProjectImportGroupElement,
-                element.Location,
-                "UnrecognizedParentElement",
-                parent,
-                element);
+            if (parent is not ProjectRootElement && parent is not ProjectImportGroupElement)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(
+                    element.Location,
+                    "UnrecognizedParentElement",
+                    parent,
+                    element);
+            }
 
             ProjectXmlUtilities.VerifyThrowProjectAttributes(element, ValidAttributesOnImport, _ParserIgnoreConfiguration);
             ProjectXmlUtilities.VerifyThrowProjectRequiredAttribute(element, XMakeAttributes.project);
@@ -527,18 +570,23 @@ namespace Microsoft.Build.Construction
         private ProjectUsingTaskElement ParseProjectUsingTaskElement(XmlElementWithLocation element)
         {
             ProjectXmlUtilities.VerifyThrowProjectAttributes(element, ValidAttributesOnUsingTask, _ParserIgnoreConfiguration);
-            ProjectErrorUtilities.VerifyThrowInvalidProject(element.GetAttribute(XMakeAttributes.taskName).Length > 0, element.Location, "ProjectTaskNameEmpty");
+            if (element.GetAttribute(XMakeAttributes.taskName).Length == 0)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "ProjectTaskNameEmpty");
+            }
 
             string assemblyName = element.GetAttribute(XMakeAttributes.assemblyName);
             string assemblyFile = element.GetAttribute(XMakeAttributes.assemblyFile);
 
-            ProjectErrorUtilities.VerifyThrowInvalidProject(
-                (assemblyName.Length > 0) ^ (assemblyFile.Length > 0),
-                element.Location,
-                "UsingTaskAssemblySpecification",
-                XMakeElements.usingTask,
-                XMakeAttributes.assemblyName,
-                XMakeAttributes.assemblyFile);
+            if (!((assemblyName.Length > 0) ^ (assemblyFile.Length > 0)))
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(
+                    element.Location,
+                    "UsingTaskAssemblySpecification",
+                    XMakeElements.usingTask,
+                    XMakeAttributes.assemblyName,
+                    XMakeAttributes.assemblyFile);
+            }
 
             ProjectXmlUtilities.VerifyThrowProjectAttributeEitherMissingOrNotEmpty(element, XMakeAttributes.assemblyName);
             ProjectXmlUtilities.VerifyThrowProjectAttributeEitherMissingOrNotEmpty(element, XMakeAttributes.assemblyFile);
@@ -675,13 +723,15 @@ namespace Microsoft.Build.Construction
         {
             foreach (XmlAttributeWithLocation attribute in element.Attributes)
             {
-                ProjectErrorUtilities.VerifyThrowInvalidProject(
-                    !XMakeAttributes.IsBadlyCasedSpecialTaskAttribute(attribute.Name),
-                    attribute.Location,
-                    "BadlyCasedSpecialTaskAttribute",
-                    attribute.Name,
-                    element.Name,
-                    element.Name);
+                if (XMakeAttributes.IsBadlyCasedSpecialTaskAttribute(attribute.Name))
+                {
+                    ProjectErrorUtilities.ThrowInvalidProject(
+                        attribute.Location,
+                        "BadlyCasedSpecialTaskAttribute",
+                        attribute.Name,
+                        element.Name,
+                        element.Name);
+                }
             }
 
             ProjectTaskElement task = new ProjectTaskElement(element, parent, _project);
@@ -718,16 +768,24 @@ namespace Microsoft.Build.Construction
             XmlAttributeWithLocation itemNameAttribute = element.GetAttributeWithLocation(XMakeAttributes.itemName);
             XmlAttributeWithLocation propertyNameAttribute = element.GetAttributeWithLocation(XMakeAttributes.propertyName);
 
-            ProjectErrorUtilities.VerifyThrowInvalidProject(
-                (String.IsNullOrWhiteSpace(itemNameAttribute?.Value) && !String.IsNullOrWhiteSpace(propertyNameAttribute?.Value)) || (!String.IsNullOrWhiteSpace(itemNameAttribute?.Value) && String.IsNullOrWhiteSpace(propertyNameAttribute?.Value)),
-                element.Location,
-                "InvalidTaskOutputSpecification",
-                parent.Name);
+            bool hasItemName = !String.IsNullOrWhiteSpace(itemNameAttribute?.Value);
+            bool hasPropertyName = !String.IsNullOrWhiteSpace(propertyNameAttribute?.Value);
+
+            if (hasItemName == hasPropertyName)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(
+                    element.Location,
+                    "InvalidTaskOutputSpecification",
+                    parent.Name);
+            }
 
             ProjectXmlUtilities.VerifyThrowProjectAttributeEitherMissingOrNotEmpty(element, itemNameAttribute, XMakeAttributes.itemName);
             ProjectXmlUtilities.VerifyThrowProjectAttributeEitherMissingOrNotEmpty(element, propertyNameAttribute, XMakeAttributes.propertyName);
 
-            ProjectErrorUtilities.VerifyThrowInvalidProject(String.IsNullOrWhiteSpace(propertyNameAttribute?.Value) || !ReservedPropertyNames.IsReservedProperty(propertyNameAttribute.Value), element.Location, "CannotModifyReservedProperty", propertyNameAttribute?.Value);
+            if (hasPropertyName && ReservedPropertyNames.IsReservedProperty(propertyNameAttribute.Value))
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "CannotModifyReservedProperty", propertyNameAttribute.Value);
+            }
 
             return new ProjectOutputElement(element, parent, _project);
         }
@@ -810,7 +868,10 @@ namespace Microsoft.Build.Construction
             ProjectChooseElement choose = new ProjectChooseElement(element, parent, _project);
 
             nestingDepth++;
-            ProjectErrorUtilities.VerifyThrowInvalidProject(nestingDepth <= MaximumChooseNesting, element.Location, "ChooseOverflow", MaximumChooseNesting);
+            if (nestingDepth > MaximumChooseNesting)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "ChooseOverflow", MaximumChooseNesting);
+            }
 
             bool foundWhen = false;
             bool foundOtherwise = false;
@@ -822,13 +883,21 @@ namespace Microsoft.Build.Construction
                 switch (childElement.Name)
                 {
                     case XMakeElements.when:
-                        ProjectErrorUtilities.VerifyThrowInvalidProject(!foundOtherwise, childElement.Location, "WhenNotAllowedAfterOtherwise");
+                        if (foundOtherwise)
+                        {
+                            ProjectErrorUtilities.ThrowInvalidProject(childElement.Location, "WhenNotAllowedAfterOtherwise");
+                        }
+
                         child = ParseProjectWhenElement(childElement, choose, nestingDepth);
                         foundWhen = true;
                         break;
 
                     case XMakeElements.otherwise:
-                        ProjectErrorUtilities.VerifyThrowInvalidProject(!foundOtherwise, childElement.Location, "MultipleOtherwise");
+                        if (foundOtherwise)
+                        {
+                            ProjectErrorUtilities.ThrowInvalidProject(childElement.Location, "MultipleOtherwise");
+                        }
+
                         foundOtherwise = true;
                         child = ParseProjectOtherwiseElement(childElement, choose, nestingDepth);
                         break;
@@ -845,7 +914,10 @@ namespace Microsoft.Build.Construction
                 choose.AppendParentedChildNoChecks(child);
             }
 
-            ProjectErrorUtilities.VerifyThrowInvalidProject(foundWhen, element.Location, "ChooseMustContainWhen");
+            if (!foundWhen)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "ChooseMustContainWhen");
+            }
 
             return choose;
         }
@@ -927,7 +999,11 @@ namespace Microsoft.Build.Construction
             // files. We don't.
             ProjectXmlUtilities.VerifyThrowProjectNoAttributes(element, _ParserIgnoreConfiguration);
 
-            ProjectErrorUtilities.VerifyThrowInvalidProject(!_seenProjectExtensions, element.Location, "DuplicateProjectExtensions");
+            if (_seenProjectExtensions)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(element.Location, "DuplicateProjectExtensions");
+            }
+
             _seenProjectExtensions = true;
 
             // All children inside ProjectExtensions are ignored, since they are only part of its value
