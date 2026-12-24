@@ -3,7 +3,7 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.Diagnostics;
 using Microsoft.Build.BuildCheck.Infrastructure;
 using Microsoft.Build.Collections;
 using Microsoft.Build.Evaluation;
@@ -35,35 +35,15 @@ internal class PropertiesUsageCheck : WorkerNodeCheck
 
     public override IReadOnlyList<CheckRule> SupportedRules => SupportedRulesList;
 
+    private const int UninitializedReadRuleIndex = 0;   // BC0201
+    private const int InitializedAfterUseRuleIndex = 1; // BC0202
+    private const int UnusedPropertyRuleIndex = 2;      // BC0203
+
     private const string _allowUninitPropsInConditionsKey = "AllowUninitializedPropertiesInConditions";
     private bool _allowUninitPropsInConditions = false;
-    // Each check can have it's scope and enablement
-    private EvaluationCheckScope _uninitializedReadScope;
-    private EvaluationCheckScope _unusedPropertyScope;
-    private EvaluationCheckScope _initializedAfterUseScope;
-    private bool _uninitializedReadEnabled;
-    private bool _unusedPropertyEnabled;
-    private bool _initializedAfterUseEnabled;
+
     public override void Initialize(ConfigurationContext configurationContext)
     {
-        var config = configurationContext.CheckConfig.FirstOrDefault(c => c.RuleId == _usedBeforeInitializedRule.Id)
-                ?? CheckConfigurationEffective.Default;
-
-        _uninitializedReadEnabled = config.IsEnabled;
-        _uninitializedReadScope = config.EvaluationCheckScope;
-
-        config = configurationContext.CheckConfig.FirstOrDefault(c => c.RuleId == _unusedPropertyRule.Id)
-                 ?? CheckConfigurationEffective.Default;
-
-        _unusedPropertyEnabled = config.IsEnabled;
-        _unusedPropertyScope = config.EvaluationCheckScope;
-
-        config = configurationContext.CheckConfig.FirstOrDefault(c => c.RuleId == _initializedAfterUsedRule.Id)
-                 ?? CheckConfigurationEffective.Default;
-
-        _initializedAfterUseEnabled = config.IsEnabled;
-        _initializedAfterUseScope = config.EvaluationCheckScope;
-
         bool? allowUninitPropsInConditionsRule1 = null;
         bool? allowUninitPropsInConditionsRule2 = null;
 
@@ -103,17 +83,24 @@ internal class PropertiesUsageCheck : WorkerNodeCheck
 
     public override void RegisterInternalActions(IInternalCheckRegistrationContext registrationContext)
     {
+        // Subscribe to all three callbacks because per-project .editorconfig settings can enable
+        // BC0201, BC0202, or BC0203 in a later project even when disabled in the project that materialized this check.
         registrationContext.RegisterPropertyReadAction(ProcessPropertyRead);
+        registrationContext.RegisterPropertyWriteAction(ProcessPropertyWrite);
+        registrationContext.RegisterProjectRequestProcessingDoneAction(DoneWithProject);
+    }
 
-        if (_unusedPropertyEnabled || _initializedAfterUseEnabled)
+    private static CheckConfigurationEffective GetRuleConfig(CheckConfigurationEffective[] configPerRule, int ruleIndex)
+    {
+        if (configPerRule.Length == 1)
         {
-            registrationContext.RegisterPropertyWriteAction(ProcessPropertyWrite);
+            return configPerRule[0];
         }
 
-        if (_unusedPropertyEnabled || _uninitializedReadEnabled)
-        {
-            registrationContext.RegisterProjectRequestProcessingDoneAction(DoneWithProject);
-        }
+        Debug.Assert(
+            configPerRule[ruleIndex].RuleId.Equals(SupportedRulesList[ruleIndex].Id, StringComparison.OrdinalIgnoreCase),
+            $"Rule index {ruleIndex} does not match SupportedRulesList ordering.");
+        return configPerRule[ruleIndex];
     }
 
     internal override bool IsBuiltIn => true;
@@ -125,43 +112,53 @@ internal class PropertiesUsageCheck : WorkerNodeCheck
     //   2. Property is read in the checked scope and then initialized anywhere.
     private Dictionary<string, IMSBuildElementLocation> _uninitializedReadsInScope = new(MSBuildNameIgnoreCaseComparer.Default);
     private Dictionary<string, IMSBuildElementLocation> _uninitializedReadsOutOfScope = new(MSBuildNameIgnoreCaseComparer.Default);
+    private Dictionary<string, IMSBuildElementLocation> _uninitializedReadsInBC0201Scope = new(MSBuildNameIgnoreCaseComparer.Default);
 
     private void ProcessPropertyWrite(BuildCheckDataContext<PropertyWriteData> context)
     {
         PropertyWriteData writeData = context.Data;
+        CheckConfigurationEffective unusedPropertyConfig = GetRuleConfig(context.ConfigPerRule, UnusedPropertyRuleIndex);
+        CheckConfigurationEffective initializedAfterUseConfig = GetRuleConfig(context.ConfigPerRule, InitializedAfterUseRuleIndex);
 
         // If we want to track unused properties - store all definitions that are in scope.
-        if (_unusedPropertyEnabled && CheckScopeClassifier.IsActionInObservedScope(_unusedPropertyScope,
+        if (unusedPropertyConfig.IsEnabled && CheckScopeClassifier.IsActionInObservedScope(unusedPropertyConfig.EvaluationCheckScope,
                 writeData.ElementLocation, writeData.ProjectFilePath))
         {
             _writenProperties[writeData.PropertyName] = writeData.ElementLocation;
         }
 
-        if (_initializedAfterUseEnabled && !writeData.IsEmpty)
+        if (!writeData.IsEmpty)
         {
-            // For initialized after used check - we can remove the read from dictionary after hitting write - because
-            //  once the property is written it should no more be uninitialized (so shouldn't be added again).
+            // Any non-empty definition disqualifies the property from BC0201 (never initialized).
+            _uninitializedReadsInBC0201Scope.Remove(writeData.PropertyName);
 
-            if (_uninitializedReadsInScope.TryGetValue(writeData.PropertyName, out IMSBuildElementLocation? uninitInScopeReadLocation))
+            if (initializedAfterUseConfig.IsEnabled)
             {
-                _uninitializedReadsInScope.Remove(writeData.PropertyName);
+                // Once a property is initialized, clear its pending reads so BC0202 reports only the first definition.
 
-                context.ReportResult(BuildCheckResult.CreateBuiltIn(
-                    _initializedAfterUsedRule,
-                    uninitInScopeReadLocation,
-                    writeData.PropertyName, writeData.ElementLocation?.LocationString ?? string.Empty));
-            }
+                if (_uninitializedReadsInScope.TryGetValue(writeData.PropertyName, out IMSBuildElementLocation? uninitInScopeReadLocation))
+                {
+                    _uninitializedReadsInScope.Remove(writeData.PropertyName);
 
-            if (CheckScopeClassifier.IsActionInObservedScope(_initializedAfterUseScope,
-                    writeData.ElementLocation, writeData.ProjectFilePath) &&
-                _uninitializedReadsOutOfScope.TryGetValue(writeData.PropertyName, out IMSBuildElementLocation? uninitOutScopeReadLocation))
-            {
-                _uninitializedReadsOutOfScope.Remove(writeData.PropertyName);
+                    context.ReportResult(BuildCheckResult.CreateBuiltIn(
+                        _initializedAfterUsedRule,
+                        uninitInScopeReadLocation,
+                        writeData.PropertyName, writeData.ElementLocation?.LocationString ?? string.Empty));
+                }
 
-                context.ReportResult(BuildCheckResult.CreateBuiltIn(
-                    _initializedAfterUsedRule,
-                    uninitOutScopeReadLocation,
-                    writeData.PropertyName, writeData.ElementLocation?.LocationString ?? string.Empty));
+                if (_uninitializedReadsOutOfScope.TryGetValue(writeData.PropertyName, out IMSBuildElementLocation? uninitOutScopeReadLocation))
+                {
+                    _uninitializedReadsOutOfScope.Remove(writeData.PropertyName);
+
+                    if (CheckScopeClassifier.IsActionInObservedScope(initializedAfterUseConfig.EvaluationCheckScope,
+                            writeData.ElementLocation, writeData.ProjectFilePath))
+                    {
+                        context.ReportResult(BuildCheckResult.CreateBuiltIn(
+                            _initializedAfterUsedRule,
+                            uninitOutScopeReadLocation,
+                            writeData.PropertyName, writeData.ElementLocation?.LocationString ?? string.Empty));
+                    }
+                }
             }
         }
     }
@@ -169,26 +166,29 @@ internal class PropertiesUsageCheck : WorkerNodeCheck
     private void ProcessPropertyRead(BuildCheckDataContext<PropertyReadData> context)
     {
         PropertyReadData readData = context.Data;
+        CheckConfigurationEffective uninitializedReadConfig = GetRuleConfig(context.ConfigPerRule, UninitializedReadRuleIndex);
+        CheckConfigurationEffective initializedAfterUseConfig = GetRuleConfig(context.ConfigPerRule, InitializedAfterUseRuleIndex);
+        CheckConfigurationEffective unusedPropertyConfig = GetRuleConfig(context.ConfigPerRule, UnusedPropertyRuleIndex);
 
         // Self property initialization is not considered as a violation.
         if (readData.PropertyReadContext != PropertyReadContext.PropertyEvaluationSelf &&
             // If we are interested in missing usage checking - let's store, regardless of location of read.
-            _unusedPropertyEnabled)
+            unusedPropertyConfig.IsEnabled)
         {
             _readProperties.Add(readData.PropertyName);
         }
 
         if (readData.IsUninitialized &&
-            (_uninitializedReadEnabled || _initializedAfterUseEnabled) &&
+            (uninitializedReadConfig.IsEnabled || initializedAfterUseConfig.IsEnabled) &&
             readData.PropertyReadContext != PropertyReadContext.PropertyEvaluationSelf &&
             readData.PropertyReadContext != PropertyReadContext.ConditionEvaluationWithOneSideEmpty &&
             (!_allowUninitPropsInConditions ||
              readData.PropertyReadContext != PropertyReadContext.ConditionEvaluation))
         {
             // We want to wait with reporting uninitialized reads until we are sure there wasn't later attempts to initialize them.
-            if (_initializedAfterUseEnabled)
+            if (initializedAfterUseConfig.IsEnabled)
             {
-                if (CheckScopeClassifier.IsActionInObservedScope(_initializedAfterUseScope,
+                if (CheckScopeClassifier.IsActionInObservedScope(initializedAfterUseConfig.EvaluationCheckScope,
                         readData.ElementLocation, readData.ProjectFilePath))
                 {
                     _uninitializedReadsInScope[readData.PropertyName] = readData.ElementLocation;
@@ -198,8 +198,16 @@ internal class PropertiesUsageCheck : WorkerNodeCheck
                 {
                     _uninitializedReadsOutOfScope[readData.PropertyName] = readData.ElementLocation;
                 }
+
+                // Track BC0201 candidates under BC0201's own scope independently of BC0202's scope.
+                if (uninitializedReadConfig.IsEnabled &&
+                    CheckScopeClassifier.IsActionInObservedScope(uninitializedReadConfig.EvaluationCheckScope,
+                        readData.ElementLocation, readData.ProjectFilePath))
+                {
+                    _uninitializedReadsInBC0201Scope[readData.PropertyName] = readData.ElementLocation;
+                }
             }
-            else if (CheckScopeClassifier.IsActionInObservedScope(_uninitializedReadScope,
+            else if (CheckScopeClassifier.IsActionInObservedScope(uninitializedReadConfig.EvaluationCheckScope,
                          readData.ElementLocation, readData.ProjectFilePath))
             {
                 // report immediately
@@ -214,29 +222,40 @@ internal class PropertiesUsageCheck : WorkerNodeCheck
 
     private void DoneWithProject(BuildCheckDataContext<ProjectRequestProcessingDoneData> context)
     {
-        foreach (var propWithLocation in _writenProperties)
+        CheckConfigurationEffective unusedPropertyConfig = GetRuleConfig(context.ConfigPerRule, UnusedPropertyRuleIndex);
+        CheckConfigurationEffective uninitializedReadConfig = GetRuleConfig(context.ConfigPerRule, UninitializedReadRuleIndex);
+
+        if (unusedPropertyConfig.IsEnabled)
         {
-            if (propWithLocation.Value != null && !_readProperties.Contains(propWithLocation.Key))
+            foreach (var propWithLocation in _writenProperties)
             {
-                context.ReportResult(BuildCheckResult.CreateBuiltIn(
-                    _unusedPropertyRule,
-                    propWithLocation.Value,
-                    propWithLocation.Key));
+                if (propWithLocation.Value != null && !_readProperties.Contains(propWithLocation.Key))
+                {
+                    context.ReportResult(BuildCheckResult.CreateBuiltIn(
+                        _unusedPropertyRule,
+                        propWithLocation.Value,
+                        propWithLocation.Key));
+                }
             }
         }
 
         // Report the remaining uninitialized reads - as if 'initialized after read' check was enabled - we cannot report
         //  uninitialized reads immediately (instead we wait if they are attempted to be initialized late).
-        foreach (var uninitializedRead in _uninitializedReadsInScope)
+        if (uninitializedReadConfig.IsEnabled)
         {
-            context.ReportResult(BuildCheckResult.CreateBuiltIn(
-                _usedBeforeInitializedRule,
-                uninitializedRead.Value,
-                uninitializedRead.Key));
+            foreach (var uninitializedRead in _uninitializedReadsInBC0201Scope)
+            {
+                context.ReportResult(BuildCheckResult.CreateBuiltIn(
+                    _usedBeforeInitializedRule,
+                    uninitializedRead.Value,
+                    uninitializedRead.Key));
+            }
         }
 
         _readProperties = new HashSet<string>(MSBuildNameIgnoreCaseComparer.Default);
         _writenProperties = new Dictionary<string, IMSBuildElementLocation?>(MSBuildNameIgnoreCaseComparer.Default);
         _uninitializedReadsInScope = new Dictionary<string, IMSBuildElementLocation>(MSBuildNameIgnoreCaseComparer.Default);
+        _uninitializedReadsOutOfScope = new Dictionary<string, IMSBuildElementLocation>(MSBuildNameIgnoreCaseComparer.Default);
+        _uninitializedReadsInBC0201Scope = new Dictionary<string, IMSBuildElementLocation>(MSBuildNameIgnoreCaseComparer.Default);
     }
 }
