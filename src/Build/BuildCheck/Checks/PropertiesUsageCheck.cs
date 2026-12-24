@@ -238,5 +238,6 @@ internal class PropertiesUsageCheck : WorkerNodeCheck
         _readProperties = new HashSet<string>(MSBuildNameIgnoreCaseComparer.Default);
         _writenProperties = new Dictionary<string, IMSBuildElementLocation?>(MSBuildNameIgnoreCaseComparer.Default);
         _uninitializedReadsInScope = new Dictionary<string, IMSBuildElementLocation>(MSBuildNameIgnoreCaseComparer.Default);
+        _uninitializedReadsOutOfScope = new Dictionary<string, IMSBuildElementLocation>(MSBuildNameIgnoreCaseComparer.Default);
     }
 }
