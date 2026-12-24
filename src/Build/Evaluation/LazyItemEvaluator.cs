@@ -13,9 +13,7 @@ using Microsoft.Build.Shared.FileSystem;
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-#if DEBUG
 using System.Diagnostics;
-#endif
 using System.Linq;
 using System.Threading;
 
@@ -37,7 +35,7 @@ namespace Microsoft.Build.Evaluation
         private readonly LoggingContext _loggingContext;
         private readonly EvaluationProfiler _evaluationProfiler;
 
-        private int _nextElementOrder = 0;
+        private readonly List<int> _elementOrderToListIndex = new List<int>();
 
         private Dictionary<string, LazyItemList> _itemLists = Traits.Instance.EscapeHatches.UseCaseSensitiveItemNames ?
             new Dictionary<string, LazyItemList>() :
@@ -165,16 +163,26 @@ namespace Microsoft.Build.Evaluation
         private class MemoizedOperation : IItemOperation
         {
             public LazyItemOperation Operation { get; }
-            private Dictionary<ISet<string>, OrderedItemDataCollection> _cache;
+
+            // Null when uncached; OrderedItemDataCollection when only the empty globsToIgnore set is cached;
+            // Dictionary<ImmutableHashSet<string>, OrderedItemDataCollection> with value equality otherwise.
+            private object _cache;
+
+            public int ListIndex { get; }
 
             private bool _isReferenced;
+
+            public bool PrefixHasGlobIncludes { get; }
+
 #if DEBUG
             private int _applyCalls;
 #endif
 
-            public MemoizedOperation(LazyItemOperation operation)
+            public MemoizedOperation(LazyItemOperation operation, int listIndex, bool prefixHasGlobIncludes)
             {
                 Operation = operation;
+                ListIndex = listIndex;
+                PrefixHasGlobIncludes = prefixHasGlobIncludes;
             }
 
             public void Apply(OrderedItemDataCollection.Builder listBuilder, ImmutableHashSet<string> globsToIgnore)
@@ -201,27 +209,55 @@ namespace Microsoft.Build.Evaluation
             {
                 if (_isReferenced)
                 {
-                    var cacheCount = _cache?.Count ?? 0;
+                    int cacheCount = _cache switch
+                    {
+                        null => 0,
+                        OrderedItemDataCollection => 1,
+                        Dictionary<ImmutableHashSet<string>, OrderedItemDataCollection> dict => dict.Count,
+                        _ => 0,
+                    };
                     Debug.Assert(_applyCalls == cacheCount, "Apply should only be called once per globsToIgnore. Otherwise caching is not working");
                 }
                 else
                 {
                     // non referenced operations should not be cached
                     // non referenced operations should have as many apply calls as the number of cache keys of the immediate dominator with _isReferenced == true
-                    Debug.Assert(_cache == null);
+                    Debug.Assert(_cache is null);
                 }
+            }
+
+            private static void AssertDefaultKeyComparer(ImmutableHashSet<string> globsToIgnore)
+            {
+                Debug.Assert(
+                    ReferenceEquals(globsToIgnore.KeyComparer, ImmutableHashSet<string>.Empty.KeyComparer),
+                    "globsToIgnore must use ImmutableHashSet<string>.Empty's default key comparer.");
             }
 #endif
 
-            public bool TryGetFromCache(ISet<string> globsToIgnore, out OrderedItemDataCollection items)
+            public bool TryGetFromCache(ImmutableHashSet<string> globsToIgnore, out OrderedItemDataCollection items)
             {
-                if (_cache != null)
+#if DEBUG
+                AssertDefaultKeyComparer(globsToIgnore);
+#endif
+                if (_cache is null)
                 {
-                    return _cache.TryGetValue(globsToIgnore, out items);
+                    items = null;
+                    return false;
                 }
 
-                items = null;
-                return false;
+                if (_cache is OrderedItemDataCollection emptyGlobsItems)
+                {
+                    if (globsToIgnore.Count == 0)
+                    {
+                        items = emptyGlobsItems;
+                        return true;
+                    }
+
+                    items = null;
+                    return false;
+                }
+
+                return ((Dictionary<ImmutableHashSet<string>, OrderedItemDataCollection>)_cache).TryGetValue(globsToIgnore, out items);
             }
 
             /// <summary>
@@ -234,13 +270,52 @@ namespace Microsoft.Build.Evaluation
 
             private void AddItemsToCache(ImmutableHashSet<string> globsToIgnore, OrderedItemDataCollection items)
             {
-                if (_cache == null)
+#if DEBUG
+                AssertDefaultKeyComparer(globsToIgnore);
+#endif
+                if (_cache is null)
                 {
-                    _cache = new Dictionary<ISet<string>, OrderedItemDataCollection>();
+                    if (globsToIgnore.Count == 0)
+                    {
+                        _cache = items;
+                        return;
+                    }
+
+                    var dict = new Dictionary<ImmutableHashSet<string>, OrderedItemDataCollection>(GlobsToIgnoreComparer.Instance)
+                    {
+                        [globsToIgnore] = items,
+                    };
+                    _cache = dict;
+                    return;
                 }
 
-                _cache[globsToIgnore] = items;
+                if (_cache is OrderedItemDataCollection existingEmptyGlobsItems)
+                {
+                    if (globsToIgnore.Count == 0)
+                    {
+                        _cache = items;
+                        return;
+                    }
+
+                    var dict = new Dictionary<ImmutableHashSet<string>, OrderedItemDataCollection>(GlobsToIgnoreComparer.Instance)
+                    {
+                        [ImmutableHashSet<string>.Empty] = existingEmptyGlobsItems,
+                        [globsToIgnore] = items,
+                    };
+                    _cache = dict;
+                    return;
+                }
+
+                ((Dictionary<ImmutableHashSet<string>, OrderedItemDataCollection>)_cache)[globsToIgnore] = items;
             }
+        }
+
+        private struct FinalListCursor
+        {
+            public ImmutableList<ItemData>.Enumerator Enumerator;
+            public ItemData SingleItem;
+            public int ElementOrder;
+            public bool IsSingleItem;
         }
 
         private class LazyItemList
@@ -248,27 +323,27 @@ namespace Microsoft.Build.Evaluation
             private readonly LazyItemList _previous;
             private readonly MemoizedOperation _memoizedOperation;
 
-            public LazyItemList(LazyItemList previous, LazyItemOperation operation)
+            public int ListIndex => _memoizedOperation.ListIndex;
+
+            public LazyItemList(LazyItemList previous, LazyItemOperation operation, int listIndex)
             {
                 _previous = previous;
-                _memoizedOperation = new MemoizedOperation(operation);
+                bool prefixHasGlobIncludes = (previous?._memoizedOperation.PrefixHasGlobIncludes ?? false)
+                    || (operation is IncludeOperation includeOperation && includeOperation.HasGlobFragments);
+                _memoizedOperation = new MemoizedOperation(operation, listIndex, prefixHasGlobIncludes);
             }
 
-            public ImmutableList<I> GetMatchedItems(ImmutableHashSet<string> globsToIgnore)
+            private ImmutableHashSet<string> GetEffectiveGlobsToIgnore(ImmutableHashSet<string> globsToIgnore)
             {
-                ImmutableList<I>.Builder items = ImmutableList.CreateBuilder<I>();
-                foreach (ItemData data in GetItemData(globsToIgnore))
-                {
-                    if (data.ConditionResult)
-                    {
-                        items.Add(data.Item);
-                    }
-                }
-
-                return items.ToImmutable();
+                return _memoizedOperation.PrefixHasGlobIncludes ? globsToIgnore : ImmutableHashSet<string>.Empty;
             }
 
-            public OrderedItemDataCollection.Builder GetItemData(ImmutableHashSet<string> globsToIgnore)
+            public ICollection<I> GetMatchedItems()
+            {
+                return GetItemDataSnapshot().GetMatchedItems();
+            }
+
+            private OrderedItemDataCollection GetItemDataSnapshot()
             {
                 // Cache results only on the LazyItemOperations whose results are required by an external caller (via GetItems). This means:
                 //   - Callers of GetItems who have announced ahead of time that they would reference an operation (via MarkAsReferenced())
@@ -279,7 +354,7 @@ namespace Microsoft.Build.Evaluation
                 // intermediary operations that would be requested by those callers.
                 //   - Callers of GetItems that cannot announce ahead of time. This includes item referencing conditions on
                 // Item Groups and Item Elements. However, those conditions are performed eagerly outside of the LazyItemEvaluator, so they will run before
-                // any item referencing operations from inside the LazyItemEvaluator. This
+                // any item referencing operations from inside the LazyItemEvaluator.
                 //
                 // If the head of this LazyItemList is uncached, then the tail may contain cached and un-cached nodes.
                 // In this case we have to compute the head plus the part of the tail up to the first cached operation.
@@ -290,20 +365,90 @@ namespace Microsoft.Build.Evaluation
                 // does not mutate: one can add operations on top, but the base never changes, and (ii) the globsToIgnore passed to the tail is the concatenation between
                 // the globsToIgnore received as an arg, and the globsToIgnore produced by the head (if the head is a Remove operation)
 
-                OrderedItemDataCollection items;
-                if (_memoizedOperation.TryGetFromCache(globsToIgnore, out items))
+                if (_memoizedOperation.TryGetFromCache(ImmutableHashSet<string>.Empty, out OrderedItemDataCollection items))
                 {
-                    return items.ToBuilder();
+                    return items;
                 }
-                else
-                {
-                    // tell the cache that this operation's result is needed by an external caller
-                    // this is required for callers that cannot tell the item list ahead of time that
-                    // they would be using an operation
-                    MarkAsReferenced();
 
-                    return ComputeItems(this, globsToIgnore);
+                // tell the cache that this operation's result is needed by an external caller
+                // this is required for callers that cannot tell the item list ahead of time that
+                // they would be using an operation
+                MarkAsReferenced();
+
+                OrderedItemDataCollection.Builder builder = ComputeItems(this, ImmutableHashSet<string>.Empty);
+                if (_memoizedOperation.TryGetFromCache(ImmutableHashSet<string>.Empty, out items))
+                {
+                    return items;
                 }
+
+                // Non-wildcard Update batching skips MemoizedOperation.Apply on the head node,
+                // leaving _cache unpopulated. Convert the returned builder directly without mutating _cache.
+                return builder.ToImmutable();
+            }
+
+            /// <summary>
+            /// Evaluates this list for terminal consumption by <see cref="GetAllItemsDeferred"/> without marking
+            /// an otherwise unreferenced head node as referenced (avoiding final cache/ToImmutable overhead).
+            /// </summary>
+            public bool InitializeFinalCursor(ref FinalListCursor cursor)
+            {
+                if (_memoizedOperation.TryGetFromCache(ImmutableHashSet<string>.Empty, out OrderedItemDataCollection cachedItems))
+                {
+                    return InitializeCursorFromCollection(cachedItems, ref cursor);
+                }
+
+                OrderedItemDataCollection.Builder items = ComputeItems(this, ImmutableHashSet<string>.Empty);
+                if (_memoizedOperation.TryGetFromCache(ImmutableHashSet<string>.Empty, out cachedItems))
+                {
+                    return InitializeCursorFromCollection(cachedItems, ref cursor);
+                }
+
+                int count = items.Count;
+                if (count == 0)
+                {
+                    return false;
+                }
+
+                if (count == 1)
+                {
+                    ItemData singleItem = items[0];
+                    cursor.SingleItem = singleItem;
+                    cursor.ElementOrder = singleItem.ElementOrder;
+                    cursor.IsSingleItem = true;
+                    return true;
+                }
+
+                ImmutableList<ItemData>.Enumerator enumerator = items.GetEnumerator();
+                bool hasFirst = enumerator.MoveNext();
+                Debug.Assert(hasFirst);
+                cursor.Enumerator = enumerator;
+                cursor.ElementOrder = enumerator.Current.ElementOrder;
+                return true;
+            }
+
+            private static bool InitializeCursorFromCollection(OrderedItemDataCollection collection, ref FinalListCursor cursor)
+            {
+                int count = collection.Count;
+                if (count == 0)
+                {
+                    return false;
+                }
+
+                if (count == 1)
+                {
+                    ItemData singleItem = collection[0];
+                    cursor.SingleItem = singleItem;
+                    cursor.ElementOrder = singleItem.ElementOrder;
+                    cursor.IsSingleItem = true;
+                    return true;
+                }
+
+                ImmutableList<ItemData>.Enumerator enumerator = collection.GetEnumerator();
+                bool hasFirst = enumerator.MoveNext();
+                Debug.Assert(hasFirst);
+                cursor.Enumerator = enumerator;
+                cursor.ElementOrder = enumerator.Current.ElementOrder;
+                return true;
             }
 
             /// <summary>
@@ -316,50 +461,35 @@ namespace Microsoft.Build.Evaluation
             /// </summary>
             private static OrderedItemDataCollection.Builder ComputeItems(LazyItemList lazyItemList, ImmutableHashSet<string> globsToIgnore)
             {
-                // Stack of operations up to the first one that's cached (exclusive)
-                Stack<LazyItemList> itemListStack = new Stack<LazyItemList>();
+                // Stack of operations up to the first one that's cached (exclusive), paired with each node's effective globsToIgnore.
+                Stack<(LazyItemList List, ImmutableHashSet<string> GlobsToIgnore)> itemListStack = new Stack<(LazyItemList, ImmutableHashSet<string>)>();
 
                 OrderedItemDataCollection.Builder items = null;
-
-                // Keep a separate stack of lists of globs to ignore that only gets modified for Remove operations
-                Stack<ImmutableHashSet<string>> globsToIgnoreStack = null;
+                ImmutableHashSet<string> globsToIgnoreFromFutureOperations = globsToIgnore;
 
                 for (var currentList = lazyItemList; currentList != null; currentList = currentList._previous)
                 {
-                    var globsToIgnoreFromFutureOperations = globsToIgnoreStack?.Peek() ?? globsToIgnore;
+                    ImmutableHashSet<string> effectiveGlobs = currentList.GetEffectiveGlobsToIgnore(globsToIgnoreFromFutureOperations);
 
-                    OrderedItemDataCollection itemsFromCache;
-                    if (currentList._memoizedOperation.TryGetFromCache(globsToIgnoreFromFutureOperations, out itemsFromCache))
+                    if (currentList._memoizedOperation.TryGetFromCache(effectiveGlobs, out OrderedItemDataCollection itemsFromCache))
                     {
                         // the base items on top of which to apply the uncached operations are the items of the first operation that is cached
                         items = itemsFromCache.ToBuilder();
                         break;
                     }
 
-                    // If this is a remove operation, then add any globs that will be removed
-                    //  to a list of globs to ignore in previous operations
-                    if (currentList._memoizedOperation.Operation is RemoveOperation removeOperation)
+                    itemListStack.Push((currentList, effectiveGlobs));
+
+                    // If this is a remove operation and earlier operations include globs, then add any globs that will be removed
+                    // to a list of globs to ignore in previous operations.
+                    if (currentList._previous?._memoizedOperation.PrefixHasGlobIncludes == true
+                        && currentList._memoizedOperation.Operation is RemoveOperation removeOperation)
                     {
-                        globsToIgnoreStack ??= new Stack<ImmutableHashSet<string>>();
-
-                        var globsToIgnoreForPreviousOperations = removeOperation.GetRemovedGlobs();
-                        foreach (var globToRemove in globsToIgnoreFromFutureOperations)
-                        {
-                            globsToIgnoreForPreviousOperations.Add(globToRemove);
-                        }
-
-                        globsToIgnoreStack.Push(globsToIgnoreForPreviousOperations.ToImmutable());
+                        globsToIgnoreFromFutureOperations = removeOperation.AddRemovedGlobs(globsToIgnoreFromFutureOperations);
                     }
-
-                    itemListStack.Push(currentList);
                 }
 
-                if (items == null)
-                {
-                    items = OrderedItemDataCollection.CreateBuilder();
-                }
-
-                ImmutableHashSet<string> currentGlobsToIgnore = globsToIgnoreStack == null ? globsToIgnore : globsToIgnoreStack.Peek();
+                items ??= OrderedItemDataCollection.CreateBuilder();
 
                 Dictionary<string, UpdateOperation> itemsWithNoWildcards = new Dictionary<string, UpdateOperation>(StringComparer.OrdinalIgnoreCase);
                 bool addedToBatch = false;
@@ -367,7 +497,7 @@ namespace Microsoft.Build.Evaluation
                 // Walk back down the stack of item lists applying operations
                 while (itemListStack.Count > 0)
                 {
-                    var currentList = itemListStack.Pop();
+                    (LazyItemList currentList, ImmutableHashSet<string> currentGlobsToIgnore) = itemListStack.Pop();
 
                     if (currentList._memoizedOperation.Operation is UpdateOperation op)
                     {
@@ -415,14 +545,6 @@ namespace Microsoft.Build.Evaluation
                     {
                         addedToBatch = false;
                         ProcessNonWildCardItemUpdates(itemsWithNoWildcards, items);
-                    }
-
-                    // If this is a remove operation, then it could modify the globs to ignore, so pop the potentially
-                    //  modified entry off the stack of globs to ignore
-                    if (currentList._memoizedOperation.Operation is RemoveOperation)
-                    {
-                        globsToIgnoreStack.Pop();
-                        currentGlobsToIgnore = globsToIgnoreStack.Count == 0 ? globsToIgnore : globsToIgnoreStack.Peek();
                     }
 
                     currentList._memoizedOperation.Apply(items, currentGlobsToIgnore);
@@ -497,19 +619,158 @@ namespace Microsoft.Build.Evaluation
             }
         }
 
+        /// <summary>
+        /// Evaluates all item lists and yields items in ascending <see cref="ItemData.ElementOrder"/> without
+        /// marking unreferenced terminal nodes as referenced. Callers are expected to consume this once at the
+        /// end of item evaluation (no further <c>GetItems</c> calls occur after this begins).
+        /// </summary>
         public IEnumerable<ItemData> GetAllItemsDeferred()
         {
-            return _itemLists.Values.SelectMany(itemList => itemList.GetItemData(ImmutableHashSet<string>.Empty))
-                                    .OrderBy(itemData => itemData.ElementOrder);
+            int listCount = _itemLists.Count;
+            if (listCount == 0)
+            {
+                yield break;
+            }
+
+            if (listCount == 1)
+            {
+                LazyItemList singleList = null;
+                foreach (LazyItemList list in _itemLists.Values)
+                {
+                    singleList = list;
+                }
+
+                FinalListCursor cursor = default;
+                cursor.ElementOrder = -1;
+                try
+                {
+                    if (!singleList.InitializeFinalCursor(ref cursor))
+                    {
+                        yield break;
+                    }
+
+                    if (cursor.IsSingleItem)
+                    {
+                        yield return cursor.SingleItem;
+                        yield break;
+                    }
+
+                    do
+                    {
+                        yield return cursor.Enumerator.Current;
+                    }
+                    while (cursor.Enumerator.MoveNext());
+                }
+                finally
+                {
+                    if (cursor.ElementOrder != -1 && !cursor.IsSingleItem)
+                    {
+                        cursor.Enumerator.Dispose();
+                    }
+                }
+
+                yield break;
+            }
+
+            FinalListCursor[] cursors = new FinalListCursor[listCount];
+            for (int i = 0; i < listCount; i++)
+            {
+                cursors[i].ElementOrder = -1;
+            }
+
+            int activeCount = 0;
+            try
+            {
+                // Eagerly evaluate all lists in _itemLists.Values order before the first yield,
+                // preserving glob expansion, logging, and exception timing.
+                foreach (LazyItemList itemList in _itemLists.Values)
+                {
+                    if (itemList.InitializeFinalCursor(ref cursors[itemList.ListIndex]))
+                    {
+                        activeCount++;
+                    }
+                }
+
+                if (activeCount == 0)
+                {
+                    yield break;
+                }
+
+                int elementOrderCount = _elementOrderToListIndex.Count;
+                for (int eo = 0; eo < elementOrderCount; eo++)
+                {
+                    int idx = _elementOrderToListIndex[eo];
+                    if (cursors[idx].ElementOrder != eo)
+                    {
+                        continue;
+                    }
+
+                    if (cursors[idx].IsSingleItem)
+                    {
+                        yield return cursors[idx].SingleItem;
+                        cursors[idx].ElementOrder = -1;
+                        cursors[idx].SingleItem = default;
+                        if (--activeCount == 0)
+                        {
+                            yield break;
+                        }
+                    }
+                    else
+                    {
+                        do
+                        {
+                            yield return cursors[idx].Enumerator.Current;
+                            if (cursors[idx].Enumerator.MoveNext())
+                            {
+                                cursors[idx].ElementOrder = cursors[idx].Enumerator.Current.ElementOrder;
+                            }
+                            else
+                            {
+                                cursors[idx].Enumerator.Dispose();
+                                cursors[idx].ElementOrder = -1;
+                                if (--activeCount == 0)
+                                {
+                                    yield break;
+                                }
+
+                                break;
+                            }
+                        }
+                        while (cursors[idx].ElementOrder == eo);
+                    }
+                }
+
+#if DEBUG
+                for (int i = 0; i < listCount; i++)
+                {
+                    Debug.Assert(cursors[i].ElementOrder == -1, "All evaluated items should have been yielded in ElementOrder.");
+                }
+#endif
+            }
+            finally
+            {
+                for (int i = 0; i < listCount; i++)
+                {
+                    if (cursors[i].ElementOrder != -1 && !cursors[i].IsSingleItem)
+                    {
+                        cursors[i].Enumerator.Dispose();
+                    }
+                }
+            }
         }
 
         public void ProcessItemElement(string rootDirectory, ProjectItemElement itemElement, bool conditionResult)
         {
+            _itemLists.TryGetValue(itemElement.ItemType, out LazyItemList previousItemList);
+            int listIndex = previousItemList?.ListIndex ?? _itemLists.Count;
+
             LazyItemOperation operation = null;
+            bool isInclude = false;
 
             if (itemElement.IncludeLocation != null)
             {
                 operation = BuildIncludeOperation(rootDirectory, itemElement, conditionResult);
+                isInclude = true;
             }
             else if (itemElement.RemoveLocation != null)
             {
@@ -524,9 +785,13 @@ namespace Microsoft.Build.Evaluation
                 Assumed.Unreachable();
             }
 
-            _itemLists.TryGetValue(itemElement.ItemType, out LazyItemList previousItemList);
-            LazyItemList newList = new LazyItemList(previousItemList, operation);
+            LazyItemList newList = new LazyItemList(previousItemList, operation, listIndex);
             _itemLists[itemElement.ItemType] = newList;
+
+            if (isInclude)
+            {
+                _elementOrderToListIndex.Add(listIndex);
+            }
         }
 
         private UpdateOperation BuildUpdateOperation(string rootDirectory, ProjectItemElement itemElement, bool conditionResult)
@@ -544,7 +809,7 @@ namespace Microsoft.Build.Evaluation
         private IncludeOperation BuildIncludeOperation(string rootDirectory, ProjectItemElement itemElement, bool conditionResult)
         {
             IncludeOperationBuilder operationBuilder = new IncludeOperationBuilder(itemElement, conditionResult);
-            operationBuilder.ElementOrder = _nextElementOrder++;
+            operationBuilder.ElementOrder = _elementOrderToListIndex.Count;
             operationBuilder.RootDirectory = rootDirectory;
             operationBuilder.ConditionResult = conditionResult;
 
@@ -688,6 +953,57 @@ namespace Microsoft.Build.Evaluation
                 {
                     AddReferencedItemLists(operationBuilder, subMatch);
                 }
+            }
+        }
+
+        private sealed class GlobsToIgnoreComparer : IEqualityComparer<ImmutableHashSet<string>>
+        {
+            public static GlobsToIgnoreComparer Instance { get; } = new GlobsToIgnoreComparer();
+
+            private GlobsToIgnoreComparer()
+            {
+            }
+
+            public bool Equals(ImmutableHashSet<string> x, ImmutableHashSet<string> y)
+            {
+                if (ReferenceEquals(x, y))
+                {
+                    return true;
+                }
+
+                if (x is null || y is null || x.Count != y.Count)
+                {
+                    return false;
+                }
+
+                foreach (string item in x)
+                {
+                    if (!y.Contains(item))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            public int GetHashCode(ImmutableHashSet<string> obj)
+            {
+                if (obj is null || obj.Count == 0)
+                {
+                    return 0;
+                }
+
+                int hash = 0;
+                foreach (string item in obj)
+                {
+                    unchecked
+                    {
+                        hash += item is not null ? StringComparer.Ordinal.GetHashCode(item) : 0;
+                    }
+                }
+
+                return unchecked((hash * 397) ^ obj.Count);
             }
         }
     }
