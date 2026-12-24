@@ -3265,6 +3265,12 @@ namespace Microsoft.Build.Execution
                             }
                         }
 
+#if FEATURE_REPORTFILEACCESSES
+                        if (_buildParameters!.ReportFileAccesses)
+                        {
+                            ((FileAccessManager)((IBuildComponentHost)this).GetComponent(BuildComponentType.FileAccessManager)).RegisterRequest(response.BuildRequest);
+                        }
+#endif
                         _nodeManager!.SendData(response.NodeId, response.BuildRequest);
                         break;
 
