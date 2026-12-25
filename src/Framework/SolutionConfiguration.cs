@@ -8,6 +8,12 @@ using System.IO;
 using System.Xml;
 using Microsoft.Build.Framework;
 
+#if NETFRAMEWORK
+using NewPath = Microsoft.IO.Path;
+#else
+using NewPath = System.IO.Path;
+#endif
+
 namespace Microsoft.Build.Shared
 {
     internal sealed class SolutionConfiguration
@@ -67,6 +73,7 @@ namespace Microsoft.Build.Shared
                     // we do NOT want to throw -- chances are extremely high that that's information that will never actually be used.  So resolve the full path
                     // but just swallow any IO-related exceptions that result.  If the path is bogus, the method will return null, so we'll just quietly fail
                     // to cache it below.
+                    IsIndependentOfCurrentDirectory &= projectAbsolutePath.Length == 0 || NewPath.IsPathFullyQualified(projectAbsolutePath);
                     projectAbsolutePath = FileUtilities.GetFullPathNoThrow(projectAbsolutePath, projectDirectory);
 
                     if (!string.IsNullOrEmpty(projectGuid))
@@ -114,6 +121,12 @@ namespace Microsoft.Build.Shared
         }
 
         public static SolutionConfiguration Empty { get; } = new SolutionConfiguration(string.Empty);
+
+        /// <summary>
+        /// Whether the content follows from the XML alone, that is, no project path had to be resolved against a current directory.
+        /// Only then can the instance be reused by other projects of the solution.
+        /// </summary>
+        public bool IsIndependentOfCurrentDirectory { get; } = true;
 
         public ICollection<XmlElement> ProjectConfigurations => _cachedProjectElements.Values;
 

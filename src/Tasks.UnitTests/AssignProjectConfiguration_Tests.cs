@@ -3,10 +3,13 @@
 
 using System;
 using System.Collections;
+using System.IO;
 using System.Xml;
 using Microsoft.Build.Framework;
+using Microsoft.Build.Shared;
 using Microsoft.Build.Tasks;
 using Microsoft.Build.Utilities;
+using Shouldly;
 using Xunit;
 
 #nullable disable
@@ -256,6 +259,77 @@ namespace Microsoft.Build.UnitTests
             Assert.Equal("true", referenceItem.GetMetadata("ReferenceOutputAssembly"));
         }
 
+
+        private const string FirstProjectGuid = "{2F6BBCC3-7111-4116-A68B-000000000001}";
+        private const string SecondProjectGuid = "{2F6BBCC3-7111-4116-A68B-000000000002}";
+
+        /// <summary>
+        /// The solution configuration is parsed only once per build, but every project still resolves its own references against it.
+        /// </summary>
+        [Fact]
+        public void SolutionConfigurationIsSharedBetweenProjectsOfABuild()
+        {
+            string contents = CreateSolutionConfiguration(Path.GetFullPath("First.csproj"), "Debug|x86", "Release|x64");
+            MockEngine engine = new MockEngine(_output);
+
+            GetAssignedConfiguration(engine, contents, FirstProjectGuid).ShouldBe("Debug|x86");
+            object parsedConfiguration = GetRegisteredSolutionConfiguration(engine, contents);
+            parsedConfiguration.ShouldNotBeNull();
+
+            GetAssignedConfiguration(engine, contents, SecondProjectGuid).ShouldBe("Release|x64");
+            GetRegisteredSolutionConfiguration(engine, contents).ShouldBeSameAs(parsedConfiguration);
+        }
+
+        [Fact]
+        public void DifferentSolutionConfigurationsAreNotMixedUp()
+        {
+            string projectPath = Path.GetFullPath("First.csproj");
+            MockEngine engine = new MockEngine(_output);
+
+            string debugContents = CreateSolutionConfiguration(projectPath, "Debug|x86", "Debug|x86");
+            string releaseContents = CreateSolutionConfiguration(projectPath, "Release|x64", "Release|x64");
+
+            GetAssignedConfiguration(engine, debugContents, FirstProjectGuid).ShouldBe("Debug|x86");
+            GetAssignedConfiguration(engine, releaseContents, FirstProjectGuid).ShouldBe("Release|x64");
+            GetAssignedConfiguration(engine, debugContents, FirstProjectGuid).ShouldBe("Debug|x86");
+        }
+
+        /// <summary>
+        /// A relative project path is resolved against the directory of the project being built, so the result is only valid for that project.
+        /// </summary>
+        [Fact]
+        public void SolutionConfigurationWithRelativePathIsNotShared()
+        {
+            string contents = CreateSolutionConfiguration("First.csproj", "Debug|x86", "Release|x64");
+            MockEngine engine = new MockEngine(_output);
+
+            GetAssignedConfiguration(engine, contents, FirstProjectGuid).ShouldBe("Debug|x86");
+            GetRegisteredSolutionConfiguration(engine, contents).ShouldBeNull();
+        }
+
+        private static string CreateSolutionConfiguration(string firstProjectPath, string firstConfiguration, string secondConfiguration) =>
+            $"""
+            <SolutionConfiguration>
+              <ProjectConfiguration Project="{FirstProjectGuid}" AbsolutePath="{firstProjectPath}" BuildProjectInSolution="True">{firstConfiguration}</ProjectConfiguration>
+              <ProjectConfiguration Project="{SecondProjectGuid}" AbsolutePath="{Path.GetFullPath("Second.csproj")}" BuildProjectInSolution="True">{secondConfiguration}</ProjectConfiguration>
+            </SolutionConfiguration>
+            """;
+
+        private static object GetRegisteredSolutionConfiguration(MockEngine engine, string contents) =>
+            engine.GetRegisteredTaskObject((nameof(SolutionConfiguration), contents), RegisteredTaskObjectLifetime.Build);
+
+        private static string GetAssignedConfiguration(MockEngine engine, string contents, string projectGuid)
+        {
+            var task = new AssignProjectConfiguration
+            {
+                BuildEngine = engine,
+                SolutionConfigurationContents = contents,
+                ProjectReferences = [ResolveNonMSBuildProjectOutput_Tests.CreateReferenceItem("Reference.csproj", projectGuid, "", "Reference")],
+            };
+
+            task.Execute().ShouldBeTrue();
+            return task.AssignedProjects.ShouldHaveSingleItem().GetMetadata("FullConfiguration");
+        }
 
         private void TestUnresolvedReferencesHelper(ArrayList projectRefs, Hashtable pregenConfigurations,
             out Hashtable unresolvedProjects, out Hashtable resolvedProjects)
