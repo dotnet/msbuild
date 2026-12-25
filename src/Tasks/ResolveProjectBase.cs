@@ -109,6 +109,29 @@ namespace Microsoft.Build.Tasks
             _solutionConfiguration = new SolutionConfiguration(xmlString, projectDirectory);
 
         /// <summary>
+        /// Same as <see cref="CacheProjectElementsFromXml"/>, for the solution configuration, which is identical for all the projects of a solution.
+        /// Its size is proportional to the number of projects, so parsing it again in each of them would be quadratic.
+        /// </summary>
+        private protected void CacheProjectElementsFromSolutionConfiguration(string xmlString)
+        {
+            var buildEngine = BuildEngine as IBuildEngine4;
+            object key = (nameof(SolutionConfiguration), xmlString);
+
+            if (buildEngine?.GetRegisteredTaskObject(key, RegisteredTaskObjectLifetime.Build) is SolutionConfiguration solutionConfiguration)
+            {
+                _solutionConfiguration = solutionConfiguration;
+                return;
+            }
+
+            CacheProjectElementsFromXml(xmlString);
+
+            if (_solutionConfiguration.IsIndependentOfCurrentDirectory)
+            {
+                buildEngine?.RegisterTaskObject(key, _solutionConfiguration, RegisteredTaskObjectLifetime.Build, allowEarlyCollection: true);
+            }
+        }
+
+        /// <summary>
         /// Helper method for retrieving whatever was stored in the XML string for the given project
         /// </summary>
         protected string GetProjectItem(ITaskItem projectRef)

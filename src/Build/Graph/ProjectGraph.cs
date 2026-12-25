@@ -464,7 +464,7 @@ namespace Microsoft.Build.Graph
                 options.EntryPoints,
                 options.ProjectCollection,
                 projectInstanceFactory,
-                ProjectInterpretation.Instance,
+                new ProjectInterpretation(),
                 options.DegreeOfParallelism,
                 options.Mode,
                 cancellationToken);
