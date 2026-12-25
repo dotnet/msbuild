@@ -4,7 +4,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Collections;
@@ -62,6 +61,7 @@ namespace Microsoft.Build.BackEnd
                     parameterValues ??= new List<string>();
                     GetBatchableValuesFromBuildItemGroupChild(parameterValues, child);
                     buckets = BatchingEngine.PrepareBatchingBuckets(parameterValues, lookup, child.ItemType, _taskInstance.Location, LoggingContext);
+                    ExcludeCache excludeCache = null;
 
                     // "Execute" each bucket
                     foreach (ItemBucket bucket in buckets)
@@ -116,7 +116,7 @@ namespace Microsoft.Build.BackEnd
                                 (child.Exclude.Length != 0))
                             {
                                 // It's an item -- we're "adding" items to the world
-                                ExecuteAdd(child, bucket, keepMetadata, removeMetadata, LoggingContext);
+                                ExecuteAdd(child, bucket, keepMetadata, removeMetadata, ref excludeCache, LoggingContext);
                             }
                             else if (child.Remove.Length != 0)
                             {
@@ -153,8 +153,9 @@ namespace Microsoft.Build.BackEnd
         /// <param name="bucket">The batching bucket.</param>
         /// <param name="keepMetadata">An <see cref="ISet{String}"/> of metadata names to keep.</param>
         /// <param name="removeMetadata">An <see cref="ISet{String}"/> of metadata names to remove.</param>
+        /// <param name="excludeCache">The Exclude computed for the previous bucket of the same item element, if any.</param>
         /// <param name="loggingContext">Context for logging</param>
-        private void ExecuteAdd(ProjectItemGroupTaskItemInstance child, ItemBucket bucket, ISet<string> keepMetadata, ISet<string> removeMetadata, LoggingContext loggingContext = null)
+        private void ExecuteAdd(ProjectItemGroupTaskItemInstance child, ItemBucket bucket, ISet<string> keepMetadata, ISet<string> removeMetadata, ref ExcludeCache excludeCache, LoggingContext loggingContext = null)
         {
             // First, collect up the appropriate metadata collections.  We need the one from the item definition, if any, and
             // the one we are using for this batching bucket.
@@ -168,7 +169,7 @@ namespace Microsoft.Build.BackEnd
             bucket.Expander.Metadata = metadataTable;
 
             // Second, expand the item include and exclude, and filter existing metadata as appropriate.
-            List<ProjectItemInstance> itemsToAdd = ExpandItemIntoItems(child, bucket.Expander, keepMetadata, removeMetadata, loggingContext);
+            List<ProjectItemInstance> itemsToAdd = ExpandItemIntoItems(child, bucket.Expander, keepMetadata, removeMetadata, ref excludeCache, loggingContext);
 
             // Third, expand the metadata.
             foreach (ProjectItemGroupTaskMetadataInstance metadataInstance in child.Metadata)
@@ -382,6 +383,7 @@ namespace Microsoft.Build.BackEnd
         /// <param name="expander">The expander to use.</param>
         /// <param name="keepMetadata">An <see cref="ISet{String}"/> of metadata names to keep.</param>
         /// <param name="removeMetadata">An <see cref="ISet{String}"/> of metadata names to remove.</param>
+        /// <param name="excludeCache">The Exclude computed for the previous bucket of the same item element, if any.</param>
         /// <param name="loggingContext">Context for logging</param>
         /// <remarks>
         /// This code is very close to that which exists in the Evaluator.EvaluateItemXml method.  However, because
@@ -394,6 +396,7 @@ namespace Microsoft.Build.BackEnd
             Expander<ProjectPropertyInstance, ProjectItemInstance> expander,
             ISet<string> keepMetadata,
             ISet<string> removeMetadata,
+            ref ExcludeCache excludeCache,
             LoggingContext loggingContext = null)
         {
             // todo this is duplicated logic with the item computation logic from evaluation (in LazyIncludeOperation.SelectItems)
@@ -409,19 +412,20 @@ namespace Microsoft.Build.BackEnd
             }
 
             // Compute exclude fragments, without expanding wildcards
-            var excludes = ImmutableList<string>.Empty.ToBuilder();
+            IReadOnlyList<string> excludes = [];
             if (originalItem.Exclude.Length > 0)
             {
                 string evaluatedExclude = expander.ExpandIntoStringLeaveEscaped(originalItem.Exclude, ExpanderOptions.ExpandAll, originalItem.ExcludeLocation);
 
                 if (evaluatedExclude.Length > 0)
                 {
-                    var excludeSplits = ExpressionShredder.SplitSemiColonSeparatedList(evaluatedExclude);
-
-                    foreach (string excludeSplit in excludeSplits)
+                    // Exclude usually expands to the same value for every bucket, so don't split and normalize it again each time.
+                    if (excludeCache is null || !string.Equals(excludeCache.EvaluatedExclude, evaluatedExclude, StringComparison.Ordinal))
                     {
-                        excludes.Add(excludeSplit);
+                        excludeCache = new ExcludeCache(evaluatedExclude);
                     }
+
+                    excludes = excludeCache.Splits;
                 }
             }
 
@@ -480,10 +484,10 @@ namespace Microsoft.Build.BackEnd
             }
 
             // There is a need to Evaluate Exclude part explicitly because of of the expressions had the form "@(X)".
-            if (anyTransformExprProceeded)
+            if (anyTransformExprProceeded && excludes.Count > 0)
             {
                 // Calculate all Exclude
-                var excludesUnescapedForComparison = EvaluateExcludePaths(excludes, originalItem.ExcludeLocation);
+                HashSet<string> excludesUnescapedForComparison = excludeCache.PathsForComparison ??= EvaluateExcludePaths(excludes, originalItem.ExcludeLocation);
 
                 // Subtract any Exclude
                 items.RemoveAll(i => excludesUnescapedForComparison.Contains(((IItem)i).EvaluatedInclude.NormalizeForPathComparison()));
@@ -668,6 +672,33 @@ namespace Microsoft.Build.BackEnd
                 child.Remove);
             MetadataTrie<ProjectPropertyInstance, ProjectItemInstance> metadataSet = new MetadataTrie<ProjectPropertyInstance, ProjectItemInstance>(matchingOptions, matchOnMetadata, itemSpec);
             return group.Where(item => metadataSet.Contains(matchOnMetadata.Select(m => item.GetMetadataValue(m)))).ToList();
+        }
+
+        /// <summary>
+        /// Holds the Exclude of an item element as computed for one batching bucket, so that the following buckets can reuse it.
+        /// </summary>
+        private sealed class ExcludeCache
+        {
+            internal ExcludeCache(string evaluatedExclude)
+            {
+                EvaluatedExclude = evaluatedExclude;
+                Splits = [.. ExpressionShredder.SplitSemiColonSeparatedList(evaluatedExclude)];
+            }
+
+            /// <summary>
+            /// The expanded, still escaped, Exclude the other members were computed from.
+            /// </summary>
+            internal string EvaluatedExclude { get; }
+
+            /// <summary>
+            /// The semicolon separated fragments, without wildcards expanded.
+            /// </summary>
+            internal List<string> Splits { get; }
+
+            /// <summary>
+            /// The normalized paths of all excluded files; null until they are needed.
+            /// </summary>
+            internal HashSet<string> PathsForComparison { get; set; }
         }
 
         /// <summary>
