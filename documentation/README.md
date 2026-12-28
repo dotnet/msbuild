@@ -47,6 +47,7 @@ The folder contains collection of docs and references for MSBuild, detailed info
 
 ## In-depth tech topics
 
+* [MSBuild expression taxonomy](Expression-Taxonomy.md)
 * [Reserved and built-in properties](Built-in-Properties.md)
 * [`ProjectReference`](ProjectReference-Protocol.md)
 * [MSBuild Server](MSBuild-Server.md)
