@@ -2532,11 +2532,21 @@ namespace Microsoft.Build.Execution
 
             Assumed.Null(submission.BuildResult?.Exception, "Exceptions only get set when the graph submission gets completed with an exception in OnThreadException. That should not happen during graph builds.");
 
+            if (_buildParameters!.IsBuildCheckEnabled)
+            {
+                // Drain asynchronous logging so BuildCheck evaluation errors associated with this graph submission
+                // are recorded before checking HasBuildSubmissionLoggedErrors.
+                WaitForAllLoggingServiceEventsToBeProcessed();
+            }
+
+            bool hasLoggedErrors = ((IBuildComponentHost)this).LoggingService.HasBuildSubmissionLoggedErrors(submission.SubmissionId);
+
             // The overall submission is complete, so report it as complete
             ReportResultsToSubmission<GraphBuildRequestData, GraphBuildResult>(
                 new GraphBuildResult(
                     submission.SubmissionId,
-                    new ReadOnlyDictionary<ProjectGraphNode, BuildResult>(resultsPerNode ?? new Dictionary<ProjectGraphNode, BuildResult>())));
+                    new ReadOnlyDictionary<ProjectGraphNode, BuildResult>(resultsPerNode ?? new Dictionary<ProjectGraphNode, BuildResult>()),
+                    hasLoggedErrors));
 
             static void DumpGraph(ProjectGraph graph, IReadOnlyDictionary<ProjectGraphNode, ImmutableList<string>>? targetList = null)
             {

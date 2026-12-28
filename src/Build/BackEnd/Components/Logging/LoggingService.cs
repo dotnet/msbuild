@@ -226,6 +226,11 @@ namespace Microsoft.Build.BackEnd.Logging
         private bool? _includeTaskInputs;
 
         /// <summary>
+        /// Synchronizes reads from submission completion threads with writes on the logging thread.
+        /// </summary>
+        private readonly object _loggedErrorSubmissionsLock = new();
+
+        /// <summary>
         /// A list of build submission IDs that have logged errors.  If an error is logged outside of a submission, the submission ID is <see cref="BuildEventContext.InvalidSubmissionId"/>.
         /// </summary>
         private readonly ISet<int> _buildSubmissionIdsThatHaveLoggedErrors = new HashSet<int>();
@@ -681,19 +686,22 @@ namespace Microsoft.Build.BackEnd.Logging
         /// <returns><code>true</code> if the build submission logged an errors, otherwise <code>false</code>.</returns>
         public bool HasBuildSubmissionLoggedErrors(int submissionId)
         {
-            if (_buildSubmissionIdsThatHaveLoggedBuildcheckErrors.Contains(submissionId))
+            lock (_loggedErrorSubmissionsLock)
             {
-                return true;
-            }
+                if (_buildSubmissionIdsThatHaveLoggedBuildcheckErrors.Contains(submissionId))
+                {
+                    return true;
+                }
 
-            // Warnings as errors are not tracked if the user did not specify to do so
-            if (WarningsAsErrors == null && _warningsAsErrorsByProject == null)
-            {
-                return false;
-            }
+                // Warnings as errors are not tracked if the user did not specify to do so
+                if (WarningsAsErrors == null && _warningsAsErrorsByProject == null)
+                {
+                    return false;
+                }
 
-            // Determine if any of the event sinks have logged an error with this submission ID
-            return _buildSubmissionIdsThatHaveLoggedErrors?.Contains(submissionId) == true;
+                // Determine if any of the event sinks have logged an error with this submission ID
+                return _buildSubmissionIdsThatHaveLoggedErrors?.Contains(submissionId) == true;
+            }
         }
 
         /// <inheritdoc />
@@ -1909,14 +1917,17 @@ namespace Microsoft.Build.BackEnd.Logging
             {
                 int submissionId = errorEvent.BuildEventContext?.SubmissionId ?? BuildEventContext.InvalidSubmissionId;
 
-                if (buildEventArgs is BuildCheckResultError)
+                lock (_loggedErrorSubmissionsLock)
                 {
-                    _buildSubmissionIdsThatHaveLoggedBuildcheckErrors.Add(submissionId);
-                }
-                else
-                {
-                    // Keep track of build submissions that have logged errors.  If there is no build context, add BuildEventContext.InvalidSubmissionId.
-                    _buildSubmissionIdsThatHaveLoggedErrors.Add(submissionId);
+                    if (buildEventArgs is BuildCheckResultError)
+                    {
+                        _buildSubmissionIdsThatHaveLoggedBuildcheckErrors.Add(submissionId);
+                    }
+                    else
+                    {
+                        // Keep track of build submissions that have logged errors.  If there is no build context, add BuildEventContext.InvalidSubmissionId.
+                        _buildSubmissionIdsThatHaveLoggedErrors.Add(submissionId);
+                    }
                 }
 
                 _errorTelemetryTracker.TrackError(errorEvent.Code, errorEvent.Subcategory);
