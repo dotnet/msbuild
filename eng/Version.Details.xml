@@ -128,9 +128,9 @@
       <Uri>https://github.com/nuget/nuget.client</Uri>
       <Sha>3dca69bf4ad1f03fa4738e0f3e99506c24135340</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.Net.Compilers.Toolset" Version="5.16.0-1.26618.5">
+    <Dependency Name="Microsoft.Net.Compilers.Toolset" Version="5.16.0-1.26627.2">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>73470d978c7389401c92365a7161ebe6efef58ba</Sha>
+      <Sha>3d56c95bad984d562e02812340f7f0b9c7d11723</Sha>
     </Dependency>
     <Dependency Name="Microsoft.DotNet.XUnitV3Extensions" Version="12.0.0-beta.26620.1">
       <Uri>https://github.com/dotnet/arcade</Uri>
