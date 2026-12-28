@@ -5204,7 +5204,6 @@ $@"<Project InitialTargets=`Sleep`>
             });
         }
 
-        [ActiveIssue("https://github.com/dotnet/msbuild/issues/15791")]
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
