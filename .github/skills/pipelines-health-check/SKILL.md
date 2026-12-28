@@ -177,6 +177,8 @@ After rendering the table, build a list of distinct problems. A "problem" is any
 5. **VMR codeflow failure** — A codeflow PR whose `healthSummary` starts with "UNHEALTHY" (dotnet-unified-build failing)
 6. **VMR codeflow stale** — A codeflow PR older than 48 hours with no successful pipeline run
 
+The `msbuild-quarantine` pipeline ignores quarantined-test failure exit codes. If its check is red, treat it as a real build or infrastructure failure rather than expected test flakiness, and investigate the failing platform leg.
+
 If there are **no problems**, report `✅ ALL CLEAR — pipelines healthy, PRs on track, insertions flowing, VMR codeflow green` and stop. Do not proceed to Phase 2.
 
 ## Phase 2: Investigate Problems via Subagents
