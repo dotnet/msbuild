@@ -4,6 +4,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 
+using Microsoft.Build.Framework;
 using Microsoft.Build.Internal;
 
 namespace Microsoft.Build.BackEnd
@@ -13,7 +14,6 @@ namespace Microsoft.Build.BackEnd
     /// </summary>
     /// <param name="MSBuildLocation">The path to the executable to launch (e.g., MSBuild.exe or dotnet.exe).</param>
     /// <param name="CommandLineArgs">The command line arguments to pass to the executable.</param>
-    /// <param name="Handshake">The handshake data used to establish communication with the node process.</param>
     /// <param name="EnvironmentOverrides">
     /// Optional environment variable overrides for the process.
     /// A non-null value sets or overrides that variable. A null value removes the variable
@@ -24,8 +24,36 @@ namespace Microsoft.Build.BackEnd
     internal readonly record struct NodeLaunchData(
         string MSBuildLocation,
         string CommandLineArgs,
-        Handshake? Handshake = null,
-        IDictionary<string, string?>? EnvironmentOverrides = null);
+        IDictionary<string, string?>? EnvironmentOverrides = null)
+    {
+        internal static string GetNodeModeCommandLineArgument<THandshake>(THandshake handshake)
+            where THandshake : ILaunchableNodeHandshake
+            => handshake.ExpectedNodeMode is NodeMode nodeMode
+                ? NodeModeHelper.ToCommandLineArgument(nodeMode)
+                : string.Empty;
+    }
+
+    internal readonly record struct NodeLaunchData<THandshake>
+        where THandshake : ILaunchableNodeHandshake
+    {
+        internal NodeLaunchData(
+            string? msBuildLocation,
+            string commandLineArgs,
+            THandshake handshake,
+            IDictionary<string, string?>? environmentOverrides = null)
+        {
+            MSBuildLocation = msBuildLocation;
+            CommandLineArgs = commandLineArgs;
+            Handshake = handshake;
+            EnvironmentOverrides = environmentOverrides;
+        }
+
+        internal string? MSBuildLocation { get; }
+        internal string CommandLineArgs { get; }
+        internal THandshake Handshake { get; }
+        internal NodeMode? ExpectedNodeMode => Handshake.ExpectedNodeMode;
+        internal IDictionary<string, string?>? EnvironmentOverrides { get; }
+    }
 
     internal interface INodeLauncher
     {

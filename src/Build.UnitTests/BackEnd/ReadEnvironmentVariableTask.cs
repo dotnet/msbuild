@@ -25,10 +25,15 @@ namespace Microsoft.Build.UnitTests
         [Output]
         public int Pid { get; set; }
 
+        [Output]
+        public string PriorityClass { get; set; } = string.Empty;
+
         public override bool Execute()
         {
             Value = Environment.GetEnvironmentVariable(VariableName) ?? string.Empty;
-            Pid = Process.GetCurrentProcess().Id;
+            using Process currentProcess = Process.GetCurrentProcess();
+            Pid = currentProcess.Id;
+            PriorityClass = currentProcess.PriorityClass.ToString();
             return true;
         }
     }
