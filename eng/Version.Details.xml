@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Dependencies>
-  <Source Uri="https://github.com/dotnet/dotnet" Mapping="msbuild" Sha="0a2e2d21ce13882aea2fd1d8440c335322333895" BarId="346744" />
+  <Source Uri="https://github.com/dotnet/dotnet" Mapping="msbuild" Sha="0a30bf4894f0abae0f75af2c9a8822e60c992d40" BarId="347134" />
   <ProductDependencies>
     <!-- Necessary for source-build. This allows the live version of the package to be used by source-build. -->
     <Dependency Name="System.CodeDom" Version="10.0.16">
@@ -114,9 +114,9 @@
     </Dependency>
   </ProductDependencies>
   <ToolsetDependencies>
-    <Dependency Name="Microsoft.DotNet.Arcade.Sdk" Version="12.0.0-beta.26620.1">
+    <Dependency Name="Microsoft.DotNet.Arcade.Sdk" Version="12.0.0-beta.26627.1">
       <Uri>https://github.com/dotnet/arcade</Uri>
-      <Sha>6a3321b369ab219abd98f7fe7d97282d9591a0a2</Sha>
+      <Sha>2b0d61eb66f76dd74841d6e7a6449eed87cfdf30</Sha>
     </Dependency>
     <!-- This is the NuGet.* package family. NuGet.Frameworks is also pulled in via this
          version on .NET Core, where Microsoft.Build takes a direct compile-time PackageReference
@@ -128,13 +128,13 @@
       <Uri>https://github.com/nuget/nuget.client</Uri>
       <Sha>b9583fa8e2a75ef624c8a351c0e6057012ef7b03</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.Net.Compilers.Toolset" Version="5.16.0-1.26618.5">
+    <Dependency Name="Microsoft.Net.Compilers.Toolset" Version="5.16.0-1.26627.2">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>73470d978c7389401c92365a7161ebe6efef58ba</Sha>
+      <Sha>3d56c95bad984d562e02812340f7f0b9c7d11723</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.DotNet.XUnitV3Extensions" Version="12.0.0-beta.26620.1">
+    <Dependency Name="Microsoft.DotNet.XUnitV3Extensions" Version="12.0.0-beta.26627.1">
       <Uri>https://github.com/dotnet/arcade</Uri>
-      <Sha>6a3321b369ab219abd98f7fe7d97282d9591a0a2</Sha>
+      <Sha>2b0d61eb66f76dd74841d6e7a6449eed87cfdf30</Sha>
     </Dependency>
   </ToolsetDependencies>
 </Dependencies>
