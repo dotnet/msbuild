@@ -478,7 +478,20 @@ namespace Microsoft.Build.BackEnd
                     }
                 }
 
-                // This result may apply to a number of other unscheduled requests which are blocking active requests.  Report to them as well.
+                // Only requests for the same configuration can share a global request ID.
+                // Keep queue order when there are other potential consumers of this result.
+                if (_schedulingData.GetRequestsAssignedToConfigurationCount(result.ConfigurationId) != 0)
+                {
+                    ReportDuplicateResults();
+                }
+            }
+
+            // This node may now be free, so run the scheduler.
+            ScheduleUnassignedRequests(responses);
+            return responses;
+
+            void ReportDuplicateResults()
+            {
                 using var _ = _requestBufferPool.RentSpan(_schedulingData.UnscheduledRequestsCount, out var unscheduledRequests);
                 int numRead = FillBuffer(_schedulingData.UnscheduledRequests, unscheduledRequests);
                 foreach (SchedulableRequest unscheduledRequest in unscheduledRequests[..numRead])
@@ -531,10 +544,6 @@ namespace Microsoft.Build.BackEnd
                     }
                 }
             }
-
-            // This node may now be free, so run the scheduler.
-            ScheduleUnassignedRequests(responses);
-            return responses;
         }
 
         /// <summary>
@@ -1036,7 +1045,10 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private void AssignUnscheduledRequestsByTraversalsFirst(List<ScheduleResponse> responses, HashSet<int> idleNodes)
         {
-            AssignUnscheduledRequestsToInProcNode(responses, idleNodes, request => IsTraversalRequest(request.BuildRequest));
+            if (_schedulingData.UnscheduledTraversals != 0)
+            {
+                AssignUnscheduledRequestsToInProcNode(responses, idleNodes, static request => request.IsTraversal);
+            }
         }
 
         /// <summary>
@@ -1045,29 +1057,19 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private void AssignUnscheduledProxyBuildRequestsToInProcNode(List<ScheduleResponse> responses, HashSet<int> idleNodes)
         {
-            AssignUnscheduledRequestsToInProcNode(responses, idleNodes, request => request.IsProxyBuildRequest());
+            if (_schedulingData.UnscheduledProxies != 0)
+            {
+                AssignUnscheduledRequestsToInProcNode(responses, idleNodes, static request => request.IsProxyBuildRequest());
+            }
         }
 
         private void AssignUnscheduledRequestsToInProcNode(List<ScheduleResponse> responses, HashSet<int> idleNodes, Func<SchedulableRequest, bool> shouldBeScheduled)
         {
             if (idleNodes.Contains(InProcNodeId))
             {
-                using var rental = _requestBufferPool.RentSpan(
-                    _schedulingData.UnscheduledRequestsCount, out Span<SchedulableRequest> unscheduledRequests);
-
-                int numRead = 0;
-                SchedulingData.UnscheduledRequestsWhichCanBeScheduledEnumerator unscheduledRequestsRead = _schedulingData.UnscheduledRequestsWhichCanBeScheduled.GetEnumerator();
-                while (numRead < unscheduledRequests.Length && unscheduledRequestsRead.MoveNext())
+                foreach (SchedulableRequest request in _schedulingData.UnscheduledRequestsWhichCanBeScheduled)
                 {
-                    unscheduledRequests[numRead] = unscheduledRequestsRead.Current;
-                    numRead++;
-                }
-
-                rental.SetClearLength(numRead);
-
-                foreach (SchedulableRequest request in unscheduledRequests[..numRead])
-                {
-                    if (CanScheduleRequestToNode(request, InProcNodeId) && shouldBeScheduled(request))
+                    if (shouldBeScheduled(request) && CanScheduleRequestToNode(request, InProcNodeId))
                     {
                         AssignUnscheduledRequestToNode(request, InProcNodeId, responses);
                         idleNodes.Remove(InProcNodeId);
@@ -1090,9 +1092,7 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private void AssignUnscheduledRequestsWithConfigurationCountLevelling(List<ScheduleResponse> responses, HashSet<int> idleNodes)
         {
-            // Assign requests but try to keep the same number of configurations on each node
-            // Use OrderBy to sort since it will cache the lookup in configCache which. This reduces the number of times we have to acquire the lock.
-            IEnumerable<int> nodesByConfigurationCountAscending = _availableNodes.Keys.OrderBy(x => _schedulingData.GetConfigurationsCountByNode(x, excludeTraversals: true, _configCache));
+            IEnumerable<int> nodesByConfigurationCountAscending = _availableNodes.Keys.OrderBy(x => _schedulingData.GetConfigurationsCountByNode(x, excludeTraversals: true));
 
             // Assign projects to nodes, preferring to assign work to nodes with the fewest configurations first.
             foreach (int nodeId in nodesByConfigurationCountAscending)
@@ -1365,7 +1365,7 @@ namespace Microsoft.Build.BackEnd
 
             foreach (int availableNodeId in _availableNodes.Keys)
             {
-                configurationCountsByNode[availableNodeId] = _schedulingData.GetConfigurationsCountByNode(availableNodeId, true /* excludeTraversals */, _configCache);
+                configurationCountsByNode[availableNodeId] = _schedulingData.GetConfigurationsCountByNode(availableNodeId, excludeTraversals: true);
                 configurationCountLimit += configurationCountsByNode[availableNodeId];
             }
 
@@ -1879,7 +1879,7 @@ namespace Microsoft.Build.BackEnd
                     while (requestsToAdd.Count > 0)
                     {
                         BuildRequest requestToAdd = requestsToAdd.Pop();
-                        SchedulableRequest blockingRequest = _schedulingData.CreateRequest(requestToAdd, parentRequest);
+                        SchedulableRequest blockingRequest = _schedulingData.CreateRequest(requestToAdd, parentRequest, IsTraversalRequest(requestToAdd));
 
                         parentRequest?.BlockByRequest(blockingRequest, blocker.TargetsInProgress);
                     }
@@ -2794,7 +2794,7 @@ namespace Microsoft.Build.BackEnd
                                         "Active ({0} executing)",
                                         executingRequest.BuildRequest.GlobalRequestId),
                                 _schedulingData.GetScheduledRequestsCountByNode(nodeId),
-                                _schedulingData.GetConfigurationsCountByNode(nodeId, false, null));
+                                _schedulingData.GetConfigurationsCountByNode(nodeId, excludeTraversals: false));
 
                             List<SchedulableRequest> scheduledRequestsByNode = new List<SchedulableRequest>(_schedulingData.GetScheduledRequestsByNode(nodeId));
 

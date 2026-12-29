@@ -123,7 +123,7 @@ namespace Microsoft.Build.BackEnd
         /// <summary>
         /// Constructor.
         /// </summary>
-        public SchedulableRequest(SchedulingData collection, BuildRequest request, SchedulableRequest parent)
+        public SchedulableRequest(SchedulingData collection, BuildRequest request, SchedulableRequest parent, bool isTraversal)
         {
             ArgumentNullException.ThrowIfNull(collection);
             ArgumentNullException.ThrowIfNull(request);
@@ -131,6 +131,7 @@ namespace Microsoft.Build.BackEnd
 
             _schedulingData = collection;
             _request = request;
+            IsTraversal = isTraversal;
             _parent = parent;
             _assignedNodeId = -1;
             _requestsWeAreBlockedBy = new Dictionary<BlockingRequestKey, SchedulableRequest>();
@@ -146,6 +147,8 @@ namespace Microsoft.Build.BackEnd
 
             ChangeToState(SchedulableRequestState.Unscheduled);
         }
+
+        public bool IsTraversal { get; }
 
         /// <summary>
         /// The current state of the request.

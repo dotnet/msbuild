@@ -77,6 +77,7 @@ namespace Microsoft.Build.BackEnd
         /// Maps a node id to the set of configurations assigned to it.
         /// </summary>
         private readonly Dictionary<int, HashSet<int>> _configurationsByNode = new Dictionary<int, HashSet<int>>(32);
+        private readonly Dictionary<int, int> _traversalsByNode = [];
 
         #endregion
 
@@ -224,6 +225,9 @@ namespace Microsoft.Build.BackEnd
             get { return _unscheduledRequests.Count; }
         }
 
+        public int UnscheduledTraversals { get; private set; }
+        public int UnscheduledProxies { get; private set; }
+
         /// <summary>
         /// Enumerates the unscheduled requests which don't have other instances scheduled already.
         /// </summary>
@@ -257,13 +261,21 @@ namespace Microsoft.Build.BackEnd
         /// New requests always go on the front of the queue, because we prefer to build the projects we just received first (depth first, absent
         /// any particular scheduling algorithm such as in the single-proc case.)
         /// </remarks>
-        public SchedulableRequest CreateRequest(BuildRequest buildRequest, SchedulableRequest parent)
+        public SchedulableRequest CreateRequest(BuildRequest buildRequest, SchedulableRequest parent, bool isTraversal)
         {
-            SchedulableRequest request = new SchedulableRequest(this, buildRequest, parent);
+            SchedulableRequest request = new(this, buildRequest, parent, isTraversal);
             request.CreationTime = EventTime;
 
             LinkedListNode<SchedulableRequest> requestNode = _unscheduledRequests.AddFirst(request);
             _unscheduledRequestNodesByRequest[request] = requestNode;
+            if (isTraversal)
+            {
+                UnscheduledTraversals++;
+            }
+            if (request.IsProxyBuildRequest())
+            {
+                UnscheduledProxies++;
+            }
 
             // Update the configuration information.
             HashSet<SchedulableRequest> requests;
@@ -324,6 +336,14 @@ namespace Microsoft.Build.BackEnd
                     LinkedListNode<SchedulableRequest> requestNode = _unscheduledRequestNodesByRequest[request];
                     _unscheduledRequestNodesByRequest.Remove(request);
                     _unscheduledRequests.Remove(requestNode);
+                    if (request.IsTraversal)
+                    {
+                        UnscheduledTraversals--;
+                    }
+                    if (request.IsProxyBuildRequest())
+                    {
+                        UnscheduledProxies--;
+                    }
 
                     if (request.State != SchedulableRequestState.Completed)
                     {
@@ -346,9 +366,10 @@ namespace Microsoft.Build.BackEnd
                             _configurationsByNode[request.AssignedNode] = configurationsAssignedToNode;
                         }
 
-                        if (!configurationsAssignedToNode.Contains(request.BuildRequest.ConfigurationId))
+                        if (configurationsAssignedToNode.Add(request.BuildRequest.ConfigurationId) && request.IsTraversal)
                         {
-                            configurationsAssignedToNode.Add(request.BuildRequest.ConfigurationId);
+                            _traversalsByNode.TryGetValue(request.AssignedNode, out int count);
+                            _traversalsByNode[request.AssignedNode] = count + 1;
                         }
                     }
 
@@ -509,7 +530,7 @@ namespace Microsoft.Build.BackEnd
         /// <summary>
         /// Returns the number of configurations assigned to the specified node.
         /// </summary>
-        public int GetConfigurationsCountByNode(int nodeId, bool excludeTraversals, IConfigCache configCache)
+        public int GetConfigurationsCountByNode(int nodeId, bool excludeTraversals)
         {
             HashSet<int> configurationsAssignedToNode;
 
@@ -519,15 +540,9 @@ namespace Microsoft.Build.BackEnd
             }
 
             int excludeCount = 0;
-            if (excludeTraversals && (configCache != null))
+            if (excludeTraversals)
             {
-                foreach (int config in configurationsAssignedToNode)
-                {
-                    if (configCache[config].IsTraversal)
-                    {
-                        excludeCount++;
-                    }
-                }
+                _traversalsByNode.TryGetValue(nodeId, out excludeCount);
             }
 
             return configurationsAssignedToNode.Count - excludeCount;

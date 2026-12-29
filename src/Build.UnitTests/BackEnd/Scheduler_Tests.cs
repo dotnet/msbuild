@@ -216,6 +216,43 @@ namespace Microsoft.Build.UnitTests.BackEnd
             Assert.Equal(request1, response[0].BuildRequest);
         }
 
+        [Fact]
+        public void TraversalPrioritySurvivesOrdinaryRequestsAheadOfIt()
+        {
+            _host.BuildParameters.MaxNodeCount = 2;
+            CreateConfiguration(1, "library.proj");
+            CreateConfiguration(2, "dirs.proj");
+            BuildRequest library = CreateBuildRequest(1, 1);
+            BuildRequest traversal = CreateBuildRequest(2, 2);
+            var blocker = new BuildRequestBlocker(library.ParentGlobalRequestId, [], [library, traversal]);
+
+            var responses = _scheduler.ReportRequestBlocked(1, blocker).ToList();
+            responses[0].BuildRequest.ShouldBeSameAs(traversal);
+            responses[0].NodeId.ShouldBe(1);
+        }
+
+        [Fact]
+        public void CountOnlyDistinctScheduledConfigurationsWhenBalancingWorkers()
+        {
+            SchedulingData data = new();
+            CreateConfiguration(1, "dirs.proj");
+            CreateConfiguration(2, "library.proj");
+            for (int i = 1; i <= 3; i++)
+            {
+                BuildRequest request = CreateBuildRequest(i, i < 3 ? 1 : 2);
+                request.GlobalRequestId = i;
+                SchedulableRequest work = data.CreateRequest(request, null, isTraversal: i < 3);
+                work.ResumeExecution(1);
+                work.Complete(new BuildResult(request));
+            }
+
+            SchedulableRequest cached = data.CreateRequest(CreateBuildRequest(4, 1), null, isTraversal: true);
+            cached.Complete(new BuildResult(cached.BuildRequest));
+            data.UnscheduledTraversals.ShouldBe(0);
+            data.GetConfigurationsCountByNode(1, excludeTraversals: false).ShouldBe(2);
+            data.GetConfigurationsCountByNode(1, excludeTraversals: true).ShouldBe(1);
+        }
+
         /// <summary>
         /// Verify that when multiple requests are submitted with results cached, we get the results back.
         /// </summary>
