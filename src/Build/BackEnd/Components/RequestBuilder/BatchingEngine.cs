@@ -74,6 +74,21 @@ namespace Microsoft.Build.BackEnd
     {
         #region Methods
 
+        // Batching is determined from unevaluated expressions. A marker inside an item
+        // transform is a possible false positive; the full shredder decides those cases.
+        internal static bool MayBatch(string expression) => expression?.IndexOf("%(", StringComparison.Ordinal) >= 0;
+
+        internal static List<ItemBucket> CreateDefaultBucket(Lookup lookup, LoggingContext loggingContext)
+        {
+            var bucket = new ItemBucket(null, null, lookup, 0);
+            if (loggingContext != null)
+            {
+                bucket.Initialize(loggingContext);
+            }
+
+            return [bucket];
+        }
+
         /// <summary>
         /// Determines how many times the batchable object needs to be executed (each execution is termed a "batch"), and prepares
         /// buckets of items to pass to the object in each batch.
@@ -167,13 +182,7 @@ namespace Microsoft.Build.BackEnd
             if ((buckets == null) || (buckets.Count == 0))
             {
                 // create a default bucket that references the project items and properties -- this way we always have a bucket
-                buckets = new List<ItemBucket>(1);
-                var bucket = new ItemBucket(null, null, lookup, buckets.Count);
-                if (loggingContext != null)
-                {
-                    bucket.Initialize(loggingContext);
-                }
-                buckets.Add(bucket);
+                return CreateDefaultBucket(lookup, loggingContext);
             }
 
             return buckets;

@@ -436,7 +436,7 @@ namespace Microsoft.Build.BackEnd
 
                 // Generate the batching buckets.  Note that each bucket will get a lookup based on the baseLookup.  This lookup will be in its
                 // own scope, which we will collapse back down into the baseLookup at the bottom of the function.
-                List<ItemBucket> buckets = BatchingEngine.PrepareBatchingBuckets(GetBatchableParametersForTarget(), _baseLookup, _target.Location, null);
+                List<ItemBucket> buckets = PrepareTargetBuckets(null);
 
                 WorkUnitResult aggregateResult = new WorkUnitResult();
                 TargetLoggingContext targetLoggingContext = null;
@@ -646,7 +646,7 @@ namespace Microsoft.Build.BackEnd
                         // Also, we are using the baseLookup, which has possibly had changes made to it since the project started.  Because of this, the
                         // set of outputs calculated here may differ from those which would have been calculated at the beginning of the target.  It is
                         // assumed the user intended this.
-                        List<ItemBucket> batchingBuckets = BatchingEngine.PrepareBatchingBuckets(GetBatchableParametersForTarget(), _baseLookup, _target.Location, targetLoggingContext);
+                        List<ItemBucket> batchingBuckets = PrepareTargetBuckets(targetLoggingContext);
 
                         if (keepDupes)
                         {
@@ -916,33 +916,15 @@ namespace Microsoft.Build.BackEnd
             Assumed.Equal(actual, expected, $"Expected state {expected}.  Got {actual}");
         }
 
-        /// <summary>
-        /// Gets the list of parameters which are batchable for a target
-        /// PERF: (Refactor) This used to be a method on the target, and it would
-        /// cache its values so this would only be computed once for each
-        /// target.  We should consider doing something similar for perf reasons.
-        /// </summary>
-        /// <returns>A list of batchable parameters</returns>
-        private List<string> GetBatchableParametersForTarget()
+        private List<ItemBucket> PrepareTargetBuckets(TargetLoggingContext loggingContext)
         {
-            List<string> batchableTargetParameters = new List<string>();
-
-            if (_target.Inputs.Length > 0)
+            if (!BatchingEngine.MayBatch(_target.Inputs) && !BatchingEngine.MayBatch(_target.Outputs) && !BatchingEngine.MayBatch(_target.Returns))
             {
-                batchableTargetParameters.Add(_target.Inputs);
+                return BatchingEngine.CreateDefaultBucket(_baseLookup, loggingContext);
             }
 
-            if (_target.Outputs.Length > 0)
-            {
-                batchableTargetParameters.Add(_target.Outputs);
-            }
-
-            if (!string.IsNullOrEmpty(_target.Returns))
-            {
-                batchableTargetParameters.Add(_target.Returns);
-            }
-
-            return batchableTargetParameters;
+            return BatchingEngine.PrepareBatchingBuckets(
+                [_target.Inputs, _target.Outputs, _target.Returns ?? string.Empty], _baseLookup, _target.Location, loggingContext);
         }
 
         /// <summary>

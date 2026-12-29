@@ -17,6 +17,26 @@ namespace Microsoft.Build.Engine.UnitTests.Instance
 {
     public class ProjectTaskInstance_Internal_Tests
     {
+        [Fact]
+        public void BatchingReflectsChangesToParametersAndOutputs()
+        {
+            ProjectTaskInstance task = CreateTargetTask();
+            task.SetParameter("Text", "@(File)");
+            Assert.False(task.MayBatch());
+
+            task.SetParameter("Text", "%(File.Identity)");
+            Assert.True(task.MayBatch());
+            task.SetParameter("Text", "@(File)");
+            Assert.False(task.MayBatch());
+
+            task.AddOutputProperty("Value", "Result", "'%(File.Kind)' == 'Source'");
+            Assert.True(task.MayBatch());
+            task.Outputs.Clear();
+            Assert.False(task.MayBatch());
+            task.AddOutputItem("Value", "%(File.Destination)", null);
+            Assert.True(task.MayBatch());
+        }
+
         public static IEnumerable<object[]> TestData
         {
             get

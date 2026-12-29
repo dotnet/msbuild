@@ -56,6 +56,9 @@ namespace Microsoft.Build.Execution
         /// </summary>
         private CopyOnWriteDictionary<(string, ElementLocation)> _parameters;
 
+        // Task instances from imported targets can be shared by concurrent projects.
+        private volatile bool _knownUnbatchedParameters;
+
         /// <summary>
         /// Output properties and items below this task. This is an ordered collection
         /// as one may depend on another.
@@ -303,6 +306,42 @@ namespace Microsoft.Build.Execution
             get { return _parameters; }
         }
 
+        internal bool MayBatch()
+        {
+            if (!_knownUnbatchedParameters)
+            {
+                if (BatchingEngine.MayBatch(_condition) || BatchingEngine.MayBatch(_continueOnError))
+                {
+                    return true;
+                }
+
+                foreach (var parameter in _parameters)
+                {
+                    if (BatchingEngine.MayBatch(parameter.Value.Item1))
+                    {
+                        return true;
+                    }
+                }
+
+                _knownUnbatchedParameters = true;
+            }
+
+            // Outputs is publicly exposed as a mutable list, unlike the parameter snapshot.
+            foreach (ProjectTaskInstanceChild output in _outputs)
+            {
+                if (BatchingEngine.MayBatch(output.Condition)
+                    || (output is ProjectTaskOutputItemInstance item &&
+                        (BatchingEngine.MayBatch(item.TaskParameter) || BatchingEngine.MayBatch(item.ItemType)))
+                    || (output is ProjectTaskOutputPropertyInstance property &&
+                        (BatchingEngine.MayBatch(property.TaskParameter) || BatchingEngine.MayBatch(property.PropertyName))))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         /// <summary>
         /// Returns the value of a named parameter, or null if there is no such parameter.
         /// </summary>
@@ -326,6 +365,7 @@ namespace Microsoft.Build.Execution
         internal void SetParameter(string parameterName, string unevaluatedValue)
         {
             _parameters[parameterName] = (unevaluatedValue, ElementLocation.Empty);
+            _knownUnbatchedParameters = false;
         }
 
         /// <summary>

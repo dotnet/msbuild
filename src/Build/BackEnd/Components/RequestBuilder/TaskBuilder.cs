@@ -251,12 +251,6 @@ namespace Microsoft.Build.BackEnd
         /// <returns>The list of parameter values</returns>
         private List<string> CreateListOfParameterValues()
         {
-            if (_taskNode == null)
-            {
-                // This is an intrinsic task.  Batching is not handled here.
-                return new List<string>();
-            }
-
             List<string> taskParameters = new List<string>(_taskNode.ParametersForBuild.Count + _taskNode.Outputs.Count);
 
             foreach (KeyValuePair<string, (string, ElementLocation)> taskParameter in _taskNode.ParametersForBuild)
@@ -336,8 +330,9 @@ namespace Microsoft.Build.BackEnd
                         _buildRequestEntry.TaskEnvironment);
                 }
 
-                List<string> taskParameterValues = CreateListOfParameterValues();
-                buckets = BatchingEngine.PrepareBatchingBuckets(taskParameterValues, lookup, _targetChildInstance.Location, _targetLoggingContext);
+                buckets = _taskNode?.MayBatch() == true
+                    ? BatchingEngine.PrepareBatchingBuckets(CreateListOfParameterValues(), lookup, _targetChildInstance.Location, _targetLoggingContext)
+                    : BatchingEngine.CreateDefaultBucket(lookup, _targetLoggingContext);
 
                 Dictionary<string, string> lookupHash = null;
 
