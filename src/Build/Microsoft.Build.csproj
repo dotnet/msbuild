@@ -84,15 +84,14 @@
 
          Note that this is intentionally a compile-time reference only. At run time MSBuild
          always loads the NuGet.Frameworks.dll that ships in the host SDK directory next to
-         MSBuild.dll, which is typically a NEWER version than the one we reference here,
-         because the MSBuild repo updates NuGet only weekly, and should consume the same
-         NuGet channel that is flowing to SDK. That's similar to the old reflection-based
-         path. This introduces some risk of version drift, but the members we call have been
-         stable in NuGet.Frameworks for many years.
+         MSBuild.dll. Keep the standalone reference compatible with the bootstrap SDK.
 
          On .NET Framework we still load NuGet.Frameworks dynamically into a secondary
          AppDomain for NGEN reasons; see documentation/NETFramework-NGEN.md. -->
-    <PackageReference Include="NuGet.Frameworks" PrivateAssets="all" />
+    <PackageReference Include="NuGet.Frameworks" PrivateAssets="all">
+      <!-- Raise this pin if the engine needs newer NuGet.Frameworks APIs and the bootstrap SDK ships a compatible assembly. -->
+      <VersionOverride Condition="'$(DotNetBuild)' != 'true'">8.0.0-rc.126</VersionOverride>
+    </PackageReference>
   </ItemGroup>
 
   <ItemGroup>

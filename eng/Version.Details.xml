@@ -118,7 +118,7 @@
       <Uri>https://github.com/dotnet/arcade</Uri>
       <Sha>2b0d61eb66f76dd74841d6e7a6449eed87cfdf30</Sha>
     </Dependency>
-    <!-- This is the NuGet.* package family. NuGet.Frameworks is also pulled in via this
+    <!-- This is the NuGet.* package family. NuGet.Frameworks defaults to this
          version on .NET Core, where Microsoft.Build takes a direct compile-time PackageReference
          to it (PrivateAssets="all", so we don't repackage the binary and the API doesn't appear
          in our public surface). At runtime we still bind to whatever NuGet.Frameworks.dll the
