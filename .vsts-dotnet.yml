@@ -30,7 +30,7 @@ variables:
   # The new branch inherits this literal value and keeps it fixed throughout servicing.
   # A later main change may prepare a future branch cut, but does not update existing release pins.
   - name: OptProfBaselineDrop
-    value: 'OptimizationInputs/DevDiv/VS/8ace2b00ba8fc05e0db1f6f7b029bc9295d1bf53/16175544/dff82428-784c-53b9-024d-fabde72eea29/1'
+    value: 'OptimizationInputs/DevDiv/VS/aefcbda788258e0822e7ad07c39911cd99a9d36c/16436379/dff82428-784c-53b9-024d-fabde72eea29/1'
   # Target retention in days for the pinned central VS OptProf drop on vs* release branches.
   # Official vs* builds check the pinned drop before building and extend it only when remaining
   # lifetime falls below the rolling renewal threshold (default: max(floor(retention * 2/3),
