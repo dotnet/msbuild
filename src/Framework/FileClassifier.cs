@@ -271,8 +271,15 @@ namespace Microsoft.Build.Framework
         {
             // example: C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.7.2
             RegisterImmutableDirectory(getPropertyValue("FrameworkPathOverride")?.Trim(), false);
-            // example: C:\Program Files\dotnet\
-            RegisterImmutableDirectory(getPropertyValue("NetCoreRoot")?.Trim(), false);
+            // NetCoreRoot can be a common ancestor of the SDK and user projects.
+            // Caching that entire tree freezes source and output timestamps across server requests.
+            string? root = getPropertyValue("NetCoreRoot")?.Trim();
+            if (root is { Length: > 0 })
+            {
+                string prefix = EnsureTrailingSlash(root);
+                RegisterToolsetDirectory(prefix, getPropertyValue("NetCoreSdkRoot"));
+                RegisterToolsetDirectory(prefix, getPropertyValue("NetCoreTargetingPackRoot"));
+            }
             // example: C:\Users\<username>\.nuget\packages\;...
             string[]? nugetLocations =
                 getPropertyValue("NuGetPackageFolders")
@@ -288,6 +295,16 @@ namespace Microsoft.Build.Framework
             }
 
             IsImmutablePathsInitialized = true;
+        }
+
+        private void RegisterToolsetDirectory(string root, string? directory)
+        {
+            // Never extend the immutable classification to an externally supplied pack location.
+            directory = directory?.Trim();
+            if (directory is not null && directory.Length > root.Length && directory.StartsWith(root, PathComparison))
+            {
+                RegisterImmutableDirectory(directory, false);
+            }
         }
 
         private static string? GetExistingRootOrNull(string? path)

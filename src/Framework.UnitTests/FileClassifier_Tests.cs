@@ -24,6 +24,44 @@ namespace Microsoft.Build.Framework.UnitTests
         }
 
         [Fact]
+        public void ToolsetRegistrationDoesNotFreezeSiblingProjectFiles()
+        {
+            FileClassifier classifier = new();
+            string root = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+            string sdk = Path.Combine(root, "toolset", "current");
+            string packs = Path.Combine(root, "targeting");
+            classifier.RegisterKnownImmutableLocations(property => property switch
+            {
+                "NetCoreRoot" => root,
+                "NetCoreSdkRoot" => sdk,
+                "NetCoreTargetingPackRoot" => packs,
+                _ => null
+            });
+
+            classifier.IsNonModifiable(Path.Combine(sdk, "Sdk.targets")).ShouldBeTrue();
+            classifier.IsNonModifiable(Path.Combine(packs, "ref.dll")).ShouldBeTrue();
+            classifier.IsNonModifiable(Path.Combine(root, "app", "Program.cs")).ShouldBeFalse();
+            classifier.IsNonModifiable(Path.Combine(root, "app", "obj", "output.dll")).ShouldBeFalse();
+        }
+
+        [Fact]
+        public void ToolsetRegistrationRequiresStrictDescendants()
+        {
+            FileClassifier classifier = new();
+            string root = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+            string sibling = root + "-other";
+            classifier.RegisterKnownImmutableLocations(property => property switch
+            {
+                "NetCoreRoot" or "NetCoreSdkRoot" => root + Path.DirectorySeparatorChar,
+                "NetCoreTargetingPackRoot" => sibling,
+                _ => null
+            });
+
+            classifier.IsNonModifiable(Path.Combine(root, "app.csproj")).ShouldBeFalse();
+            classifier.IsNonModifiable(Path.Combine(sibling, "app.csproj")).ShouldBeFalse();
+        }
+
+        [Fact]
         public void IsNonModifiable_EvaluatesModifiability()
         {
             FileClassifierUnderTest classifier = new();
