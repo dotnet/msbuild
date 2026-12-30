@@ -848,11 +848,12 @@ namespace Microsoft.Build.BackEnd
                         if (!itemVectorCollection.TryGetValue(itemVectorType, out ItemVectorPartition itemVectorPartition))
                         {
                             // Nope, create one.
-                            itemVectorPartition = new ItemVectorPartition(MSBuildNameIgnoreCaseComparer.Default);
+                            // Expressions that differ only in case can expand to different files, so compare them exactly.
+                            itemVectorPartition = new ItemVectorPartition(StringComparer.Ordinal);
                             itemVectorCollection[itemVectorType] = itemVectorPartition;
                         }
 
-                        Assumed.False(itemVectorPartition.ContainsKey(item), $"ItemVectorPartition already contains a vector for items with the expression '{item}'");
+                        // If the same expression is listed more than once, this discards the duplicate.
                         itemVectorPartition[item] = itemVectorContents;
 
                         Assumed.True((itemVectorTransforms == null) || (itemVectorCollection.Equals(itemVectorTransforms)) || (itemVectorPartition.Count == 1), "If transforms have been separated out, there should only be one item vector per partition.");

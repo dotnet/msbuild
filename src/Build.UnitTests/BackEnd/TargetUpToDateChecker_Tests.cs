@@ -14,6 +14,7 @@ using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
 using Microsoft.Win32.SafeHandles;
+using Shouldly;
 using Xunit;
 #if FEATURE_WINDOWSINTEROP
 using Windows.Win32;
@@ -235,6 +236,47 @@ namespace Microsoft.Build.UnitTests.BackEnd
             DependencyAnalysisResult result = PerformDependencyAnalysisTestHelper(filesToAnalyze, itemsByName, inputs, outputs);
 
             Assert.Equal(DependencyAnalysisResult.IncrementalBuild, result); // "Should only build partially."
+        }
+
+        /// <summary>
+        /// The same item expression can be listed more than once in the inputs or the outputs. The duplicates
+        /// should be discarded, like duplicate file names are, instead of failing with an internal error.
+        /// Expressions that differ only in case are not duplicates, and each of them should be checked.
+        /// </summary>
+        [Theory]
+        [InlineData("@(Items)", "@(Items->'%(Filename).dll');@(Items->'%(Filename).dll')")]
+        [InlineData("@(Items);@(Items)", "@(Items->'%(Filename).dll')")]
+        [InlineData("@(Items)", "@(Items->Replace('b', 'x'));@(Items->Replace('B', 'x'))")]
+        [InlineData("@(Items)", "@(Items->Replace('B', 'x'));@(Items->Replace('b', 'x'))")]
+        public void DuplicateItemExpressionsAreDiscarded(string inputs, string outputs)
+        {
+            ProjectInstance project = ProjectHelpers.CreateEmptyProjectInstance();
+            FileWriteInfo[] filesToAnalyze =
+            [
+                new FileWriteInfo("a.cs", _yesterday),
+                new FileWriteInfo("a.dll", _today),
+                new FileWriteInfo("b.cs", _today),
+                new FileWriteInfo("b.dll", _yesterday),
+            ];
+
+            ItemDictionary<ProjectItemInstance> itemsByName = new ItemDictionary<ProjectItemInstance>();
+            itemsByName.ImportItems(
+            [
+                new ProjectItemInstance(project, "Items", "a.cs", project.FullPath),
+                new ProjectItemInstance(project, "Items", "b.cs", project.FullPath),
+            ]);
+
+            DependencyAnalysisResult result = PerformDependencyAnalysisTestHelper(
+                filesToAnalyze,
+                itemsByName,
+                inputs,
+                outputs,
+                out ItemDictionary<ProjectItemInstance> changedTargetInputs,
+                out ItemDictionary<ProjectItemInstance> upToDateTargetInputs);
+
+            result.ShouldBe(DependencyAnalysisResult.IncrementalBuild);
+            changedTargetInputs.ShouldHaveSingleItem().EvaluatedInclude.ShouldBe("b.cs");
+            upToDateTargetInputs.ShouldHaveSingleItem().EvaluatedInclude.ShouldBe("a.cs");
         }
 
         /// <summary>
