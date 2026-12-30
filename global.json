@@ -12,7 +12,7 @@
   },
   "tools": {
     "vs": {
-      "version": "18.6"
+      "version": "18.11"
     }
   },
   "msbuild-sdks": {
