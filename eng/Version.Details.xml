@@ -106,9 +106,9 @@
     </Dependency>
   </ProductDependencies>
   <ToolsetDependencies>
-    <Dependency Name="Microsoft.DotNet.Arcade.Sdk" Version="11.0.0-beta.26611.10">
+    <Dependency Name="Microsoft.DotNet.Arcade.Sdk" Version="11.0.0-beta.26614.3">
       <Uri>https://github.com/dotnet/arcade</Uri>
-      <Sha>95751ba332781769c723f2f1465429e5e4b0358e</Sha>
+      <Sha>5f02d1df5ffe9b527b61d270f2c9fd2ad9da95d8</Sha>
     </Dependency>
     <!-- This is the NuGet.* package family. NuGet.Frameworks is also pulled in via this
          version on .NET Core, where Microsoft.Build takes a direct compile-time PackageReference
@@ -124,9 +124,9 @@
       <Uri>https://github.com/dotnet/roslyn</Uri>
       <Sha>92a36efa9ae1a26a14872f87798526a1c3dd050b</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.DotNet.XUnitV3Extensions" Version="11.0.0-beta.26611.10">
+    <Dependency Name="Microsoft.DotNet.XUnitV3Extensions" Version="11.0.0-beta.26614.3">
       <Uri>https://github.com/dotnet/arcade</Uri>
-      <Sha>95751ba332781769c723f2f1465429e5e4b0358e</Sha>
+      <Sha>5f02d1df5ffe9b527b61d270f2c9fd2ad9da95d8</Sha>
     </Dependency>
   </ToolsetDependencies>
 </Dependencies>
