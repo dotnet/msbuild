@@ -714,10 +714,12 @@ namespace Microsoft.Build.Execution
                 // are visible in the terminal logger.
                 if (Traits.Instance.EnableCoordinator)
                 {
+#pragma warning disable CA2000 // The client is owned by BuildManager and disposed in EndBuild.
                     _coordinatorClient = CoordinatorClient.TryConnect(
                         requestedNodes: _buildParameters.MaxNodeCount,
                         settings: CoordinatorSettings.FromEnvironment(),
                         loggingService);
+#pragma warning restore CA2000
 
                     if (_coordinatorClient != null)
                     {
