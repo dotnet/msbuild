@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Dependencies>
-  <Source Uri="https://github.com/dotnet/dotnet" Mapping="msbuild" Sha="55a8b2b8149b02292c15a13312953f688af46908" BarId="347217" />
+  <Source Uri="https://github.com/dotnet/dotnet" Mapping="msbuild" Sha="c51beb14bcda036336f0e710f3c81215d4e3121e" BarId="347310" />
   <ProductDependencies>
     <!-- Necessary for source-build. This allows the live version of the package to be used by source-build. -->
     <Dependency Name="System.CodeDom" Version="10.0.16">
