@@ -504,6 +504,7 @@
     <Compile Include="Evaluation\SemiColonTokenizer.cs" />
     <Compile Include="Evaluation\ParserIgnoreConfiguration.cs" />
     <Compile Include="Evaluation\StringMetadataTable.cs" />
+    <Compile Include="Evaluation\TargetRegistrationPlan.cs" />
     <Compile Include="Evaluation\ExpressionShredder.cs" />
     <Compile Include="Evaluation\Evaluator.cs" />
     <Compile Include="Evaluation\GlobResultBuilder.cs" />

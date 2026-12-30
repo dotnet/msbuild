@@ -51,6 +51,39 @@ namespace Microsoft.Build.UnitTests.Evaluation
         }
 
         [Fact]
+        public void ReuseTargetOrderWithoutReusingExpandedHooks()
+        {
+            using var collection = new ProjectCollection();
+            using var reader = XmlReader.Create(new StringReader("""
+                <Project>
+                  <Target Name="First" />
+                  <Target Name="Second" />
+                  <Target Name="Hook" BeforeTargets="First" />
+                  <Target Name="Middle" BeforeTargets="$(Anchor)" />
+                  <Target Name="HOOK" BeforeTargets="$(Anchor)" AfterTargets="Second" />
+                </Project>
+                """));
+            var root = ProjectRootElement.Create(reader, collection);
+            var elements = root.Targets.ToList();
+            var plan = collection.ProjectRootElementCache.GetTargetPlan(elements);
+            ProjectInstance Evaluate(string anchor) =>
+                new(root, new Dictionary<string, string> { ["Anchor"] = anchor }, null, collection);
+
+            var first = Evaluate("First");
+            first.GetTargetsWhichRunBefore("First").Select(t => t.TargetName).ShouldBe(new[] { "Middle", "HOOK" });
+            var second = Evaluate("Second");
+            collection.ProjectRootElementCache.GetTargetPlan(elements).ShouldBeSameAs(plan);
+            second.GetTargetsWhichRunBefore("First").ShouldBeEmpty();
+            second.GetTargetsWhichRunBefore("Second").Select(t => t.TargetName).ShouldBe(new[] { "Middle", "HOOK" });
+            second.GetTargetsWhichRunAfter("Second").Single().TargetName.ShouldBe("HOOK");
+
+            elements[4].Name = "Other";
+            var changed = Evaluate("Second");
+            changed.GetTargetsWhichRunBefore("First").Single().TargetName.ShouldBe("Hook");
+            changed.GetTargetsWhichRunBefore("Second").Select(t => t.TargetName).ShouldBe(new[] { "Middle", "Other" });
+        }
+
+        [Fact]
         public void EnsureProjectEvaluationFinishedIsLogged()
         {
             using TestEnvironment env = TestEnvironment.Create();

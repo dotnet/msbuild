@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections.Generic;
 using Microsoft.Build.Construction;
 
 #nullable disable
@@ -10,6 +11,21 @@ namespace Microsoft.Build.Evaluation
 {
     internal abstract class ProjectRootElementCacheBase
     {
+        private volatile TargetRegistrationPlan _lastTargetPlan;
+
+        internal TargetRegistrationPlan GetTargetPlan(List<ProjectTargetElement> targets)
+        {
+            // A racing miss may replace the hint, never another evaluation's local plan.
+            TargetRegistrationPlan plan = _lastTargetPlan;
+            if (plan is null || !plan.Matches(targets))
+            {
+                plan = new TargetRegistrationPlan(targets);
+                _lastTargetPlan = plan;
+            }
+
+            return plan;
+        }
+
         public bool LoadProjectsReadOnly { get; protected set; }
 
         public ParserIgnoreConfiguration ParserIgnoreConfiguration { get; protected set; }

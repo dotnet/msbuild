@@ -903,28 +903,36 @@ namespace Microsoft.Build.Evaluation
 
                 Dictionary<string, List<TargetSpecification>> targetsWhichRunBeforeByTarget = new Dictionary<string, List<TargetSpecification>>(StringComparer.OrdinalIgnoreCase);
                 Dictionary<string, List<TargetSpecification>> targetsWhichRunAfterByTarget = new Dictionary<string, List<TargetSpecification>>(StringComparer.OrdinalIgnoreCase);
-                LinkedList<ProjectTargetElement> activeTargetsByEvaluationOrder = new LinkedList<ProjectTargetElement>();
-                Dictionary<string, LinkedListNode<ProjectTargetElement>> activeTargets = new Dictionary<string, LinkedListNode<ProjectTargetElement>>(StringComparer.OrdinalIgnoreCase);
 
                 using (_evaluationProfiler.TrackPass(EvaluationPass.Targets))
                 {
                     // Pass5: read targets (but don't evaluate them: that happens during build)
                     MSBuildEventSource.Log.EvaluatePass5Start(projectFile);
                     long pass5MeasurementStart = EvaluationInstrumentation.StartMeasurement();
+                    TargetRegistrationPlan plan = _projectRootElementCache.GetTargetPlan(_targetElements);
                     for (var i = 0; i < targetElementsCount; i++)
                     {
                         var element = _targetElements[i];
                         using (_evaluationProfiler.TrackElement(element))
                         {
-                            ReadTargetElement(element, activeTargetsByEvaluationOrder, activeTargets);
+                            ReadTargetElement(element, plan.Overrides(i));
                         }
                     }
 
-                    foreach (ProjectTargetElement target in activeTargetsByEvaluationOrder)
+                    for (int i = 0; i < targetElementsCount; i++)
                     {
+                        if (!plan.IsActive(i))
+                        {
+                            continue;
+                        }
+
+                        ProjectTargetElement target = _targetElements[i];
                         using (_evaluationProfiler.TrackElement(target))
                         {
-                            AddBeforeAndAfterTargetMappings(target, activeTargets, targetsWhichRunBeforeByTarget, targetsWhichRunAfterByTarget);
+                            if (target.TargetInstance is not { BeforeTargets.Length: 0, AfterTargets.Length: 0 })
+                            {
+                                AddBeforeAndAfterTargetMappings(target, targetsWhichRunBeforeByTarget, targetsWhichRunAfterByTarget);
+                            }
                         }
                     }
 
@@ -1188,31 +1196,25 @@ namespace Microsoft.Build.Evaluation
         /// If it is not cached already, read it and cache it.
         /// Do not evaluate anything: this occurs during build.
         /// </summary>
-        private void ReadTargetElement(ProjectTargetElement targetElement, LinkedList<ProjectTargetElement> activeTargetsByEvaluationOrder, Dictionary<string, LinkedListNode<ProjectTargetElement>> activeTargets)
+        private void ReadTargetElement(ProjectTargetElement targetElement, bool overrides)
         {
             // If we already have read a target instance for this element, use that.
             ProjectTargetInstance targetInstance = targetElement.TargetInstance ?? ReadNewTargetElement(targetElement, _projectSupportsReturnsAttribute[(ProjectRootElement)targetElement.Parent], _evaluationProfiler);
 
-            string targetName = targetElement.Name;
-            ProjectTargetInstance otherTarget = _data.GetTarget(targetName);
-            if (otherTarget != null)
+            if (overrides)
             {
+                string targetName = targetElement.Name;
+                ProjectTargetInstance otherTarget = _data.GetTarget(targetName);
                 _evaluationLoggingContext.LogComment(MessageImportance.Low, "OverridingTarget", otherTarget.Name, otherTarget.Location.File, targetName, targetElement.Location.File);
             }
 
-            if (activeTargets.TryGetValue(targetName, out LinkedListNode<ProjectTargetElement> node))
-            {
-                activeTargetsByEvaluationOrder.Remove(node);
-            }
-
-            activeTargets[targetName] = activeTargetsByEvaluationOrder.AddLast(targetElement);
             _data.AddTarget(targetInstance);
         }
 
         /// <summary>
         /// Updates the evaluation maps for BeforeTargets and AfterTargets
         /// </summary>
-        private void AddBeforeAndAfterTargetMappings(ProjectTargetElement targetElement, Dictionary<string, LinkedListNode<ProjectTargetElement>> activeTargets, Dictionary<string, List<TargetSpecification>> targetsWhichRunBeforeByTarget, Dictionary<string, List<TargetSpecification>> targetsWhichRunAfterByTarget)
+        private void AddBeforeAndAfterTargetMappings(ProjectTargetElement targetElement, Dictionary<string, List<TargetSpecification>> targetsWhichRunBeforeByTarget, Dictionary<string, List<TargetSpecification>> targetsWhichRunAfterByTarget)
         {
             var beforeTargets = _expander.ExpandIntoStringListLeaveEscaped(targetElement.BeforeTargets, ExpanderOptions.ExpandPropertiesAndItems, targetElement.BeforeTargetsLocation);
             var afterTargets = _expander.ExpandIntoStringListLeaveEscaped(targetElement.AfterTargets, ExpanderOptions.ExpandPropertiesAndItems, targetElement.AfterTargetsLocation);
@@ -1221,7 +1223,7 @@ namespace Microsoft.Build.Evaluation
             {
                 string unescapedBeforeTarget = EscapingUtilities.UnescapeAll(beforeTarget);
 
-                if (activeTargets.ContainsKey(unescapedBeforeTarget))
+                if (_data.GetTarget(unescapedBeforeTarget) is not null)
                 {
                     List<TargetSpecification> beforeTargetsForTarget;
                     if (!targetsWhichRunBeforeByTarget.TryGetValue(unescapedBeforeTarget, out beforeTargetsForTarget))
@@ -1244,7 +1246,7 @@ namespace Microsoft.Build.Evaluation
             {
                 string unescapedAfterTarget = EscapingUtilities.UnescapeAll(afterTarget);
 
-                if (activeTargets.ContainsKey(unescapedAfterTarget))
+                if (_data.GetTarget(unescapedAfterTarget) is not null)
                 {
                     List<TargetSpecification> afterTargetsForTarget;
                     if (!targetsWhichRunAfterByTarget.TryGetValue(unescapedAfterTarget, out afterTargetsForTarget))
