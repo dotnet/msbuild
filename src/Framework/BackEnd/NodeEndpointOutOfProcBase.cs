@@ -119,12 +119,12 @@ internal abstract class NodeEndpointOutOfProcBase : INodeEndpoint
     /// <summary>
     /// Initial capacity of the packet body read buffer.
     /// </summary>
-    private const int InitialReadBufferSize = 128 * 1024; // 128 KB
+    internal const int InitialReadBufferSize = 128 * 1024; // 128 KB
 
     /// <summary>
     /// Upper bound on the packet body read buffer retained between packets.
     /// </summary>
-    private const int MaxRetainedReadBufferSize = 2 * 1024 * 1024; // 2 MB
+    internal const int MaxRetainedReadBufferSize = 2 * 1024 * 1024; // 2 MB
 
     /// <summary>
     /// Represents the version of the parent packet associated with the node instantiation.
