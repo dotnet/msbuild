@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -88,16 +89,10 @@ namespace Microsoft.Build.Evaluation
         /// </summary>
         private string _evaluatedIncludeEscaped;
 
-        /// <summary>
-        /// Collection of metadata that link the XML metadata and evaluated metadata.
-        /// Since evaluation has occurred, this is an unordered collection.
-        /// May be null.
-        /// </summary>
-        /// <remarks>
-        /// Lazily created, as there are lots of items
-        /// that have no metadata at all.
-        /// </remarks>
-        private PropertyDictionary<ProjectMetadata> _directMetadata;
+        private const int DirectMetadataArrayLimit = 8;
+
+        // Null, a ProjectMetadata[] that is never changed after publication, or a PropertyDictionary<ProjectMetadata>.
+        private volatile object _directMetadata;
 
         /// <summary>
         /// Cached values of derivable item-spec modifiers. All time-based metadata are computed on demand.
@@ -124,7 +119,7 @@ namespace Microsoft.Build.Evaluation
                              ProjectItemElement xml,
                              string evaluatedIncludeEscaped,
                              string evaluatedIncludeBeforeWildcardExpansionEscaped,
-                             PropertyDictionary<ProjectMetadata> directMetadataCloned,
+                             object directMetadataCloned,
                              List<ProjectItemDefinition> inheritedItemDefinitionsCloned)
         {
             Assumed.NotNull(project);
@@ -261,9 +256,9 @@ namespace Microsoft.Build.Evaluation
         /// Never returns null.
         /// </summary>
         public IEnumerable<ProjectMetadata> DirectMetadata
-        {
-            get { return Link != null ? Link.DirectMetadata : (IEnumerable<ProjectMetadata>)_directMetadata ?? (IEnumerable<ProjectMetadata>)ReadOnlyEmptyCollection<ProjectMetadata>.Instance; }
-        }
+            => Link is { } link ? link.DirectMetadata
+                : _directMetadata is null ? ReadOnlyEmptyCollection<ProjectMetadata>.Instance
+                : new DirectMetadataView(this);
 
         /// <summary>
         /// Count of direct metadata on this item, if any.
@@ -273,8 +268,7 @@ namespace Microsoft.Build.Evaluation
         public int DirectMetadataCount
         {
             [DebuggerStepThrough]
-            get
-            { return Link != null ? Link.DirectMetadata.Count : _directMetadata != null ? _directMetadata.Count : 0; }
+            get => Link is { } link ? link.DirectMetadata.Count : GetDirectMetadataEntries(_directMetadata).Count;
         }
 
         /// <summary>
@@ -351,12 +345,9 @@ namespace Microsoft.Build.Evaluation
                 }
 
                 // Finally any direct metadata win.
-                if (_directMetadata != null)
+                foreach (ProjectMetadata metadatum in GetDirectMetadataEntries(_directMetadata))
                 {
-                    foreach (ProjectMetadata metadatum in _directMetadata)
-                    {
-                        allMetadata[metadatum.Name] = metadatum;
-                    }
+                    allMetadata[metadatum.Name] = metadatum;
                 }
 
                 return allMetadata.Values;
@@ -409,19 +400,7 @@ namespace Microsoft.Build.Evaluation
 
             ArgumentException.ThrowIfNullOrEmpty(name);
 
-            ProjectMetadata result = null;
-
-            if (_directMetadata != null)
-            {
-                result = _directMetadata[name];
-            }
-
-            if (result == null)
-            {
-                result = GetItemDefinitionMetadata(name);
-            }
-
-            return result;
+            return GetDirectMetadata(name) ?? GetItemDefinitionMetadata(name);
         }
 
         /// <summary>
@@ -448,7 +427,7 @@ namespace Microsoft.Build.Evaluation
                 return Link.HasMetadata(name);
             }
 
-            if (_directMetadata?.Contains(name) == true)
+            if (GetDirectMetadata(name) is not null)
             {
                 return true;
             }
@@ -475,21 +454,7 @@ namespace Microsoft.Build.Evaluation
         {
             ArgumentException.ThrowIfNullOrEmpty(name);
 
-            string value = null;
-
-            if (_directMetadata != null)
-            {
-                ProjectMetadata metadatum = _directMetadata[name];
-                if (metadatum != null)
-                {
-                    value = metadatum.EvaluatedValueEscaped;
-                }
-            }
-
-            if (value == null)
-            {
-                value = GetBuiltInMetadataEscaped(name);
-            }
+            string value = GetDirectMetadata(name)?.EvaluatedValueEscaped ?? GetBuiltInMetadataEscaped(name);
 
             if (value == null)
             {
@@ -528,13 +493,11 @@ namespace Microsoft.Build.Evaluation
         /// </summary>
         ProjectMetadata IItem<ProjectMetadata>.SetMetadata(ProjectMetadataElement metadataElement, string evaluatedInclude)
         {
-            _directMetadata ??= new PropertyDictionary<ProjectMetadata>();
-
             ProjectMetadata predecessor = GetMetadata(metadataElement.Name);
 
             ProjectMetadata metadatum = new ProjectMetadata(this, metadataElement, evaluatedInclude, predecessor);
 
-            _directMetadata.Set(metadatum);
+            SetDirectMetadata(metadatum);
 
             return metadatum;
         }
@@ -587,11 +550,10 @@ namespace Microsoft.Build.Evaluation
                 _project.SplitItemElementIfNecessary(_xml);
             }
 
-            ProjectMetadata metadatum;
+            ProjectMetadata metadatum = GetDirectMetadata(name);
 
-            if (_directMetadata?.Contains(name) == true)
+            if (metadatum is not null)
             {
-                metadatum = _directMetadata[name];
                 metadatum.UnevaluatedValue = unevaluatedValue;
             }
             else
@@ -605,8 +567,7 @@ namespace Microsoft.Build.Evaluation
 
             if (!propagateMetadataToSiblingItems)
             {
-                _directMetadata ??= new PropertyDictionary<ProjectMetadata>();
-                _directMetadata.Set(metadatum);
+                SetDirectMetadata(metadatum);
             }
             else
             {
@@ -614,8 +575,7 @@ namespace Microsoft.Build.Evaluation
 
                 foreach (var siblingItem in siblingItems)
                 {
-                    siblingItem._directMetadata ??= new PropertyDictionary<ProjectMetadata>();
-                    siblingItem._directMetadata.Set(metadatum.DeepClone());
+                    siblingItem.SetDirectMetadata(metadatum.DeepClone());
                 }
             }
 
@@ -640,7 +600,7 @@ namespace Microsoft.Build.Evaluation
             Project.VerifyThrowInvalidOperationNotImported(_xml.ContainingProject);
             ErrorUtilities.VerifyThrowInvalidOperation(_xml.Parent?.Parent != null, "OM_ObjectIsNoLongerActive");
 
-            ProjectMetadata metadatum = _directMetadata?[name];
+            ProjectMetadata metadatum = GetDirectMetadata(name);
 
             if (metadatum == null)
             {
@@ -652,10 +612,10 @@ namespace Microsoft.Build.Evaluation
             _project.SplitItemElementIfNecessary(_xml);
 
             // New metadata objects may have been created
-            metadatum = _directMetadata[name];
+            metadatum = GetDirectMetadata(name);
 
             _xml.RemoveChild(metadatum.Xml);
-            _directMetadata.Remove(name);
+            RemoveDirectMetadata(name);
 
             return true;
         }
@@ -821,27 +781,105 @@ namespace Microsoft.Build.Evaluation
 
             oldXml.Parent.InsertBeforeChild(_xml, oldXml);
 
-            if (_directMetadata == null)
-            {
-                return;
-            }
-
             // ProjectMetadata objects may be being shared with other ProjectItem objects,
             // or originate from item definitions, so it is necessary to replace ours with
             // new ones.
-            List<ProjectMetadata> temporary = new List<ProjectMetadata>(_directMetadata.Count);
+            object oldMetadata = _directMetadata;
+            _directMetadata = null;
 
-            foreach (ProjectMetadata metadatum in _directMetadata)
-            {
-                temporary.Add(metadatum);
-            }
-
-            _directMetadata = new PropertyDictionary<ProjectMetadata>(_directMetadata.Count);
-
-            foreach (ProjectMetadata metadatum in temporary)
+            foreach (ProjectMetadata metadatum in GetDirectMetadataEntries(oldMetadata))
             {
                 SetMetadataValue(metadatum.Name, metadatum.EvaluatedValueEscaped);
             }
+        }
+
+        private static ICollection<ProjectMetadata> GetDirectMetadataEntries(object storage)
+            => (ICollection<ProjectMetadata>)storage ?? Array.Empty<ProjectMetadata>();
+
+        private ProjectMetadata GetDirectMetadata(string name)
+        {
+            object storage = _directMetadata;
+            if (storage is ProjectMetadata[] entries)
+            {
+                int index = FindDirectMetadataIndex(entries, name);
+                return index >= 0 ? entries[index] : null;
+            }
+
+            return ((PropertyDictionary<ProjectMetadata>)storage)?[name];
+        }
+
+        private static int FindDirectMetadataIndex(ProjectMetadata[] entries, string name)
+        {
+            MSBuildNameIgnoreCaseComparer comparer = MSBuildNameIgnoreCaseComparer.Default;
+            for (int i = 0; i < entries.Length; i++)
+            {
+                if (comparer.Equals(entries[i].Name, name))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        private void SetDirectMetadata(ProjectMetadata metadatum)
+        {
+            object storage = _directMetadata;
+            if (storage is PropertyDictionary<ProjectMetadata> dictionary)
+            {
+                dictionary.Set(metadatum);
+                return;
+            }
+
+            var entries = (ProjectMetadata[])storage ?? Array.Empty<ProjectMetadata>();
+            int index = FindDirectMetadataIndex(entries, metadatum.Name);
+            if (index < 0 && entries.Length == DirectMetadataArrayLimit)
+            {
+                dictionary = new PropertyDictionary<ProjectMetadata>(entries.Length + 1, entries);
+                dictionary.Set(metadatum);
+                _directMetadata = dictionary;
+                return;
+            }
+
+            var updated = new ProjectMetadata[entries.Length + (index < 0 ? 1 : 0)];
+            entries.CopyTo(updated, 0);
+            updated[index < 0 ? entries.Length : index] = metadatum;
+            _directMetadata = updated;
+        }
+
+        private void RemoveDirectMetadata(string name)
+        {
+            object storage = _directMetadata;
+            if (storage is PropertyDictionary<ProjectMetadata> dictionary)
+            {
+                dictionary.Remove(name);
+                return;
+            }
+
+            var entries = (ProjectMetadata[])storage;
+            int index = FindDirectMetadataIndex(entries, name);
+            var updated = new ProjectMetadata[entries.Length - 1];
+            Array.Copy(entries, 0, updated, 0, index);
+            Array.Copy(entries, index + 1, updated, index, updated.Length - index);
+            _directMetadata = updated;
+        }
+
+        private sealed class DirectMetadataView(ProjectItem item) : ICollection<ProjectMetadata>
+        {
+            public int Count => item.DirectMetadataCount;
+            public bool IsReadOnly => true;
+            public IEnumerator<ProjectMetadata> GetEnumerator() => GetDirectMetadataEntries(item._directMetadata).GetEnumerator();
+            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+            public bool Contains(ProjectMetadata metadatum)
+                => metadatum is not null && EqualityComparer<ProjectMetadata>.Default.Equals(item.GetDirectMetadata(metadatum.Name), metadatum);
+
+            public void CopyTo(ProjectMetadata[] array, int arrayIndex)
+                => GetDirectMetadataEntries(item._directMetadata).CopyTo(array, arrayIndex);
+
+            public void Add(ProjectMetadata metadatum) => ReadOnlyEmptyCollection<ProjectMetadata>.Instance.Add(metadatum);
+            public bool Remove(ProjectMetadata metadatum) => ReadOnlyEmptyCollection<ProjectMetadata>.Instance.Remove(metadatum);
+            public void Clear() => ReadOnlyEmptyCollection<ProjectMetadata>.Instance.Clear();
         }
 
         /// <summary>
@@ -1041,15 +1079,19 @@ namespace Microsoft.Build.Evaluation
                 // (4) any item definition metadata associated with the destination item's item type; none yet.
 
                 // Clone for (1)
-                PropertyDictionary<ProjectMetadata> directMetadataClone = null;
+                object directMetadataClone = null;
 
-                if (source.DirectMetadataCount > 0)
+                object storage = source._directMetadata;
+                if (storage is ProjectMetadata[] { Length: > 0 } entries)
                 {
-                    directMetadataClone = new PropertyDictionary<ProjectMetadata>(source.DirectMetadataCount);
-
-                    foreach (ProjectMetadata metadatum in source._directMetadata)
+                    directMetadataClone = Array.ConvertAll(entries, static metadatum => metadatum.DeepClone());
+                }
+                else if (storage is PropertyDictionary<ProjectMetadata> dictionary)
+                {
+                    int count = dictionary.Count;
+                    if (count > 0)
                     {
-                        directMetadataClone.Set(metadatum.DeepClone());
+                        directMetadataClone = new PropertyDictionary<ProjectMetadata>(count, ((IEnumerable<ProjectMetadata>)dictionary).Select(static metadatum => metadatum.DeepClone()));
                     }
                 }
 
