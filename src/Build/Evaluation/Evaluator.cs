@@ -40,6 +40,30 @@ using SdkResult = Microsoft.Build.BackEnd.SdkResolution.SdkResult;
 namespace Microsoft.Build.Evaluation
 {
     /// <summary>
+    /// Owns the unfinished evaluation, including its logging context. Only one caller can
+    /// consume it. Release the evaluator even if a late pass or logger throws.
+    /// </summary>
+    internal sealed class EvaluationContinuation : IDisposable
+    {
+        private Action<bool> _finish;
+
+        internal void Suspend(Action<bool> finish)
+        {
+            Assumed.True(_finish == null);
+            _finish = finish;
+        }
+
+        internal void Resume()
+        {
+            Action<bool> finish = System.Threading.Interlocked.Exchange(ref _finish, null)
+                ?? throw new ObjectDisposedException(nameof(EvaluationContinuation));
+            finish(true);
+        }
+
+        public void Dispose() => System.Threading.Interlocked.Exchange(ref _finish, null)?.Invoke(false);
+    }
+
+    /// <summary>
     /// Evaluates a ProjectRootElement, updating the fresh Project.Data passed in.
     /// Handles evaluating conditions, expanding expressions, and building up the
     /// lists of applicable properties, items, and itemdefinitions, as well as gathering targets and tasks
@@ -349,7 +373,8 @@ namespace Microsoft.Build.Evaluation
             int submissionId,
             EvaluationContext evaluationContext,
             bool interactive = false,
-            ProjectEvaluationStage evaluationStage = ProjectEvaluationStage.Full)
+            ProjectEvaluationStage evaluationStage = ProjectEvaluationStage.Full,
+            EvaluationContinuation checkpoint = null)
         {
             string projectFile = root.ProjectFileLocation.File ?? string.Empty;
             MSBuildEventSource.Log.EvaluateStart(projectFile);
@@ -402,12 +427,19 @@ namespace Microsoft.Build.Evaluation
             }
 
             bool succeeded = false;
+            bool suspended = false;
             try
             {
-                evaluator.Evaluate();
+                evaluator.Evaluate(checkpoint != null, out int globalPropertiesCount);
+                if (checkpoint != null)
+                {
+                    evaluator.Suspend(checkpoint, globalPropertiesCount, evaluationMeasurementStart);
+                    suspended = true;
+                    return;
+                }
                 succeeded = true;
             }
-            catch (PathTooLongException ex)
+            catch (PathTooLongException ex) when (checkpoint == null)
             {
                 evaluator._evaluationLoggingContext.LogErrorFromText(
                     DiagnosticSubcategory.None,
@@ -418,35 +450,66 @@ namespace Microsoft.Build.Evaluation
             }
             finally
             {
-                EvaluationInstrumentation.RecordEvaluation(
-                    evaluationMeasurementStart,
-                    evaluationStage,
-                    submissionId,
-                    succeeded,
-                    projectFile,
-                    evaluationId);
-
-                IEnumerable globalProperties = null;
-                IEnumerable properties = null;
-                IEnumerable items = null;
-
-                if (evaluator._evaluationLoggingContext.LoggingService.IncludeEvaluationPropertiesAndItemsInEvaluationFinishedEvent)
+                if (!suspended)
                 {
-                    globalProperties = evaluator._data.GlobalPropertiesDictionary;
-                    properties = Traits.LogAllEnvironmentVariables ? evaluator._data.Properties : evaluator.FilterOutEnvironmentDerivedProperties(evaluator._data.Properties);
-                    items = evaluator._data.Items;
+                    evaluator.LogEvaluationFinished(evaluationMeasurementStart, evaluationStage, succeeded);
                 }
-
-                string skippedMessage = evaluator._projectRootElementCache.ParserIgnoreConfiguration?.GetSkippedSummaryMessage();
-                if (skippedMessage is not null)
-                {
-                    evaluator._evaluationLoggingContext.LogCommentFromText(MessageImportance.Low, skippedMessage);
-                }
-
-                evaluator._evaluationLoggingContext.LogProjectEvaluationFinished(globalProperties, properties, items, evaluator._evaluationProfiler.ProfiledResult);
             }
 
             MSBuildEventSource.Log.EvaluateStop(projectFile);
+        }
+
+        private void Suspend(EvaluationContinuation checkpoint, int globalPropertiesCount, long start)
+        {
+            // Do not keep an assembly-load subscription or running profiler frame across graph discovery.
+            long paused = start == 0 ? 0 : Stopwatch.GetTimestamp();
+            checkpoint.Suspend(resume =>
+            {
+                long activeStart = start == 0 ? 0 : start + (Stopwatch.GetTimestamp() - paused);
+                bool succeeded = false;
+                try
+                {
+                    if (resume)
+                    {
+                        using var total = _evaluationProfiler.TrackPass(EvaluationPass.TotalEvaluation);
+                        using var tracker = AssemblyLoadsTracker.StartTracking(_evaluationLoggingContext, AssemblyLoadingContext.Evaluation);
+                        EvaluateExecutionPasses(_evaluationMeasurementProjectFile, globalPropertiesCount);
+                    }
+                    else
+                    {
+                        _data.FinishEvaluation();
+                    }
+                    succeeded = true;
+                }
+                finally
+                {
+                    LogEvaluationFinished(activeStart, resume ? ProjectEvaluationStage.Full : ProjectEvaluationStage.Items, succeeded);
+                    MSBuildEventSource.Log.EvaluateStop(_evaluationMeasurementProjectFile);
+                }
+            });
+        }
+
+        private void LogEvaluationFinished(long start, ProjectEvaluationStage stage, bool succeeded)
+        {
+            EvaluationInstrumentation.RecordEvaluation(start, stage, _submissionId, succeeded, _evaluationMeasurementProjectFile, _evaluationMeasurementId);
+            IEnumerable globalProperties = null;
+            IEnumerable properties = null;
+            IEnumerable items = null;
+
+            if (_evaluationLoggingContext.LoggingService.IncludeEvaluationPropertiesAndItemsInEvaluationFinishedEvent)
+            {
+                globalProperties = _data.GlobalPropertiesDictionary;
+                properties = Traits.LogAllEnvironmentVariables ? _data.Properties : FilterOutEnvironmentDerivedProperties(_data.Properties);
+                items = _data.Items;
+            }
+
+            string skippedMessage = _projectRootElementCache.ParserIgnoreConfiguration?.GetSkippedSummaryMessage();
+            if (skippedMessage is not null)
+            {
+                _evaluationLoggingContext.LogCommentFromText(MessageImportance.Low, skippedMessage);
+            }
+
+            _evaluationLoggingContext.LogProjectEvaluationFinished(globalProperties, properties, items, _evaluationProfiler.ProfiledResult);
         }
 
         /// <summary>
@@ -704,7 +767,7 @@ namespace Microsoft.Build.Evaluation
         /// Do the evaluation.
         /// Called by the static helper method.
         /// </summary>
-        private void Evaluate()
+        private void Evaluate(bool deferExecutionPasses, out int globalPropertiesCount)
         {
             string projectFile = string.IsNullOrEmpty(_projectRootElement.ProjectFileLocation.File) ? "(null)" : _projectRootElement.ProjectFileLocation.File;
             using (_evaluationProfiler.TrackPass(EvaluationPass.TotalEvaluation))
@@ -724,8 +787,6 @@ namespace Microsoft.Build.Evaluation
                     AssemblyLoadsTracker.StartTracking(_evaluationLoggingContext, AssemblyLoadingContext.Evaluation);
 
                 _logProjectImportedEvents = Traits.Instance.EscapeHatches.LogProjectImports;
-
-                int globalPropertiesCount;
 
                 long pass0MeasurementStart = 0;
                 using (_evaluationProfiler.TrackPass(EvaluationPass.InitialProperties))
@@ -862,115 +923,123 @@ namespace Microsoft.Build.Evaluation
                     return;
                 }
 
-                // Pass4: evaluate using-tasks
-                MSBuildEventSource.Log.EvaluatePass4Start(projectFile);
-                long pass4MeasurementStart = EvaluationInstrumentation.StartMeasurement();
-                using (_evaluationProfiler.TrackPass(EvaluationPass.UsingTasks))
+                if (!deferExecutionPasses)
                 {
-                    // Evaluate the usingtask and add the result into the data passed in
-                    TaskRegistry.InitializeTaskRegistryFromUsingTaskElements<P, I>(
-                        _evaluationLoggingContext,
-                        _usingTaskElements.Select(p => (p.Value, p.Key)),
-                        _data.TaskRegistry,
-                        _expander,
-                        ExpanderOptions.ExpandPropertiesAndItems,
-                        _evaluationContext.FileSystem);
-                }
-
-                double pass4DurationSeconds = EvaluationInstrumentation.EndPassMeasurement(pass4MeasurementStart);
-                MSBuildEventSource.Log.EvaluatePass4Stop(projectFile);
-                RecordEvaluationPass(pass4DurationSeconds, "using_tasks");
-
-                if (_evaluationStage <= ProjectEvaluationStage.UsingTasks)
-                {
-                    _data.FinishEvaluation();
-                    return;
-                }
-
-                // If there was no DefaultTargets attribute found in the depth first pass,
-                // use the name of the first target. If there isn't any target, don't error until build time.
-
-                if (_data.DefaultTargets == null)
-                {
-                    _data.DefaultTargets = new List<string>(1);
-                }
-
-                var targetElementsCount = _targetElements.Count;
-                if (_data.DefaultTargets.Count == 0 && targetElementsCount > 0)
-                {
-                    _data.DefaultTargets.Add(_targetElements[0].Name);
-                }
-
-                Dictionary<string, List<TargetSpecification>> targetsWhichRunBeforeByTarget = new Dictionary<string, List<TargetSpecification>>(StringComparer.OrdinalIgnoreCase);
-                Dictionary<string, List<TargetSpecification>> targetsWhichRunAfterByTarget = new Dictionary<string, List<TargetSpecification>>(StringComparer.OrdinalIgnoreCase);
-                LinkedList<ProjectTargetElement> activeTargetsByEvaluationOrder = new LinkedList<ProjectTargetElement>();
-                Dictionary<string, LinkedListNode<ProjectTargetElement>> activeTargets = new Dictionary<string, LinkedListNode<ProjectTargetElement>>(StringComparer.OrdinalIgnoreCase);
-
-                using (_evaluationProfiler.TrackPass(EvaluationPass.Targets))
-                {
-                    // Pass5: read targets (but don't evaluate them: that happens during build)
-                    MSBuildEventSource.Log.EvaluatePass5Start(projectFile);
-                    long pass5MeasurementStart = EvaluationInstrumentation.StartMeasurement();
-                    for (var i = 0; i < targetElementsCount; i++)
-                    {
-                        var element = _targetElements[i];
-                        using (_evaluationProfiler.TrackElement(element))
-                        {
-                            ReadTargetElement(element, activeTargetsByEvaluationOrder, activeTargets);
-                        }
-                    }
-
-                    foreach (ProjectTargetElement target in activeTargetsByEvaluationOrder)
-                    {
-                        using (_evaluationProfiler.TrackElement(target))
-                        {
-                            AddBeforeAndAfterTargetMappings(target, activeTargets, targetsWhichRunBeforeByTarget, targetsWhichRunAfterByTarget);
-                        }
-                    }
-
-                    _data.BeforeTargets = targetsWhichRunBeforeByTarget;
-                    _data.AfterTargets = targetsWhichRunAfterByTarget;
-
-                    if (BuildEnvironmentHelper.Instance.RunningInVisualStudio)
-                    {
-                        // TODO: Figure out a more elegant way to do this. See the comment on BuildManager.ProjectCacheDescriptors for explanation.
-                        CollectProjectCachePlugins();
-                    }
-
-                    if (Traits.Instance.EscapeHatches.DebugEvaluation)
-                    {
-                        // This is so important for VS performance it's worth always tracing; accidentally having
-                        // inconsistent sets of global properties will cause reevaluations, which are wasteful and incorrect
-                        if (_projectRootElement.Count > 0) // VB/C# will new up empty projects; they aren't worth recording
-                        {
-                            ProjectPropertyInstance configurationData = _data.GlobalPropertiesDictionary["currentsolutionconfigurationcontents"];
-                            int hash = (configurationData != null) ? configurationData.EvaluatedValue.GetHashCode() : 0;
-                            string propertyDump = null;
-
-                            foreach (var entry in _data.GlobalPropertiesDictionary)
-                            {
-                                if (!string.Equals(entry.Name, "currentsolutionconfigurationcontents", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    propertyDump += $"{entry.Name}={entry.EvaluatedValue}\n";
-                                }
-                            }
-
-                            string line = new string('#', 100) + "\n";
-
-                            string output = string.Format(CultureInfo.CurrentUICulture, "###: MSBUILD: Evaluating or reevaluating project {0} with {1} global properties and {2} tools version, child count {3}, CurrentSolutionConfigurationContents hash {4} other properties:\n{5}", _projectRootElement.FullPath, globalPropertiesCount, _data.Toolset.ToolsVersion, _projectRootElement.Count, hash, propertyDump);
-
-                            Trace.WriteLine(line + output + line);
-                        }
-                    }
-
-                    _data.FinishEvaluation();
-                    double pass5DurationSeconds = EvaluationInstrumentation.EndPassMeasurement(pass5MeasurementStart);
-                    MSBuildEventSource.Log.EvaluatePass5Stop(projectFile);
-                    RecordEvaluationPass(pass5DurationSeconds, "targets");
+                    EvaluateExecutionPasses(projectFile, globalPropertiesCount);
                 }
             }
 
             Assumed.True(_evaluationProfiler.IsEmpty(), "Evaluation profiler stack is not empty.");
+        }
+
+        private void EvaluateExecutionPasses(string projectFile, int globalPropertiesCount)
+        {
+            // Pass4: evaluate using-tasks
+            MSBuildEventSource.Log.EvaluatePass4Start(projectFile);
+            long pass4MeasurementStart = EvaluationInstrumentation.StartMeasurement();
+            using (_evaluationProfiler.TrackPass(EvaluationPass.UsingTasks))
+            {
+                // Evaluate the usingtask and add the result into the data passed in
+                TaskRegistry.InitializeTaskRegistryFromUsingTaskElements<P, I>(
+                    _evaluationLoggingContext,
+                    _usingTaskElements.Select(p => (p.Value, p.Key)),
+                    _data.TaskRegistry,
+                    _expander,
+                    ExpanderOptions.ExpandPropertiesAndItems,
+                    _evaluationContext.FileSystem);
+            }
+
+            double pass4DurationSeconds = EvaluationInstrumentation.EndPassMeasurement(pass4MeasurementStart);
+            MSBuildEventSource.Log.EvaluatePass4Stop(projectFile);
+            RecordEvaluationPass(pass4DurationSeconds, "using_tasks");
+
+            if (_evaluationStage <= ProjectEvaluationStage.UsingTasks)
+            {
+                _data.FinishEvaluation();
+                return;
+            }
+
+            // If there was no DefaultTargets attribute found in the depth first pass,
+            // use the name of the first target. If there isn't any target, don't error until build time.
+
+            if (_data.DefaultTargets == null)
+            {
+                _data.DefaultTargets = new List<string>(1);
+            }
+
+            var targetElementsCount = _targetElements.Count;
+            if (_data.DefaultTargets.Count == 0 && targetElementsCount > 0)
+            {
+                _data.DefaultTargets.Add(_targetElements[0].Name);
+            }
+
+            Dictionary<string, List<TargetSpecification>> targetsWhichRunBeforeByTarget = new Dictionary<string, List<TargetSpecification>>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, List<TargetSpecification>> targetsWhichRunAfterByTarget = new Dictionary<string, List<TargetSpecification>>(StringComparer.OrdinalIgnoreCase);
+            LinkedList<ProjectTargetElement> activeTargetsByEvaluationOrder = new LinkedList<ProjectTargetElement>();
+            Dictionary<string, LinkedListNode<ProjectTargetElement>> activeTargets = new Dictionary<string, LinkedListNode<ProjectTargetElement>>(StringComparer.OrdinalIgnoreCase);
+
+            using (_evaluationProfiler.TrackPass(EvaluationPass.Targets))
+            {
+                // Pass5: read targets (but don't evaluate them: that happens during build)
+                MSBuildEventSource.Log.EvaluatePass5Start(projectFile);
+                long pass5MeasurementStart = EvaluationInstrumentation.StartMeasurement();
+                for (var i = 0; i < targetElementsCount; i++)
+                {
+                    var element = _targetElements[i];
+                    using (_evaluationProfiler.TrackElement(element))
+                    {
+                        ReadTargetElement(element, activeTargetsByEvaluationOrder, activeTargets);
+                    }
+                }
+
+                foreach (ProjectTargetElement target in activeTargetsByEvaluationOrder)
+                {
+                    using (_evaluationProfiler.TrackElement(target))
+                    {
+                        AddBeforeAndAfterTargetMappings(target, activeTargets, targetsWhichRunBeforeByTarget, targetsWhichRunAfterByTarget);
+                    }
+                }
+
+                _data.BeforeTargets = targetsWhichRunBeforeByTarget;
+                _data.AfterTargets = targetsWhichRunAfterByTarget;
+
+                if (BuildEnvironmentHelper.Instance.RunningInVisualStudio)
+                {
+                    // TODO: Figure out a more elegant way to do this. See the comment on BuildManager.ProjectCacheDescriptors for explanation.
+                    CollectProjectCachePlugins();
+                }
+
+                if (Traits.Instance.EscapeHatches.DebugEvaluation)
+                {
+                    // This is so important for VS performance it's worth always tracing; accidentally having
+                    // inconsistent sets of global properties will cause reevaluations, which are wasteful and incorrect
+                    if (_projectRootElement.Count > 0) // VB/C# will new up empty projects; they aren't worth recording
+                    {
+                        ProjectPropertyInstance configurationData = _data.GlobalPropertiesDictionary["currentsolutionconfigurationcontents"];
+                        int hash = (configurationData != null) ? configurationData.EvaluatedValue.GetHashCode() : 0;
+                        string propertyDump = null;
+
+                        foreach (var entry in _data.GlobalPropertiesDictionary)
+                        {
+                            if (!string.Equals(entry.Name, "currentsolutionconfigurationcontents", StringComparison.OrdinalIgnoreCase))
+                            {
+                                propertyDump += $"{entry.Name}={entry.EvaluatedValue}\n";
+                            }
+                        }
+
+                        string line = new string('#', 100) + "\n";
+
+                        string output = string.Format(CultureInfo.CurrentUICulture, "###: MSBUILD: Evaluating or reevaluating project {0} with {1} global properties and {2} tools version, child count {3}, CurrentSolutionConfigurationContents hash {4} other properties:\n{5}", _projectRootElement.FullPath, globalPropertiesCount, _data.Toolset.ToolsVersion, _projectRootElement.Count, hash, propertyDump);
+
+                        Trace.WriteLine(line + output + line);
+                    }
+                }
+
+                _data.FinishEvaluation();
+                double pass5DurationSeconds = EvaluationInstrumentation.EndPassMeasurement(pass5MeasurementStart);
+                MSBuildEventSource.Log.EvaluatePass5Stop(projectFile);
+                RecordEvaluationPass(pass5DurationSeconds, "targets");
+            }
         }
 
         private void RecordEvaluationPass(double durationSeconds, string pass)

@@ -305,10 +305,11 @@ namespace Microsoft.Build.Execution
         /// <param name="directoryCacheFactory">The directory cache factory to use for file I/O.</param>
         /// <param name="interactive">Indicates if loading the project is allowed to interact with the user.</param>
         /// <param name="evaluationStage">The stage after which to stop evaluation.</param>
+        /// <param name="checkpoint">Optional owner of the pending execution passes.</param>
         /// <returns>A new project instance</returns>
         private ProjectInstance(string projectFile, IDictionary<string, string> globalProperties, string toolsVersion, string subToolsetVersion, ProjectCollection projectCollection,
             ProjectLoadSettings? projectLoadSettings, EvaluationContext evaluationContext, IDirectoryCacheFactory directoryCacheFactory, bool interactive,
-            ProjectEvaluationStage evaluationStage = ProjectEvaluationStage.Full)
+            ProjectEvaluationStage evaluationStage = ProjectEvaluationStage.Full, EvaluationContinuation checkpoint = null)
         {
             ArgumentException.ThrowIfNullOrEmpty(projectFile);
             ErrorUtilities.VerifyThrowArgumentLengthIfNotNull(toolsVersion, nameof(toolsVersion));
@@ -326,7 +327,7 @@ namespace Microsoft.Build.Execution
             ProjectRootElement xml = ProjectRootElement.OpenProjectOrSolution(projectFile, globalProperties, toolsVersion, buildParameters.ProjectRootElementCache, true /*Explicitly Loaded*/);
 
             Initialize(xml, globalProperties, toolsVersion, subToolsetVersion, 0 /* no solution version provided */, buildParameters, projectCollection.LoggingService, buildEventContext,
-                projectLoadSettings: projectLoadSettings, evaluationContext: evaluationContext, directoryCacheFactory: directoryCacheFactory, evaluationStage: evaluationStage);
+                projectLoadSettings: projectLoadSettings, evaluationContext: evaluationContext, directoryCacheFactory: directoryCacheFactory, evaluationStage: evaluationStage, checkpoint: checkpoint);
         }
 
         /// <summary>
@@ -918,6 +919,40 @@ namespace Microsoft.Build.Execution
                     _translateEntireState = false;
                 }
             }
+        }
+
+        /// <summary>
+        /// Single-owner, in-process graph discovery. Keep the collection and inputs stable until
+        /// resume or disposal; do not build, mutate, clone or serialize the discovery instance.
+        /// </summary>
+        internal sealed class EvaluationCheckpoint : IDisposable
+        {
+            private readonly EvaluationContinuation _continuation = new();
+
+            internal EvaluationCheckpoint(string file, ProjectOptions options)
+            {
+                ArgumentNullException.ThrowIfNull(options);
+                if (options.EvaluationStage != ProjectEvaluationStage.Full)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(options.EvaluationStage));
+                }
+
+                Instance = new ProjectInstance(file, options.GlobalProperties, options.ToolsVersion, options.SubToolsetVersion,
+                    options.ProjectCollection ?? ProjectCollection.GlobalProjectCollection, options.LoadSettings,
+                    options.EvaluationContext, options.DirectoryCacheFactory, options.Interactive, checkpoint: _continuation);
+                Instance._evaluationStage = ProjectEvaluationStage.Items;
+            }
+
+            internal ProjectInstance Instance { get; }
+
+            internal ProjectInstance Resume()
+            {
+                _continuation.Resume();
+                Instance._evaluationStage = ProjectEvaluationStage.Full;
+                return Instance;
+            }
+
+            public void Dispose() => _continuation.Dispose();
         }
 
         /// <summary>
@@ -1566,7 +1601,8 @@ namespace Microsoft.Build.Execution
             [DebuggerStepThrough]
             get
             {
-                return DefaultTargets;
+                // The evaluator establishes the implicit default before publishing the completed instance.
+                return _defaultTargets;
             }
 
             set
@@ -3253,7 +3289,8 @@ namespace Microsoft.Build.Execution
             ProjectLoadSettings? projectLoadSettings = null,
             EvaluationContext evaluationContext = null,
             IDirectoryCacheFactory directoryCacheFactory = null,
-            ProjectEvaluationStage evaluationStage = ProjectEvaluationStage.Full)
+            ProjectEvaluationStage evaluationStage = ProjectEvaluationStage.Full,
+            EvaluationContinuation checkpoint = null)
         {
             ArgumentNullException.ThrowIfNull(xml);
             ErrorUtilities.VerifyThrowArgumentLengthIfNotNull(explicitToolsVersion, "toolsVersion");
@@ -3360,7 +3397,8 @@ namespace Microsoft.Build.Execution
                 submissionId,
                 evaluationContext,
                 interactive: buildParameters.Interactive,
-                evaluationStage: evaluationStage);
+                evaluationStage: evaluationStage,
+                checkpoint: checkpoint);
 
             _evaluationStage = evaluationStage;
 

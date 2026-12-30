@@ -159,6 +159,35 @@ public sealed class EvaluationEventSource_Tests : IDisposable
     }
 
     [Fact]
+    public void ResumeOrDiscardEndsOneEvaluationWithoutRepeatingPasses()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string path = env.CreateFile("checkpoint.proj", ProjectXml).Path;
+        using var listener = new EvaluationEventListener();
+        listener.Enable(MSBuildEventSource.Keywords.EvaluationMeasurements);
+        var options = new ProjectOptions { ProjectCollection = _collection, LoadSettings = ProjectLoadSettings.ProfileEvaluation };
+        using var resumed = new ProjectInstance.EvaluationCheckpoint(path, options);
+        using var discarded = new ProjectInstance.EvaluationCheckpoint(path, options);
+        listener.Events.ShouldNotContain(e => e.Id == 113);
+        discarded.Dispose();
+        Should.Throw<ObjectDisposedException>(() => discarded.Resume());
+        resumed.Resume();
+
+        foreach (var project in new[] { resumed.Instance, discarded.Instance })
+        {
+            var events = listener.Events.Where(e => e.Id is 113 or 114 && (int)e.Payload[5]! == project.EvaluationId);
+            var total = events.Where(e => e.Id == 113).ShouldHaveSingleItem();
+            bool full = project == resumed.Instance;
+            total.Payload[1].ShouldBe(full ? "full" : "items");
+            total.Payload[3].ShouldBe(true);
+            string[] passes = ["initial_properties", "properties", "item_definitions", "items", "using_tasks", "targets"];
+            events.Where(e => e.Id == 114).Select(e => (string)e.Payload[2]!).ShouldBe(passes.Take(full ? 6 : 4));
+            _logger.AllBuildEvents.OfType<ProjectEvaluationFinishedEventArgs>()
+                .Where(e => e.BuildEventContext!.EvaluationId == project.EvaluationId).ShouldHaveSingleItem();
+        }
+    }
+
+    [Fact]
     public void FailedEvaluationRecordsOneFailedTotalAndNoIncompletePass()
     {
         using var listener = new EvaluationEventListener();

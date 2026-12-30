@@ -8,6 +8,7 @@ using System.Xml;
 using Microsoft.Build.Construction;
 using Microsoft.Build.Definition;
 using Microsoft.Build.Evaluation;
+using Microsoft.Build.Exceptions;
 using Microsoft.Build.Execution;
 using Shouldly;
 using Xunit;
@@ -69,6 +70,66 @@ namespace Microsoft.Build.UnitTests.Evaluation
             EvaluationStage = stage,
             ProjectCollection = _collection,
         };
+
+        [Fact]
+        public void ResumeRegistersTasksOverridesAndExpandedHooksOnTheDiscoveredInstance()
+        {
+            _env.CreateFile("hooks.targets", """
+                <Project>
+                  <Target Name="Main" />
+                  <Target Name="Hook" BeforeTargets="Main" />
+                  <UsingTask TaskName="Dummy" AssemblyName="Some.Assembly" />
+                </Project>
+                """);
+            string path = _env.CreateFile("resume.proj", """
+                <Project InitialTargets="Init">
+                  <Import Project="hooks.targets" />
+                  <PropertyGroup><HookTarget>Main</HookTarget></PropertyGroup>
+                  <ItemGroup><Compile Include="a.cs" /></ItemGroup>
+                  <Target Name="Init" />
+                  <Target Name="hook" AfterTargets="$(HookTarget)" />
+                </Project>
+                """).Path;
+            using var checkpoint = new ProjectInstance.EvaluationCheckpoint(path, OptionsFor(ProjectEvaluationStage.Full));
+            var partial = checkpoint.Instance;
+            int id = partial.EvaluationId;
+            var source = partial.GetItems("Compile").ShouldHaveSingleItem();
+            partial.TaskRegistry.TaskRegistrations.ShouldBeEmpty();
+            Should.Throw<InvalidOperationException>(() => partial.DefaultTargets);
+            Should.Throw<InvalidOperationException>(() => partial.Targets);
+
+            var complete = checkpoint.Resume();
+            complete.ShouldBeSameAs(partial);
+            complete.EvaluationId.ShouldBe(id);
+            complete.GetItems("Compile").ShouldHaveSingleItem().ShouldBeSameAs(source);
+            complete.TaskRegistry.TaskRegistrations.Count.ShouldBe(1);
+            complete.InitialTargets.ShouldHaveSingleItem().ShouldBe("Init");
+            complete.DefaultTargets.ShouldHaveSingleItem().ShouldBe("Main");
+            complete.GetTargetsWhichRunBefore("Main").ShouldBeEmpty();
+            complete.GetTargetsWhichRunAfter("Main").ShouldHaveSingleItem().TargetName.ShouldBe("hook");
+            Should.Throw<ObjectDisposedException>(() => checkpoint.Resume());
+        }
+
+        [Fact]
+        public void FailedResumeCannotExposeOrRetryPartialTargetState()
+        {
+            string path = _env.CreateFile("failure.proj", """
+                <Project>
+                  <UsingTask TaskName="Dummy" AssemblyName="Some.Assembly" Condition="true and" />
+                  <Target Name="Build" />
+                </Project>
+                """).Path;
+            var options = OptionsFor(ProjectEvaluationStage.Full);
+            var expected = Should.Throw<InvalidProjectFileException>(() => ProjectInstance.FromFile(path, options));
+            using var checkpoint = new ProjectInstance.EvaluationCheckpoint(path, options);
+            var actual = Should.Throw<InvalidProjectFileException>(() => checkpoint.Resume());
+            actual.ErrorCode.ShouldBe(expected.ErrorCode);
+            actual.ProjectFile.ShouldBe(expected.ProjectFile);
+            actual.LineNumber.ShouldBe(expected.LineNumber);
+            checkpoint.Instance.EvaluationStage.ShouldBe(ProjectEvaluationStage.Items);
+            Should.Throw<InvalidOperationException>(() => checkpoint.Instance.Targets);
+            Should.Throw<ObjectDisposedException>(() => checkpoint.Resume());
+        }
 
         [Fact]
         public void DefaultProjectOptionsStageIsFull()
