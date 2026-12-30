@@ -202,20 +202,31 @@ namespace Microsoft.Build.BackEnd
                 // A 2013 comment suggested some nodes take this long to respond, so a smaller timeout would miss nodes.
                 int timeout = 30;
 
-                // Attempt to connect to the process with the handshake without low priority.
-                Stream nodeStream = TryConnectToProcess(nodeProcess.Id, timeout, NodeProviderOutOfProc.GetHandshake(nodeReuse, false), out HandshakeResult result);
-
-                if (nodeStream == null)
+                Stream nodeStream = null;
+                try
                 {
-                    // If we couldn't connect attempt to connect to the process with the handshake including low priority.
-                    nodeStream = TryConnectToProcess(nodeProcess.Id, timeout, NodeProviderOutOfProc.GetHandshake(nodeReuse, true), out result);
+                    // Attempt to connect to the process with the handshake without low priority.
+#pragma warning disable CA2000 // The stream is transferred to NodeContext or disposed in the finally block.
+                    nodeStream = TryConnectToProcess(nodeProcess.Id, timeout, NodeProviderOutOfProc.GetHandshake(nodeReuse, false), out HandshakeResult result);
+
+                    if (nodeStream == null)
+                    {
+                        // If we couldn't connect attempt to connect to the process with the handshake including low priority.
+                        nodeStream = TryConnectToProcess(nodeProcess.Id, timeout, NodeProviderOutOfProc.GetHandshake(nodeReuse, true), out result);
+                    }
+#pragma warning restore CA2000
+
+                    if (nodeStream != null)
+                    {
+                        // If we're able to connect to such a process, send a packet requesting its termination
+                        CommunicationsUtilities.Trace($"Shutting down node with pid = {nodeProcess.Id}");
+                        RequestNodeShutdown(nodeProcess, nodeStream, terminateNode, result.NegotiatedPacketVersion);
+                        nodeStream = null;
+                    }
                 }
-
-                if (nodeStream != null)
+                finally
                 {
-                    // If we're able to connect to such a process, send a packet requesting its termination
-                    CommunicationsUtilities.Trace($"Shutting down node with pid = {nodeProcess.Id}");
-                    RequestNodeShutdown(nodeProcess, nodeStream, terminateNode, result.NegotiatedPacketVersion);
+                    nodeStream?.Dispose();
                 }
             }
         }
