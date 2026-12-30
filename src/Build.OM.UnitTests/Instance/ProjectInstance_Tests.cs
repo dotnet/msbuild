@@ -224,6 +224,24 @@ namespace Microsoft.Build.UnitTests.OM.Instance
             Assert.False(Object.ReferenceEquals(first, second));
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CloneResolvesUncachedFullPathRelativeToProject(bool immutable)
+        {
+            using var collection = new ProjectCollection();
+            var project = ProjectRootElement.Create(collection);
+            project.FullPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "parent.proj");
+            project.AddItem("ProjectReference", "child.proj");
+            var instance = new ProjectInstance(project, null, null, collection);
+
+            // Reading FullPath on the original before cloning would populate its modifier cache.
+            var clone = instance.DeepCopy(immutable);
+
+            Assert.Equal(Path.Combine(instance.Directory, "child.proj"),
+                clone.GetItems("ProjectReference").Single().GetMetadataValue("FullPath"));
+        }
+
         /// <summary>
         /// Properties are cloned properly
         /// </summary>
