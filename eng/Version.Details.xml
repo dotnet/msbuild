@@ -118,15 +118,15 @@
       <Uri>https://github.com/dotnet/arcade</Uri>
       <Sha>2b0d61eb66f76dd74841d6e7a6449eed87cfdf30</Sha>
     </Dependency>
-    <!-- This is the NuGet.* package family. NuGet.Frameworks is also pulled in via this
+    <!-- This is the NuGet.* package family. NuGet.Frameworks defaults to this
          version on .NET Core, where Microsoft.Build takes a direct compile-time PackageReference
          to it (PrivateAssets="all", so we don't repackage the binary and the API doesn't appear
          in our public surface). At runtime we still bind to whatever NuGet.Frameworks.dll the
          host SDK ships, so per the toolset-vs-product test in dotnet/arcade-services'
          docs/Darc.md this is a toolset dependency, not a product one. -->
-    <Dependency Name="NuGet.Build.Tasks" Version="8.0.0-rc.126">
+    <Dependency Name="NuGet.Build.Tasks" Version="8.3.0-rc.22">
       <Uri>https://github.com/nuget/nuget.client</Uri>
-      <Sha>3dca69bf4ad1f03fa4738e0f3e99506c24135340</Sha>
+      <Sha>b9583fa8e2a75ef624c8a351c0e6057012ef7b03</Sha>
     </Dependency>
     <Dependency Name="Microsoft.Net.Compilers.Toolset" Version="5.16.0-1.26627.2">
       <Uri>https://github.com/dotnet/roslyn</Uri>
