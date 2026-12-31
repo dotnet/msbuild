@@ -2845,6 +2845,9 @@
   <data name="DownloadFile.Downloading">
     <value>Downloading from "{0}" to "{1}" ({2:N0} bytes).</value>
   </data>
+  <data name="DownloadFile.InactivityTimeout">
+    <value>No data was received for {0}ms after {1:N0} bytes.</value>
+  </data>
 
   <!--
         MSB3931 - MSB3940   Task: Unzip

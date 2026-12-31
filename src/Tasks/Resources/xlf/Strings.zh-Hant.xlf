@@ -489,6 +489,11 @@
         <target state="translated">MSB3922: 無法判斷來自 URL "{0}" 的檔案名稱。  請以 "{1}" 參數指定檔案名稱。</target>
         <note>{StrBegin="MSB3922: "}</note>
       </trans-unit>
+      <trans-unit id="DownloadFile.InactivityTimeout">
+        <source>No data was received for {0}ms after {1:N0} bytes.</source>
+        <target state="new">No data was received for {0}ms after {1:N0} bytes.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="DownloadFile.Retrying">
         <source>MSB3924: Failed to download file "{0}". Beginning retry {1} in {2}ms. {3}</source>
         <target state="translated">MSB3924: 無法下載檔案 "{0}"。將於 {2} 毫秒內開始重試 {1}。{3}</target>

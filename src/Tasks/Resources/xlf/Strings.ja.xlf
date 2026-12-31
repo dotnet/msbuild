@@ -489,6 +489,11 @@
         <target state="translated">MSB3922: URL "{0}" からファイル名を決定できませんでした。ファイル名を "{1}" パラメーターで指定してください。</target>
         <note>{StrBegin="MSB3922: "}</note>
       </trans-unit>
+      <trans-unit id="DownloadFile.InactivityTimeout">
+        <source>No data was received for {0}ms after {1:N0} bytes.</source>
+        <target state="new">No data was received for {0}ms after {1:N0} bytes.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="DownloadFile.Retrying">
         <source>MSB3924: Failed to download file "{0}". Beginning retry {1} in {2}ms. {3}</source>
         <target state="translated">MSB3924: ファイル "{0}" をダウンロードできませんでした。{2} ミリ秒以内に {1} を再試行します。{3}</target>
