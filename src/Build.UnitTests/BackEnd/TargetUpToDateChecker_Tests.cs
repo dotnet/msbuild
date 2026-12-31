@@ -4,12 +4,15 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.Collections;
+using Microsoft.Build.Construction;
 using Microsoft.Build.Evaluation;
+using Microsoft.Build.Exceptions;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
@@ -1113,6 +1116,216 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 if (File.Exists(outputTarget))
                 {
                     File.Delete(outputTarget);
+                }
+            }
+        }
+
+        [Fact]
+        public void DeclaredInputsEvaluatingEmptySkipTarget()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .AddFile("output.dll", _today)
+                .Create(mockHost: _mockHost, inputs: "@(Input)", outputs: "output.dll");
+
+            Assert.Equal(DependencyAnalysisResult.SkipNoInputs, tester.Analyze().Result);
+        }
+
+        [Fact]
+        public void DeclaredOutputsEvaluatingEmptySkipTarget()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .AddFile("input.cs", _yesterday)
+                .Create(mockHost: _mockHost, inputs: "input.cs", outputs: "@(Output)");
+
+            Assert.Equal(DependencyAnalysisResult.SkipNoOutputs, tester.Analyze().Result);
+        }
+
+        [Fact]
+        public void EmptyOutputsWithoutDeclaredInputsBuildFully()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .Create(mockHost: _mockHost, outputs: "@(Output)");
+
+            Assert.Equal(DependencyAnalysisResult.FullBuild, tester.Analyze().Result);
+        }
+
+        [Fact]
+        public void TargetWithoutInputsOrOutputsBuildsFully()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .Create(mockHost: _mockHost);
+
+            Assert.Equal(DependencyAnalysisResult.FullBuild, tester.Analyze().Result);
+        }
+
+        [Fact]
+        public void DeclaredInputsWithoutOutputsAreInvalid()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .Create(mockHost: _mockHost, inputs: "input.cs");
+
+            Assert.Throws<InvalidProjectFileException>(() => tester.Analyze().Result);
+        }
+
+        [Fact]
+        public void MissingOutputBuildsFully()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .AddFile("input.cs", _yesterday)
+                .Create(mockHost: _mockHost, inputs: "input.cs", outputs: "output.dll");
+
+            Assert.Equal(DependencyAnalysisResult.FullBuild, tester.Analyze().Result);
+        }
+
+        [Fact]
+        public void MissingInputBuildsFully()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .AddFile("output.dll", _today)
+                .Create(mockHost: _mockHost, inputs: "input.cs", outputs: "output.dll");
+
+            Assert.Equal(DependencyAnalysisResult.FullBuild, tester.Analyze().Result);
+        }
+
+        [Fact]
+        public void NewerInputBuildsFully()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .AddFile("input.cs", _today)
+                .AddFile("output.dll", _yesterday)
+                .Create(mockHost: _mockHost, inputs: "input.cs", outputs: "output.dll");
+
+            Assert.Equal(DependencyAnalysisResult.FullBuild, tester.Analyze().Result);
+        }
+
+        [Fact]
+        public void NewerOutputSkipsUpToDateTarget()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .AddFile("input.cs", _yesterday)
+                .AddFile("output.dll", _today)
+                .Create(mockHost: _mockHost, inputs: "input.cs", outputs: "output.dll");
+
+            Assert.Equal(DependencyAnalysisResult.SkipUpToDate, tester.Analyze().Result);
+        }
+
+        [Fact]
+        public void CorrelatedInputsBuildIncrementally()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .AddItem("Compile", "a.cs")
+                .AddItem("Compile", "b.cs")
+                .AddFile("a.cs", _yesterday)
+                .AddFile("a.dll", _today)
+                .AddFile("b.cs", _today)
+                .AddFile("b.dll", _yesterday)
+                .Create(
+                    mockHost: _mockHost,
+                    inputs: "@(Compile)",
+                    outputs: "@(Compile->'%(Filename).dll')");
+
+            var (result, changedInputs, upToDateInputs) = tester.Analyze();
+
+            Assert.Equal(DependencyAnalysisResult.IncrementalBuild, result);
+            Assert.Equal(["b.cs"], changedInputs.Select(item => item.EvaluatedInclude));
+            Assert.Equal(["a.cs"], upToDateInputs.Select(item => item.EvaluatedInclude));
+        }
+
+        [Fact]
+        public void InputTransformProducingOnlyNullItemsSkipsTarget()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .AddItem("Compile", "a.cs")
+                .AddItem("Compile", "b.cs")
+                .AddFile("output.dll", _today)
+                .Create(
+                    mockHost: _mockHost,
+                    inputs: "@(Compile->'%(MissingMetadata)')",
+                    outputs: "output.dll");
+
+            Assert.Equal(DependencyAnalysisResult.SkipNoInputs, tester.Analyze().Result);
+        }
+
+        [Fact]
+        public void OutputTransformProducingOnlyNullItemsSkipsTarget()
+        {
+            DependencyAnalysisTester tester = new DependencyAnalysisTester.Builder()
+                .AddItem("Compile", "a.cs")
+                .AddItem("Compile", "b.cs")
+                .AddFile("input.cs", _yesterday)
+                .Create(
+                    mockHost: _mockHost,
+                    inputs: "input.cs",
+                    outputs: "@(Compile->'%(MissingMetadata)')");
+
+            Assert.Equal(DependencyAnalysisResult.SkipNoOutputs, tester.Analyze().Result);
+        }
+
+        private sealed class DependencyAnalysisTester
+        {
+            private readonly ItemBucket _bucket;
+            private readonly TargetUpToDateChecker _checker;
+
+            private DependencyAnalysisTester(ItemBucket bucket, TargetUpToDateChecker checker)
+            {
+                _bucket = bucket;
+                _checker = checker;
+            }
+
+            internal (DependencyAnalysisResult Result, ItemDictionary<ProjectItemInstance> ChangedInputs, ItemDictionary<ProjectItemInstance> UpToDateInputs) Analyze()
+            {
+                var result = _checker.PerformDependencyAnalysis(_bucket, question: false, out var changedInputs, out var upToDateInputs);
+                return (result, changedInputs, upToDateInputs);
+            }
+
+            internal sealed class Builder
+            {
+                private readonly Dictionary<string, DateTime> _fileWriteTimes = new(FileUtilities.PathComparer);
+                private readonly List<(string ItemType, string Include)> _items = [];
+
+                internal Builder AddItem(string itemType, string include)
+                {
+                    _items.Add((itemType, include));
+                    return this;
+                }
+
+                internal Builder AddFile(string path, DateTime lastWriteTimeUtc)
+                {
+                    _fileWriteTimes.Add(path, lastWriteTimeUtc);
+                    return this;
+                }
+
+                internal DependencyAnalysisTester Create(MockHost mockHost, string inputs = "", string outputs = "")
+                {
+                    ProjectRootElement projectXml = ProjectRootElement.Create();
+                    projectXml.FullPath = Path.Combine(Directory.GetCurrentDirectory(), "mock", "test.proj");
+                    ProjectTargetElement targetXml = projectXml.AddTarget("Build");
+                    targetXml.Inputs = inputs;
+                    targetXml.Outputs = outputs;
+                    var project = new ProjectInstance(projectXml);
+                    var itemsByName = new ItemDictionary<ProjectItemInstance>();
+                    foreach ((string itemType, string include) in _items)
+                    {
+                        itemsByName.Add(new ProjectItemInstance(project, itemType, include, project.FullPath));
+                    }
+
+                    var fullPathWriteTimes = new Dictionary<string, DateTime>(FileUtilities.PathComparer);
+                    foreach ((string path, DateTime lastWriteTimeUtc) in _fileWriteTimes)
+                    {
+                        fullPathWriteTimes.Add(Path.Combine(project.Directory, path), lastWriteTimeUtc);
+                    }
+
+                    var bucket = new ItemBucket(null, null, new Lookup(itemsByName, new PropertyDictionary<ProjectPropertyInstance>()), bucketSequenceNumber: 0);
+                    bucket.Initialize(loggingContext: null);
+                    
+                    var checker = new TargetUpToDateChecker(
+                        project,
+                        project.Targets["Build"],
+                        mockHost,
+                        BuildEventContext.Invalid,
+                        path => fullPathWriteTimes.TryGetValue(path, out DateTime timestamp) ? timestamp : DateTime.MinValue);
+
+                    return new DependencyAnalysisTester(bucket, checker);
                 }
             }
         }
