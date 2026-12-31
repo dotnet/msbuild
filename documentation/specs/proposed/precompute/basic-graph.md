@@ -99,9 +99,7 @@ A target that contains a compute-phase task cannot contain a target-level `<OnEr
 Graph construction fails when any of these unsupported constructs govern a compute-phase task.
 
 Task batching will make a task invocation in the compute node per batch.
-Capturing and later binding a compute-phase task parameter must be observationally equivalent to binding the same invocation immediately in ordinary MSBuild.
-This includes type-dependent scalar and item-list semantics, escaping, tokenization, item identity, and metadata.
-
+Compute-phase task parameters are captured as `IntermediateExpansion` values so binding can be deferred until the task parameter type is known, as described in [Precompute](../../../precompute.md#task-parameter-capture).
 The load information and the parameters become a task invocation in the compute node.
 
 Any failures while processing the target will discard the node and it will not be included in the graph.
