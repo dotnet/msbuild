@@ -24,6 +24,7 @@ Instructions for GitHub Copilot and other AI coding agents working with the MSBu
 * Performance is the top priority - minimize allocations, avoid LINQ in hot paths, use efficient algorithms.
 * Always use the latest C# features, currently C# 14, especially collection expressions (`[]` over `new Type[]`).
 * Match the style of surrounding code when making edits, but modernize aggressively for substantial changes.
+* When changing relative-path handling, identify the intended base explicitly. In `-mt` code, do not assume the process-wide current directory; use the subsystem's effective working directory (for example, `TaskEnvironment` for tasks) and test with a different process current directory.
 
 ## Code Review Instructions
 
