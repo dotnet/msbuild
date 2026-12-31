@@ -73,7 +73,7 @@ internal static class FeatureSwitches
     internal static bool EnableAllPropertyFunctions =>
         AppContext.TryGetSwitch("Microsoft.Build.EnableAllPropertyFunctions", out bool isEnabled)
             ? isEnabled
-            : Environment.GetEnvironmentVariable("MSBUILDENABLEALLPROPERTYFUNCTIONS") == "1";
+            : Traits.Instance.EnableAllPropertyFunctions;
 #pragma warning restore IL4000
 
     /// <summary>

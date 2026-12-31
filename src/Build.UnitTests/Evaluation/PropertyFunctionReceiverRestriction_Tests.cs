@@ -3,6 +3,7 @@
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.Versioning;
 using Microsoft.Build.Collections;
 using Microsoft.Build.Evaluation;
@@ -148,14 +149,15 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Default_SparseRegexMatch_BindsThroughPublicMatchContract()
+    public void Default_SparseRegexMatch_UsesMatchAsLookupType()
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
 
         // Sparse group numbers make Regex.Match return the internal MatchSparse subtype.
         Type sparseMatchType = System.Text.RegularExpressions.Regex.Match("b", "(?<10>b)").GetType();
         sparseMatchType.IsVisible.ShouldBeFalse();
-        PropertyFunctionReceiver.GetBindingType(sparseMatchType).ShouldBe(typeof(System.Text.RegularExpressions.Match));
+        PropertyFunctionReceiver.TryResolveLookupType(sparseMatchType, nameof(System.Text.RegularExpressions.Match.Groups), out Type lookupType).ShouldBeTrue();
+        lookupType.ShouldBe(typeof(System.Text.RegularExpressions.Match));
 
         Evaluate("$([System.Text.RegularExpressions.Regex]::Match('b', '(?<10>b)').Groups[10].Value)").ShouldBe("b");
     }
@@ -170,13 +172,50 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void NonPublicSubtypeOfOtherAllowedType_KeepsItsRuntimeType()
+    public void Default_StringComparer_WorksInItemMetadataCondition()
     {
-        PropertyFunctionReceiver.GetBindingType(typeof(TestCulture)).ShouldBe(typeof(TestCulture));
-        PropertyFunctionReceiver.IsAllowed(typeof(TestCulture), nameof(System.Globalization.CultureInfo.Name)).ShouldBeFalse();
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        using ProjectFromString project = new("""
+            <Project>
+              <PropertyGroup>
+                <GroupStart>b</GroupStart>
+                <GroupEnd>d</GroupEnd>
+              </PropertyGroup>
+              <ItemGroup>
+                <TestProject Include="A;B;C;D">
+                  <InGroup>True</InGroup>
+                </TestProject>
+                <TestProject Update="@(TestProject)">
+                  <InGroup Condition="$([System.StringComparer]::OrdinalIgnoreCase.Compare($(GroupStart), %(Identity))) &gt; 0">False</InGroup>
+                  <InGroup Condition="$([System.StringComparer]::OrdinalIgnoreCase.Compare(%(Identity), $(GroupEnd))) &gt;= 0">False</InGroup>
+                </TestProject>
+              </ItemGroup>
+            </Project>
+            """, globalProperties: null, toolsVersion: null, collection: env.CreateProjectCollection().Collection);
+
+        project.Project.GetItems("TestProject")
+            .Select(item => (item.EvaluatedInclude, item.GetMetadataValue("InGroup")))
+            .ShouldBe([("A", "False"), ("B", "True"), ("C", "True"), ("D", "False")]);
+    }
+
+    [Fact]
+    public void SubtypeOfAllowedReceiver_UsesAllowedBaseTypeAsLookupType()
+    {
+        PropertyFunctionReceiver.TryResolveLookupType(typeof(TestCulture), nameof(System.Globalization.CultureInfo.Name), out Type cultureLookupType).ShouldBeTrue();
+        cultureLookupType.ShouldBe(typeof(System.Globalization.CultureInfo));
+
+        PropertyFunctionReceiver.TryResolveLookupType(typeof(TestUnrelated), nameof(object.ToString), out Type unrelatedLookupType).ShouldBeFalse();
+        unrelatedLookupType.ShouldBe(typeof(TestUnrelated));
+
+        PropertyFunctionReceiver.TryResolveLookupType(typeof(TestStruct), nameof(object.ToString), out Type structLookupType).ShouldBeFalse();
+        structLookupType.ShouldBe(typeof(TestStruct));
     }
 
     private sealed class TestCulture() : System.Globalization.CultureInfo(string.Empty);
+
+    private sealed class TestUnrelated;
+
+    private readonly struct TestStruct;
 
     // ---- Restricted: side-effect-free receivers remain callable ----
 
@@ -207,6 +246,24 @@ public class PropertyFunctionReceiverRestriction_Tests(ITestOutputHelper output)
         env.SetAppContextSwitch(RestrictSwitch, true);
 
         Evaluate("$([System.Math]::Max(1, 2))").ShouldBe("2");
+    }
+
+    [Fact]
+    public void Restricted_UriBuilder_CanReadUri()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        env.SetAppContextSwitch(RestrictSwitch, true);
+
+        Evaluate("$([System.UriBuilder]::new('https://example.com/docs').Uri.AbsolutePath)").ShouldBe("/docs");
+    }
+
+    [Fact]
+    public void Restricted_EnvironmentOSVersion_CanReadVersion()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        env.SetAppContextSwitch(RestrictSwitch, true);
+
+        Evaluate("$([System.Environment]::OSVersion.Version)").ShouldBe(Environment.OSVersion.Version.ToString());
     }
 
     [Fact]

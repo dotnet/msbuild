@@ -1,5 +1,5 @@
 ﻿# Instance members of property-function receiver types, generated from PropertyFunctionReceiver.
-# '+' means that a chained property function can call the member. '-' means that the policy rejects it.
+# '+' means that a chained property function can call the member. '-' means that it cannot.
 # A property line applies to access by property name. Accessor methods such as set_X are listed separately.
 # Primitive, enum, and array receivers are permitted by rule and are not listed.
 
@@ -396,6 +396,22 @@
 - method System.Void set_LastWriteTimeUtc(System.DateTime)
 - method System.Void set_UnixFileMode(System.IO.UnixFileMode)
 
+## System.OperatingSystem
++ method System.Object Clone()
++ method System.Boolean Equals(System.Object)
++ method System.Int32 GetHashCode()
++ method System.Void GetObjectData(System.Runtime.Serialization.SerializationInfo, System.Runtime.Serialization.StreamingContext)
+- method System.Type GetType()
++ property System.PlatformID Platform { get; }
++ property System.String ServicePack { get; }
++ method System.String ToString()
++ property System.Version Version { get; }
++ property System.String VersionString { get; }
++ method System.PlatformID get_Platform()
++ method System.String get_ServicePack()
++ method System.Version get_Version()
++ method System.String get_VersionString()
+
 ## System.Runtime.InteropServices.OSPlatform
 + method System.Boolean Equals(System.Object)
 + method System.Boolean Equals(System.Runtime.InteropServices.OSPlatform)
@@ -547,6 +563,22 @@
 + method System.Char get_Chars(System.Int32)
 + method System.Int32 get_Length()
 
+## System.StringComparer
+lookup type for subtype: System.CultureAwareComparer
+lookup type for subtype: System.OrdinalCaseSensitiveComparer
+lookup type for subtype: System.OrdinalComparer
+lookup type for subtype: System.OrdinalIgnoreCaseComparer
++ method System.Int32 Compare(System.Object, System.Object)
++ method System.Int32 Compare(System.String, System.String)
++ method System.Boolean Equals(System.Object)
++ method System.Boolean Equals(System.Object, System.Object)
++ method System.Boolean Equals(System.String, System.String)
++ method System.Int32 GetHashCode()
++ method System.Int32 GetHashCode(System.Object)
++ method System.Int32 GetHashCode(System.String)
+- method System.Type GetType()
++ method System.String ToString()
+
 ## System.Text.RegularExpressions.Capture
 + method System.Boolean Equals(System.Object)
 + method System.Int32 GetHashCode()
@@ -628,7 +660,7 @@
 + method System.Collections.Generic.IEnumerable<System.Text.RegularExpressions.Group> get_Values()
 
 ## System.Text.RegularExpressions.Match
-bound non-public subtype: System.Text.RegularExpressions.MatchSparse
+lookup type for subtype: System.Text.RegularExpressions.MatchSparse
 + property System.Text.RegularExpressions.CaptureCollection Captures { get; }
 + method System.Boolean Equals(System.Object)
 + method System.Int32 GetHashCode()
@@ -820,6 +852,38 @@ bound non-public subtype: System.Text.RegularExpressions.MatchSparse
 + method System.String[] get_Segments()
 + method System.Boolean get_UserEscaped()
 + method System.String get_UserInfo()
+
+## System.UriBuilder
++ method System.Boolean Equals(System.Object)
++ property System.String Fragment { get; set; }
++ method System.Int32 GetHashCode()
+- method System.Type GetType()
++ property System.String Host { get; set; }
++ property System.String Password { get; set; }
++ property System.String Path { get; set; }
++ property System.Int32 Port { get; set; }
++ property System.String Query { get; set; }
++ property System.String Scheme { get; set; }
++ method System.String ToString()
++ property System.Uri Uri { get; }
++ property System.String UserName { get; set; }
++ method System.String get_Fragment()
++ method System.String get_Host()
++ method System.String get_Password()
++ method System.String get_Path()
++ method System.Int32 get_Port()
++ method System.String get_Query()
++ method System.String get_Scheme()
++ method System.Uri get_Uri()
++ method System.String get_UserName()
++ method System.Void set_Fragment(System.String)
++ method System.Void set_Host(System.String)
++ method System.Void set_Password(System.String)
++ method System.Void set_Path(System.String)
++ method System.Void set_Port(System.Int32)
++ method System.Void set_Query(System.String)
++ method System.Void set_Scheme(System.String)
++ method System.Void set_UserName(System.String)
 
 ## System.Version
 + property System.Int32 Build { get; }

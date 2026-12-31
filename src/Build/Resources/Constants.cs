@@ -196,10 +196,8 @@ namespace Microsoft.Build.Internal
         [DynamicDependency(PropertyFunctionMembers, typeof(Uri))]
         [DynamicDependency(PropertyFunctionMembers, typeof(UriBuilder))]
         [DynamicDependency(PropertyFunctionMembers, typeof(Version))]
+        [DynamicDependency(PropertyFunctionMembers, typeof(System.OperatingSystem))]
         [DynamicDependency(PropertyFunctionMembers, typeof(Microsoft.Build.Utilities.ToolLocationHelper))]
-#if NET
-        [DynamicDependency(PropertyFunctionMembers, typeof(OperatingSystem))]
-#endif
         // The DynamicDependency allowlist above preserves each property-function receiver type's public
         // surface so trimming keeps it. Across all of those types the only member carrying
         // [RequiresDynamicCode] is Enum.GetValues(Type) (rooted by typeof(Enum)) - this is the IL3050
