@@ -226,7 +226,17 @@ internal enum NodePacketType : byte
     /// </summary>
     RarNodeBufferedLogEvents, // 0x16
 
-    // Packet types 0x17-0x1F reserved for future core functionality
+    /// <summary>
+    /// Requests that the TaskHost resolve and inspect a task without executing it.
+    /// </summary>
+    TaskHostPrepareTaskRequest = 0x17,
+
+    /// <summary>
+    /// Returns a portable task descriptor and host-session-scoped handle, or a structured failure.
+    /// </summary>
+    TaskHostPrepareTaskResponse = 0x18,
+
+    // Packet types 0x19-0x1F reserved for future core functionality
 
     #region TaskHost callback packets (0x20-0x27)
     // These support bidirectional callbacks from TaskHost to parent for IBuildEngine implementations

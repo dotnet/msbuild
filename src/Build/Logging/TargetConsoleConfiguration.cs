@@ -48,9 +48,5 @@ internal class TargetConsoleConfiguration : IConsoleConfiguration, ITranslatable
     }
 
     internal static TargetConsoleConfiguration FactoryForDeserialization(ITranslator translator)
-    {
-        TargetConsoleConfiguration configuration = new();
-        configuration.Translate(translator);
-        return configuration;
-    }
+        => TranslatableFactory.FactoryForDeserialization<TargetConsoleConfiguration>(translator, static () => new TargetConsoleConfiguration());
 }

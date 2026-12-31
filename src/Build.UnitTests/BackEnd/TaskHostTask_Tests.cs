@@ -47,27 +47,11 @@ namespace Microsoft.Build.UnitTests.BackEnd
         public void DrainReceivedPackets_StopsAtTaskComplete()
         {
             var buildEngine = new MockEngine();
-            var task = new TaskHostTask(
-                ElementLocation.Create("project.proj"),
-                taskLoggingContext: null,
-                buildComponentHost: null,
-                taskHostParameters: TaskHostParameters.Empty,
-                taskType: new LoadedType(typeof(DummyTask), AssemblyLoadInfo.Create(typeof(DummyTask).Assembly.FullName, null), typeof(DummyTask).Assembly, typeof(ITaskItem)),
-                allowNodeReuse: false,
-                forwardConsoleOutput: false,
-                projectFile: "project.proj",
-#if FEATURE_APPDOMAIN
-                appDomainSetup: null,
-#endif
-                hostServices: null,
-                scheduledNodeId: 1,
-                taskEnvironment: TaskEnvironmentHelper.CreateForTest())
-            {
-                BuildEngine = buildEngine,
-            };
+            TaskHostTask task = CreateTask();
+            task.BuildEngine = buildEngine;
 
-            var preCompletionMessage = new BuildMessageEventArgs("before completion", null, nameof(DummyTask), MessageImportance.Normal);
-            var postCompletionError = new BuildErrorEventArgs(null, "TEST0001", "project.proj", 1, 1, 0, 0, "after completion", null, nameof(DummyTask));
+            var preCompletionMessage = new BuildMessageEventArgs("before completion", null, "ExampleTask", MessageImportance.Normal);
+            var postCompletionError = new BuildErrorEventArgs(null, "TEST0001", "project.proj", 1, 1, 0, 0, "after completion", null, "ExampleTask");
 
             task.PacketReceived(0, new LogMessagePacket(new KeyValuePair<int, BuildEventArgs>(0, preCompletionMessage)));
             task.PacketReceived(0, new TaskHostTaskComplete(
@@ -83,11 +67,39 @@ namespace Microsoft.Build.UnitTests.BackEnd
             buildEngine.ErrorEvents.ShouldBeEmpty();
         }
 
-        private sealed class DummyTask : ITask
+#nullable enable
+        [Fact]
+        public void GetPropertyValue_DistinguishesNullOutputFromMissingOutput()
         {
-            public IBuildEngine BuildEngine { get; set; }
-            public ITaskHost HostObject { get; set; }
-            public bool Execute() => true;
+            TaskHostTask task = CreateTask();
+            task.PacketReceived(0, new TaskHostTaskComplete(
+                new OutOfProcTaskHostTaskResult(TaskCompleteType.Success, new Dictionary<string, object> { ["NullOutput"] = null! }),
+#if FEATURE_REPORTFILEACCESSES
+                fileAccessData: null,
+#endif
+                buildProcessEnvironment: null));
+            task.DrainReceivedPackets().ShouldBeTrue();
+
+            task.GetPropertyValue(new TaskPropertyInfo("NullOutput", typeof(string), output: true, required: false)).ShouldBeNull();
+            var missingOutput = new TaskPropertyInfo("MissingOutput", typeof(string), output: true, required: false);
+            Should.Throw<MissingMemberException>(() => task.GetPropertyValue(missingOutput)).Message.ShouldContain("MissingOutput");
         }
+
+        private static TaskHostTask CreateTask() =>
+            new TaskHostTask(
+                ElementLocation.Create("project.proj"),
+                taskLoggingContext: null,
+                buildComponentHost: null,
+                plan: new LegacyExternalTaskPlan(TaskHostParameters.Empty, "ExampleTask", "Example.ExampleTask", "Task.dll", "Task.dll"),
+                allowNodeReuse: false,
+                forwardConsoleOutput: false,
+                projectFile: "project.proj",
+#if FEATURE_APPDOMAIN
+                appDomainSetup: null,
+#endif
+                hostServices: null,
+                scheduledNodeId: 1,
+                taskEnvironment: TaskEnvironmentHelper.CreateForTest());
+#nullable disable
     }
 }

@@ -7,6 +7,8 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 #if NET
 using System.Runtime.Loader;
 #endif
@@ -15,6 +17,7 @@ using Microsoft.Build.Shared;
 using Microsoft.Build.UnitTests.Shared;
 using Shouldly;
 using Xunit;
+using static Microsoft.Build.Shared.XMakeAttributes;
 
 #nullable disable
 
@@ -61,6 +64,55 @@ namespace Microsoft.Build.UnitTests
         {
             Assert.True(TypeLoader.IsPartialTypeNameMatch("Csc", "Microsoft.Build.Tasks.Csc"));
         }
+
+#nullable enable
+        [Theory]
+        [InlineData(".NETCoreApp,Version=v11.0", "mscorlib", Machine.I386, CorFlags.ILOnly, MSBuildRuntimeValues.net, MSBuildArchitectureValues.any)]
+        [InlineData(".NETFramework,Version=v3.5", "System.Runtime", Machine.I386, CorFlags.ILOnly | CorFlags.Requires32Bit, MSBuildRuntimeValues.clr4, MSBuildArchitectureValues.x86)]
+        [InlineData(null, "System.Runtime", Machine.Amd64, CorFlags.ILOnly, MSBuildRuntimeValues.net, MSBuildArchitectureValues.x64)]
+        [InlineData(null, "mscorlib", Machine.I386, CorFlags.ILOnly | CorFlags.Requires32Bit | CorFlags.Prefers32Bit, null, MSBuildArchitectureValues.x86)]
+        [InlineData(null, "mscorlib", Machine.Arm64, CorFlags.ILOnly, null, MSBuildArchitectureValues.arm64)]
+        public void ReadTaskAssemblyMetadata_InfersLegacyHostRequirementsWithoutBindingDependencies(
+            string? targetFramework, string referencedAssembly, Machine machine, CorFlags flags, string? runtime, string architecture)
+        {
+            MetadataBuilder metadata = new();
+            metadata.AddModule(0, metadata.GetOrAddString("Task.dll"), metadata.GetOrAddGuid(Guid.NewGuid()), default, default);
+            AssemblyDefinitionHandle assembly = metadata.AddAssembly(
+                metadata.GetOrAddString("Task"), new Version(1, 0, 0, 0), default, default, default, AssemblyHashAlgorithm.None);
+            metadata.AddAssemblyReference(
+                metadata.GetOrAddString(referencedAssembly), new Version(2, 0, 0, 0), default, default, default, default);
+
+            if (targetFramework is not null)
+            {
+                AssemblyReferenceHandle missingDependency = metadata.AddAssemblyReference(
+                    metadata.GetOrAddString("UnavailableAttributeLibrary"), new Version(1, 0, 0, 0), default, default, default, default);
+                TypeReferenceHandle attribute = metadata.AddTypeReference(
+                    missingDependency, metadata.GetOrAddString("System.Runtime.Versioning"), metadata.GetOrAddString("TargetFrameworkAttribute"));
+                BlobBuilder signature = new();
+                new BlobEncoder(signature).MethodSignature(isInstanceMethod: true)
+                    .Parameters(1, returnType => returnType.Void(), parameters => parameters.AddParameter().Type().String());
+                MemberReferenceHandle constructor = metadata.AddMemberReference(
+                    attribute, metadata.GetOrAddString(".ctor"), metadata.GetOrAddBlob(signature));
+                BlobBuilder value = new();
+                value.WriteUInt16(1);
+                value.WriteSerializedString(targetFramework);
+                value.WriteUInt16(0);
+                metadata.AddCustomAttribute(assembly, constructor, metadata.GetOrAddBlob(value));
+            }
+
+            ManagedPEBuilder builder = new(
+                new PEHeaderBuilder(machine: machine, imageCharacteristics: Characteristics.ExecutableImage | Characteristics.Dll),
+                new MetadataRootBuilder(metadata), new BlobBuilder(), flags: flags);
+            BlobBuilder image = new();
+            builder.Serialize(image);
+            using PEReader reader = new(image.ToImmutableArray());
+
+            TaskAssemblyMetadata requirements = TaskAssemblyMetadata.Read(reader);
+
+            requirements.Runtime.ShouldBe(runtime);
+            requirements.Architecture.ShouldBe(architecture);
+        }
+#nullable disable
 
         [Theory]
         // Instance property (0x28) with no index parameters (0x00) and Int32 (0x08) nested in

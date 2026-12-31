@@ -17,6 +17,7 @@ using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.FileSystem;
+using Microsoft.Build.UnitTests.Shared;
 using Microsoft.Build.Utilities;
 using Shouldly;
 using Xunit;
@@ -1255,6 +1256,121 @@ namespace Microsoft.Build.UnitTests.BackEnd
             exception.ErrorCode.ShouldBe("MSB4175");
 
             exception.Message.ShouldContain("The task factory must return a value for the \"TaskType\" property.");
+        }
+
+        [Theory]
+        [InlineData("NET", false)]
+        [InlineData("NET", true)]
+        [InlineData("CLR4", false)]
+        [InlineData("CLR4", true)]
+        public void InvocationSelectedPreparedTaskHostDoesNotShareWorkerBinding(string runtime, bool externalFirst)
+        {
+            ProjectRootElement project = ProjectRootElement.Create();
+            ProjectUsingTaskElement registration = project.AddUsingTask(TestTaskName, _testTaskLocation, null);
+            TaskRegistry registry = CreateTaskRegistryAndRegisterTasks([registration]);
+
+            string currentArchitecture = XMakeAttributes.GetCurrentMSBuildArchitecture();
+            string otherArchitecture = currentArchitecture == XMakeAttributes.MSBuildArchitectureValues.x86
+                ? XMakeAttributes.MSBuildArchitectureValues.x64
+                : XMakeAttributes.MSBuildArchitectureValues.x86;
+            TaskHostParameters externalParameters = new(runtime, otherArchitecture);
+
+            TaskFactoryWrapper external;
+            TaskFactoryWrapper local;
+            if (externalFirst)
+            {
+                external = FindFactory(externalParameters);
+                external.TaskFactoryLoadedType.ShouldBeNull();
+                external.TaskAssemblyLocation.ShouldBe(_testTaskLocation);
+                local = FindFactory(TaskHostParameters.Empty);
+            }
+            else
+            {
+                local = FindFactory(TaskHostParameters.Empty);
+                external = FindFactory(externalParameters);
+            }
+
+            external.TaskFactoryLoadedType.ShouldBeNull();
+            external.TaskAssemblyLocation.ShouldBe(_testTaskLocation);
+            local.TaskFactoryLoadedType.ShouldNotBeNull().Type.FullName.ShouldBe(typeof(TestTask).FullName);
+            FindFactory(externalParameters).ShouldBeSameAs(external);
+            FindFactory(TaskHostParameters.Empty).ShouldBeSameAs(local);
+
+            TaskFactoryWrapper FindFactory(TaskHostParameters parameters) =>
+                registry.GetRegisteredTask(TestTaskName, _elementLocation.File, parameters, exactMatchRequired: false,
+                    _targetLoggingContext, _elementLocation, isMultiThreadedBuild: false).ShouldNotBeNull();
+        }
+
+        [Theory]
+        [InlineData("MSBuild")]
+        [InlineData("CallTarget")]
+        public void InboxIntrinsicRegistrationsKeepWorkerBindingInMultiThreadedBuild(string taskName)
+        {
+            string registeredName = $"Microsoft.Build.Tasks.{taskName}";
+            ProjectRootElement project = ProjectRootElement.Create();
+            ProjectUsingTaskElement registration = project.AddUsingTask(registeredName, null, typeof(Microsoft.Build.Tasks.Message).Assembly.FullName);
+            TaskRegistry registry = CreateTaskRegistryAndRegisterTasks([registration]);
+
+            TaskFactoryWrapper factory = registry.GetRegisteredTask(taskName, _elementLocation.File, TaskHostParameters.Empty,
+                exactMatchRequired: false, _targetLoggingContext, _elementLocation, isMultiThreadedBuild: true).ShouldNotBeNull();
+
+            factory.TaskFactoryLoadedType.ShouldNotBeNull().Type.FullName.ShouldBe(registeredName);
+        }
+
+        [WindowsFullFrameworkOnlyTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void NetTarTaskLookupDoesNotLoadOrLockSdkAssembly(bool useTaskHostFactory)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            const string taskName = "Microsoft.Build.Tasks.Untar";
+            string taskAssembly = env.CreateFile("Microsoft.Build.Tasks.Core.dll", string.Empty).Path;
+            string sdkTasks = Path.Combine(AppContext.BaseDirectory, "..", RunnerUtilities.LatestDotNetCoreForMSBuild, "Microsoft.Build.Tasks.Core.dll");
+            File.Copy(sdkTasks, taskAssembly, overwrite: true);
+
+            string legacyWorkerContract = Path.Combine(AppContext.BaseDirectory, "LegacyWorkerContract");
+            string legacyFramework = Path.Combine(legacyWorkerContract, "Microsoft.Build.Framework.dll");
+            string legacyUtilities = Path.Combine(legacyWorkerContract, "Microsoft.Build.Utilities.Core.dll");
+            Dictionary<string, string> resolverPaths = new(StringComparer.OrdinalIgnoreCase);
+            // Reproduce #15824: the old worker contracts win while MetadataLoadContext inspects new SDK tasks.
+            foreach (string path in Directory.GetFiles(Path.GetDirectoryName(sdkTasks), "*.dll")
+                .Concat(Directory.GetFiles(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(), "*.dll")))
+            {
+                resolverPaths[Path.GetFileName(path)] = path;
+            }
+
+            resolverPaths[Path.GetFileName(legacyFramework)] = legacyFramework;
+            resolverPaths[Path.GetFileName(legacyUtilities)] = legacyUtilities;
+            using (MetadataLoadContext metadataContext = new(
+                new PathAssemblyResolver(resolverPaths.Values),
+                typeof(object).Assembly.GetName().Name))
+            {
+                Assembly oldFramework = metadataContext.LoadFromAssemblyPath(legacyFramework);
+                oldFramework.GetType("Microsoft.Build.Utilities.TaskLoggingHelper", throwOnError: false).ShouldBeNull();
+
+                Type taskType = metadataContext.LoadFromAssemblyPath(sdkTasks)
+                    .GetType(taskName, throwOnError: true)
+                    .ShouldNotBeNull();
+                Should.Throw<TypeLoadException>(() => taskType.GetProperties(BindingFlags.Instance | BindingFlags.Public));
+            }
+
+            ProjectRootElement project = ProjectRootElement.Create();
+            ProjectUsingTaskElement registration = project.AddUsingTask(taskName, taskAssembly, null);
+            registration.Runtime = XMakeAttributes.MSBuildRuntimeValues.net;
+            if (useTaskHostFactory)
+            {
+                registration.TaskFactory = "TaskHostFactory";
+            }
+
+            TaskRegistry registry = CreateTaskRegistryAndRegisterTasks([registration]);
+
+            TaskFactoryWrapper factory = registry.GetRegisteredTask("Untar", _elementLocation.File, TaskHostParameters.Empty,
+                exactMatchRequired: false, _targetLoggingContext, _elementLocation, isMultiThreadedBuild: false).ShouldNotBeNull();
+
+            factory.TaskFactoryLoadedType.ShouldBeNull();
+            AppDomain.CurrentDomain.GetAssemblies().ShouldNotContain(assembly =>
+                !assembly.IsDynamic && string.Equals(assembly.Location, taskAssembly, StringComparison.OrdinalIgnoreCase));
+            using FileStream exclusiveAccess = File.Open(taskAssembly, FileMode.Open, System.IO.FileAccess.ReadWrite, FileShare.None);
         }
         #endregion
 

@@ -397,6 +397,49 @@ public class TaskHostConfiguration_Tests
             deserializedConfig.AppDomainSetup.GetConfigurationBytes().SequenceEqual(configBytes).ShouldBeTrue();
         }
     }
+
+    [Fact]
+    public void PreparedTaskConfigurationPreservesAppDomainSetup()
+    {
+        byte[] expectedConfigBytes = [1, 2, 3];
+        AppDomainSetup setup = new();
+        setup.SetConfigurationBytes(expectedConfigBytes);
+        TaskHostConfiguration config = new(
+            nodeId: 1,
+            startupDirectory: Directory.GetCurrentDirectory(),
+            buildProcessEnvironment: null,
+            culture: Thread.CurrentThread.CurrentCulture,
+            uiCulture: Thread.CurrentThread.CurrentUICulture,
+            hostServices: null,
+            appDomainSetup: setup,
+            lineNumberOfTask: 1,
+            columnNumberOfTask: 1,
+            projectFileOfTask: @"c:\my project\myproj.proj",
+            targetName: "TargetName",
+            projectFile: "proj.proj",
+            continueOnError: _continueOnErrorDefault,
+            taskName: "TaskName",
+            taskLocation: @"c:\MyTasks\MyTask.dll",
+            isTaskInputLoggingEnabled: false,
+            taskParameters: new Dictionary<string, object>(),
+            globalParameters: [],
+            warningsAsErrors: null,
+            warningsNotAsErrors: null,
+            warningsAsMessages: null,
+            executionReference: new TaskHostExecutionReference.Prepared(42));
+
+        ITranslator writeTranslator = TranslationHelpers.GetWriteTranslator();
+        writeTranslator.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion;
+        config.Translate(writeTranslator);
+
+        ITranslator readTranslator = TranslationHelpers.GetReadTranslator();
+        readTranslator.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion;
+        TaskHostConfiguration deserializedConfig =
+            (TaskHostConfiguration)TaskHostConfiguration.FactoryForDeserialization(readTranslator);
+
+        deserializedConfig.ExecutionReference.ShouldBe(new TaskHostExecutionReference.Prepared(42));
+        deserializedConfig.AppDomainSetup.GetConfigurationBytes().SequenceEqual(expectedConfigBytes).ShouldBeTrue();
+    }
 #endif
 
     /// <summary>
@@ -726,6 +769,62 @@ public class TaskHostConfiguration_Tests
         TranslationHelpers.GetWriteStreamLength().ShouldBeLessThan(version5Length);
     }
 
+    [Fact]
+    public void ExecutionReferenceUsesVariantPayloadAtVersion9()
+    {
+        TaskHostConfiguration config = CreateConfigurationWithGlobalProperties(
+            new Dictionary<string, string>(),
+            executionReference: new TaskHostExecutionReference.Prepared(42));
+
+        ITranslator writeTranslator = TranslationHelpers.GetWriteTranslator();
+        writeTranslator.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion;
+        config.Translate(writeTranslator);
+
+        ITranslator readTranslator = TranslationHelpers.GetReadTranslator();
+        readTranslator.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion;
+        TaskHostConfiguration deserializedConfig =
+            (TaskHostConfiguration)TaskHostConfiguration.FactoryForDeserialization(readTranslator);
+        deserializedConfig.ExecutionReference.ShouldBe(new TaskHostExecutionReference.Prepared(42));
+#if FEATURE_APPDOMAIN
+        deserializedConfig.AppDomainSetup.ShouldNotBeNull();
+        deserializedConfig.AppDomainSetup.GetConfigurationBytes().ShouldBeNull();
+#endif
+
+        TaskHostConfiguration legacyAtVersion9 = CreateConfigurationWithGlobalProperties(
+            new Dictionary<string, string>(),
+            executionReference: new TaskHostExecutionReference.Legacy());
+        ITranslator legacyVersion9Writer = TranslationHelpers.GetWriteTranslator();
+        legacyVersion9Writer.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion;
+        legacyAtVersion9.Translate(legacyVersion9Writer);
+        ITranslator legacyVersion9Reader = TranslationHelpers.GetReadTranslator();
+        legacyVersion9Reader.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion;
+        TaskHostConfiguration deserializedLegacyAtVersion9 =
+            (TaskHostConfiguration)TaskHostConfiguration.FactoryForDeserialization(legacyVersion9Reader);
+        deserializedLegacyAtVersion9.ExecutionReference.ShouldBe(new TaskHostExecutionReference.Legacy());
+
+        TaskHostConfiguration legacyConfig = CreateConfigurationWithGlobalProperties(
+            new Dictionary<string, string>(),
+            executionReference: new TaskHostExecutionReference.Legacy());
+        ITranslator legacyWriter = TranslationHelpers.GetWriteTranslator();
+        legacyWriter.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion - 1;
+        legacyConfig.Translate(legacyWriter);
+
+        ITranslator legacyReader = TranslationHelpers.GetReadTranslator();
+        legacyReader.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion - 1;
+        TaskHostConfiguration deserializedLegacyConfig =
+            (TaskHostConfiguration)TaskHostConfiguration.FactoryForDeserialization(legacyReader);
+        deserializedLegacyConfig.ExecutionReference.ShouldBe(new TaskHostExecutionReference.Legacy());
+
+        using MemoryStream stream = new();
+        using ITranslator unsupportedWriter = BinaryTranslator.GetWriteTranslator(stream);
+        unsupportedWriter.NegotiatedPacketVersion = NodePacketTypeExtensions.TaskPreparationMinVersion - 1;
+        TaskHostConfiguration preparedForUnsupportedPeer = CreateConfigurationWithGlobalProperties(
+            new Dictionary<string, string>(),
+            executionReference: new TaskHostExecutionReference.Prepared(42));
+        Should.Throw<InvalidOperationException>(() => preparedForUnsupportedPeer.Translate(unsupportedWriter));
+        stream.Length.ShouldBe(0);
+    }
+
     /// <summary>
     /// With the environment-delta wire format (packet version >= 5) and
     /// <see cref="InvariantPayloadTransferMode.Identical"/> mode, the build process environment
@@ -946,7 +1045,9 @@ public class TaskHostConfiguration_Tests
         reader.Reader.ReadString().ShouldBe("after task host configuration");
     }
 
-    private TaskHostConfiguration CreateConfigurationWithGlobalProperties(Dictionary<string, string> globalProperties)
+    private TaskHostConfiguration CreateConfigurationWithGlobalProperties(
+        Dictionary<string, string> globalProperties,
+        TaskHostExecutionReference? executionReference = null)
         => new(
             nodeId: 1,
             startupDirectory: Directory.GetCurrentDirectory(),
@@ -967,7 +1068,8 @@ public class TaskHostConfiguration_Tests
             globalParameters: globalProperties,
             warningsAsErrors: null,
             warningsNotAsErrors: null,
-            warningsAsMessages: null);
+            warningsAsMessages: null,
+            executionReference: executionReference);
 
     private TaskHostConfiguration CreateConfigurationWithEnvironment(Dictionary<string, string> environment, HostServicesData hostServices = null)
         => new(

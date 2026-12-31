@@ -38,11 +38,6 @@ namespace Microsoft.Build.BackEnd
         }
 
         internal static INodePacket FactoryForDeserialization(ITranslator translator)
-        {
-            ConsoleWritePacket packet = new();
-            packet.Translate(translator);
-
-            return packet;
-        }
+            => TranslatableFactory.FactoryForDeserialization<ConsoleWritePacket>(translator, static () => new ConsoleWritePacket());
     }
 }

@@ -303,11 +303,7 @@ namespace Microsoft.Build.BackEnd
         /// Factory for deserialization.
         /// </summary>
         internal static TaskParameter FactoryForDeserialization(ITranslator translator)
-        {
-            TaskParameter taskParameter = new();
-            taskParameter.Translate(translator);
-            return taskParameter;
-        }
+            => TranslatableFactory.FactoryForDeserialization<TaskParameter>(translator, static () => new TaskParameter());
 
         /// <summary>
         /// Serialize / deserialize this item.
@@ -1060,11 +1056,7 @@ namespace Microsoft.Build.BackEnd
             }
 
             internal static TaskParameterTaskItem FactoryForDeserialization(ITranslator translator)
-            {
-                TaskParameterTaskItem taskItem = new();
-                taskItem.Translate(translator);
-                return taskItem;
-            }
+                => TranslatableFactory.FactoryForDeserialization<TaskParameterTaskItem>(translator, static () => new TaskParameterTaskItem());
         }
     }
 }

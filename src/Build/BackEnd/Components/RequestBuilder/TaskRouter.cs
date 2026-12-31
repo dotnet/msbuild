@@ -73,13 +73,11 @@ namespace Microsoft.Build.BackEnd
                 taskType,
                 static t =>
                 {
-                    const string attributeFullName = "Microsoft.Build.Framework.MSBuildMultiThreadableTaskAttribute";
-
                     // Check for the attribute by full name, not by type identity
                     // This allows custom-defined attributes from different assemblies
                     foreach (object attr in t.GetCustomAttributes(inherit: false))
                     {
-                        if (attr.GetType().FullName == attributeFullName)
+                        if (attr.GetType().FullName == TaskRoutingMetadata.MultiThreadableAttributeFullName)
                         {
                             return true;
                         }

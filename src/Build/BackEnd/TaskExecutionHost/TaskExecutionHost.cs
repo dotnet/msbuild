@@ -140,6 +140,12 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private TaskFactoryWrapper _taskFactoryWrapper;
 
+#nullable enable
+        private readonly record struct WorkerTaskBinding(TaskFactoryWrapper Factory, LoadedType LoadedType);
+
+        private union TaskParameterBinding(WorkerTaskBinding, RemoteTaskDescriptor);
+#nullable disable
+
         /// <summary>
         /// When the task was resolved from <see cref="TaskClassRegistry"/> (a host-registered task), the
         /// factory that constructs it with no assembly loading or reflection. Non-null only for registered
@@ -365,12 +371,13 @@ namespace Microsoft.Build.BackEnd
             // not get STA / separate-AppDomain treatment. That is acceptable for the in-process registered-task
             // path (separate AppDomains do not exist on .NET Core regardless); the reflective JIT path, which
             // loads the full type, observes the attributes exactly as before.
-            if (_taskFactoryWrapper.TaskFactoryLoadedType.HasSTAThreadAttribute)
+            LoadedType taskLoadedType = _taskFactoryWrapper.TaskFactoryLoadedType;
+            if (taskLoadedType?.HasSTAThreadAttribute == true)
             {
                 requirements |= TaskRequirements.RequireSTAThread;
             }
 
-            if (_taskFactoryWrapper.TaskFactoryLoadedType.HasLoadInSeparateAppDomainAttribute)
+            if (taskLoadedType?.HasLoadInSeparateAppDomainAttribute == true)
             {
                 requirements |= TaskRequirements.RequireSeparateAppDomain;
 
@@ -469,10 +476,12 @@ namespace Microsoft.Build.BackEnd
             // We need to temporarily subscribe to the AppDomain.AssemblyResolve event to fix it.
             // A registered task's assembly is already loaded (the host referenced it statically), so it
             // needs no assembly-resolve handler.
-            if (_registeredTaskFactory is null && _resolver == null)
+            if (_registeredTaskFactory is null
+                && _resolver == null
+                && _taskFactoryWrapper.TaskFactoryLoadedType is LoadedType loadedType)
             {
                 _resolver = new TaskEngineAssemblyResolver();
-                _resolver.Initialize(_taskFactoryWrapper.TaskFactoryLoadedType.Assembly.AssemblyFile);
+                _resolver.Initialize(loadedType.Assembly.AssemblyFile);
                 _resolver.InstallHandler();
             }
 #endif
@@ -532,9 +541,11 @@ namespace Microsoft.Build.BackEnd
                 // which can cause confusing task behavior. This validation logs a message when the loaded
                 // assembly location does not match the path we resolved the task from.
                 string realTaskAssemblyLocation = TaskInstance.GetType().Assembly.Location;
-                if (!string.IsNullOrWhiteSpace(realTaskAssemblyLocation) && realTaskAssemblyLocation != _taskFactoryWrapper.TaskFactoryLoadedType.Path)
+                if (_taskFactoryWrapper.TaskFactoryLoadedType is LoadedType registeredTaskType
+                    && !string.IsNullOrWhiteSpace(realTaskAssemblyLocation)
+                    && realTaskAssemblyLocation != registeredTaskType.Path)
                 {
-                    _taskLoggingContext.LogComment(MessageImportance.Normal, "TaskAssemblyLocationMismatch", realTaskAssemblyLocation, _taskFactoryWrapper.TaskFactoryLoadedType.Path);
+                    _taskLoggingContext.LogComment(MessageImportance.Normal, "TaskAssemblyLocationMismatch", realTaskAssemblyLocation, registeredTaskType.Path);
                 }
             }
 
@@ -544,6 +555,40 @@ namespace Microsoft.Build.BackEnd
             if (TaskInstance is IMultiThreadableTask multiThreadableTask)
             {
                 multiThreadableTask.TaskEnvironment = TaskEnvironment;
+            }
+
+            if (TaskInstance is TaskHostTask { RequiresTaskPreparation: true } taskHostTask)
+            {
+                taskHostTask.PrepareRemoteTask();
+                if (taskHostTask.TaskPreparationWasUnsupported)
+                {
+                    if (!FeatureSwitches.EnableReflectiveTaskExecution)
+                    {
+                        ProjectErrorUtilities.ThrowInvalidProject(
+                            _taskLocation,
+                            "ReflectiveTaskExecutionNotSupported",
+                            _taskName);
+                        return false;
+                    }
+
+                    AssemblyTaskFactory assemblyTaskFactory = (AssemblyTaskFactory)_taskFactoryWrapper.TaskFactory;
+                    LoadedType fallbackLoadedType = assemblyTaskFactory.LoadTaskTypeForLegacyTaskHostFallback(
+                        taskHostTask.HostParameters,
+                        _taskLoggingContext.TargetLoggingContext,
+                        _taskLocation,
+                        _taskLocation.File);
+                    _taskFactoryWrapper = new TaskFactoryWrapper(
+                        assemblyTaskFactory,
+                        fallbackLoadedType,
+                        _taskName,
+                        _taskFactoryWrapper.FactoryIdentityParameters,
+                        _taskFactoryWrapper.Statistics,
+                        taskTypeForParameterBinding: fallbackLoadedType);
+                }
+                else
+                {
+                    _ = taskHostTask.GetPreparedTaskDescriptor();
+                }
             }
 
             return true;
@@ -556,7 +601,11 @@ namespace Microsoft.Build.BackEnd
         /// <returns>True if the parameters were set correctly, false otherwise.</returns>
         public bool SetTaskParameters(IDictionary<string, (string, ElementLocation)> parameters)
         {
-            if (_registeredTaskFactory is null && _taskFactoryWrapper.TaskFactory is not IntrinsicTaskFactory && !FeatureSwitches.EnableReflectiveTaskExecution)
+            TaskParameterBinding binding = GetTaskParameterBinding();
+            if (binding is WorkerTaskBinding workerBinding
+                && _registeredTaskFactory is null
+                && workerBinding.Factory.TaskFactory is not IntrinsicTaskFactory
+                && !FeatureSwitches.EnableReflectiveTaskExecution)
             {
                 // Binding task parameters reflects over the task type. A registered task's type is trim-rooted
                 // (so binding stays trim-safe) and is exempt, as is an intrinsic MSBuild/CallTarget task (an
@@ -573,7 +622,7 @@ namespace Microsoft.Build.BackEnd
             // Get the properties that exist on this task.  We need to gather all of the ones that are marked
             // "required" so that we can keep track of whether or not they all get set.
             var setParameters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            IReadOnlyDictionary<string, string> requiredParameters = GetNamesOfPropertiesWithRequiredAttribute();
+            IReadOnlyDictionary<string, string> requiredParameters = GetNamesOfPropertiesWithRequiredAttribute(binding);
 
             // look through all the attributes of the task element
             foreach (KeyValuePair<string, (string, ElementLocation)> parameter in parameters)
@@ -583,7 +632,11 @@ namespace Microsoft.Build.BackEnd
 
                 try
                 {
-                    success = SetTaskParameter(parameter.Key, parameter.Value.Item1, parameter.Value.Item2, requiredParameters.ContainsKey(parameter.Key), out taskParameterSet);
+                    success = binding switch
+                    {
+                        RemoteTaskDescriptor descriptor => SetRemoteTaskParameter(descriptor, parameter.Key, parameter.Value.Item1, parameter.Value.Item2, out taskParameterSet),
+                        WorkerTaskBinding worker => SetWorkerTaskParameter(worker, parameter.Key, parameter.Value.Item1, parameter.Value.Item2, requiredParameters.ContainsKey(parameter.Key), out taskParameterSet),
+                    };
                 }
                 catch (Exception e) when (!ExceptionHandling.NotExpectedReflectionException(e))
                 {
@@ -637,21 +690,15 @@ namespace Microsoft.Build.BackEnd
         /// <returns>True of the outputs were gathered successfully, false otherwise.</returns>
         public bool GatherTaskOutputs(string parameterName, ElementLocation parameterLocation, bool outputTargetIsItem, string outputTargetName)
         {
-            Assumed.NotNull(_taskFactoryWrapper, "Need a taskFactoryWrapper to retrieve outputs from.");
-
             bool gatheredGeneratedOutputsSuccessfully = true;
 
             try
             {
-                TaskPropertyInfo parameter = _taskFactoryWrapper.GetProperty(parameterName);
-                foreach (TaskPropertyInfo prop in _taskFactoryWrapper.TaskFactoryLoadedType.Properties)
+                (TaskPropertyInfo parameter, bool isMarkedOutput) = GetTaskParameterBinding() switch
                 {
-                    if (prop.Name.Equals(parameterName, StringComparison.OrdinalIgnoreCase))
-                    {
-                        parameter = prop;
-                        break;
-                    }
-                }
+                    RemoteTaskDescriptor descriptor => GetRemoteOutputParameter(descriptor, parameterName, parameterLocation),
+                    WorkerTaskBinding worker => GetWorkerOutputParameter(worker, parameterName),
+                };
 
                 // flag an error if we find a parameter that has no .NET property equivalent
                 ProjectErrorUtilities.VerifyThrowInvalidProject(
@@ -663,7 +710,7 @@ namespace Microsoft.Build.BackEnd
 
                 // output parameters must have their corresponding .NET properties marked with the Output attribute
                 ProjectErrorUtilities.VerifyThrowInvalidProject(
-                    _taskFactoryWrapper.GetNamesOfPropertiesWithOutputAttribute.ContainsKey(parameterName),
+                    isMarkedOutput,
                     parameterLocation,
                     "UnmarkedOutputTaskParameter",
                     parameter.Name,
@@ -1120,7 +1167,7 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private ITaskItem[] GetItemOutputs(TaskPropertyInfo parameter)
         {
-            object outputs = _taskFactoryWrapper.GetPropertyValue(TaskInstance, parameter);
+            object outputs = ReadTaskOutput(parameter);
 
             if (outputs is ITaskItem[] taskItemOutputs)
             {
@@ -1153,7 +1200,7 @@ namespace Microsoft.Build.BackEnd
         /// </summary>
         private string[] GetValueOutputs(TaskPropertyInfo parameter)
         {
-            object outputs = _taskFactoryWrapper.GetPropertyValue(TaskInstance, parameter);
+            object outputs = ReadTaskOutput(parameter);
 
             Array convertibleOutputs = parameter.PropertyType.IsArray ? (Array)outputs : new[] { outputs };
 
@@ -1239,12 +1286,15 @@ namespace Microsoft.Build.BackEnd
                 }
 
                 // Map to an intrinsic task, if necessary.
-                if (String.Equals(returnClass.TaskFactory.TaskType.FullName, "Microsoft.Build.Tasks.MSBuild", StringComparison.OrdinalIgnoreCase))
+                string resolvedTypeName = returnClass.TaskFactory is AssemblyTaskFactory
+                    ? returnClass.TaskFactoryLoadedType?.Type.FullName
+                    : returnClass.TaskFactory.TaskType.FullName;
+                if (String.Equals(resolvedTypeName, "Microsoft.Build.Tasks.MSBuild", StringComparison.OrdinalIgnoreCase))
                 {
                     returnClass = CreateIntrinsicTaskFactoryWrapper(typeof(MSBuild));
                     _intrinsicTasks[_taskName] = returnClass;
                 }
-                else if (String.Equals(returnClass.TaskFactory.TaskType.FullName, "Microsoft.Build.Tasks.CallTarget", StringComparison.OrdinalIgnoreCase))
+                else if (String.Equals(resolvedTypeName, "Microsoft.Build.Tasks.CallTarget", StringComparison.OrdinalIgnoreCase))
                 {
                     returnClass = CreateIntrinsicTaskFactoryWrapper(typeof(CallTarget));
                     _intrinsicTasks[_taskName] = returnClass;
@@ -1377,7 +1427,8 @@ namespace Microsoft.Build.BackEnd
         /// <summary>
         /// Set the specified parameter based on its type.
         /// </summary>
-        private bool SetTaskParameter(
+        private bool SetWorkerTaskParameter(
+            WorkerTaskBinding binding,
             string parameterName,
             string parameterValue,
             ElementLocation parameterLocation,
@@ -1390,7 +1441,7 @@ namespace Microsoft.Build.BackEnd
             try
             {
                 // check if the task has a .NET property corresponding to the parameter
-                LoadedType loadedType = _taskFactoryWrapper.TaskFactoryLoadedType;
+                LoadedType loadedType = binding.LoadedType;
                 int indexOfParameter = -1;
                 for (int i = 0; i < loadedType.Properties.Length; i++)
                 {
@@ -1416,7 +1467,7 @@ namespace Microsoft.Build.BackEnd
                 }
                 else
                 {
-                    parameter = _taskFactoryWrapper.GetProperty(parameterName);
+                    parameter = binding.Factory.GetProperty(parameterName);
                     if (parameter != null)
                     {
                         parameterType = ResolveTaskParameterType(loadedType, parameter, indexOfParameter: -1);
@@ -1511,8 +1562,8 @@ namespace Microsoft.Build.BackEnd
                         "UnexpectedTaskAttribute",
                         parameterName,
                         _taskName,
-                        _taskFactoryWrapper.TaskFactoryLoadedType.LoadedAssemblyName.FullName,
-                        _taskFactoryWrapper.TaskFactoryLoadedType.Path);
+                        loadedType.LoadedAssemblyName.FullName,
+                        loadedType.Path);
                 }
             }
             catch (AmbiguousMatchException)
@@ -1533,6 +1584,298 @@ namespace Microsoft.Build.BackEnd
             }
 
             return success;
+        }
+
+        private bool SetRemoteTaskParameter(
+            RemoteTaskDescriptor descriptor,
+            string parameterName,
+            string parameterValue,
+            ElementLocation parameterLocation,
+            out bool parameterSet)
+        {
+            parameterSet = false;
+            RemoteTaskParameterDescriptor remoteParameter = FindRemoteTaskParameter(descriptor, parameterName);
+            if (remoteParameter is null)
+            {
+                _taskLoggingContext.LogError(
+                    parameterLocation,
+                    "UnexpectedTaskAttribute",
+                    parameterName,
+                    _taskName,
+                    descriptor.TaskTypeName,
+                    descriptor.AssemblyPath);
+                return false;
+            }
+
+            if (remoteParameter.Kind is RemoteTaskParameterKind.Unsupported
+                or RemoteTaskParameterKind.OutputValueType
+                or RemoteTaskParameterKind.OutputTaskItem)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(
+                    parameterLocation,
+                    "UnsupportedTaskParameterTypeError",
+                    remoteParameter.DeclaredTypeName,
+                    parameterName,
+                    _taskName);
+            }
+
+            RemoteTaskPropertyInfo parameter = CreateRemoteTaskPropertyInfo(remoteParameter);
+            if (parameter.IsReadOnly)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(
+                    parameterLocation,
+                    "SetAccessorNotAvailableOnTaskParameter",
+                    parameterName,
+                    _taskName);
+            }
+
+            EnsureParameterInitialized(parameter, _batchBucket.Lookup);
+
+            if (remoteParameter.Kind is RemoteTaskParameterKind.Path)
+            {
+                return InitializeRemotePathParameter(
+                    parameter,
+                    parameterValue,
+                    parameterLocation,
+                    out parameterSet);
+            }
+
+            bool requiresConversionCapableHost = remoteParameter.Kind is
+                RemoteTaskParameterKind.Enum
+                or RemoteTaskParameterKind.CustomItem;
+
+            Type parameterType = parameter.PropertyType;
+            if (TaskParameterTypeVerifier.IsValidScalarInputParameter(parameterType))
+            {
+                return InitializeTaskScalarParameter(
+                    parameter,
+                    parameterType,
+                    parameterValue,
+                    parameterLocation,
+                    requiresConversionCapableHost,
+                    out parameterSet);
+            }
+
+            if (TaskParameterTypeVerifier.IsValidVectorInputParameter(parameterType))
+            {
+                return InitializeTaskVectorParameter(
+                    parameter,
+                    parameterType,
+                    parameterValue,
+                    parameterLocation,
+                    parameter.Required,
+                    requiresConversionCapableHost,
+                    parameterType,
+                    out parameterSet);
+            }
+
+            _taskLoggingContext.LogError(
+                parameterLocation,
+                "UnsupportedTaskParameterTypeError",
+                remoteParameter.DeclaredTypeName,
+                parameter.Name,
+                _taskName);
+            return false;
+        }
+
+        private bool InitializeRemotePathParameter(
+            RemoteTaskPropertyInfo parameter,
+            string parameterValue,
+            ElementLocation parameterLocation,
+            out bool taskParameterSet)
+        {
+            taskParameterSet = false;
+
+            if (!parameter.PropertyType.IsArray)
+            {
+                string expandedValue = _batchBucket.Expander.ExpandIntoStringAndUnescape(
+                    parameterValue,
+                    ExpanderOptions.ExpandAll,
+                    parameterLocation);
+
+                if (expandedValue.Length == 0)
+                {
+                    return true;
+                }
+
+                try
+                {
+                    string rootedValue = TaskEnvironment.GetAbsolutePath(expandedValue).Value;
+                    RecordTaskHostParameterConversionRequirement(true, parameter, parameterLocation);
+                    taskParameterSet = true;
+                    return InternalSetTaskParameter(parameter, rootedValue);
+                }
+                catch (ArgumentException)
+                {
+                    ProjectErrorUtilities.ThrowInvalidProject(
+                        parameterLocation,
+                        "InvalidTaskParameterValueError",
+                        expandedValue,
+                        parameter.Name,
+                        parameter.DeclaredTypeName,
+                        _taskName);
+                    return false;
+                }
+            }
+
+            IList<TaskItem> taskItems = _batchBucket.Expander.ExpandIntoTaskItemsLeaveEscaped(
+                parameterValue,
+                ExpanderOptions.ExpandAll,
+                parameterLocation);
+            if (taskItems.Count == 0 && !parameter.Required)
+            {
+                return true;
+            }
+
+            string[] rootedValues = new string[taskItems.Count];
+            try
+            {
+                for (int i = 0; i < taskItems.Count; i++)
+                {
+                    rootedValues[i] = TaskEnvironment.GetAbsolutePath(taskItems[i].ItemSpec).Value;
+                }
+            }
+            catch (ArgumentException)
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(
+                    parameterLocation,
+                    "InvalidTaskParameterValueError",
+                    parameterValue,
+                    parameter.Name,
+                    parameter.DeclaredTypeName,
+                    _taskName);
+                return false;
+            }
+
+            RecordTaskHostParameterConversionRequirement(true, parameter, parameterLocation);
+            taskParameterSet = true;
+            return InternalSetTaskParameter(parameter, rootedValues);
+        }
+
+        private static RemoteTaskParameterDescriptor FindRemoteTaskParameter(
+            RemoteTaskDescriptor descriptor,
+            string parameterName)
+        {
+            foreach (RemoteTaskParameterDescriptor parameter in descriptor.Parameters)
+            {
+                if (parameter.Name.Equals(parameterName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return parameter;
+                }
+            }
+
+            return null;
+        }
+
+        private TaskParameterBinding GetTaskParameterBinding()
+        {
+            if (TaskInstance is TaskHostTask { RequiresTaskPreparation: true } taskHostTask)
+            {
+                return taskHostTask.GetPreparedTaskDescriptor();
+            }
+
+            Assumed.NotNull(_taskFactoryWrapper);
+            LoadedType loadedType = _taskFactoryWrapper.TaskFactoryLoadedType;
+            Assumed.NotNull(loadedType);
+            return new WorkerTaskBinding(_taskFactoryWrapper, loadedType);
+        }
+
+        private object ReadTaskOutput(TaskPropertyInfo parameter)
+            => parameter is RemoteTaskPropertyInfo remoteParameter
+                ? ((TaskHostTask)TaskInstance).GetPropertyValue(remoteParameter)
+                : _taskFactoryWrapper.GetPropertyValue(TaskInstance, parameter);
+
+        private (TaskPropertyInfo Parameter, bool IsMarkedOutput) GetRemoteOutputParameter(
+            RemoteTaskDescriptor descriptor,
+            string parameterName,
+            ElementLocation parameterLocation)
+        {
+            RemoteTaskParameterDescriptor parameter = FindRemoteTaskParameter(descriptor, parameterName);
+            if (parameter is { Kind: RemoteTaskParameterKind.Unsupported })
+            {
+                ProjectErrorUtilities.ThrowInvalidProject(
+                    parameterLocation,
+                    "UnsupportedTaskParameterTypeError",
+                    parameter.DeclaredTypeName,
+                    parameterName,
+                    _taskName);
+            }
+
+            return parameter is null
+                ? (null, false)
+                : (CreateRemoteTaskPropertyInfo(parameter), (parameter.Flags & RemoteTaskParameterFlags.Output) != 0);
+        }
+
+        private static (TaskPropertyInfo Parameter, bool IsMarkedOutput) GetWorkerOutputParameter(WorkerTaskBinding binding, string parameterName)
+        {
+            TaskFactoryWrapper factory = binding.Factory;
+            TaskPropertyInfo parameter = factory.GetProperty(parameterName);
+            foreach (TaskPropertyInfo property in binding.LoadedType.Properties)
+            {
+                if (property.Name.Equals(parameterName, StringComparison.OrdinalIgnoreCase))
+                {
+                    parameter = property;
+                    break;
+                }
+            }
+
+            return (parameter, factory.GetNamesOfPropertiesWithOutputAttribute.ContainsKey(parameterName));
+        }
+
+        private static RemoteTaskPropertyInfo CreateRemoteTaskPropertyInfo(RemoteTaskParameterDescriptor parameter)
+        {
+            bool isVector = (parameter.Flags & RemoteTaskParameterFlags.Vector) != 0;
+            Type propertyType = parameter.Kind switch
+            {
+                RemoteTaskParameterKind.String or RemoteTaskParameterKind.Enum or RemoteTaskParameterKind.Path
+                    or RemoteTaskParameterKind.OutputValueType
+                    => isVector ? typeof(string[]) : typeof(string),
+                RemoteTaskParameterKind.Primitive primitive => GetPrimitiveType(primitive.Code, isVector),
+                RemoteTaskParameterKind.TaskItem or RemoteTaskParameterKind.CustomItem
+                    or RemoteTaskParameterKind.OutputTaskItem
+                    => isVector ? typeof(ITaskItem[]) : typeof(ITaskItem),
+                RemoteTaskParameterKind.Unsupported => typeof(object),
+            };
+
+            return new RemoteTaskPropertyInfo(parameter, propertyType);
+        }
+
+        private static Type GetPrimitiveType(TypeCode typeCode, bool isVector)
+            => typeCode switch
+            {
+                TypeCode.Boolean => isVector ? typeof(bool[]) : typeof(bool),
+                TypeCode.Char => isVector ? typeof(char[]) : typeof(char),
+                TypeCode.Byte => isVector ? typeof(byte[]) : typeof(byte),
+                TypeCode.SByte => isVector ? typeof(sbyte[]) : typeof(sbyte),
+                TypeCode.Int16 => isVector ? typeof(short[]) : typeof(short),
+                TypeCode.UInt16 => isVector ? typeof(ushort[]) : typeof(ushort),
+                TypeCode.Int32 => isVector ? typeof(int[]) : typeof(int),
+                TypeCode.UInt32 => isVector ? typeof(uint[]) : typeof(uint),
+                TypeCode.Int64 => isVector ? typeof(long[]) : typeof(long),
+                TypeCode.UInt64 => isVector ? typeof(ulong[]) : typeof(ulong),
+                TypeCode.Single => isVector ? typeof(float[]) : typeof(float),
+                TypeCode.Double => isVector ? typeof(double[]) : typeof(double),
+                TypeCode.Decimal => isVector ? typeof(decimal[]) : typeof(decimal),
+                TypeCode.DateTime => isVector ? typeof(DateTime[]) : typeof(DateTime),
+                _ => throw new InvalidDataException($"Unsupported remote task primitive type code: {typeCode}."),
+            };
+
+        private sealed class RemoteTaskPropertyInfo : TaskPropertyInfo
+        {
+            internal RemoteTaskPropertyInfo(RemoteTaskParameterDescriptor descriptor, Type propertyType)
+                : base(
+                    descriptor.Name,
+                    propertyType,
+                    (descriptor.Flags & RemoteTaskParameterFlags.Output) != 0,
+                    (descriptor.Flags & RemoteTaskParameterFlags.Required) != 0)
+            {
+                Descriptor = descriptor;
+                IsReadOnly = (descriptor.Flags & RemoteTaskParameterFlags.ReadOnly) != 0;
+            }
+
+            internal RemoteTaskParameterDescriptor Descriptor { get; }
+            internal bool IsReadOnly { get; }
+            internal string DeclaredTypeName => Descriptor.DeclaredTypeName;
         }
 
         /// <summary>
@@ -1618,9 +1961,12 @@ namespace Microsoft.Build.BackEnd
             && Enum.GetUnderlyingType(elementType) == typeof(int);
 
         private static string GetTaskParameterTypeName(TaskPropertyInfo parameter) =>
-            parameter is ReflectableTaskPropertyInfo { IsTypeUnresolved: true } reflectableParameter
-                ? reflectableParameter.DeclaredTypeName ?? "<unresolved>"
-                : parameter.PropertyType.FullName;
+            parameter switch
+            {
+                RemoteTaskPropertyInfo remoteParameter => remoteParameter.DeclaredTypeName,
+                ReflectableTaskPropertyInfo { IsTypeUnresolved: true } reflectableParameter => reflectableParameter.DeclaredTypeName ?? "<unresolved>",
+                _ => parameter.PropertyType.FullName,
+            };
 
         /// <summary>
         /// Given an instantiated task, this helper method sets the specified scalar parameter based on its type.
@@ -1861,7 +2207,14 @@ namespace Microsoft.Build.BackEnd
 
             try
             {
-                _taskFactoryWrapper.SetPropertyValue(TaskInstance, parameter, parameterValue);
+                if (parameter is RemoteTaskPropertyInfo remoteParameter)
+                {
+                    ((TaskHostTask)TaskInstance).SetPropertyValue(remoteParameter, parameterValue);
+                }
+                else
+                {
+                    _taskFactoryWrapper.SetPropertyValue(TaskInstance, parameter, parameterValue);
+                }
                 success = true;
             }
             catch (TargetInvocationException e)
@@ -2165,14 +2518,34 @@ namespace Microsoft.Build.BackEnd
         /// Returns them as keys in a dictionary.
         /// </summary>
         /// <returns>Gets a list of properties which are required.</returns>
-        private IReadOnlyDictionary<string, string> GetNamesOfPropertiesWithRequiredAttribute()
+        private IReadOnlyDictionary<string, string> GetNamesOfPropertiesWithRequiredAttribute(TaskParameterBinding binding)
+            => binding switch
+            {
+                RemoteTaskDescriptor descriptor => GetRemoteRequiredParameters(descriptor),
+                WorkerTaskBinding worker => GetWorkerRequiredParameters(worker.Factory),
+            };
+
+        private static IReadOnlyDictionary<string, string> GetRemoteRequiredParameters(RemoteTaskDescriptor descriptor)
         {
-            Assumed.NotNull(_taskFactoryWrapper, "Expected taskFactoryWrapper to not be null");
+            Dictionary<string, string> requiredParameters = new(StringComparer.OrdinalIgnoreCase);
+            foreach (RemoteTaskParameterDescriptor parameter in descriptor.Parameters)
+            {
+                if ((parameter.Flags & RemoteTaskParameterFlags.Required) != 0)
+                {
+                    requiredParameters.Add(parameter.Name, parameter.Name);
+                }
+            }
+
+            return requiredParameters;
+        }
+
+        private IReadOnlyDictionary<string, string> GetWorkerRequiredParameters(TaskFactoryWrapper factory)
+        {
             IReadOnlyDictionary<string, string> requiredParameters = null;
 
             try
             {
-                requiredParameters = _taskFactoryWrapper.GetNamesOfPropertiesWithRequiredAttribute;
+                requiredParameters = factory.GetNamesOfPropertiesWithRequiredAttribute;
             }
             catch (Exception e) when (!ExceptionHandling.NotExpectedReflectionException(e))
             {
@@ -2238,7 +2611,6 @@ namespace Microsoft.Build.BackEnd
                 return null;
             }
 
-            // Create a LoadedType for the actual task type so we can wrap it in TaskHostTask
             Type taskType = innerTask.GetType();
 
             // For out-of-process inline tasks, get the assembly path from the factory
@@ -2247,12 +2619,6 @@ namespace Microsoft.Build.BackEnd
 
             // This should never happen - if the factory can create a task, it should know where the assembly is
             Assumed.NotNullOrEmpty(resolvedAssemblyLocation, $"IOutOfProcTaskFactory {_taskFactoryWrapper.TaskFactory.FactoryName} created a task but returned null/empty assembly path");
-
-            LoadedType taskLoadedType = new LoadedType(
-                taskType,
-                AssemblyLoadInfo.Create(null, resolvedAssemblyLocation),
-                taskType.Assembly,
-                typeof(ITaskItem));
 
             // Default task host parameters for out-of-process execution for inline tasks
             TaskHostParameters taskHostParameters = new(XMakeAttributes.GetCurrentMSBuildRuntime(), XMakeAttributes.GetCurrentMSBuildArchitecture());
@@ -2270,8 +2636,7 @@ namespace Microsoft.Build.BackEnd
                 _taskLocation,
                 _taskLoggingContext,
                 _buildComponentHost,
-                taskHostParameters,
-                taskLoadedType,
+                LegacyExternalTaskPlan.FromTaskType(taskHostParameters, taskType, resolvedAssemblyLocation),
                 allowNodeReuse: true,
                 forwardConsoleOutput:
                     taskFactoryEngineContext.IsMultiThreadedBuild &&

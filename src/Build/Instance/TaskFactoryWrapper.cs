@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using Microsoft.Build.BackEnd;
 using Microsoft.Build.Collections;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
@@ -72,6 +73,8 @@ namespace Microsoft.Build.Execution
         /// </summary>
         private TaskHostParameters _factoryIdentityParameters;
 
+        private readonly LoadedType? _taskTypeForParameterBinding;
+
         /// <summary>
         /// An execution statistics holder.
         /// </summary>
@@ -86,10 +89,11 @@ namespace Microsoft.Build.Execution
         /// </summary>
         internal TaskFactoryWrapper(
             ITaskFactory taskFactory,
-            LoadedType taskFactoryLoadInfo,
+            LoadedType? taskFactoryLoadInfo,
             string taskName,
             TaskHostParameters factoryIdentityParameters,
-            TaskRegistry.RegisteredTaskRecord.Stats? statistics = null)
+            TaskRegistry.RegisteredTaskRecord.Stats? statistics = null,
+            LoadedType? taskTypeForParameterBinding = null)
         {
             ArgumentNullException.ThrowIfNull(taskFactory);
             ArgumentException.ThrowIfNullOrEmpty(taskName);
@@ -97,6 +101,7 @@ namespace Microsoft.Build.Execution
             _taskName = taskName;
             TaskFactoryLoadedType = taskFactoryLoadInfo;
             _factoryIdentityParameters = factoryIdentityParameters;
+            _taskTypeForParameterBinding = taskTypeForParameterBinding;
             _propertyData = new Lazy<PropertyData>(PopulatePropertyInfo);
             Statistics = statistics;
         }
@@ -108,11 +113,15 @@ namespace Microsoft.Build.Execution
         /// <summary>
         /// Load information about the task factory itself
         /// </summary>
-        public LoadedType TaskFactoryLoadedType
+        public LoadedType? TaskFactoryLoadedType
         {
             get;
             private set;
         }
+
+        internal string? TaskAssemblyLocation =>
+            TaskFactoryLoadedType?.Path
+            ?? (_taskFactory is AssemblyTaskFactory assemblyTaskFactory ? assemblyTaskFactory.TaskAssemblyLocation : null);
 
         /// <summary>
         /// The task factory wrapped by the wrapper
@@ -256,8 +265,9 @@ namespace Microsoft.Build.Execution
             Dictionary<string, string>? namesOfPropertiesWithOutputAttribute = null;
             Dictionary<string, string>? namesOfPropertiesWithAmbiguousMatches = null;
 
-            bool taskTypeImplementsIGeneratedTask = typeof(IGeneratedTask).IsAssignableFrom(_taskFactory.TaskType);
-            TaskPropertyInfo[] propertyInfos = _taskFactory.GetTaskParameters();
+            Type taskType = _taskTypeForParameterBinding?.Type ?? _taskFactory.TaskType;
+            bool taskTypeImplementsIGeneratedTask = typeof(IGeneratedTask).IsAssignableFrom(taskType);
+            TaskPropertyInfo[] propertyInfos = _taskTypeForParameterBinding?.Properties ?? _taskFactory.GetTaskParameters();
 
             for (int i = 0; i < propertyInfos.Length; i++)
             {
@@ -267,7 +277,7 @@ namespace Microsoft.Build.Execution
                 TaskPropertyInfo propertyInfo = propertyInfos[i];
                 if (!taskTypeImplementsIGeneratedTask)
                 {
-                    propertyInfo = new ReflectableTaskPropertyInfo(propertyInfo, _taskFactory.TaskType);
+                    propertyInfo = new ReflectableTaskPropertyInfo(propertyInfo, taskType);
                 }
 
                 try
