@@ -50,12 +50,17 @@ namespace Microsoft.Build.Construction
         /// <summary>
         /// Valid attributes on usingtask element
         /// </summary>
-        private static readonly HashSet<string> ValidAttributesOnUsingTask = new HashSet<string> { XMakeAttributes.condition, XMakeAttributes.label, XMakeAttributes.taskName, XMakeAttributes.assemblyFile, XMakeAttributes.assemblyName, XMakeAttributes.taskFactory, XMakeAttributes.architecture, XMakeAttributes.runtime, XMakeAttributes.requiredPlatform, XMakeAttributes.requiredRuntime, XMakeAttributes.overrideUsingTask };
+        private static readonly HashSet<string> ValidAttributesOnUsingTask = new HashSet<string> { XMakeAttributes.condition, XMakeAttributes.label, XMakeAttributes.taskName, XMakeAttributes.assemblyFile, XMakeAttributes.assemblyName, XMakeAttributes.taskFactory, XMakeAttributes.architecture, XMakeAttributes.runtime, XMakeAttributes.defaultPhase, XMakeAttributes.requiredPlatform, XMakeAttributes.requiredRuntime, XMakeAttributes.overrideUsingTask };
 
         /// <summary>
         /// Valid attributes on target element
         /// </summary>
         private static readonly HashSet<string> ValidAttributesOnTarget = new HashSet<string> { XMakeAttributes.condition, XMakeAttributes.label, XMakeAttributes.name, XMakeAttributes.inputs, XMakeAttributes.outputs, XMakeAttributes.keepDuplicateOutputs, XMakeAttributes.dependsOnTargets, XMakeAttributes.beforeTargets, XMakeAttributes.afterTargets, XMakeAttributes.returns };
+
+        /// <summary>
+        /// Valid attributes on property element inside a target
+        /// </summary>
+        private static readonly HashSet<string> ValidAttributesOnTargetProperty = new HashSet<string> { XMakeAttributes.condition, XMakeAttributes.label, XMakeAttributes.msbuildPhase };
 
         /// <summary>
         /// Valid attributes on error element
@@ -230,7 +235,7 @@ namespace Microsoft.Build.Construction
 
             foreach (XmlElementWithLocation childElement in ProjectXmlUtilities.GetVerifyThrowProjectChildElements(element))
             {
-                ProjectXmlUtilities.VerifyThrowProjectAttributes(childElement, ValidAttributesOnlyConditionAndLabel, _ParserIgnoreConfiguration, ParserIgnoreConfiguration.GenericPropertyElement);
+                ProjectXmlUtilities.VerifyThrowProjectAttributes(childElement, parent is ProjectTargetElement ? ValidAttributesOnTargetProperty : ValidAttributesOnlyConditionAndLabel, _ParserIgnoreConfiguration, ParserIgnoreConfiguration.GenericPropertyElement);
                 XmlUtilities.VerifyThrowProjectValidElementName(childElement);
                 ProjectErrorUtilities.VerifyThrowInvalidProject(!XMakeElements.ReservedItemNames.Contains(childElement.Name) && !ReservedPropertyNames.IsReservedProperty(childElement.Name), childElement.Location, "CannotModifyReservedProperty", childElement.Name);
 
@@ -363,7 +368,7 @@ namespace Microsoft.Build.Construction
                 return;
             }
 
-            if (KnownAttributesOnItem.Contains(name))
+            if (KnownAttributesOnItem.Contains(name) || (name == XMakeAttributes.msbuildPhase && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)))
             {
                 isReservedAttributeName = true;
                 isValidMetadataNameInAttribute = false;
@@ -373,7 +378,7 @@ namespace Microsoft.Build.Construction
 
             // Case insensitive comparison so that mis-capitalizing an attribute like Include or Exclude results in an easy to understand
             //  error instead of unexpected behavior
-            if (KnownAttributesOnItemIgnoreCase.Contains(name))
+            if (KnownAttributesOnItemIgnoreCase.Contains(name) || (string.Equals(name, XMakeAttributes.msbuildPhase, StringComparison.OrdinalIgnoreCase) && ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)))
             {
                 isReservedAttributeName = false;
                 isValidMetadataNameInAttribute = false;

@@ -3,6 +3,8 @@
 
 using System;
 using Microsoft.Build.Construction;
+using Microsoft.Build.Framework;
+using Shouldly;
 using Xunit;
 using InvalidProjectFileException = Microsoft.Build.Exceptions.InvalidProjectFileException;
 
@@ -15,6 +17,72 @@ namespace Microsoft.Build.UnitTests.OM.Construction
     /// </summary>
     public class ProjectTaskElement_Tests
     {
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void MSBuildPhaseReservationFollowsChangeWave(bool disabled)
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
+            ChangeWaves.ResetStateForTests();
+
+            ProjectTaskElement task = GetTaskFromContent("""
+                <Project>
+                  <Target Name="Build">
+                    <MyTask MSBuildPhase="$(Phase)" Other="value" />
+                  </Target>
+                </Project>
+                """);
+
+            task.MSBuildPhase.ShouldBe("$(Phase)");
+            task.MSBuildPhaseLocation.ShouldNotBeNull();
+            task.Parameters.ContainsKey("MSBuildPhase").ShouldBe(disabled);
+
+            if (disabled)
+            {
+                task.Parameters["MSBuildPhase"].ShouldBe("$(Phase)");
+                task.MSBuildPhase = "legacy";
+                task.Parameters["MSBuildPhase"].ShouldBe("legacy");
+                task.MSBuildPhase = null;
+                task.Parameters.ContainsKey("MSBuildPhase").ShouldBeFalse();
+                task.SetParameter("MSBuildPhase", "parameter");
+                task.GetParameter("MSBuildPhase").ShouldBe("parameter");
+            }
+            else
+            {
+                Should.Throw<ArgumentException>(() => task.SetParameter("MSBuildPhase", "parameter"));
+                task.RemoveAllParameters();
+                task.MSBuildPhase.ShouldBe("$(Phase)");
+                task.MSBuildPhase = "Compute";
+                task.MSBuildPhase.ShouldBe("Compute");
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void MSBuildPhaseCasingFollowsChangeWave(bool disabled)
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
+            ChangeWaves.ResetStateForTests();
+
+            const string project = """
+                <Project>
+                  <Target Name="Build"><MyTask msbuildphase="legacy" /></Target>
+                </Project>
+                """;
+
+            if (disabled)
+            {
+                GetTaskFromContent(project).Parameters["MSBuildPhase"].ShouldBe("legacy");
+            }
+            else
+            {
+                Should.Throw<InvalidProjectFileException>(() => GetTaskFromContent(project));
+            }
+        }
+
         /// <summary>
         /// Read task with no parameters
         /// </summary>

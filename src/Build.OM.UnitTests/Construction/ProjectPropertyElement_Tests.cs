@@ -5,6 +5,8 @@ using System;
 using System.IO;
 using System.Xml;
 using Microsoft.Build.Construction;
+using Microsoft.Build.Framework;
+using Shouldly;
 using Xunit;
 using InvalidProjectFileException = Microsoft.Build.Exceptions.InvalidProjectFileException;
 
@@ -17,6 +19,88 @@ namespace Microsoft.Build.UnitTests.OM.Construction
     /// </summary>
     public class ProjectPropertyElement_Tests
     {
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PhaseAttributeIsNotAllowedOnProjectProperties(bool disabled)
+        {
+            using TestEnvironment env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", disabled ? ChangeWaves.Wave18_15.ToString() : null);
+            ChangeWaves.ResetStateForTests();
+
+            Should.Throw<InvalidProjectFileException>(() => new ProjectRootElementFromString("""
+                <Project><PropertyGroup><P MSBuildPhase="Compute">value</P></PropertyGroup></Project>
+                """));
+            Should.Throw<InvalidProjectFileException>(() => new ProjectRootElementFromString("""
+                <Project><Choose><When Condition="true"><PropertyGroup><P MSBuildPhase="Compute">value</P></PropertyGroup></When></Choose></Project>
+                """));
+        }
+
+        [Theory]
+        [InlineData("Project")]
+        [InlineData("When")]
+        [InlineData("Otherwise")]
+        public void PhaseConstructionRequiresTargetPlacement(string parentName)
+        {
+            using ProjectRootElementFromString source = new("""
+                <Project>
+                  <PropertyGroup />
+                  <Choose>
+                    <When Condition="true"><PropertyGroup /></When>
+                    <Otherwise><PropertyGroup /></Otherwise>
+                  </Choose>
+                  <Target Name="Build" />
+                </Project>
+                """);
+            ProjectRootElement root = source.Project;
+            ProjectPropertyGroupElement invalidGroup = null;
+            foreach (ProjectElement element in root.AllChildren)
+            {
+                if (element is ProjectPropertyGroupElement group && group.Parent.ElementName == parentName)
+                {
+                    invalidGroup = group;
+                    break;
+                }
+            }
+
+            invalidGroup.ShouldNotBeNull();
+            ProjectPropertyElement property = invalidGroup.AddProperty("P", "value");
+            Should.Throw<InvalidOperationException>(() => property.MSBuildPhase = "Compute");
+            property.MSBuildPhase.ShouldBeEmpty();
+            property.MSBuildPhase = null;
+            property.MSBuildPhase = string.Empty;
+
+            ProjectPropertyElement detached = root.CreatePropertyElement("Detached");
+            detached.MSBuildPhase = "Compute";
+            Should.Throw<InvalidOperationException>(() => invalidGroup.AppendChild(detached));
+            detached.Parent.ShouldBeNull();
+
+            ProjectPropertyGroupElement targetGroup = Helpers.GetFirst(root.Targets).AddPropertyGroup();
+            targetGroup.AppendChild(detached);
+            detached.MSBuildPhase = "Precompute";
+            detached.MSBuildPhase.ShouldBe("Precompute");
+        }
+
+        [Theory]
+        [InlineData("Compute")]
+        [InlineData("")]
+        public void PhaseBearingPropertiesCannotMoveOutsideTargets(string phase)
+        {
+            using ProjectRootElementFromString source = new($$"""
+                <Project>
+                  <Target Name="Build"><PropertyGroup><P MSBuildPhase="{{phase}}">value</P></PropertyGroup></Target>
+                </Project>
+                """);
+            ProjectRootElement root = source.Project;
+            ProjectPropertyGroupElement group = Helpers.GetFirst(Helpers.GetFirst(root.Targets).PropertyGroups);
+            ProjectPropertyElement property = Helpers.GetFirst(group.Properties);
+            group.RemoveChild(property);
+            ProjectPropertyGroupElement projectGroup = root.AddPropertyGroup();
+            Should.Throw<InvalidOperationException>(() => projectGroup.AppendChild(property));
+            group.AppendChild(property);
+            property.MSBuildPhase.ShouldBe(phase);
+        }
+
         /// <summary>
         /// Read simple property
         /// </summary>

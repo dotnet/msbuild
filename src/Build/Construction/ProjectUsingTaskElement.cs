@@ -3,6 +3,7 @@
 
 using System;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Build.Framework;
 using Microsoft.Build.ObjectModelRemoting;
 using Microsoft.Build.Shared;
@@ -130,6 +131,22 @@ namespace Microsoft.Build.Construction
         }
 
         /// <summary>
+        /// Gets or sets the unevaluated default phase for the task.
+        /// Returns an empty string if it is not present.
+        /// Removes the attribute if the value to set is empty.
+        /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
+        public string DefaultPhase
+        {
+            get => GetAttributeValue(XMakeAttributes.defaultPhase);
+
+            set
+            {
+                SetOrRemoveAttribute(XMakeAttributes.defaultPhase, value, "Set usingtask DefaultPhase {0}", value);
+            }
+        }
+
+        /// <summary>
         /// Gets and sets the value of the Architecture attribute.
         /// </summary>
         public string Override
@@ -190,6 +207,12 @@ namespace Microsoft.Build.Construction
         /// Location of the Architecture attribute, if any
         /// </summary>
         public ElementLocation ArchitectureLocation => GetAttributeLocation(XMakeAttributes.architecture);
+
+        /// <summary>
+        /// Location of the DefaultPhase attribute, if any
+        /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
+        public ElementLocation DefaultPhaseLocation => GetAttributeLocation(XMakeAttributes.defaultPhase);
 
         /// <summary>
         /// Location of the TaskFactory attribute, if any

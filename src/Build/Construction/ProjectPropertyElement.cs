@@ -3,6 +3,7 @@
 
 using System;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Internal;
 using Microsoft.Build.ObjectModelRemoting;
@@ -59,6 +60,26 @@ namespace Microsoft.Build.Construction
             get => ElementName;
             set => ChangeName(value);
         }
+
+        /// <summary>
+        /// Gets or sets the unevaluated phase of a property inside a target.
+        /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
+        public string MSBuildPhase
+        {
+            get => GetAttributeValue(XMakeAttributes.msbuildPhase);
+            set
+            {
+                ErrorUtilities.VerifyThrowInvalidOperation(string.IsNullOrEmpty(value) || Parent?.Parent is null or ProjectTargetElement, "OM_CannotAcceptParent");
+                SetOrRemoveAttribute(XMakeAttributes.msbuildPhase, value, "Set property MSBuildPhase {0}", value);
+            }
+        }
+
+        /// <summary>
+        /// Location of the MSBuildPhase attribute, if present.
+        /// </summary>
+        [Experimental("MSBUILD_PRECOMPUTE", UrlFormat = "https://aka.ms/msbuild/precompute")]
+        public ElementLocation MSBuildPhaseLocation => GetAttributeLocation(XMakeAttributes.msbuildPhase);
 
         /// <summary>
         /// Gets or sets the unevaluated value.
@@ -133,6 +154,7 @@ namespace Microsoft.Build.Construction
         internal override void VerifyThrowInvalidOperationAcceptableLocation(ProjectElementContainer parent, ProjectElement previousSibling, ProjectElement nextSibling)
         {
             ErrorUtilities.VerifyThrowInvalidOperation(parent is ProjectPropertyGroupElement, "OM_CannotAcceptParent");
+            ErrorUtilities.VerifyThrowInvalidOperation(MSBuildPhaseLocation is null || parent.Parent is null or ProjectTargetElement, "OM_CannotAcceptParent");
         }
 
         /// <inheritdoc />

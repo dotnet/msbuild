@@ -482,6 +482,7 @@ namespace Microsoft.Build.Execution
                 taskElement.ContinueOnError = taskInstance.ContinueOnError;
                 taskElement.MSBuildArchitecture = taskInstance.MSBuildArchitecture;
                 taskElement.MSBuildRuntime = taskInstance.MSBuildRuntime;
+                taskElement.MSBuildPhase = taskInstance.MSBuildPhase;
 
                 foreach (KeyValuePair<string, string> taskParameterEntry in taskInstance.Parameters)
                 {

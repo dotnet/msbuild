@@ -2486,8 +2486,10 @@ namespace Microsoft.Build.Construction
                                                     "SolutionConfigurationContents",
                                                     "@(SolutionConfiguration->WithMetadataValue('Identity', '$(Configuration)|$(Platform)')->'%(Content)')",
                                                     string.Empty,
+                                                    string.Empty,
                                                     initialTarget.Location,
-                                                    initialTarget.Location);
+                                                    initialTarget.Location,
+                                                    null);
 
             initialTarget.AddProjectTargetInstanceChild(new ProjectPropertyGroupTaskInstance(
                                                             string.Empty,
