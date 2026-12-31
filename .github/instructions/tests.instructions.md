@@ -71,6 +71,8 @@ Use `ObjectModelHelpers.BuildProjectExpectSuccess`/`BuildProjectExpectFailure` (
 
 Use existing custom attributes for platform-specific tests instead of runtime `if` checks that silently skip assertions. Available attributes include `WindowsOnlyFact`, `WindowsFullFrameworkOnlyFact`, `UnixOnlyFact`, `RequiresSymbolicLinksFactAttribute`, `LongPathSupportDisabledFactAttribute`, and `SkipOnPlatform`. Use `ConditionalFact(nameof(ConditionMethod))` for custom conditions.
 
+In Unix tests that expand a wildcard which enumerates a drive root, call `Helpers.SuppressRootDirectoryEnumeration(env)` first; otherwise the test walks the real `/` and can exhaust memory on Linux CI agents. See `src/Build.OM.UnitTests/Definition/ProjectItem_Tests.cs` and `src/Tasks.UnitTests/CreateItem_Tests.cs`.
+
 ## Assembly Fixtures and Collections
 
 Test assemblies use assembly fixtures (for example, `Microsoft.Build.UnitTests.MSBuildTestAssemblyFixture` and `Microsoft.Build.UnitTests.MSBuildTestEnvironmentFixture`). Avoid duplicating global setup in individual tests.

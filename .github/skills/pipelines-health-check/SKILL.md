@@ -206,6 +206,7 @@ Tasks:
    - CONFIG/PERMISSION: signing errors, NuGet authentication, certificate issues, feed access
    - INFRA/TRANSIENT: errors indicating unavailability or outage of services or resources
 2. Check if all recent failures share the same root cause or if there are different issues
+   - If a job starts failing on several branches, or with no related change, compare the `Image Version:` line in the `Initialize job` log of the last good and first bad runs. The agent image can change under the same name, because the pipelines ask for an image name without a version (`ImageOverride` in `.vsts-dotnet-ci.yml` and `azure-pipelines/quarantine.yml`).
 3. If infra/transient: suggest retrying the pipeline (provide the pipeline URL)
 4. If build error: 
   - Check the `For build errors` section below on how to investigate build errors with binlogs

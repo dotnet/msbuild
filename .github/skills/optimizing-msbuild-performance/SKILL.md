@@ -14,6 +14,14 @@ MSBuild evaluates and builds thousands of projects in enterprise solutions. Perf
 
 See [evaluation-profiling.md](../../../documentation/evaluation-profiling.md) and [General_perf_onepager.md](../../../documentation/specs/proposed/General_perf_onepager.md) for profiling tools.
 
+To compare two commits with [MSBuild.Benchmarks](../../../src/MSBuild.Benchmarks/readme.md) from saved builds:
+
+1. Build `src/MSBuild.Benchmarks` in Release at each commit.
+2. After each build, copy the whole output folder `artifacts\bin\MSBuild.Benchmarks\Release\net11.0` somewhere else, because the next build overwrites it.
+3. Run `dotnet <copied folder>\MSBuild.Benchmarks.dll --inProcess --filter "<filter>"` from each copy with the same filter. For a `net472` copy, run `MSBuild.Benchmarks.exe` instead.
+
+Do not omit `--inProcess`: without it, BenchmarkDotNet rebuilds from the current checkout, so both runs measure the same code. TwoPass mode rejects `--inProcess`, so use it only with the source checked out at the commit you are measuring.
+
 ## Allocation Awareness on Hot Paths
 
 The evaluation and execution engines process millions of operations per build. Unnecessary allocations cause GC pressure that compounds across large solutions.
