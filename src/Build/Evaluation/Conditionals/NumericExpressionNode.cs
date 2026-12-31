@@ -1,7 +1,6 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System;
 using System.Diagnostics;
 using Microsoft.Build.Shared;
 
@@ -32,9 +31,9 @@ namespace Microsoft.Build.Evaluation
             return ConversionUtilities.TryConvertToDouble(_value, out result);
         }
 
-        internal override bool TryVersionEvaluate(ConditionEvaluator.IConditionEvaluationState state, out Version? result)
+        internal override bool TryVersionEvaluate(ConditionEvaluator.IConditionEvaluationState state, out ConditionVersion result)
         {
-            return Version.TryParse(_value, out result);
+            return ConditionVersion.TryParse(_value, out result);
         }
 
         /// <inheritdoc cref="GenericExpressionNode"/>

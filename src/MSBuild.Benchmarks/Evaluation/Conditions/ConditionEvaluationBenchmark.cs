@@ -98,6 +98,10 @@ public class ConditionEvaluationBenchmark
         => Evaluate(NumericLessThan);
 
     [Benchmark]
+    public bool VersionComparison_Evaluate()
+        => Evaluate(VersionComparison);
+
+    [Benchmark]
     public bool BooleanAnd_Evaluate()
         => Evaluate(BooleanAnd);
 
