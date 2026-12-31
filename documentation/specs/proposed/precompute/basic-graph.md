@@ -67,8 +67,7 @@ If the task is annotated to run in the precompute phase, it is executed immediat
 If the task is marked to run in the compute phase, first the task must resolve to an `AssemblyTaskFactory` registration without loading the task assembly.
 That load-free selection is implemented as described in [Precompute](../../../precompute.md#task-registration).
 Custom and inline task factories are unsupported.
-
-Assembly loading, task-type validation, and parameter validation will be done when the compute node is executed.
+The selected registration is retained so the task can be loaded and validated when its captured invocation executes.
 
 Compute-phase task invocations cannot set the `ContinueOnError` attribute or contain task `<Output />` children.
 A target that contains a compute-phase task cannot contain a target-level `<OnError />` handler.
