@@ -799,6 +799,20 @@ namespace Microsoft.Build.BackEnd
 
         private static string GetMSBuildPath(in TaskHostParameters taskHostParameters)
         {
+#if NET
+            // When running on .NET, launch the .NET TaskHost from the current MSBuild's own
+            // tools directory rather than $(NetCoreSdkRoot) (taskHostParameters.MSBuildAssemblyPath).
+            // On .NET, ResolveAppHostOrFallback omits toolsDirectory from the Handshake so both
+            // parent and child derive it from BuildEnvironmentHelper (which resolves symlinks).
+            // Launching from a different SDK directory (e.g. when an outer `dotnet test` pinned by
+            // global.json sets MSBuildSDKsPath to an older SDK) would cause a handshake salt mismatch
+            // and MSB4216.
+            if (ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15))
+            {
+                return BuildEnvironmentHelper.Instance.CurrentMSBuildToolsDirectory;
+            }
+#endif
+
             if (taskHostParameters.MSBuildAssemblyPath != null)
             {
                 ValidateNetHostSdkVersion(taskHostParameters.MSBuildAssemblyPath);
