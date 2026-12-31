@@ -1698,7 +1698,14 @@ namespace Microsoft.Build.Execution
 
                     if (!writing)
                     {
-                        Type propertyType = Type.GetType(propertyTypeName);
+                        // The parameter type may not be resolvable in this
+                        // context, e.g. when its assembly loads only beside the
+                        // task assembly or a dependency is missing. Degrade to
+                        // object, matching how unresolved task property types
+                        // are handled elsewhere, rather than crashing the node
+                        // with a NullReferenceException.
+                        // https://github.com/dotnet/msbuild/issues/13203
+                        Type propertyType = Type.GetType(propertyTypeName) ?? typeof(object);
                         taskPropertyInfo = new TaskPropertyInfo(name, propertyType, output, required);
                     }
                 }
