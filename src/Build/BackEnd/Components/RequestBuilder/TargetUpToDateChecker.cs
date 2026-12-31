@@ -142,8 +142,7 @@ namespace Microsoft.Build.BackEnd
             _uniqueTargetInputs.Clear();
             _uniqueTargetOutputs.Clear();
 
-            ProjectErrorUtilities.VerifyThrowInvalidProject((TargetOutputSpecification.Length > 0) || (TargetInputSpecification.Length == 0),
-                _targetToAnalyze.InputsLocation, "TargetInputsSpecifiedWithoutOutputs", TargetToAnalyze.Name);
+            VerifyTargetInputOutputSpecifications();
 
             DependencyAnalysisResult result = DependencyAnalysisResult.SkipUpToDate;
 
@@ -264,6 +263,73 @@ namespace Microsoft.Build.BackEnd
 
             return result;
         }
+
+        internal DependencyAnalysisResult CalculateDependencies(ItemBucket bucket, HashSet<AbsolutePath> inputs, HashSet<AbsolutePath> outputs)
+        {
+            // Clear any old dependency analysis logging details
+            _dependencyAnalysisDetail.Clear();
+            _uniqueTargetInputs.Clear();
+            _uniqueTargetOutputs.Clear();
+
+            VerifyTargetInputOutputSpecifications();
+
+            DependencyAnalysisResult result = DependencyAnalysisResult.FullBuild;
+            if (TargetOutputSpecification.Length > 0)
+            {
+                DependencyAnalysisResult? specificationResult = ParseTargetInputOutputSpecifications(
+                    bucket,
+                    out ItemVectorPartitionCollection itemVectorsInTargetInputs,
+                    out ItemVectorPartitionCollection itemVectorTransformsInTargetInputs,
+                    out Dictionary<string, string> discreteItemsInTargetInputs,
+                    out _,
+                    out _,
+                    out List<string> targetOutputItemSpecs);
+
+                if (specificationResult.HasValue)
+                {
+                    result = specificationResult.Value;
+                }
+                else
+                {
+                    List<string> targetInputItemSpecs = GetItemSpecsFromItemVectors(itemVectorsInTargetInputs);
+                    targetInputItemSpecs.AddRange(GetItemSpecsFromItemVectors(itemVectorTransformsInTargetInputs));
+                    targetInputItemSpecs.AddRange(discreteItemsInTargetInputs.Values);
+
+                    AddDependencyPaths(targetInputItemSpecs, inputs, _targetToAnalyze.InputsLocation, "input");
+                    AddDependencyPaths(targetOutputItemSpecs, outputs, _targetToAnalyze.OutputsLocation, "output");
+                }
+            }
+
+            LogReasonForBuildingTarget(result, question: false);
+            return result;
+        }
+
+        private void AddDependencyPaths(IEnumerable<string> paths, HashSet<AbsolutePath> destination, ElementLocation location, string pathKind)
+        {
+            foreach (string path in paths)
+            {
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    destination.Add(new AbsolutePath(FileUtilities.NormalizePath(_project.Directory, EscapingUtilities.UnescapeAll(path))));
+                }
+                catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    ProjectErrorUtilities.ThrowInvalidProject(location, "InvalidPrecomputePath", pathKind, path, TargetToAnalyze.Name, e.Message);
+                }
+            }
+        }
+
+        private void VerifyTargetInputOutputSpecifications() =>
+            ProjectErrorUtilities.VerifyThrowInvalidProject(
+                (TargetOutputSpecification.Length > 0) || (TargetInputSpecification.Length == 0),
+                _targetToAnalyze.InputsLocation,
+                "TargetInputsSpecifiedWithoutOutputs",
+                TargetToAnalyze.Name);
 
         /// <summary>
         /// Does appropriate logging to indicate why this target is being built fully or partially.

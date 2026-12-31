@@ -61,9 +61,7 @@ Consequently, the graph may be an incomplete representation of the overall build
 Evaluation of projects will occur unchanged from existing MSBuild.
 
 #### Target Execution
-Logic to walk targets will follow the same rules as existing MSBuild except that the check of input/output timestamps will always consider the outputs as missing and thus never cause a target to be skipped due to being up-to-date.
-`SkipNoInputs` and `SkipNoOutputs` behavior is unchanged.
-This makes the precompute mode always be a more deterministic specification of the full build since nodes cannot accidentally differ their behavior because of skips due to up-to-date checks.
+Precompute derives target dependencies without timestamp-based up-to-date comparison while preserving the existing empty-input and empty-output skip behavior described in [Precompute](../../../precompute.md#target-dependencies).
 
 Targets will follow the existing MSBuild behavior as well, except when a task is annotated with the compute phase as described below.
 Each target will be split into one or more [batches](https://learn.microsoft.com/visualstudio/msbuild/msbuild-batching).
