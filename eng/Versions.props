@@ -72,6 +72,11 @@
     <MicrosoftCodeAnalysisContractsVersion>5.0.0-1.25277.114</MicrosoftCodeAnalysisContractsVersion>
     <MicrosoftCodeAnalysisPooledObjectsVersion>5.0.0-1.25277.114</MicrosoftCodeAnalysisPooledObjectsVersion>
 
+    <!-- When updating the SDK pins (this one and global.json), pick an SDK that ships:
+         - NuGet.Frameworks no older than NuGetBuildTasksPackageVersion.
+         - A code-style Roslyn no newer than MicrosoftNetCompilersToolsetPackageVersion.
+         - A net472 NuGet System.Text.Json no newer than the one in Visual Studio on the CI image,
+           because the Windows Full leg builds with "-msbuildEngine vs". -->
     <BootstrapSdkVersion>11.0.101</BootstrapSdkVersion>
   </PropertyGroup>
 
