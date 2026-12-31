@@ -4981,6 +4981,30 @@ $@"<Project InitialTargets=`Sleep`>
 #endif
 
         /// <summary>
+        /// Multi-threaded mode only creates in-proc nodes, so disabling the in-proc node must be rejected up front
+        /// rather than failing later with MSB0001 "We failed to request a node to be created".
+        /// </summary>
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public void MultiThreadedWithInProcNodeDisabledIsRejectedBeforeBuildStarts(bool disableInProcNode, bool setNoInProcNodeEnvironmentVariable)
+        {
+            _env.SetEnvironmentVariable("MSBUILDNOINPROCNODE", setNoInProcNodeEnvironmentVariable ? "1" : null);
+
+            BuildParameters parameters = new()
+            {
+                MultiThreaded = true,
+                DisableInProcNode = disableInProcNode,
+                Loggers = [_logger],
+            };
+
+            InvalidOperationException exception = Should.Throw<InvalidOperationException>(
+                () => _buildManager.BeginBuild(parameters));
+
+            exception.Message.ShouldContain("MSBUILDNOINPROCNODE");
+        }
+
+        /// <summary>
         /// Verifies that MT mode builds with multiple projects referencing the same dependency
         /// with different target sets do not crash with "Results for configuration X were not
         /// retrieved from node Y" (GitHub issue #13188).

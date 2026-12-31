@@ -511,7 +511,8 @@ namespace Microsoft.Build.Execution
         /// <param name="parameters">The build parameters.  May be null.</param>
         /// <param name="deferredBuildMessages"> Build messages to be logged before the build begins. </param>
         /// <exception cref="InvalidOperationException">
-        /// Thrown if a build is already in progress, or if file-access reporting and multi-threaded mode are both enabled.
+        /// Thrown if a build is already in progress, if file-access reporting and multi-threaded mode are both enabled,
+        /// or if multi-threaded mode is enabled while the in-proc node is disabled.
         /// </exception>
         [RequiresUnreferencedCode("Initializes loggers and project cache plugins by reflecting over assemblies discovered at runtime, which is incompatible with trimming.")]
         public void BeginBuild(BuildParameters parameters, IEnumerable<DeferredBuildMessage> deferredBuildMessages)
@@ -549,7 +550,10 @@ namespace Microsoft.Build.Execution
         /// Prepares the BuildManager to receive build requests.
         /// </summary>
         /// <param name="parameters">The build parameters.  May be null.</param>
-        /// <exception cref="InvalidOperationException">Thrown if a build is already in progress.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// Thrown if a build is already in progress, if file-access reporting and multi-threaded mode are both enabled,
+        /// or if multi-threaded mode is enabled while the in-proc node is disabled.
+        /// </exception>
         [RequiresUnreferencedCode("Initializes loggers and project cache plugins by reflecting over assemblies discovered at runtime, which is incompatible with trimming.")]
         public void BeginBuild(BuildParameters parameters)
         {
@@ -558,6 +562,12 @@ namespace Microsoft.Build.Execution
                 !parameters.ReportFileAccesses || !parameters.MultiThreaded,
                 "ReportFileAccessesIncompatibleWithMultiThreaded");
 #endif
+
+            // Multi-threaded mode schedules projects only on in-proc nodes (task hosts may still run out of proc),
+            // so if the in-proc node is disabled the scheduler has nowhere to run any request.
+            ErrorUtilities.VerifyThrowInvalidOperation(
+                !parameters.MultiThreaded || !(parameters.DisableInProcNode || Traits.Instance.InProcNodeDisabled),
+                "MultiThreadedIncompatibleWithDisableInProcNode");
 
 #if NETFRAMEWORK
             // Collect telemetry unless explicitly opted out via environment variable.

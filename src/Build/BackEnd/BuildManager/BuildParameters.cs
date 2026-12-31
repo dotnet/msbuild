@@ -415,6 +415,7 @@ namespace Microsoft.Build.Execution
         /// <summary>
         /// When true, indicates the in-proc node should not be used.
         /// </summary>
+        /// <remarks>Cannot be enabled together with <see cref="MultiThreaded"/>.</remarks>
         public bool DisableInProcNode
         {
             get => _disableInProcNode;
@@ -583,7 +584,8 @@ namespace Microsoft.Build.Execution
         /// <remarks>
         /// Multi-threaded builds use an empty sentinel current directory and check for process-directory
         /// changes and unresolved relative-path writes when change wave 18.12 is enabled.
-        /// Cannot be enabled together with <c>ReportFileAccesses</c>.
+        /// Cannot be enabled together with <c>ReportFileAccesses</c>, or with <see cref="DisableInProcNode"/>
+        /// (or the <c>MSBUILDNOINPROCNODE</c> environment variable).
         /// </remarks>
         public bool MultiThreaded
         {

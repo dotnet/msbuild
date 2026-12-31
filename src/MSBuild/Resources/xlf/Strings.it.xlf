@@ -1782,6 +1782,14 @@ Nota: livello di dettaglio dei logger di file
       LOCALIZATION: The prefix "MSBUILD : error MSBxxxx:" should not be localized.
     </note>
       </trans-unit>
+      <trans-unit id="MultiThreadedIncompatibleWithNoInProcNode">
+        <source>MSBUILD : error MSB1087: Multi-threaded mode cannot be used when the MSBUILDNOINPROCNODE environment variable is set to 1. Multi-threaded mode builds every project on in-proc nodes, but MSBUILDNOINPROCNODE requires every project to be built on an out-of-proc node. Unset MSBUILDNOINPROCNODE, or disable multi-threaded mode with -mt:false. If MSBUILDFORCEMULTITHREADED is set, unset it first; MSBUILDENABLEMULTITHREADED can be overridden by -mt:false.</source>
+        <target state="new">MSBUILD : error MSB1087: Multi-threaded mode cannot be used when the MSBUILDNOINPROCNODE environment variable is set to 1. Multi-threaded mode builds every project on in-proc nodes, but MSBUILDNOINPROCNODE requires every project to be built on an out-of-proc node. Unset MSBUILDNOINPROCNODE, or disable multi-threaded mode with -mt:false. If MSBUILDFORCEMULTITHREADED is set, unset it first; MSBUILDENABLEMULTITHREADED can be overridden by -mt:false.</target>
+        <note>
+      {StrBegin="MSBUILD : error MSB1087: "}
+      LOCALIZATION: "-mt:false" is a command-line switch, and "MSBUILDNOINPROCNODE", "MSBUILDFORCEMULTITHREADED" and "MSBUILDENABLEMULTITHREADED" are environment variables. They should not be localized.
+    </note>
+      </trans-unit>
       <trans-unit id="MultipleSchemasError">
         <source>MSBUILD : error MSB1024: Only one schema can be specified for validation of the project.</source>
         <target state="translated">MSBUILD : error MSB1024: è possibile specificare solo uno schema per la convalida del progetto.</target>
