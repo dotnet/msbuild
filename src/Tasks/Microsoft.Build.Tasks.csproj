@@ -231,6 +231,7 @@
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp'">
     <!-- The tar tasks rely on System.Formats.Tar which is only available on .NET (not .NET Framework). -->
+    <Compile Include="ParallelGZipStream.cs" />
     <Compile Include="TarTaskBase.cs" />
     <Compile Include="TarDirectory.cs" />
     <Compile Include="TarFiles.cs" />

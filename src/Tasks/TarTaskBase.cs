@@ -60,7 +60,7 @@ namespace Microsoft.Build.Tasks
 
         /// <summary>
         /// Gets or sets the compression to apply to the tar archive. Supported values are <c>None</c> (the default),
-        /// <c>GZip</c> and <c>ZStandard</c>, matched case-insensitively.
+        /// <c>GZip</c>, which uses multiple threads, and <c>ZStandard</c>, matched case-insensitively.
         /// This parameter is optional; when empty, no compression is applied.
         /// </summary>
         /// <remarks>
@@ -692,7 +692,7 @@ namespace Microsoft.Build.Tasks
                     // TarEntryFormat so every entry is emitted in that format.
                     using Stream? compressionStream = compression switch
                     {
-                        TarDirectory.TarCompression.GZip => new GZipStream(destinationStream, ResolvedCompressionLevel),
+                        TarDirectory.TarCompression.GZip => new ParallelGZipStream(destinationStream, ResolvedCompressionLevel),
                         TarDirectory.TarCompression.ZStandard => new ZstandardStream(destinationStream, ResolvedCompressionLevel),
                         _ => null,
                     };
