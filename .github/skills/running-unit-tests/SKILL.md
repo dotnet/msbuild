@@ -15,7 +15,9 @@ There are **two ways to run tests**:
 | `dotnet test <project>` | Dev loop — run a single test project, optionally filtered |
 | `build.cmd -test` / `build.sh --test` | Final validation — builds everything and runs all test projects via the repo's Arcade harness |
 
-Use a **fast, scoped** `dotnet test` loop while iterating, and the **full `build.cmd -test`** pass before declaring the change done.
+Use a **fast, scoped** `dotnet test` loop while iterating, then run every target framework of the affected projects before declaring the change done. Add the full `build.cmd -test` pass for broad changes (engine, framework, shared).
+
+`dotnet` below means the repo SDK: `.\.dotnet\dotnet.exe` (`./.dotnet/dotnet` on Linux/macOS). A machine-wide `dotnet` usually lacks the version pinned in `global.json`; `.\eng\common\dotnet.cmd --version` (`./eng/common/dotnet.sh --version`) installs it.
 
 ## Repo-specific knobs to know about
 
@@ -25,15 +27,16 @@ These are configured in `Directory.Build.props` (repo root), `src/Directory.Buil
 - **Single-threaded by default**: `xunit.runner.json` sets `maxParallelThreads: 1` and `parallelizeTestCollections: false`. Many tests mutate process-global state (env vars, cwd, SDK resolvers), so this is intentional.
 - **Auto trait filters**: platform/TFM-inappropriate tests are filtered out via `--filter-not-trait Category=...` (e.g., `nonwindowstests`, `failing`, `nonnetcoreapptests`). Don't try to "fix" tests that appear skipped because of these.
 - **Coverage on Linux**: `--coverage --coverage-settings Coverage.config` is appended unconditionally to `XunitOptions` on Linux in `src/Directory.Build.targets`. There is no MSBuild property switch to disable it from `dotnet test` — to skip coverage, run the test exe directly without `--coverage`.
-- **Test runner**: `TestRunnerName=XUnitV3`, MTP `1.9.1`, xUnit v3 `3.2.2` (set in repo-root `Directory.Build.props`).
+- **Test runner**: `TestRunnerName=XUnitV3`, MTP `2.5.1`, xUnit v3 `3.2.2` (set in repo-root `Directory.Build.props`).
 - **DOTNET_HOST_PATH**: `RunnerUtilities.GetMSBuildEnvironmentVariables` (in `src/UnitTests.Shared/RunnerUtilities.cs`) sets `DOTNET_HOST_PATH` to the bootstrap dotnet when tests launch MSBuild as a child process, so tasks like `RoslynCodeTaskFactory` resolve the right host. Don't override `DOTNET_HOST_PATH` from a test.
 
 ## Flags — MTP vs VSTest pitfalls
 
-This repo uses MTP with the xUnit v3 MTP runner, **not** VSTest. Many familiar `dotnet test` flags silently do nothing. Key differences:
+This repo uses MTP with the xUnit v3 MTP runner, **not** VSTest. Many familiar `dotnet test` flags are rejected with "Unknown option" (exit code 5). Key differences:
 
 - **Use** `--report-trx` (not `--logger trx`), `--coverage` (not `--collect "XPlat Code Coverage"`), `--filter-method`/`--filter-class`/`--filter-trait` for xUnit v3 native filtering.
-- **Don't use** `--filter`, `--nologo`, `--blame`, `--settings *.runsettings`, `--diag`, `--collect`, or `-- RunConfiguration.MaxCpuCount=...` — these are VSTest-only and ignored.
+- **Don't use** `--filter`, `--logger`, `--blame`, `--settings *.runsettings`, `--diag`, `--collect`, or `-- RunConfiguration.MaxCpuCount=...` — these are VSTest-only.
+- **Exit code 8** means no test matched the filter. It is not a pass.
 - **Still works**: `-c`, `-f`, `--no-restore`, `--no-build`, `-v`, `-bl:`, `-p:Property=Value` — these are interpreted by `dotnet test` itself before MTP sees them.
 
 For comprehensive MTP vs VSTest flag reference, see the `run-tests` skill from the `dotnet-test` plugin.

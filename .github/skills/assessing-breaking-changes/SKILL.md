@@ -52,7 +52,7 @@ This is the most commonly missed compatibility concern:
 Any new `MSBxxxx` warning you add will **break these builds**. Options:
 1. **Gate behind ChangeWave** — preferred for genuinely important warnings
 2. **Use `MessageImportance.Low` or `Normal`** — for informational diagnostics
-3. **Add as an error from the start** — if the condition is always wrong
+3. **Add as an error from the start** — only in new, opt-in functionality; in existing behavior a new error breaks builds just as a warning does
 
 ## Deprecation Protocol
 
