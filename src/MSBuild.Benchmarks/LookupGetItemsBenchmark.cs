@@ -24,7 +24,6 @@ namespace MSBuild.Benchmarks;
 ///     does the remove, calls GetItems, then leaves (which concats into the outer scope's
 ///     SecondaryRemoveTable without dedup since PR #12320, see Lookup.MergeScopeIntoNotLastScope).
 /// </summary>
-[MemoryDiagnoser]
 public class LookupGetItemsBenchmark
 {
     [Params(2000)]

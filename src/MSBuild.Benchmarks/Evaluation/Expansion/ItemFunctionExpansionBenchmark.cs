@@ -17,7 +17,6 @@ namespace MSBuild.Benchmarks;
 ///  than first-use item-spec modifier computation.
 /// </remarks>
 [BenchmarkCategory("Expansion", "ItemExpansion", "ItemFunctions")]
-[MemoryDiagnoser]
 public class ItemFunctionExpansionBenchmark
 {
     private const string FunctionTransform = "@(Compile->Distinct())";

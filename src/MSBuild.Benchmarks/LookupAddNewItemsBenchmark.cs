@@ -20,7 +20,6 @@ namespace MSBuild.Benchmarks;
 /// <see cref="LookupOnly"/> measures just that fixed overhead so it can be subtracted.
 /// Items are created once in setup so the numbers isolate the cost of adding them.
 /// </summary>
-[MemoryDiagnoser]
 public class LookupAddNewItemsBenchmark
 {
     [Params(0, 1, 8, 32, 64, 100, 1000, 10000)]

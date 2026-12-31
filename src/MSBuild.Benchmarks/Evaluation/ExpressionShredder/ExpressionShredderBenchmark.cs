@@ -14,7 +14,6 @@ namespace MSBuild.Benchmarks;
 ///  measured workload consistently represents steady-state interning.
 /// </remarks>
 [BenchmarkCategory("ExpressionShredder", "ExpressionShredderThroughput")]
-[MemoryDiagnoser]
 public class ExpressionShredderBenchmark
 {
     private static readonly ExpressionShredderScenario s_plain = new(

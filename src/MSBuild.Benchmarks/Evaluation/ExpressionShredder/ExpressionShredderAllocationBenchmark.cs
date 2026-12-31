@@ -15,7 +15,6 @@ namespace MSBuild.Benchmarks;
 ///  invocation so each fragment is materialized without adding a benchmark-only branch to WeakIntern.
 /// </remarks>
 [BenchmarkCategory("ExpressionShredderAllocations")]
-[MemoryDiagnoser]
 [RunOncePerIteration]
 public class ExpressionShredderAllocationBenchmark
 {

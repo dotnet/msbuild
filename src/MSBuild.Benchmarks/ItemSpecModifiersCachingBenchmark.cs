@@ -17,7 +17,6 @@ namespace MSBuild.Benchmarks;
 ///  Iteration setup creates fresh items, and each benchmark batches enough items for a single
 ///  measured invocation before results are normalized per item.
 /// </remarks>
-[MemoryDiagnoser]
 [RunOncePerIteration]
 public class ItemSpecModifiersCachingBenchmark
 {

@@ -15,7 +15,6 @@ namespace MSBuild.Benchmarks;
 ///  BenchmarkDotNet's warmup primes the pools. The nested cases keep two buffers rented at once,
 ///  exercising either two different size buckets or a miss in the thread-local bucket.
 /// </remarks>
-[MemoryDiagnoser]
 [CategoriesColumn]
 [GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 public class BufferPoolBenchmark

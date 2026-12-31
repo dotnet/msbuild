@@ -22,7 +22,6 @@ namespace MSBuild.Benchmarks;
 /// <see cref="GlobalSetup"/> and re-parsed on every invocation (as the CLI does), so the reported
 /// delta reflects the evaluation passes that partial evaluation skips, not parsing.
 /// </remarks>
-[MemoryDiagnoser]
 public class PartialEvaluationBenchmark
 {
     /// <summary>

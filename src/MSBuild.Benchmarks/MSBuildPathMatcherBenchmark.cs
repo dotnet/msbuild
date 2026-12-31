@@ -9,7 +9,6 @@ using System.Text.RegularExpressions;
 
 namespace MSBuild.Benchmarks;
 
-[MemoryDiagnoser]
 public class MSBuildPathMatcherBenchmark
 {
     public enum PatternScenario

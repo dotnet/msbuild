@@ -28,7 +28,9 @@
     The BenchmarkDotNet job to run, such as short or dry.
 
 .PARAMETER LaunchCount
-    Number of independent benchmark process launches. If omitted, BenchmarkDotNet uses its default.
+    Number of independent benchmark process launches. TimingOnly and TwoPass default to three
+    timing launches; Default uses BenchmarkDotNet's default. In TwoPass mode, this does not
+    change the allocation job's single launch.
 
 .PARAMETER EnforcePowerPlan
     Allows BenchmarkDotNet to temporarily select the High Performance power plan on Windows.
@@ -43,10 +45,19 @@
 .PARAMETER DisableInlining
     Disables JIT inlining.
 
+.PARAMETER Mode
+    Default runs one job with timing and memory diagnostics. TimingOnly runs one job without memory
+    diagnostics. TwoPass runs a timing job followed by an allocation job for each benchmark case,
+    using one runner per target framework. The allocation job always uses one launch.
+
 .PARAMETER ArtifactsPath
     The root directory for BenchmarkDotNet artifacts. Defaults to artifacts/BenchmarkDotNet at
     the repository root. Relative paths are resolved from the current PowerShell location. Each
     target framework uses a subdirectory.
+
+.PARAMETER RunName
+    An optional folder name under the artifact root. The script appends the worktree's short HEAD
+    SHA to the name and puts the target-framework folders inside it. If omitted, no SHA is added.
 
 .PARAMETER BenchmarkDotNetArguments
     Additional uncommon arguments passed to BenchmarkDotNet.
@@ -66,7 +77,17 @@
         -Framework net11.0 -LaunchCount 3
 
 .EXAMPLE
+    .\Run-Benchmarks.ps1 -Set PropertyExpansion -Mode TwoPass
+
+.EXAMPLE
+    .\Run-Benchmarks.ps1 -Set PropertyExpansion -RunName baseline
+
+.EXAMPLE
     .\Run-Benchmarks.ps1 -All
+
+.NOTES
+    Pass PowerShell's built-in -Verbose switch to use BenchmarkDotNet's full console output instead
+    of the compact in-place terminal UI.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Filtered')]
 param(
@@ -121,10 +142,24 @@ param(
 
     [switch]$DisableInlining,
 
+    [ValidateSet('Default', 'TimingOnly', 'TwoPass')]
+    [string]$Mode = 'Default',
+
     [ValidateNotNullOrEmpty()]
     [string]$ArtifactsPath,
 
-    [string[]]$BenchmarkDotNetArguments = @()
+    [string[]]$BenchmarkDotNetArguments = @(),
+
+    [ValidateScript({
+        if ([string]::IsNullOrWhiteSpace($_) -or $_ -in '.', '..' -or
+            $_.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0)
+        {
+            throw 'RunName must be a single folder name, not a path.'
+        }
+
+        $true
+    })]
+    [string]$RunName
 )
 
 Set-StrictMode -Version 'Latest'
@@ -196,7 +231,6 @@ Write-Host "Using .NET SDK: $dotnetSdkPath"
 
 if (-not $ArtifactsPath)
 {
-    $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     $ArtifactsPath = Join-Path (Join-Path $repoRoot 'artifacts') 'BenchmarkDotNet'
 }
 
@@ -235,6 +269,15 @@ $scriptArguments = @{
     '--filter' = '-Filter'
     '--job' = '-Job'
     '--launchCount' = '-LaunchCount'
+    '--no-memory' = '-Mode TimingOnly'
+    '--two-pass' = '-Mode TwoPass'
+    '--verbose' = '-Verbose'
+}
+
+if ($Mode -ne 'Default')
+{
+    $scriptArguments['--memory'] = '-Mode'
+    $scriptArguments['-m'] = '-Mode'
 }
 
 foreach ($scriptArgument in $scriptArguments.GetEnumerator())
@@ -247,6 +290,17 @@ foreach ($scriptArgument in $scriptArguments.GetEnumerator())
 
 $projectPath = Join-Path $PSScriptRoot 'MSBuild.Benchmarks.csproj'
 $artifactsRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ArtifactsPath)
+
+if ($RunName)
+{
+    $commitSha = & git -C $repoRoot rev-parse --short HEAD
+    if ($LASTEXITCODE -ne 0)
+    {
+        throw "Could not resolve the commit SHA for '$repoRoot'. Use a Git checkout or omit -RunName."
+    }
+
+    $artifactsRoot = Join-Path $artifactsRoot "$RunName-$commitSha"
+}
 
 # BenchmarkDotNet launches child dotnet hosts and generated apphosts. Pin each host-selection mechanism to the
 # resolved installation so generated projects do not silently use a different machine-wide SDK or runtime.
@@ -303,6 +357,10 @@ try
         {
             $dotnetArguments += @('--launchCount', $LaunchCount)
         }
+        elseif ($Mode -eq 'TimingOnly')
+        {
+            $dotnetArguments += @('--launchCount', 3)
+        }
 
         if ($EnforcePowerPlan)
         {
@@ -322,6 +380,17 @@ try
         if ($DisableInlining)
         {
             $dotnetArguments += '--disable-inlining'
+        }
+
+        switch ($Mode)
+        {
+            'TimingOnly' { $dotnetArguments += '--no-memory' }
+            'TwoPass' { $dotnetArguments += '--two-pass' }
+        }
+
+        if ($PSBoundParameters.ContainsKey('Verbose') -and [bool]$PSBoundParameters['Verbose'])
+        {
+            $dotnetArguments += '--verbose'
         }
 
         $dotnetArguments += $BenchmarkDotNetArguments

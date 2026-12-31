@@ -12,7 +12,6 @@ namespace MSBuild.Benchmarks;
 ///  Measures how metadata expansion scales with the number of distinct and repeated references.
 /// </summary>
 [BenchmarkCategory("Expansion", "MetadataExpansionScaling", "Scaling")]
-[MemoryDiagnoser]
 public class MetadataExpansionScalingBenchmark
 {
     private const int MaximumReferenceCount = 16;

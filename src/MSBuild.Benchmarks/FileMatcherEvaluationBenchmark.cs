@@ -8,7 +8,6 @@ using Microsoft.Build.Shared.FileSystem;
 
 namespace MSBuild.Benchmarks;
 
-[MemoryDiagnoser]
 public class FileMatcherEvaluationBenchmark
 {
     private static readonly string[] s_defaultExcludes =

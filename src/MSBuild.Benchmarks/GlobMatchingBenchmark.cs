@@ -10,7 +10,6 @@ using Microsoft.Build.Shared.Globbing;
 
 namespace MSBuild.Benchmarks;
 
-[MemoryDiagnoser]
 [CategoriesColumn]
 [GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 public class GlobMatchingBenchmark

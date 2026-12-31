@@ -6,7 +6,6 @@ using Microsoft.Build.Shared;
 
 namespace MSBuild.Benchmarks;
 
-[MemoryDiagnoser]
 public class EscapingUtilitiesBenchmark
 {
     /// <summary>

@@ -6,7 +6,6 @@ using Microsoft.Build.Framework;
 
 namespace MSBuild.Benchmarks;
 
-[MemoryDiagnoser]
 public class ItemSpecModifiersBenchmark
 {
     private string _currentDirectory = null!;

@@ -33,7 +33,6 @@ namespace MSBuild.Benchmarks;
 /// Task-input logging is disabled (the unit-test host constructor leaves <c>LogTaskInputs</c>
 /// false), so the measurements reflect binding work rather than logging overhead.
 /// </summary>
-[MemoryDiagnoser]
 public class TaskParameterBindingBenchmark
 {
     private const string TaskName = "BindingBenchmarkTask";

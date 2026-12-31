@@ -19,6 +19,7 @@ artifacts/
 .packages/
 .cts/
 BenchmarkDotNet.Artifacts/
+.bdn/
 
 # Local scratch / experimentation output
 scratch/

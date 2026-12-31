@@ -17,7 +17,6 @@ namespace MSBuild.Benchmarks;
 ///  Iteration setup creates fresh items and clears the process-wide defining-project cache. Each
 ///  benchmark batches enough items for a single measured invocation before normalization per item.
 /// </remarks>
-[MemoryDiagnoser]
 [RunOncePerIteration]
 public class DefiningProjectModifiersBenchmark
 {
