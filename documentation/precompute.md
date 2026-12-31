@@ -16,6 +16,11 @@ Both are ordinary MSBuild expressions whose final value must select `Precompute`
 Precompute-phase tasks execute immediately through the ordinary task path.
 Compute-phase tasks are captured in the graph.
 
+## Task registration
+
+Graph construction selects the task registration needed for a compute-phase invocation without loading the task implementation.
+`TaskRegistry.ResolveTaskRegistration` is the authority for that load-free selection behavior.
+
 ## Task parameter capture
 
 Graph construction expands compute-phase task parameters before the task implementation is loaded and before the destination parameter type is known.

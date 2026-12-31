@@ -1979,6 +1979,192 @@ namespace Microsoft.Build.UnitTests.BackEnd
             Assert.Equal(original, copy, new TaskRegistryComparers.TaskRegistryComparer());
         }
 
+        [Fact]
+        public void LoadFreeResolutionSelectsAndCachesWithoutLoadingTaskAssembly()
+        {
+            TaskRegistryTester tester = CreateTaskRegistryTesterBuilder()
+                .AddTask("MissingTask", assemblyFile: Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".dll"))
+                .Create(useLoadFreeResolution: true);
+
+            TaskRegistry.TaskRegistrationResolution first = tester.Resolve("MissingTask");
+            TaskRegistry.TaskRegistrationResolution second = tester.Resolve("MissingTask");
+
+            first.ResolvedUnambiguously.ShouldBeTrue();
+            second.Record.ShouldBeSameAs(first.Record);
+        }
+
+        [Fact]
+        public void LoadFreeResolutionReportsAmbiguousPartialMatchesButPrefersExactName()
+        {
+            TaskRegistryTester tester = CreateTaskRegistryTesterBuilder()
+                .AddTask("First.Widget", assemblyFile: "first.dll")
+                .AddTask("Second.Widget", assemblyFile: "second.dll")
+                .Create(useLoadFreeResolution: true);
+
+            TaskRegistry.TaskRegistrationResolution exact = tester.Resolve("First.Widget");
+            TaskRegistry.TaskRegistrationResolution ambiguous = tester.Resolve("Widget");
+
+            exact.ResolvedUnambiguously.ShouldBeTrue();
+            exact.Record.RegisteredName.ShouldBe("First.Widget");
+            ambiguous.IsAmbiguous.ShouldBeTrue();
+            ambiguous.AmbiguousRegisteredNames.ShouldBe(["First.Widget", "Second.Widget"], ignoreOrder: true);
+        }
+
+        [Fact]
+        public void LoadFreeResolutionReturnsNotFoundWhenNoRegistrationMatches()
+        {
+            TaskRegistryTester tester = CreateTaskRegistryTesterBuilder()
+                .AddTask("RegisteredTask", assemblyFile: "task.dll")
+                .Create(useLoadFreeResolution: true);
+
+            tester.Resolve("MissingTask").IsNotFound.ShouldBeTrue();
+        }
+
+        [Fact]
+        public void LoadFreeResolutionSelectsFirstDuplicatePartialRegistration()
+        {
+            TaskRegistryTester tester = CreateTaskRegistryTesterBuilder()
+                .AddTask("Namespace.Widget", assemblyFile: "first.dll")
+                .AddTask("Namespace.Widget", assemblyFile: "second.dll")
+                .Create(useLoadFreeResolution: true);
+
+            TaskRegistry.TaskRegistrationResolution resolution = tester.Resolve("Widget");
+
+            resolution.ResolvedUnambiguously.ShouldBeTrue();
+            resolution.Record.TaskFactoryAssemblyLoadInfo.AssemblyFile.ShouldBe(Path.GetFullPath("first.dll"));
+        }
+
+        [Theory]
+        [InlineData("MSBuild", (int)TaskRegistry.IntrinsicTaskType.MSBuild)]
+        [InlineData("Microsoft.Build.Tasks.MSBuild", (int)TaskRegistry.IntrinsicTaskType.MSBuild)]
+        [InlineData("CallTarget", (int)TaskRegistry.IntrinsicTaskType.CallTarget)]
+        [InlineData("Microsoft.Build.Tasks.CallTarget", (int)TaskRegistry.IntrinsicTaskType.CallTarget)]
+        public void RegistrationMetadataIdentifiesIntrinsicTask(string taskName, int expectedIntrinsicType)
+        {
+            TaskRegistryTester tester = CreateTaskRegistryTesterBuilder()
+                .AddTask(taskName, assemblyName: "Microsoft.Build.Tasks.Core, Version=15.1.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a")
+                .Create(useLoadFreeResolution: true);
+
+            tester.Resolve(taskName).Record.GetIntrinsicTaskType().ShouldBe((TaskRegistry.IntrinsicTaskType)expectedIntrinsicType);
+        }
+
+        [Theory]
+        [InlineData("Microsoft.Build.Tasks.MSBuild")]
+        [InlineData("Microsoft.Build.Tasks.CallTarget")]
+        public void RegistrationMetadataDoesNotIdentifyCustomTaskAsIntrinsic(string taskName)
+        {
+            TaskRegistryTester tester = CreateTaskRegistryTesterBuilder()
+                .AddTask(taskName, assemblyFile: _testTaskLocation)
+                .Create(useLoadFreeResolution: true);
+
+            tester.Resolve(taskName).Record.GetIntrinsicTaskType().ShouldBe(TaskRegistry.IntrinsicTaskType.None);
+        }
+
+        [Fact]
+        public void RegistryResolutionOptionsAreIndependentAndLoadFreeResolutionDoesNotFallThrough()
+        {
+            TaskRegistryTester.Builder builder = CreateTaskRegistryTesterBuilder()
+                .AddTask(TestTaskName, assemblyFile: _testTaskLocation, taskFactory: typeof(RejectingTaskFactory).FullName)
+                .AddTask(TestTaskName, assemblyFile: _testTaskLocation);
+            TaskRegistryTester loadFreeTester = builder.Create(useLoadFreeResolution: true);
+            TaskRegistryTester ordinaryTester = builder.Create(useLoadFreeResolution: false);
+
+            TaskRegistry.TaskRegistrationResolution resolution = loadFreeTester.Resolve(TestTaskName);
+            TaskRegistry.RegisteredTaskRecord ordinaryRecord = ordinaryTester.Resolve(TestTaskName).Record;
+
+            resolution.ResolvedUnambiguously.ShouldBeTrue();
+            resolution.Record.TaskFactoryAttributeName.ShouldBe(typeof(RejectingTaskFactory).FullName);
+            ordinaryRecord.TaskFactoryAssemblyLoadInfo.AssemblyFile.ShouldBe(_testTaskLocation);
+            ordinaryRecord.TaskFactoryAttributeName.ShouldBe(TaskRegistry.RegisteredTaskRecord.AssemblyTaskFactory);
+            loadFreeTester.GetTaskFactoryWrapper(resolution, TestTaskName).ShouldBeNull();
+        }
+
+        private TaskRegistryTester.Builder CreateTaskRegistryTesterBuilder() =>
+            new(_targetLoggingContext, _elementLocation);
+
+        private sealed class TaskRegistryTester
+        {
+            private readonly TargetLoggingContext _targetLoggingContext;
+            private readonly ElementLocation _elementLocation;
+            private readonly TaskRegistry _registry;
+
+            private TaskRegistryTester(
+                TargetLoggingContext targetLoggingContext,
+                ElementLocation elementLocation,
+                TaskRegistry registry)
+            {
+                _targetLoggingContext = targetLoggingContext;
+                _elementLocation = elementLocation;
+                _registry = registry;
+            }
+
+            internal TaskRegistry.TaskRegistrationResolution Resolve(string taskName) =>
+                _registry.ResolveTaskRegistration(
+                    taskName,
+                    taskProjectFile: null,
+                    TaskHostParameters.Empty,
+                    exactMatchRequired: false,
+                    _targetLoggingContext,
+                    _elementLocation,
+                    isMultiThreadedBuild: false);
+
+            internal TaskFactoryWrapper GetTaskFactoryWrapper(TaskRegistry.TaskRegistrationResolution resolution, string taskName) =>
+                _registry.GetTaskFactoryWrapperForRegistration(
+                    resolution,
+                    taskName,
+                    taskProjectFile: null,
+                    TaskHostParameters.Empty,
+                    _targetLoggingContext,
+                    _elementLocation,
+                    isMultiThreadedBuild: false);
+
+            internal sealed class Builder
+            {
+                private readonly TargetLoggingContext _targetLoggingContext;
+                private readonly ElementLocation _elementLocation;
+                private readonly ProjectRootElement _project = ProjectRootElement.Create();
+                private readonly List<ProjectUsingTaskElement> _usingTasks = [];
+
+                internal Builder(TargetLoggingContext targetLoggingContext, ElementLocation elementLocation)
+                {
+                    _targetLoggingContext = targetLoggingContext;
+                    _elementLocation = elementLocation;
+                }
+
+                internal Builder AddTask(
+                    string taskName,
+                    string assemblyFile = null,
+                    string assemblyName = null,
+                    string taskFactory = null)
+                {
+                    ProjectUsingTaskElement usingTask = _project.AddUsingTask(taskName, assemblyFile, assemblyName);
+                    if (taskFactory != null)
+                    {
+                        usingTask.TaskFactory = taskFactory;
+                    }
+
+                    _usingTasks.Add(usingTask);
+                    return this;
+                }
+
+                internal TaskRegistryTester Create(bool useLoadFreeResolution)
+                {
+                    var registry = new TaskRegistry(
+                        ProjectCollection.GlobalProjectCollection.ProjectRootElementCache,
+                        useLoadFreeResolution);
+                    TaskRegistry.InitializeTaskRegistryFromUsingTaskElements(
+                        _targetLoggingContext,
+                        _usingTasks.Select(element => (element, Directory.GetCurrentDirectory())),
+                        registry,
+                        RegistryExpander,
+                        ExpanderOptions.ExpandPropertiesAndItems,
+                        FileSystems.Default);
+
+                    return new TaskRegistryTester(_targetLoggingContext, _elementLocation, registry);
+                }
+            }
+        }
+
         #endregion
 
         #region Helper Methods
@@ -2146,8 +2332,8 @@ namespace Microsoft.Build.UnitTests.BackEnd
             IFileSystem fileSystem = null)
         {
             TaskRegistry registry = toolset != null
-                ? new TaskRegistry(toolset, ProjectCollection.GlobalProjectCollection.ProjectRootElementCache)
-                : new TaskRegistry(ProjectCollection.GlobalProjectCollection.ProjectRootElementCache);
+                ? new TaskRegistry(toolset, ProjectCollection.GlobalProjectCollection.ProjectRootElementCache, useLoadFreeResolution: false)
+                : new TaskRegistry(ProjectCollection.GlobalProjectCollection.ProjectRootElementCache, useLoadFreeResolution: false);
 
             string currentDir = Directory.GetCurrentDirectory();
             TaskRegistry.InitializeTaskRegistryFromUsingTaskElements(
@@ -2313,6 +2499,21 @@ namespace Microsoft.Build.UnitTests.BackEnd
             public bool Initialize(string taskName, IDictionary<string, TaskPropertyInfo> parameterGroup, string taskBody, IBuildEngine taskFactoryLoggingHost) => true;
 
             public TaskPropertyInfo[] GetTaskParameters() => null;
+
+            public ITask CreateTask(IBuildEngine taskFactoryLoggingHost) => null;
+
+            public void CleanupTask(ITask task) { }
+        }
+
+        public class RejectingTaskFactory : ITaskFactory
+        {
+            public string FactoryName => nameof(RejectingTaskFactory);
+
+            public Type TaskType => typeof(TestTask);
+
+            public bool Initialize(string taskName, IDictionary<string, TaskPropertyInfo> parameterGroup, string taskBody, IBuildEngine taskFactoryLoggingHost) => false;
+
+            public TaskPropertyInfo[] GetTaskParameters() => [];
 
             public ITask CreateTask(IBuildEngine taskFactoryLoggingHost) => null;
 
