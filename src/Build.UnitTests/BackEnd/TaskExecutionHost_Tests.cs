@@ -1830,22 +1830,74 @@ namespace Microsoft.Build.UnitTests.BackEnd
         {
             using TestEnvironment env = TestEnvironment.Create(_output);
             env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", null);
-            using TaskExecutionHost host = new(new MockHost(new BuildParameters { MultiThreaded = true }));
             var factory = new UnsupportedAttributedTaskFactory();
+            InvokeUnsupportedFactory(factory, nameof(AttributedFactoryTask), multiThreaded: true);
+
+            factory.CreateTaskCalls.ShouldBe(0);
+            BuildErrorEventArgs error = _logger.Errors.ShouldHaveSingleItem();
+            error.Code.ShouldBe("MSB4291");
+            error.Message.ShouldBe(
+                ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                    "CustomTaskFactoryMultiThreadedNotSupported",
+                    factory.FactoryName,
+                    nameof(AttributedFactoryTask)));
+            error.Message.ShouldContain("-mt:false");
+            error.Message.ShouldContain("Directory.Build.rsp");
+        }
+
+        [Fact]
+        public void MultiThreadedBuildRejectsUnsupportedFactoryWithUnattributedTask()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", null);
+            var factory = new UnsupportedUnattributedTaskFactory();
+            InvokeUnsupportedFactory(factory, nameof(UnattributedFactoryTask), multiThreaded: true);
+
+            factory.CreateTaskCalls.ShouldBe(0);
+            BuildErrorEventArgs error = _logger.Errors.ShouldHaveSingleItem();
+            error.Code.ShouldBe("MSB4291");
+            error.Message.ShouldBe(
+                ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                    "CustomTaskFactoryMultiThreadedNotSupported",
+                    factory.FactoryName,
+                    nameof(UnattributedFactoryTask)));
+        }
+
+        [Fact]
+        public void ForceTaskFactoryOutOfProcWithoutMultiThreadedRejectsUnsupportedFactory()
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            env.SetEnvironmentVariable("MSBUILDFORCEINLINETASKFACTORIESOUTOFPROC", "1");
+            var factory = new UnsupportedUnattributedTaskFactory();
+            InvokeUnsupportedFactory(factory, nameof(UnattributedFactoryTask), multiThreaded: false);
+
+            factory.CreateTaskCalls.ShouldBe(0);
+            BuildErrorEventArgs error = _logger.Errors.ShouldHaveSingleItem();
+            error.Code.ShouldNotBe("MSB4291");
+            error.Message.ShouldBe(
+                ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
+                    "CustomTaskFactoryOutOfProcNotSupported",
+                    factory.FactoryName,
+                    nameof(UnattributedFactoryTask)));
+        }
+
+        private void InvokeUnsupportedFactory(ITaskFactory factory, string taskName, bool multiThreaded)
+        {
+            using TaskExecutionHost host = new(new MockHost(new BuildParameters { MultiThreaded = multiThreaded }));
             var loadedType = new LoadedType(
                 factory.GetType(),
                 AssemblyLoadInfo.Create(null, factory.GetType().Assembly.Location),
                 factory.GetType().Assembly,
                 typeof(ITaskFactory));
             host._UNITTESTONLY_TaskFactoryWrapper = new TaskFactoryWrapper(
-                factory, loadedType, nameof(AttributedFactoryTask), TaskHostParameters.Empty);
+                factory, loadedType, taskName, TaskHostParameters.Empty);
             var targetContext = new TargetLoggingContext(
                 _loggingService, new BuildEventContext(1, 1, BuildEventContext.InvalidProjectContextId, 1));
             host.InitializeForTask(
                 this,
                 targetContext,
                 CreateTestProject(),
-                nameof(AttributedFactoryTask),
+                taskName,
                 ElementLocation.Create("factory.proj", 1, 1),
                 null,
                 false,
@@ -1864,17 +1916,15 @@ namespace Microsoft.Build.UnitTests.BackEnd
                 _bucket,
                 TaskHostParameters.Empty,
                 scheduledNodeId: 1).ShouldBeFalse();
-
-            factory.CreateTaskCalls.ShouldBe(0);
-            _logger.Errors.ShouldHaveSingleItem().Message.ShouldBe(
-                ResourceUtilities.FormatResourceStringStripCodeAndKeyword(
-                    "CustomTaskFactoryOutOfProcNotSupported",
-                    factory.FactoryName,
-                    nameof(AttributedFactoryTask)));
         }
 
         [MSBuildMultiThreadableTask]
         private sealed class AttributedFactoryTask : Utilities.Task
+        {
+            public override bool Execute() => true;
+        }
+
+        private sealed class UnattributedFactoryTask : Utilities.Task
         {
             public override bool Execute() => true;
         }
@@ -1897,6 +1947,31 @@ namespace Microsoft.Build.UnitTests.BackEnd
             {
                 CreateTaskCalls++;
                 return new AttributedFactoryTask();
+            }
+
+            public void CleanupTask(ITask task)
+            {
+            }
+        }
+
+        private sealed class UnsupportedUnattributedTaskFactory : ITaskFactory
+        {
+            public string FactoryName => nameof(UnsupportedUnattributedTaskFactory);
+            public Type TaskType => typeof(UnattributedFactoryTask);
+            public int CreateTaskCalls { get; private set; }
+
+            public bool Initialize(
+                string taskName,
+                IDictionary<string, TaskPropertyInfo> parameterGroup,
+                string taskBody,
+                IBuildEngine taskFactoryLoggingHost) => true;
+
+            public TaskPropertyInfo[] GetTaskParameters() => [];
+
+            public ITask CreateTask(IBuildEngine taskFactoryLoggingHost)
+            {
+                CreateTaskCalls++;
+                return new UnattributedFactoryTask();
             }
 
             public void CleanupTask(ITask task)

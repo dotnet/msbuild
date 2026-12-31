@@ -4,6 +4,10 @@ This is a description of changes that will enable MSBuild to run multiple projec
 
 ## Known incompatibilities
 
+### Custom task factories
+
+Custom `ITaskFactory` implementations are not supported in multithreaded (`-mt`) mode and fail with `MSB4291` before factory initialization. See [Custom task factories](custom-task-factories.md) for supported built-in factories and opt-out or migration guidance.
+
 ### File-access reporting
 
 Because `/reportfileaccesses` requires detoured out-of-proc worker processes and attributes accesses to the single project executing on each node, it cannot be combined with multithreaded mode.
