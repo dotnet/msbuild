@@ -58,12 +58,11 @@ artifacts\bin\bootstrap\net472\MSBuild\Current\Bin\MSBuild.exe <path-to-repro.cs
 ### Changes not reflected
 
 1. Verify bootstrap was rebuilt: check `artifacts\bin\bootstrap\core\sdk\*\MSBuild.dll` timestamp
-2. Kill any lingering MSBuild server processes:
+2. Shut down lingering MSBuild server processes:
    ```powershell
    ./artifacts/bin/bootstrap/core/dotnet build-server shutdown
-   # Or use the helper function after sourcing msbuild-build-env.ps1
-   killdotnet
    ```
+   Avoid the `killdotnet` helper on shared machines: it kills every `dotnet` and `MSBuild` process by name, including other builds.
 
 ### Repro works with bootstrap but not with installed MSBuild
 

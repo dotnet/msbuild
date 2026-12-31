@@ -190,13 +190,13 @@ See `../../documentation/wiki/Microsoft.Build.Framework.md`.
 **Rules:**
 1. Default to `internal`. Only `public` with strong justification.
 2. Use interfaces for extensibility points over `abstract class`.
-3. New public API additions must be in `PublicAPI.Unshipped.txt`.
+3. API breaks reported by package validation must be fixed, or recorded in `CompatibilitySuppressions.xml` with a justification in the PR.
 4. Never remove public API members — deprecate with `[Obsolete]`.
 5. XML doc comments on all public members.
 
 **CHECK — Flag if:**
 - [ ] A member is `public` without justification
-- [ ] New public API missing from `PublicAPI.Unshipped.txt`
+- [ ] New `CompatibilitySuppressions.xml` entry without a justification
 - [ ] Public member has no XML doc comment
 - [ ] Public API member removed instead of deprecated
 - [ ] `abstract class` where `interface` would suffice

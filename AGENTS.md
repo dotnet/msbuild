@@ -1,271 +1,118 @@
 # Agent Instructions
 
-Instructions for GitHub Copilot and other AI coding agents working with the MSBuild repository.
+MSBuild is the build engine behind .NET and Visual Studio. Small behavior changes can break a huge number of builds, and the engine is performance-critical. When goals conflict, prefer: correct and compatible, then fast, then tidy.
 
-## Repository Overview
+## Rules that are expensive to miss
 
-**MSBuild** is the Microsoft Build Engine - performance-critical infrastructure for .NET and Visual Studio builds. This repository contains the code for the MSBuild build engine, including its public C# API, its internal implementation of the MSBuild programming language, and core targets and tasks used for builds.
+1. **Think very carefully before MSBuild reports a new warning or error to its users.** Many of them build with `/WarnAsError`, so a new warning on a project that builds cleanly today breaks that build, however helpful the message is. By default, do not add one to existing behavior. New opt-in features are the exception: diagnose liberally there. For this or any other visible behavior change, read the `assessing-breaking-changes` and `changewaves` skills first.
+2. **Do not change `global.json`, `NuGet.config`, or anything under `eng/common/` unless the user asked for it.** `eng/common/` is overwritten by dependency updates. Never add an external package feed.
+3. **Do not edit `artifacts/` or `.dotnet/`.** They are generated.
+4. **Do not edit `src/MSBuildTaskHost/` unless the task requires it.** It targets .NET Framework 3.5 and has its own `AGENTS.md`.
+5. **Keep the diff scoped to the task.** Use modern C# in code you write; do not restyle code you are not otherwise changing.
 
-### Key Components
-- **Microsoft.Build**: Core MSBuild engine and public API
-- **Microsoft.Build.Framework**: Framework interfaces and base types
-- **Microsoft.Build.Tasks**: Built-in MSBuild tasks
-- **Microsoft.Build.Utilities**: Utility classes for task authors
-- **MSBuild CLI**: Command-line tool for invoking builds
+## Setup: use the repo's SDK
 
-### Technology Stack
-- .NET 10.0 and .NET Framework 4.7.2
-- C# 14 features (especially collection expressions)
-- xUnit with Shouldly for testing
-- Multi-platform support (Windows, Linux, macOS)
+`global.json` pins an SDK that is usually not installed machine-wide, so plain `dotnet` often fails with "The .NET SDK could not be found". In a new clone or worktree, install it into `.dotnet/` once (about 30 seconds):
 
-## General
-
-* Performance is the top priority - minimize allocations, avoid LINQ in hot paths, use efficient algorithms.
-* Always use the latest C# features, currently C# 14, especially collection expressions (`[]` over `new Type[]`).
-* Match the style of surrounding code when making edits, but modernize aggressively for substantial changes.
-
-## Code Review Instructions
-
-Official builds treat all warnings as errors, so do not introduce new warnings.
-
-Before posting findings, apply the [review finding acceptance gate](.github/agents/expert-reviewer.agent.md#finding-acceptance-gate). Establish the PR-specific regression and affected consumers, check the rationale for existing behavior, and weigh the proposed remedy's compatibility and performance costs. Label proxy reproductions and unmeasured estimates explicitly; an observable difference alone does not establish an actionable defect.
-
-### Performance Considerations
-
-When reviewing pull requests:
-
-* **Flag any unnecessary allocations** in hot paths
-* **Flag LINQ usage** in performance-critical code paths
-* **Check for proper use of `Span<T>`** and `ReadOnlySpan<T>` for string parsing
-* **Ensure immutable collections** use the correct type (`ImmutableArray<T>` and `FrozenDictionary<TKey, TValue>` for read-heavy, `ImmutableList<T>` for incremental building)
-
-### NuGet Feed Configuration
-
-When reviewing pull requests:
-
-* **Flag any changes to NuGet.config** that add external package sources without justification
-* Package sources should use approved internal feeds when possible
-
-## Formatting
-
-* Apply code-formatting style defined in `.editorconfig`.
-* Prefer file-scoped namespace declarations and single-line using directives.
-* Insert a newline before the opening curly brace of any code block.
-* Use pattern matching and switch expressions wherever possible.
-* Use `nameof` instead of string literals when referring to member names.
-* Prefer exception `Throw*` helpers over equivalent manual checks and throws, including in test helpers: `ArgumentNullException.ThrowIfNull`, `ArgumentException.ThrowIfNullOrEmpty`, `ArgumentOutOfRangeException.ThrowIfGreaterThan`, and `ObjectDisposedException.ThrowIf`. MSBuild provides .NET Framework polyfills in `src/Framework/Polyfills/ArgumentExceptionExtensions.cs`.
-
-### Nullable Reference Types
-
-* **New files**: Always use nullable reference types (do NOT add `#nullable disable`)
-* **Existing files with `#nullable disable`**: Match the existing style; don't add nullable annotations (`?`) to types
-* **Existing files with nullable enabled**: Use proper nullable annotations
-* Always use `is null` or `is not null` instead of `== null` or `!= null`
-
-## Performance Best Practices
-
-### Range Pattern Matching
-
-```csharp
-// GOOD: Clear and efficient
-return errorNumber switch
-{
-    >= 3001 and <= 3999 => Category.Tasks,
-    >= 4001 and <= 4099 => Category.General,
-    >= 4100 and <= 4199 => Category.Evaluation,
-    _ => Category.Other
-};
+```powershell
+.\eng\common\dotnet.cmd --version   # macOS/Linux: ./eng/common/dotnet.sh --version
 ```
 
-### String Handling
+You can then run tests right away; they do not need a full build first.
 
-* Use `MSBuildNameIgnoreCaseComparer` for case-insensitive comparisons of MSBuild names; use `StringComparer.OrdinalIgnoreCase` only for non-MSBuild string comparisons
-* Use `char.ToUpperInvariant()` for single-character comparisons
-* Use `ReadOnlySpan<char>` and `Slice()` to avoid string allocations
-* Use `int.TryParse(span, out var result)` on .NET Core+ for allocation-free parsing
+| | Windows | macOS/Linux |
+|---|---|---|
+| Full build (about 3 minutes; allow 10, do not cancel) | `.\build.cmd -v quiet` | `./build.sh -v quiet` |
+| Repo SDK, for building and testing this repo | `.\.dotnet\dotnet.exe` | `./.dotnet/dotnet` |
+| Bootstrap, for running the MSBuild you just built | `.\artifacts\bin\bootstrap\core\dotnet.exe` | `./artifacts/bin/bootstrap/core/dotnet` |
 
-### Pooled Arrays
+If the install succeeds but there is no `.dotnet/`, the pinned SDK is installed machine-wide; use `dotnet`.
 
-* Use `BufferPool<T>.Shared` instead of `ArrayPool<T>.Shared`. On .NET Framework, `ArrayPool<T>.Shared` is slow to rent from, so `BufferPool<T>` adds a per-thread cache in front of it. `src/BannedSymbols.txt` bans the `ArrayPool<T>` entry points.
-* Use `BufferPool<T>.Create(...)` only when a component needs a dedicated pool that other code cannot drain or evict, as `Scheduler` does.
-* Prefer `BufferScope<T>` for short-lived buffers that can start on the stack, and `RefArrayBuilder<T>` for building a variable number of items.
-* For direct rents, use `pool.Rent(minimumLength, out array)` or `pool.RentSpan(length, out span)` in a `using` statement when that matches the buffer's lifetime and allocation behavior. Prefer `RentSpan` when the caller only needs a fixed-length span; its `out` span is limited to that range, but the returned `PooledBuffer<T>.Array` property still exposes the full rented array.
-* Arrays rented from `ArrayPool<T>`, including through `BufferPool<T>` and the `Rent` or `RentSpan` helpers, are not guaranteed to be zero-initialized. Initialize every element before reading it. On disposal, `PooledBuffer<T>` clears only reference-containing element types: `RentSpan` clears the requested range by default, while `Rent` clears the entire array. Value-type buffers such as `byte[]` and `char[]` are not cleared automatically.
-* Use the overloads with `clearLength` before the `out` parameter to clear a shorter prefix only when every slot the caller may populate with references lies within it. When the populated range isn't known up front, keep the default clear length until filling succeeds, then call `SetClearLength` before the `using` scope ends to reduce clearing. If filling can fail, ensure the clear length still covers all slots that may have been written.
-* Do not force scoped rentals onto lazy, growing, or longer-lived buffers if doing so changes allocation behavior or ownership. Prefer existing abstractions such as `BufferScope<T>` and `RefArrayBuilder<T>` when they fit the buffer's use.
-* Do not copy the returned `PooledBuffer<T>` or use the rented array or span after its `using` scope ends.
+Commands below use the Windows form. On macOS/Linux, substitute the paths from the table.
 
-### Inlining Hot Paths
+## What to run before you finish
 
-```csharp
-[MethodImpl(MethodImplOptions.AggressiveInlining)]
-private static bool IsCompilerPrefix(string value) => ...
+Do every row that matches your change. One full build covers all rows that ask for it.
+
+| You changed | Run |
+|---|---|
+| Only Markdown or comments | Nothing. Check links and commands you edited. |
+| C# code | The affected tests (below), without `-f`, so every target framework runs. |
+| `.targets`, `.props`, or anything a user's build would notice | The affected tests, then a full build, then build a small project with the bootstrap. |
+| Public API | The affected tests, then a full build, which validates API compatibility. |
+| `.resx` strings | A full build, which updates the `.xlf` files. Commit those; do not edit them by hand. |
+| Code shared across projects (`src/Shared/`, `src/Framework/`) or a broad engine change | A full build and the tests of each affected project. Consider the full suite: `.\build.cmd -test` (`./build.sh --test`). |
+
+Report what you ran and the result. If you could not run something, say so.
+
+### Tests
+
+While iterating, run one framework and only the tests you need:
+
+```powershell
+.\.dotnet\dotnet.exe test src\Framework.UnitTests\Microsoft.Build.Framework.UnitTests.csproj -f net11.0 -- --filter-method "*ExerciseBuildEventContext*"
 ```
 
-### Immutable Collections
+* Filter by method with `-- --filter-method "*Name*"` or by class with `-- --filter-class "*Copy_Tests"`. Keep the separate `--`. Filters are names with `*` wildcards, not expressions such as `FullyQualifiedName~X`.
+* VSTest options such as `--filter` and `--logger` fail with "Unknown option".
+* Exit code 8 means no test matched: fix the filter, do not treat it as a pass.
+* Without `-f`, Windows runs both `net11.0` and `net472`.
 
-**Build once, read many times** (most common in MSBuild):
-```csharp
-ImmutableArray<string> items = source.Select(x => x.Name).ToImmutableArray();
-FrozenDictionary<string, int> lookup = pairs.ToFrozenDictionary(x => x.Key, x => x.Value);
+| Source | Test project |
+|---|---|
+| `src/Build/` | `src/Build.UnitTests/Microsoft.Build.Engine.UnitTests.csproj`; for the public object model also `src/Build.OM.UnitTests/Microsoft.Build.Engine.OM.UnitTests.csproj` |
+| `src/Build/BuildCheck/` | `src/BuildCheck.UnitTests/Microsoft.Build.BuildCheck.UnitTests.csproj` |
+| `src/Framework/` | `src/Framework.UnitTests/Microsoft.Build.Framework.UnitTests.csproj` |
+| `src/MSBuild/` | `src/MSBuild.UnitTests/Microsoft.Build.CommandLine.UnitTests.csproj` |
+| `src/Tasks/` | `src/Tasks.UnitTests/Microsoft.Build.Tasks.UnitTests.csproj` |
+| `src/Utilities/` | `src/Utilities.UnitTests/Microsoft.Build.Utilities.UnitTests.csproj` |
+| `src/Shared/` | Every project above that compiles the file |
+
+Tests use xUnit and Shouldly. A bug fix needs a test that fails without the fix.
+
+### Trying your change on a real project
+
+After a full build:
+
+```powershell
+.\artifacts\bin\bootstrap\core\dotnet.exe build src\Samples\Dependency\Dependency.csproj
+.\artifacts\bin\bootstrap\core\dotnet.exe build-server shutdown
 ```
 
-**Build incrementally over time**:
-```csharp
-ImmutableList<string> items = ...;  // Use when adding items one by one
-ImmutableDictionary<string, int> lookup = ...;
-```
+Always run the second command. Otherwise leftover server processes lock the bootstrap and the next build or test fails with `MSB3021`/`MSB3027`. Do not kill `dotnet` or `MSBuild` processes by name; that stops other people's and other agents' builds.
 
-## Building
+### Reading build failures
 
-Most development can use `dotnet build`. For the most complete possible build, use `MSBuild.exe` from Visual Studio 2026. See the [Windows build prerequisites](README.md#building-msbuild-with-visual-studio-2026-on-windows).
+Do not redirect build output to a file. To get an error list, build the failing project with `.\.dotnet\dotnet.exe build <project> '-flp:v=q;LogFile=ErrorsAndWarnings.log'` (`build.cmd` cannot pass an argument containing `;`). Fix the first error first; later ones are often consequences.
 
-NEVER pipe MSBuild output to a file. If you want a list of errors, add `-flp:"v=q;LogFile=ErrorsAndWarnings.log"` to the arguments.
+## C# conventions
 
-When considering a subset of build errors, always look at the BEGINNING of the set, not the end.
+`.editorconfig` covers formatting. These are the rules it does not make obvious:
 
-## Individual projects
+* New files use nullable reference types and file-scoped namespaces. In a file with `#nullable disable`, do not add `?` annotations.
+* Use `is null` / `is not null`, collection expressions (`[]`), and `ArgumentNullException.ThrowIfNull`-style helpers. The helpers also work on .NET Framework, through polyfills in `src/Framework/Polyfills/`.
+* Compare property, item, target and other MSBuild names with `MSBuildNameIgnoreCaseComparer`; compare other case-insensitive strings with `StringComparer.OrdinalIgnoreCase`.
+* In hot paths (evaluation, expansion, globbing, scheduling, logging), avoid LINQ and needless allocations.
+* For a short-lived buffer use `BufferScope<T>`, which starts on the stack and grows into the pool. To rent an array use `BufferPool<T>`. Never use `ArrayPool<T>`: it is banned because it is slow on .NET Framework.
 
-Build individual projects with `dotnet msbuild {path/to/project.csproj} -v:q`.
+## Read before you change
 
-### Whole-repo Build Commands
+If your tool does not load these automatically, open the file yourself. Skills are at `.github/skills/<name>/SKILL.md`.
 
-| Platform | Command | Timeout |
-|----------|---------|---------|
-| Windows | `.\build.cmd -v quiet` | 300+ seconds (~2-3 minutes) |
-| macOS/Linux | `./build.sh -v quiet` | 300+ seconds (~2-3 minutes) |
-
-### Bootstrap Environment Setup
-
-After building the whole repo, to use the just-built MSBuild to build things use the bootstrap environment (described in [`skills/use-bootstrap-msbuild](.github/skills/use-bootstrap-msbuild/SKILL.md)).
-
-### Build Troubleshooting
-
-* If build fails with "Could not resolve SDK", run the bootstrap environment script
-* Verify `dotnet --version` shows the preview/internal version
-* Use repository sample projects for testing, not external projects
-* Build artifacts go to `./artifacts/` directory
-
-### Running Tests
-
-**Windows:**
-```cmd
-# Full test suite (~9 minutes) - NEVER CANCEL
-.\build.cmd -test
-
-# Individual test project (recommended):
-dotnet test src/Framework.UnitTests/Microsoft.Build.Framework.UnitTests.csproj
-```
-
-**macOS/Linux:**
-```bash
-# Full test suite (~9 minutes) - NEVER CANCEL
-./build.sh --test
-
-# Individual test project (recommended):
-dotnet test src/Framework.UnitTests/Microsoft.Build.Framework.UnitTests.csproj
-```
-
-You can run a single unit test with `-- --filter-method "*{methodname}*"`, for example `dotnet test src/Framework.UnitTests/ -- --filter-method "*ExerciseBuildEventContext*"`.
-
-### Test Verification
-
-* **Individual Test Project**: ~10-60 seconds per project
-* **Full Test Suite**: ~9 minutes
-
-## Project Layout and Architecture
-
-### Directory Structure
-
-```
-src/
-├── Build/                    # Core MSBuild engine (Microsoft.Build)
-├── Build.UnitTests/          # Unit tests for core engine
-├── MSBuild/                  # MSBuild command-line tool
-├── Framework/                # MSBuild Framework (Microsoft.Build.Framework)
-├── Framework.UnitTests/      # Unit tests for framework
-├── Tasks/                    # Built-in MSBuild tasks (Microsoft.Build.Tasks)
-├── Tasks.UnitTests/          # Unit tests for tasks
-├── Utilities/                # MSBuild utilities (Microsoft.Build.Utilities)
-├── Utilities.UnitTests/      # Unit tests for utilities
-├── Shared/                   # Shared code across assemblies
-└── Samples/                  # Sample projects and extensions
-
-artifacts/
-├── bin/                      # Built binaries
-│   └── bootstrap/
-│       └── core/
-│           └── MSBuild.dll   # Built MSBuild executable
-├── sdk-build-env.sh          # Bootstrap script (Linux/macOS)
-├── msbuild-build-env.bat     # Bootstrap script (Windows)
-└── packages/                 # Built NuGet packages
-
-documentation/
-├── wiki/                     # Developer documentation
-├── specs/                    # Technical specifications
-└── *.md                      # Various documentation files
-```
-
-### Key Configuration Files
-
-* **`global.json`**: Pins .NET SDK version - never modify without explicit request
-* **`NuGet.config`**: Package source configuration - never modify without explicit request
-* **`.editorconfig`**: Code formatting rules
-* **`Directory.Build.props`**: Shared MSBuild properties across all projects
-* **`Directory.Packages.props`**: Centralized package version management
-* **`MSBuild.slnx`**: Main solution file
-
-## Validation Checklist
-
-Before completing any change:
-
-1. ✅ Full build completes successfully (`.\build.cmd` or `./build.sh`)
-2. ✅ Bootstrap environment activates correctly (`dotnet --version` shows preview)
-3. ✅ Sample project builds: `dotnet build src/Samples/Dependency/Dependency.csproj`
-4. ✅ Relevant unit tests pass
-5. ✅ `dotnet artifacts/bin/bootstrap/core/MSBuild.dll --help` works
-
-## Do NOT Modify
-
-* `artifacts/` directory contents - Generated during build
-* `.dotnet/` directory contents - Local SDK location
-
-See **Key Configuration Files** section for files that should not be modified without explicit request.
+| When you | Read |
+|---|---|
+| Edit files under `src/` | The matching file in `.github/instructions/`; each lists its paths in `applyTo` |
+| Change visible behavior or defaults | `assessing-breaking-changes`, `changewaves` |
+| Add or edit an error, warning or resource string | `authoring-errors-and-warnings` |
+| Touch a hot path or pooled buffers | `optimizing-msbuild-performance` |
+| Change logging or event args | `maintaining-binary-log-compatibility` |
+| Need more test options | `running-unit-tests` |
+| Reproduce a bug with the bootstrap | `use-bootstrap-msbuild` |
+| Call Windows APIs or COM | `cswin32-interop`, `cswin32-com` |
+| Review a PR | `reviewing-msbuild-code`, and apply the [finding acceptance gate](.github/agents/expert-reviewer.agent.md#finding-acceptance-gate) before posting: show the PR causes the problem and who it affects |
 
 ## Documentation
 
-When making changes, check if related documentation exists in the `documentation/` folder (including `documentation/specs/`) and update it to reflect your changes. Keep documentation in sync with code changes.
+If you change documented behavior, update the matching page in `documentation/` in the same change.
 
-## Breaking Changes
-
-Because MSBuild is a critical part of the build process for a huge number of customers, we avoid breaking changes. Adding new errors or warnings, even when well-intentioned and pointing out things that are very likely to be wrong, is an unacceptable breaking change. Adding warnings is a breaking change because many production builds use `/WarnAsError`.
-
-The exception to this policy is in new, opt-in behavior. In new, opt-in functionality, liberally emit warnings and errors--they can always be removed later.
-
-When reviewing PRs, always consider whether the behavior change could be experienced as a break in existing builds and flag any new warnings or errors.
-
-## Development Workflow
-
-1. Make your changes to source code
-2. Run the full build (WAIT for completion - takes 2-3 minutes):
-   - Windows: `.\build.cmd -v quiet`
-   - macOS/Linux: `./build.sh -v quiet`
-4. Test your changes end-to-end using the bootstrap output: `dotnet build src/Samples/Dependency/Dependency.csproj`
-5. Run relevant individual tests, not the full test suite
-6. Commit your changes
-
-## Trust These Instructions
-
-These instructions are comprehensive and tested. Only search for additional information if:
-1. The instructions appear outdated or incorrect
-2. You encounter specific errors not covered here
-3. You need details about new features not yet documented
-
-For most development tasks, following these instructions should be sufficient to build, test, and validate changes successfully.
-
-## Updating these instructions
-
-When working on a task, if user input is required to complete the task or feedback is provided for guidance around a specific area of the code, evaluate that feedback/guidance and update this document to incorporate that feedback if it's missing.  This document should be a live, evolving set of instructions.
-
-When a skill or agent validator reports a size warning, consolidate existing guidance before appending more; keep task instructions focused and avoid duplicating repo-wide rules.
+Keep this file short: it is loaded for every task. Add a rule here only if it applies across the repo and agents get it wrong without it. Put area rules in `.github/instructions/` and procedures in `.github/skills/`, and prefer correcting an existing line to adding one.
