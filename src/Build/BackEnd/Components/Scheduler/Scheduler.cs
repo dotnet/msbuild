@@ -334,11 +334,6 @@ namespace Microsoft.Build.BackEnd
         /// <summary>
         /// Retrieves the request executing on a node, or null if the node is not executing one.
         /// </summary>
-        /// <remarks>
-        /// Unlike the rest of the scheduler, this is reached without holding the BuildManager's lock: file accesses
-        /// for detoured nodes are reported on the thread draining the sandbox's report pipe. The node's executing
-        /// request may therefore be cleared at any point, so look it up once instead of testing and then fetching.
-        /// </remarks>
         public BuildRequest GetExecutingRequestByNode(int nodeId)
         {
             SchedulableRequest request = _schedulingData.GetExecutingRequestByNode(nodeId);

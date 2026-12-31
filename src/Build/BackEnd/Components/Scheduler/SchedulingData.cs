@@ -62,9 +62,8 @@ namespace Microsoft.Build.BackEnd
         /// Maps a node id to the currently executing request, if any.
         /// </summary>
         /// <remarks>
-        /// This is concurrent because file access reporting reads it from the thread draining a detoured node's
-        /// report pipe, which does not hold the BuildManager's lock. Writes still only ever come from the
-        /// scheduler, hence a concurrency level of 1.
+        /// This is concurrent because file access reporting used to read it without holding the BuildManager's lock.
+        /// Writes only ever come from the scheduler, hence a concurrency level of 1.
         /// </remarks>
         private readonly ConcurrentDictionary<int, SchedulableRequest> _executingRequestByNode = new(concurrencyLevel: 1, capacity: 32);
 

@@ -7,7 +7,6 @@ using System.Collections.Concurrent;
 using System.Runtime.Versioning;
 using System.Threading;
 using Microsoft.Build.BackEnd;
-using Microsoft.Build.Execution;
 using Microsoft.Build.Experimental.FileAccess;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared.FileSystem;
@@ -22,7 +21,12 @@ namespace Microsoft.Build.FileAccesses
         // is used to mark when the file accesses should be considered complete. Only after both this special file access is seen
         // and the build result is reported can plugins be notified about project completion.
         // NOTE! This is currently Windows-specific and will need to change once this feature is opened up to more scenarios.
-        private static readonly string FileAccessCompletionPrefix = $@"{BuildParameters.StartupDirectory[0]}:\{{MSBuildFileAccessCompletion}}\";
+        // The file does not need to exist. Its path does not depend on the startup directory, which may not have a drive.
+        private const string FileAccessCompletionPrefix = @"C:\{MSBuildFileAccessCompletion}\";
+
+        // Likewise, a special file access marks when a request starts or resumes on a node. The file accesses which follow it are attributed to
+        // that request until it completes or another one is marked, even if the scheduler has moved on by the time they are read.
+        private const string FileAccessActivationPrefix = @"C:\{MSBuildFileAccessActivation}\";
 
         private IScheduler? _scheduler;
         private IConfigCache? _configCache;
@@ -33,6 +37,10 @@ namespace Microsoft.Build.FileAccesses
 
         // Keyed on global request id
         private readonly ConcurrentDictionary<int, ManualResetEventSlim> _fileAccessCompletionWaitHandles = new();
+
+        // Keyed on global request id. Not removed on completion: the scheduler can send an equivalent request with the same id
+        // while the completion of the first one is still queued in the sandbox's pipe.
+        private readonly ConcurrentDictionary<int, BuildRequest> _sentRequests = new();
 
         public static IBuildComponent CreateComponent(BuildComponentType type)
         {
@@ -53,9 +61,27 @@ namespace Microsoft.Build.FileAccesses
             _configCache = null;
             _tempDirectory = null;
             _fileAccessCompletionWaitHandles.Clear();
+            _sentRequests.Clear();
         }
 
+        /// <summary>
+        /// Registers a request which is about to be sent to a node, so that the node's activation of it can be resolved.
+        /// </summary>
+        public void RegisterRequest(BuildRequest request) => _sentRequests[request.GlobalRequestId] = request;
+
         public void ReportFileAccess(FileAccessData fileAccessData, int nodeId)
+        {
+            // Unlike the sandbox's reports, these arrive in node packets, in order with the ones which update the scheduler.
+            BuildRequest? executingRequest = GetBuildRequest(nodeId);
+            ReportFileAccess(fileAccessData, ref executingRequest);
+        }
+
+        /// <summary>
+        /// Reports a file access from a node's sandbox.
+        /// </summary>
+        /// <param name="fileAccessData">The file access to report.</param>
+        /// <param name="activeRequest">The request last activated in this sandbox's reports, if it has not completed.</param>
+        public void ReportFileAccess(FileAccessData fileAccessData, ref BuildRequest? activeRequest)
         {
             string fileAccessPath = fileAccessData.Path;
 
@@ -65,8 +91,19 @@ namespace Microsoft.Build.FileAccesses
                 // Parse out the global request id. Note, this must match what NotifyFileAccessCompletion does.
                 int globalRequestId = int.Parse(fileAccessPath.Substring(FileAccessCompletionPrefix.Length));
 
+                // A node can complete a results transfer while another request is active.
+                if (activeRequest?.GlobalRequestId == globalRequestId)
+                {
+                    activeRequest = null;
+                }
+
                 ManualResetEventSlim handle = _fileAccessCompletionWaitHandles.GetOrAdd(globalRequestId, static _ => new ManualResetEventSlim());
                 handle.Set();
+            }
+            else if (fileAccessPath.StartsWith(FileAccessActivationPrefix, StringComparison.Ordinal))
+            {
+                int globalRequestId = int.Parse(fileAccessPath.Substring(FileAccessActivationPrefix.Length));
+                _sentRequests.TryGetValue(globalRequestId, out activeRequest);
             }
             else if (_tempDirectory != null && fileAccessPath.StartsWith(_tempDirectory, FileUtilities.PathComparison))
             {
@@ -77,21 +114,22 @@ namespace Microsoft.Build.FileAccesses
             else
             {
                 // Forward the file access to handlers.
-                BuildRequest? buildRequest = GetBuildRequest(nodeId);
-                if (buildRequest != null)
+                // Note: If the node isn't executing anything it may be accessing binaries required to run, eg. the MSBuild binaries
+                if (activeRequest != null)
                 {
                     Handlers[] localHandlers = _handlers;
                     foreach (Handlers handlers in localHandlers)
                     {
-                        handlers.FileAccessHander.Invoke(buildRequest, fileAccessData);
+                        handlers.FileAccessHander.Invoke(activeRequest, fileAccessData);
                     }
                 }
             }
         }
 
-        public void ReportProcess(ProcessData processData, int nodeId)
+        public void ReportProcess(ProcessData processData, int nodeId) => ReportProcess(processData, GetBuildRequest(nodeId));
+
+        public void ReportProcess(ProcessData processData, BuildRequest? buildRequest)
         {
-            BuildRequest? buildRequest = GetBuildRequest(nodeId);
             if (buildRequest != null)
             {
                 Handlers[] localHandlers = _handlers;
@@ -147,6 +185,10 @@ namespace Microsoft.Build.FileAccesses
             _ = FileSystems.Default.FileExists(filePath);
         }
 
+        [SupportedOSPlatform("windows")]
+        public static void NotifyFileAccessActivation(int globalRequestId) =>
+            _ = FileSystems.Default.FileExists(FileAccessActivationPrefix + globalRequestId.ToString());
+
         public void WaitForFileAccessReportCompletion(int globalRequestId, CancellationToken cancellationToken)
         {
             ManualResetEventSlim handle = _fileAccessCompletionWaitHandles.GetOrAdd(globalRequestId, static _ => new ManualResetEventSlim());
@@ -163,7 +205,6 @@ namespace Microsoft.Build.FileAccesses
         {
             Assumed.True(_scheduler != null && _configCache != null, "Component has not been initialized");
 
-            // Note: If the node isn't executing anything it may be accessing binaries required to run, eg. the MSBuild binaries
             return _scheduler!.GetExecutingRequestByNode(nodeId);
         }
 

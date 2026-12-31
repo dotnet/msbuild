@@ -120,7 +120,7 @@ Note: As it is likely that plugins will be distributed through NuGet packages an
 
 ## Detours (cache add scenario)
 
-In order for MSBuild to observe the file accesses as part of the build, it uses Detours on the worker nodes. In this way the Scheduler node will emit events for all file accesses done by the worker nodes. As the Scheduler knows what build request a worker node is working on at any given moment, it is able to properly associate the file access with a build request and dispatch these augmented events to plugins via the plugins' `HandleFileAccess` and `HandleProcess` implementations.
+In order for MSBuild to observe the file accesses as part of the build, it uses Detours on the worker nodes. In this way the Scheduler node will emit events for all file accesses done by the worker nodes. As the worker nodes also report which build request they are working on, it is able to properly associate the file access with a build request and dispatch these augmented events to plugins via the plugins' `HandleFileAccess` and `HandleProcess` implementations.
 
 Note that the Scheduler node cannot use Detours on itself, so the in-proc node is disabled when repoting file accesses. Additionally task yielding is disabled since it would leave to improperly associated file accesses.
 
@@ -129,6 +129,8 @@ Note that the Scheduler node cannot use Detours on itself, so the in-proc node i
 Because the Detours implementation being used communicates over a pipe, and nodes communicate over a pipe as well, and pipes are async, there is some coordination required to ensure that file accesses are associated with the proper build request. For example, if a "project finished" signal comes through the node communication pipe, but the detours pipe still has a queue of file accesses which have not been processed yet, those file accesses might be processed after the worker node has moved onto some other project.
 
 To address this problem, when a worker node finishes a project it will emit a dummy file access with a specific format known to MSBuild. When the scheduler node receives as "project finished" event over the node communication pipe, it will wait to determine that the project is actually finished until it also receives the dummy file access. This ensures that the all file accesses associated with the project have fully flushed from the pipe before the scheduler determines the project is finished and schedules new work to the worker node (which would trigger new file accesses).
+
+A worker node can also move onto another project without finishing the current one, when that one blocks on a build request. For this reason a worker node emits another dummy file access whenever it starts or resumes a build request. The file accesses which follow it in the detours pipe are associated with that build request until it finishes or another one starts or resumes, regardless of what the scheduler already received over the node communication pipe. Processes which are still running when the build request that started them blocks or finishes can therefore still have their file accesses associated with another one.
 
 ## Plugin implementation guidance and simple example design
 

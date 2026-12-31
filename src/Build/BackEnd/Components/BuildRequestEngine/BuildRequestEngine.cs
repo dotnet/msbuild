@@ -16,6 +16,9 @@ using Microsoft.Build.Framework.Utilities;
 using Microsoft.Build.Shared.Debugging;
 using Microsoft.Build.TelemetryInfra;
 using Microsoft.NET.StringTools;
+#if FEATURE_REPORTFILEACCESSES
+using Microsoft.Build.FileAccesses;
+#endif
 #if FEATURE_WINDOWSINTEROP
 using Microsoft.Build.Shared;
 using Windows.Win32.System.SystemInformation;
@@ -976,6 +979,12 @@ namespace Microsoft.Build.BackEnd
         {
             Assumed.NotNull(_componentHost, "No host object set");
 
+#if FEATURE_REPORTFILEACCESSES
+            if (_componentHost.BuildParameters.ReportFileAccesses)
+            {
+                FileAccessManager.NotifyFileAccessActivation(entry.Request.GlobalRequestId);
+            }
+#endif
             entry.RequestConfiguration.RetrieveFromCache();
 
             // First, determine if we have a loaded project for this entry
