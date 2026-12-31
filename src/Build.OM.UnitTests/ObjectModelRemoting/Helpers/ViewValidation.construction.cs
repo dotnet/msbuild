@@ -648,6 +648,9 @@ namespace Microsoft.Build.UnitTests.OM.ObjectModelRemoting
             Assert.Equal(realXml.MSBuildArchitecture, viewXml.MSBuildArchitecture);
             ViewValidation.VerifySameLocation(realXml.MSBuildArchitectureLocation, viewXml.MSBuildArchitectureLocation, context);
 
+            Assert.Equal(realXml.MSBuildPhase, viewXml.MSBuildPhase);
+            ViewValidation.VerifySameLocation(realXml.MSBuildPhaseLocation, viewXml.MSBuildPhaseLocation, context);
+
             ViewValidation.Verify(viewXml.Outputs, realXml.Outputs, ViewValidation.Verify, context);
 
             var realParams = realXml.Parameters;
@@ -773,6 +776,9 @@ namespace Microsoft.Build.UnitTests.OM.ObjectModelRemoting
 
             Assert.Equal(realXml.TaskName, viewXml.TaskName);
             ViewValidation.VerifySameLocation(realXml.TaskNameLocation, viewXml.TaskNameLocation, context);
+
+            Assert.Equal(realXml.DefaultPhase, viewXml.DefaultPhase);
+            ViewValidation.VerifySameLocation(realXml.DefaultPhaseLocation, viewXml.DefaultPhaseLocation, context);
 
             Assert.Equal(realXml.TaskFactory, viewXml.TaskFactory);
             ViewValidation.VerifySameLocation(realXml.TaskFactoryLocation, viewXml.TaskFactoryLocation, context);

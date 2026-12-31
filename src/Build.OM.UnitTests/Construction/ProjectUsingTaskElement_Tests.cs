@@ -222,6 +222,8 @@ namespace Microsoft.Build.UnitTests.OM.Construction
             Assert.Equal("an", usingTask.AssemblyName);
             Assert.Equal("c", usingTask.Condition);
             Assert.Equal("AssemblyFactory", usingTask.TaskFactory);
+            Assert.Equal("Precompute", usingTask.DefaultPhase);
+            Assert.NotNull(usingTask.DefaultPhaseLocation);
         }
 
         /// <summary>
@@ -475,7 +477,7 @@ namespace Microsoft.Build.UnitTests.OM.Construction
         {
             string content = @"
                     <Project>
-                        <UsingTask TaskName='t2' AssemblyName='an' Condition='c' TaskFactory='AssemblyFactory' />
+                        <UsingTask TaskName='t2' AssemblyName='an' Condition='c' TaskFactory='AssemblyFactory' DefaultPhase='Precompute' />
                     </Project>
                 ";
 

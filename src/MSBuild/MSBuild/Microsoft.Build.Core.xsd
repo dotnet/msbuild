@@ -316,6 +316,11 @@
                 <xs:documentation><!-- _locID_text="UsingTaskType_TaskName" _locComment="" -->Name of task class in the assembly</xs:documentation>
             </xs:annotation>
         </xs:attribute>
+        <xs:attribute name="DefaultPhase" type="msb:phase" use="optional">
+          <xs:annotation>
+            <xs:documentation><!-- _locID_text="UsingTaskType_DefaultPhase" _locComment="" -->Defines the default phase for invocations of this task. Supported values are Precompute and Compute.</xs:documentation>
+          </xs:annotation>
+        </xs:attribute>
         <xs:attribute name="TaskFactory" type="msb:non_empty_string" use="optional">
           <xs:annotation>
             <xs:documentation><!-- _locID_text="UsingTaskType_TaskFactory" _locComment="" -->Name of the task factory class in the assembly</xs:documentation>
@@ -571,6 +576,11 @@
                 <xs:documentation><!-- _locID_text="TaskType_ContinueOnError" _locComment="" -->Optional boolean indicating whether a recoverable task error should be ignored. Default false</xs:documentation>
             </xs:annotation>
         </xs:attribute>
+        <xs:attribute name="MSBuildPhase" type="msb:phase" use="optional">
+          <xs:annotation>
+            <xs:documentation><!-- _locID_text="TaskType_MSBuildPhase" _locComment="" -->Defines the phase in which the task executes. Supported values are Precompute and Compute.</xs:documentation>
+          </xs:annotation>
+        </xs:attribute>
         <xs:attribute name="Architecture" type="msb:architecture" use="optional">
           <xs:annotation>
             <xs:documentation>
@@ -606,6 +616,17 @@
                 </xs:restriction>
             </xs:simpleType>
         </xs:union>
+    </xs:simpleType>
+    <!-- Similar trick for task phases -->
+    <xs:simpleType name="phase">
+      <xs:union memberTypes="msb:non_empty_string">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:enumeration value="Precompute" />
+            <xs:enumeration value="Compute" />
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:union>
     </xs:simpleType>
     <!-- Similar trick for Importance -->
     <xs:simpleType name="importance">

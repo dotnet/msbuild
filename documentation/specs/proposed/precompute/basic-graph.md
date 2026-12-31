@@ -13,30 +13,10 @@ This specification introduces the first version of the precompute phase that wil
 Only tasks will be assignable to the compute phase in this version and all items and properties will be processed during the precompute phase.
 Logic will be added to execute a compute node (i.e. from the build graph created by the precompute phase) but will not include any sort of scheduler of those nodes as of this time.
 
-### Task Phase Specification
+### Task phase behavior
 
-A `UsingTask` may define a default phase:
-
-```xml
-<UsingTask TaskName="MyTaskName" AssemblyFile="MyTaskNameAssembly.dll" DefaultPhase="Compute" />
-```
-
-An individual task usage may override that default:
-
-```xml
-<Target Name="Generate">
-  <MyTaskName MSBuildPhase="Precompute" />
-</Target>
-```
-
-`DefaultPhase` and `MSBuildPhase` are MSBuild expressions evaluated during the precompute phase with ordinary expansion semantics.
-An empty or missing `MSBuildPhase` on a task invocation falls back to `DefaultPhase` from the `UsingTask`.
-In precompute mode the resulting value must be nonempty and either `Precompute` or `Compute`, case-insensitively.
-Requiring an explicit result avoids silently assigning an unannotated task to the wrong phase.
-
-`MSBuildPhase` becomes a reserved task attribute rather than a task parameter.
-A ChangeWave will be used to revert this behavior in the unlikely event that it causes compatibility issues with existing tasks.
-This intentionally changes compatibility for tasks that previously exposed a parameter named `MSBuildPhase`.
+Task phase selection is implemented as described in [Precompute](../../../precompute.md#task-phases).
+This proposal builds on that behavior when defining the remaining graph-execution work.
 
 ### Precompute Phase
 Precompute is enabled by setting the experimental `BuildParameters.Precompute` property before starting a build.

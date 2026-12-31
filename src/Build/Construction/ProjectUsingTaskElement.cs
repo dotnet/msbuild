@@ -14,7 +14,7 @@ namespace Microsoft.Build.Construction
     /// <summary>
     /// ProjectUsingTaskElement represents the Import element in the MSBuild project.
     /// </summary>
-    [DebuggerDisplay("TaskName={TaskName} AssemblyName={AssemblyName} AssemblyFile={AssemblyFile} Condition={Condition} Runtime={Runtime} Architecture={Architecture}")]
+    [DebuggerDisplay("TaskName={TaskName} AssemblyName={AssemblyName} AssemblyFile={AssemblyFile} DefaultPhase={DefaultPhase} Condition={Condition} Runtime={Runtime} Architecture={Architecture}")]
     public class ProjectUsingTaskElement : ProjectElementContainer
     {
         /// <summary>
@@ -87,6 +87,19 @@ namespace Microsoft.Build.Construction
             {
                 ArgumentException.ThrowIfNullOrEmpty(value, XMakeAttributes.taskName);
                 SetOrRemoveAttribute(XMakeAttributes.taskName, value, "Set usingtask TaskName {0}", value);
+            }
+        }
+
+        /// <summary>
+        /// Gets and sets the default phase for invocations of this task.
+        /// </summary>
+        public string DefaultPhase
+        {
+            get => GetAttributeValue(XMakeAttributes.defaultPhase);
+
+            set
+            {
+                SetOrRemoveAttribute(XMakeAttributes.defaultPhase, value, "Set usingtask DefaultPhase {0}", value);
             }
         }
 
@@ -170,6 +183,11 @@ namespace Microsoft.Build.Construction
         /// Location of the task name attribute
         /// </summary>
         public ElementLocation TaskNameLocation => GetAttributeLocation(XMakeAttributes.taskName);
+
+        /// <summary>
+        /// Location of the DefaultPhase attribute, if any.
+        /// </summary>
+        public ElementLocation DefaultPhaseLocation => GetAttributeLocation(XMakeAttributes.defaultPhase);
 
         /// <summary>
         /// Location of the assembly file attribute, if any
