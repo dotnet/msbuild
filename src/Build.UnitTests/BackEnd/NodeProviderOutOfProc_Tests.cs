@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Build.BackEnd;
@@ -373,6 +374,65 @@ namespace Microsoft.Build.UnitTests.BackEnd
             }
 
             public int TestTimeoutForNewNodeCreation => TimeoutForNewNodeCreation;
+        }
+
+        [Fact]
+        public void ReadBufferIsTrimmedAfterAnOversizedPacket()
+        {
+            byte[] large = new byte[3 * 1024 * 1024];
+            new Random(42).NextBytes(large);
+            byte[] small = [1, 2, 3];
+            byte[][] payloads = [large, small, large];
+
+            using MemoryStream pipe = new();
+            ITranslator translator = BinaryTranslator.GetWriteTranslator(pipe);
+            foreach (byte[] payload in payloads)
+            {
+                translator.Writer.Write((byte)NodePacketType.LogMessage);
+                translator.Writer.Write(sizeof(byte) + sizeof(int) + payload.Length);
+                byte[] value = payload;
+                translator.Translate(ref value);
+            }
+
+            pipe.Position = 0;
+            using Process process = Process.GetCurrentProcess();
+            using ManualResetEventSlim terminated = new();
+            RecordingPacketFactory factory = new();
+            NodeProviderOutOfProcBase.NodeContext context = new(
+                1, process, pipe, factory, _ => terminated.Set(), NodePacketTypeExtensions.PacketVersion);
+
+            context.BeginAsyncPacketRead();
+            terminated.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue();
+            context.WaitForSendCompletion(30_000).ShouldBeTrue();
+
+            factory.Payloads.Count.ShouldBe(3);
+            factory.Payloads[0].ShouldBe(large);
+            factory.Payloads[1].ShouldBe(small);
+            factory.Payloads[2].ShouldBe(large);
+            factory.Buffer.Capacity.ShouldBe(128 * 1024);
+        }
+
+        private sealed class RecordingPacketFactory : INodePacketFactory
+        {
+            public List<byte[]> Payloads { get; } = [];
+
+            public MemoryStream Buffer { get; private set; }
+
+            public void DeserializeAndRoutePacket(int nodeId, NodePacketType packetType, ITranslator translator)
+            {
+                Buffer = (MemoryStream)translator.Reader.BaseStream;
+                byte[] payload = null;
+                translator.Translate(ref payload);
+                Payloads.Add(payload);
+            }
+
+            public void RoutePacket(int nodeId, INodePacket packet) { }
+
+            public INodePacket DeserializePacket(NodePacketType packetType, ITranslator translator) => throw new NotSupportedException();
+
+            public void RegisterPacketHandler(NodePacketType packetType, NodePacketFactoryMethod factory, INodePacketHandler handler) => throw new NotSupportedException();
+
+            public void UnregisterPacketHandler(NodePacketType packetType) => throw new NotSupportedException();
         }
 
         [Fact]

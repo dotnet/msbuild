@@ -1781,6 +1781,13 @@ namespace Microsoft.Build.BackEnd
                     return false;
                 }
 
+                if (_readBufferMemoryStream.Capacity > NodeEndpointOutOfProcBase.MaxRetainedReadBufferSize)
+                {
+                    // Keep the stream instance because the read translator is bound to it.
+                    _readBufferMemoryStream.SetLength(0);
+                    _readBufferMemoryStream.Capacity = NodeEndpointOutOfProcBase.InitialReadBufferSize;
+                }
+
                 return true;
             }
 
