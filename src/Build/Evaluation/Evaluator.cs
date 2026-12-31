@@ -723,7 +723,7 @@ namespace Microsoft.Build.Evaluation
                 using var assemblyLoadsTracker =
                     AssemblyLoadsTracker.StartTracking(_evaluationLoggingContext, AssemblyLoadingContext.Evaluation);
 
-                _logProjectImportedEvents = Traits.Instance.EscapeHatches.LogProjectImports;
+                _logProjectImportedEvents = Traits.Instance.EscapeHatches.LogProjectImports || _evaluationLoggingContext.LoggingService.IncludeProjectImports;
 
                 int globalPropertiesCount;
 

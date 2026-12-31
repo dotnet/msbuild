@@ -5280,5 +5280,72 @@ $@"<Project InitialTargets=`Sleep`>
             logger4.Errors.ShouldBeEmpty();
             logger4.Warnings.ShouldNotContain(w => w.Code == "BC0106" || w.Code == "BC0201");
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void BuildCheckEnablesProjectImportEventsWithoutGlobalLeakage(bool disableInProcNode)
+        {
+            _env.SetEnvironmentVariable("MSBUILDLOGIMPORTS", null);
+            bool originalLogProjectImports = Traits.Instance.EscapeHatches.LogProjectImports;
+            Traits.Instance.EscapeHatches.LogProjectImports = false;
+
+            try
+            {
+                Traits.Instance.EscapeHatches.LogProjectImports.ShouldBeFalse("precondition: global import logging must be off");
+
+                TransientTestFolder folder = _env.CreateFolder();
+                TransientTestFile sharedProps = _env.CreateFile(folder, "Shared.props", "<Project />");
+                TransientTestFile projectFile = _env.CreateFile(folder, "ImportProbe.proj", """
+                    <Project DefaultTargets="Build">
+                      <Import Project="Shared.props" />
+                      <Target Name="Build" />
+                    </Project>
+                    """);
+
+                BuildResult RunBuild(bool isBuildCheckEnabled, out MockLogger logger)
+                {
+                    logger = new MockLogger(_output);
+                    BuildParameters parameters = new()
+                    {
+                        Loggers = [logger],
+                        IsBuildCheckEnabled = isBuildCheckEnabled,
+                        DisableInProcNode = disableInProcNode,
+                        EnableNodeReuse = false,
+                    };
+                    BuildRequestData request = new(
+                        projectFile.Path,
+                        new Dictionary<string, string>(),
+                        MSBuildDefaultToolsVersion,
+                        ["Build"],
+                        null);
+
+                    return _buildManager.Build(parameters, request);
+                }
+
+                // Build 1 without BuildCheck should not emit ProjectImportedEventArgs when global import logging is off.
+                BuildResult build1 = RunBuild(isBuildCheckEnabled: false, out MockLogger logger1);
+                build1.ShouldHaveSucceeded();
+                logger1.AllBuildEvents.OfType<ProjectImportedEventArgs>()
+                    .ShouldNotContain(e => string.Equals(e.ImportedProjectFile, sharedProps.Path, StringComparison.OrdinalIgnoreCase));
+
+                // Build 2 with BuildCheck must emit ProjectImportedEventArgs without requiring -bl or MSBUILDLOGIMPORTS.
+                BuildResult build2 = RunBuild(isBuildCheckEnabled: true, out MockLogger logger2);
+                build2.ShouldHaveSucceeded();
+                logger2.AllBuildEvents.OfType<ProjectImportedEventArgs>()
+                    .ShouldContain(e => string.Equals(e.ImportedProjectFile, sharedProps.Path, StringComparison.OrdinalIgnoreCase));
+                Traits.Instance.EscapeHatches.LogProjectImports.ShouldBeFalse();
+
+                // Build 3 without BuildCheck on the reused BuildManager must not inherit import logging from Build 2.
+                BuildResult build3 = RunBuild(isBuildCheckEnabled: false, out MockLogger logger3);
+                build3.ShouldHaveSucceeded();
+                logger3.AllBuildEvents.OfType<ProjectImportedEventArgs>()
+                    .ShouldNotContain(e => string.Equals(e.ImportedProjectFile, sharedProps.Path, StringComparison.OrdinalIgnoreCase));
+            }
+            finally
+            {
+                Traits.Instance.EscapeHatches.LogProjectImports = originalLogProjectImports;
+            }
+        }
     }
 }
