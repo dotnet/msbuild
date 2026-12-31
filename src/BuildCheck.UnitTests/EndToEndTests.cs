@@ -791,6 +791,58 @@ public class EndToEndTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CustomCheckAcquisition_ReplaysBinaryLog(bool checkRequested)
+    {
+        string checkAssemblyPath = Path.Combine(AppContext.BaseDirectory, "CustomCheck.dll");
+        File.Exists(checkAssemblyPath).ShouldBeTrue();
+
+        TransientTestFolder workFolder = _env.CreateFolder(createFolder: true);
+        _env.CreateFile(workFolder, ".editorconfig", """
+            root = true
+            [*]
+            build_check.X01234.severity = warning
+            """);
+        TransientTestFile projectFile = _env.CreateFile(workFolder, "Repro.proj", $"""
+            <Project>
+              <PropertyGroup>
+                <_Registered>$([MSBuild]::RegisterBuildCheck('{checkAssemblyPath}'))</_Registered>
+              </PropertyGroup>
+              <Target Name="Probe">
+                <Message Importance="high" Text="PROBE_COMPLETED" />
+              </Target>
+            </Project>
+            """);
+        string logFile = _env.ExpectFile(".binlog").Path;
+
+        // Capture a binlog without enabling BuildCheck; RegisterBuildCheck still emits BuildCheckAcquisitionEventArgs.
+        string captureOutput = RunnerUtilities.ExecBootstrapedMSBuild(
+            $"\"{projectFile.Path}\" -t:Probe -m:1 -nr:False -bl:\"{logFile}\"",
+            out bool captureSuccess, false, _env.Output, timeoutMilliseconds: timeoutInMilliseconds);
+        captureSuccess.ShouldBeTrue(captureOutput);
+
+        string replayOutput = RunnerUtilities.ExecBootstrapedMSBuild(
+            $"\"{logFile}\" {(checkRequested ? "-check" : string.Empty)}",
+            out bool replaySuccess, false, _env.Output, timeoutMilliseconds: timeoutInMilliseconds);
+
+        replaySuccess.ShouldBeTrue(replayOutput);
+        replayOutput.ShouldContain("PROBE_COMPLETED");
+        replayOutput.ShouldNotContain("There was an exception while reading the log file");
+        replayOutput.ShouldNotContain("EndOfStreamException");
+        replayOutput.ShouldNotContain("disallowed reads");
+
+        if (checkRequested)
+        {
+            replayOutput.ShouldContain("X01234");
+        }
+        else
+        {
+            replayOutput.ShouldNotContain("X01234");
+        }
+    }
+
+    [Theory]
     [InlineData(null, new[] { "Property is derived from environment variable: 'TestFromTarget'.", "Property is derived from environment variable: 'TestFromEvaluation'." })]
     [InlineData(true, new[] { "Property is derived from environment variable: 'TestFromTarget' with value: 'FromTarget'.", "Property is derived from environment variable: 'TestFromEvaluation' with value: 'FromEvaluation'." })]
     [InlineData(false, new[] { "Property is derived from environment variable: 'TestFromTarget'.", "Property is derived from environment variable: 'TestFromEvaluation'." })]

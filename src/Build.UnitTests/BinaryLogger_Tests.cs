@@ -17,6 +17,7 @@ using FluentAssertions;
 using Microsoft.Build.BackEnd.Logging;
 using Microsoft.Build.Evaluation;
 using Microsoft.Build.Execution;
+using Microsoft.Build.Experimental.BuildCheck;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Logging;
 using Microsoft.Build.Shared;
@@ -1957,6 +1958,123 @@ namespace Microsoft.Build.UnitTests
             replayed.ProcessId.ShouldBe(1234);
             replayed.Importance.ShouldBe(MessageImportance.Low);
             replayed.Message.ShouldBe("MSBuild Server node started for this build (process ID 1234).");
+        }
+
+        [Fact]
+        public void BuildCheckAcquisitionEventArgsRoundTripsThroughBinlog()
+        {
+            var binaryLogger = new BinaryLogger { Parameters = _logFile };
+
+            var firstContext = new BuildEventContext(1, 2, 3, 4, 5, 6, 7);
+            var secondContext = new BuildEventContext(1, 2, 8, 9, 10, 11, 12);
+            var firstEvent = new BuildCheckAcquisitionEventArgs(@"C:\checks\CustomCheck.dll", @"C:\repo\App.csproj")
+            {
+                BuildEventContext = firstContext,
+            };
+            // Reuse the acquisition path to exercise deduplicated string indices across records.
+            var secondEvent = new BuildCheckAcquisitionEventArgs(@"C:\checks\CustomCheck.dll", @"C:\repo\Lib.csproj")
+            {
+                BuildEventContext = secondContext,
+            };
+            var emptyEvent = new BuildCheckAcquisitionEventArgs(string.Empty, string.Empty)
+            {
+                BuildEventContext = BuildEventContext.Invalid,
+            };
+
+            var deferredMessages = new[]
+            {
+                new BuildManager.DeferredBuildMessage(firstEvent),
+                new BuildManager.DeferredBuildMessage(secondEvent),
+                new BuildManager.DeferredBuildMessage(emptyEvent),
+            };
+
+            using (var buildManager = new BuildManager())
+            {
+                buildManager.BeginBuild(new BuildParameters { Loggers = [binaryLogger] }, deferredMessages);
+                buildManager.EndBuild();
+            }
+
+            List<BuildCheckAcquisitionEventArgs> replayed = [];
+            var replay = new BinaryLogReplayEventSource();
+            replay.AnyEventRaised += (_, e) =>
+            {
+                if (e is BuildCheckAcquisitionEventArgs acquisitionEvent)
+                {
+                    replayed.Add(acquisitionEvent);
+                }
+            };
+            replay.Replay(_logFile);
+
+            replayed.Count.ShouldBe(3);
+
+            replayed[0].AcquisitionPath.ShouldBe(firstEvent.AcquisitionPath);
+            replayed[0].ProjectPath.ShouldBe(firstEvent.ProjectPath);
+            replayed[0].BuildEventContext.ShouldBe(firstContext);
+
+            replayed[1].AcquisitionPath.ShouldBe(secondEvent.AcquisitionPath);
+            replayed[1].ProjectPath.ShouldBe(secondEvent.ProjectPath);
+            replayed[1].BuildEventContext.ShouldBe(secondContext);
+
+            replayed[2].AcquisitionPath.ShouldBe(string.Empty);
+            replayed[2].ProjectPath.ShouldBe(string.Empty);
+            replayed[2].BuildEventContext.ShouldBe(BuildEventContext.Invalid);
+        }
+
+        [Fact]
+        public void BuildCheckAcquisitionReadsShippedDeduplicatedWireFormat()
+        {
+            // Pin the v23+ wire layout (string-table indices, not inline length-prefixed strings)
+            // so future writer/reader changes cannot silently break existing binlogs.
+            const string expectedAssembly = @"C:\checks\CustomCheck.dll";
+            const string expectedProject = @"C:\repo\App.csproj";
+
+            const int stringStartIndex = 10; // BuildEventArgsReader.StringStartIndex
+
+            using (var fileStream = File.Create(_logFile))
+            using (var gzipStream = new GZipStream(fileStream, CompressionLevel.Fastest))
+            using (var writer = new BinaryWriter(gzipStream, Encoding.UTF8))
+            {
+                writer.Write(23); // FileFormatVersion that introduced BuildCheckAcquisition
+                writer.Write(BinaryLogger.MinimumReaderVersion);
+
+                WriteStringRecord(writer, expectedAssembly); // string index 10
+                WriteStringRecord(writer, expectedProject);  // string index 11
+
+                using var payload = new MemoryStream();
+                using (var payloadWriter = new BinaryWriter(payload, Encoding.UTF8, leaveOpen: true))
+                {
+                    payloadWriter.Write7BitEncodedInt(0);                    // BuildEventArgsFieldFlags.None
+                    payloadWriter.Write7BitEncodedInt(stringStartIndex);     // AcquisitionPath string index
+                    payloadWriter.Write7BitEncodedInt(stringStartIndex + 1); // ProjectPath string index
+                }
+
+                writer.Write7BitEncodedInt((int)BinaryLogRecordKind.BuildCheckAcquisition);
+                writer.Write7BitEncodedInt((int)payload.Length);
+                writer.Write(payload.ToArray());
+
+                writer.Write7BitEncodedInt((int)BinaryLogRecordKind.EndOfFile);
+            }
+
+            List<BuildCheckAcquisitionEventArgs> replayed = [];
+            var replay = new BinaryLogReplayEventSource();
+            replay.AnyEventRaised += (_, e) =>
+            {
+                if (e is BuildCheckAcquisitionEventArgs acquisitionEvent)
+                {
+                    replayed.Add(acquisitionEvent);
+                }
+            };
+            replay.Replay(_logFile);
+
+            var item = replayed.ShouldHaveSingleItem();
+            item.AcquisitionPath.ShouldBe(expectedAssembly);
+            item.ProjectPath.ShouldBe(expectedProject);
+
+            static void WriteStringRecord(BinaryWriter binaryWriter, string value)
+            {
+                binaryWriter.Write7BitEncodedInt((int)BinaryLogRecordKind.String);
+                binaryWriter.Write(value);
+            }
         }
 
         public void Dispose()
