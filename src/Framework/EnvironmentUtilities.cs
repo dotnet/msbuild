@@ -16,6 +16,8 @@ internal static partial class EnvironmentUtilities
 
     private static volatile string? s_processName;
 
+    private static volatile int s_processSessionId = -1;
+
     /// <summary>
     ///  Gets the unique identifier for the current process.
     /// </summary>
@@ -93,6 +95,27 @@ internal static partial class EnvironmentUtilities
             }
 
             return processName;
+        }
+    }
+
+    /// <summary>
+    /// Gets the current process's Windows session ID, cached for its lifetime.
+    /// </summary>
+    public static int CurrentProcessSessionId
+    {
+        get
+        {
+            int sessionId = s_processSessionId;
+            if (sessionId < 0)
+            {
+                // Process.SessionId snapshots all processes on Windows. The session ID cannot change,
+                // so concurrent initial reads may safely compute and publish the same value.
+                using Process currentProcess = Process.GetCurrentProcess();
+                sessionId = currentProcess.SessionId;
+                s_processSessionId = sessionId;
+            }
+
+            return sessionId;
         }
     }
 

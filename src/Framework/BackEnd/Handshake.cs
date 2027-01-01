@@ -2,7 +2,6 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
-using System.Diagnostics;
 using System.Reflection;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
@@ -115,17 +114,13 @@ internal class Handshake
         CommunicationsUtilities.Trace($"Change wave salt is {changeWaveSalt}");
         CommunicationsUtilities.Trace($"Tools directory root is {toolsDirectory}");
 
-        // Get session ID if needed (expensive call)
-        int sessionId = 0;
-        if (includeSessionId && NativeMethods.IsWindows)
-        {
-            // On Windows, SessionId differentiates RDP sessions.
-            // On Unix, getsid() returns the session leader PID which differs per terminal,
-            // preventing cross-terminal node reuse. Use 0 since Unix doesn't need
-            // RDP-style session isolation.
-            using var currentProcess = Process.GetCurrentProcess();
-            sessionId = currentProcess.SessionId;
-        }
+        // On Windows, SessionId differentiates RDP sessions.
+        // On Unix, getsid() returns the session leader PID which differs per terminal,
+        // preventing cross-terminal node reuse. Use 0 since Unix doesn't need
+        // RDP-style session isolation.
+        int sessionId = includeSessionId && NativeMethods.IsWindows
+            ? EnvironmentUtilities.CurrentProcessSessionId
+            : 0;
 
         _handshakeComponents = IsNetTaskHost
             ? CreateNetTaskHostComponents(options, salt, sessionId)
