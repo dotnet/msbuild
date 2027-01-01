@@ -82,6 +82,11 @@ public class BuildCheckDataContext<T> where T : CheckData
         => _resultHandler(_executionCheckWrapper, _checkContext, _configPerRule, result);
 
     /// <summary>
+    /// Effective rule configurations for the project currently being checked.
+    /// </summary>
+    internal CheckConfigurationEffective[] ConfigPerRule => _configPerRule;
+
+    /// <summary>
     /// Data to be checked.
     /// </summary>
     public T Data { get; }
