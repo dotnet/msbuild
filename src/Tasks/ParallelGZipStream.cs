@@ -169,20 +169,32 @@ internal sealed class ParallelGZipStream : Stream
         {
             _disposed = true;
 
-            using Block lastBlock = _currentBlock;
-            lastBlock.Compress(isLastBlock: true);
-
-            while (_pendingBlocks.Count > 0)
+            try
             {
-                WriteOldestPendingBlock().Dispose();
+                _currentBlock.Compress(isLastBlock: true);
+
+                while (_pendingBlocks.Count > 0)
+                {
+                    WriteOldestPendingBlock().Dispose();
+                }
+
+                WriteBlock(_currentBlock);
+
+                Span<byte> trailer = stackalloc byte[TrailerSize];
+                BinaryPrimitives.WriteUInt32LittleEndian(trailer, _checksum);
+                BinaryPrimitives.WriteUInt32LittleEndian(trailer.Slice(sizeof(uint)), unchecked((uint)_length));
+                _destination.Write(trailer);
             }
+            finally
+            {
+                _currentBlock.Dispose();
 
-            WriteBlock(lastBlock);
-
-            Span<byte> trailer = stackalloc byte[TrailerSize];
-            BinaryPrimitives.WriteUInt32LittleEndian(trailer, _checksum);
-            BinaryPrimitives.WriteUInt32LittleEndian(trailer.Slice(sizeof(uint)), unchecked((uint)_length));
-            _destination.Write(trailer);
+                // There are only blocks left if something failed. Don't keep compressing them in the background.
+                foreach (Block block in _pendingBlocks)
+                {
+                    block.Dispose();
+                }
+            }
         }
 
         base.Dispose(disposing);
@@ -204,11 +216,12 @@ internal sealed class ParallelGZipStream : Stream
 
     private Block WriteOldestPendingBlock()
     {
-        Block block = _pendingBlocks.Dequeue();
+        // Only remove the block once it's written, so that Dispose still cleans it up if that fails.
+        Block block = _pendingBlocks.Peek();
         block.Compression.GetAwaiter().GetResult();
         WriteBlock(block);
 
-        return block;
+        return _pendingBlocks.Dequeue();
     }
 
     private void WriteBlock(Block block)
@@ -300,7 +313,12 @@ internal sealed class ParallelGZipStream : Stream
         /// </summary>
         internal Task Compression { get; set; } = Task.CompletedTask;
 
-        public void Dispose() => _encoder.Dispose();
+        public void Dispose()
+        {
+            // The block can still be in use on another thread if something failed.
+            Compression.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
+            _encoder.Dispose();
+        }
 
         internal void Compress(bool isLastBlock)
         {
