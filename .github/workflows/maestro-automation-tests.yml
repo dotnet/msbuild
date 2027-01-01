@@ -1,0 +1,24 @@
+name: "Maestro Automation Tests"
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/scripts/**'
+      - '.github/maestro-branches.json'
+      - '.github/workflows/maestro-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Maestro automation unit & AST tests
+        run: pwsh -NoProfile -File .github/workflows/scripts/tests/MaestroAutomation.Tests.ps1

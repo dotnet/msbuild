@@ -1,0 +1,150 @@
+name: "Maestro PR Orchestrator (Bump & Sweep)"
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  check_run:
+    types: [completed]
+  workflow_run:
+    workflows: ["Maestro PR Failure Analyzer"]
+    types: [completed]
+  schedule:
+    # Fallback sweep (zero LLM cost when idle) catches PRs unblocked after a holding PR or lockdown closes.
+    - cron: "37 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Optional single PR number to inspect (blank = sweep all open Maestro PRs)"
+        required: false
+        type: string
+      fork_test_mode:
+        description: "Fork-only: allow running orchestrator on mock darc-* PRs in a fork"
+        required: false
+        type: boolean
+        default: false
+      source_build_id:
+        description: "Fork-only: optional public dotnet/msbuild AzDO build ID for failure/flaky scripts"
+        required: false
+        type: string
+      target_check_name:
+        description: "Fork-only: check run name to observe/rerequest (default: msbuild-pr)"
+        required: false
+        type: string
+        default: "msbuild-pr"
+
+permissions: {}
+
+jobs:
+  bump:
+    if: >-
+      (!github.event.repository.fork || (github.event_name == 'workflow_dispatch' && inputs.fork_test_mode == true)) &&
+      vars.MAESTRO_AUTOMATION_MODE != 'off' &&
+      github.event_name != 'workflow_run' &&
+      (
+        github.event_name != 'check_run' ||
+        (github.event.check_run.app.id == 9426 && github.event.check_run.name == 'msbuild-pr' && startsWith(github.event.check_run.check_suite.head_branch, 'darc-'))
+      ) &&
+      (
+        github.event_name != 'pull_request_target' ||
+        github.event.pull_request.user.login == 'dotnet-maestro[bot]'
+      )
+    runs-on: ubuntu-latest
+    concurrency:
+      group: maestro-pr-sweep
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    environment:
+      name: maestro-fixer
+      deployment: false
+    steps:
+      - name: Checkout trusted scripts & branch config from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: .maestro-trusted
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/scripts
+            .github/maestro-branches.json
+          sparse-checkout-cone-mode: false
+
+      - name: Mint Fixer GitHub App token (live pushes only; skipped cleanly if App not yet configured)
+        if: ${{ vars.MAESTRO_AUTOMATION_MODE != 'shadow' && vars.MAESTRO_FIXER_APP_CLIENT_ID != '' }}
+        id: fixer-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.MAESTRO_FIXER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MAESTRO_FIXER_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: read
+          permission-metadata: read
+
+      - name: Run deterministic servicing VersionPrefix bump
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIXER_TOKEN: ${{ steps.fixer-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          AUTOMATION_MODE: ${{ vars.MAESTRO_AUTOMATION_MODE || 'live' }}
+          FILTER_PR: ${{ inputs.pr_number || '' }}
+          FORK_TEST: ${{ github.event.repository.fork && inputs.fork_test_mode == true }}
+        run: |
+          $p = @{ BranchesConfigPath = './.maestro-trusted/.github/maestro-branches.json' }
+          if ($env:FORK_TEST -eq 'true') { $p.ForkTestMode = $true }
+          & ./.maestro-trusted/.github/workflows/scripts/Invoke-MaestroBump.ps1 @p
+
+  sweep:
+    needs: [bump]
+    if: >-
+      !cancelled() &&
+      (!github.event.repository.fork || (github.event_name == 'workflow_dispatch' && inputs.fork_test_mode == true)) &&
+      vars.MAESTRO_AUTOMATION_MODE != 'off' &&
+      (
+        github.event_name != 'pull_request_target' ||
+        github.event.pull_request.user.login == 'dotnet-maestro[bot]'
+      ) &&
+      (
+        github.event_name != 'check_run' ||
+        (github.event.check_run.app.id == 9426 && github.event.check_run.name == 'msbuild-pr' && startsWith(github.event.check_run.check_suite.head_branch, 'darc-'))
+      ) &&
+      (
+        github.event_name != 'workflow_run' ||
+        github.event.workflow_run.conclusion == 'success'
+      )
+    runs-on: ubuntu-latest
+    concurrency:
+      group: maestro-pr-sweep
+      cancel-in-progress: false
+    permissions:
+      actions: write
+      checks: write
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Checkout trusted scripts & branch config from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: .maestro-trusted
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/scripts
+            .github/maestro-branches.json
+          sparse-checkout-cone-mode: false
+
+      - name: Run flaky reruns, post-bump/post-rerun reporting & agent dispatch
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          AUTOMATION_MODE: ${{ vars.MAESTRO_AUTOMATION_MODE || 'live' }}
+          FILTER_PR: ${{ inputs.pr_number || '' }}
+          FORK_TEST: ${{ github.event.repository.fork && inputs.fork_test_mode == true }}
+          SOURCE_BUILD_ID: ${{ inputs.source_build_id || '' }}
+          TARGET_CHECK_NAME: ${{ (github.event.repository.fork && inputs.fork_test_mode == true && inputs.target_check_name) || 'msbuild-pr' }}
+        run: |
+          $p = @{ BranchesConfigPath = './.maestro-trusted/.github/maestro-branches.json'; TargetCheckName = $env:TARGET_CHECK_NAME }
+          if ($env:FORK_TEST -eq 'true') { $p.ForkTestMode = $true }
+          & ./.maestro-trusted/.github/workflows/scripts/Invoke-MaestroSweep.ps1 @p

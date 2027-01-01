@@ -1,0 +1,26 @@
+{
+  "$comment": "Companion to documentation/release.md#maintained-branches. Listed branches are active; null inherits defaultVsAllowedDeps. Servicing VersionPrefix bump requirement is derived from each branch's .vsts-dotnet-ci.yml and eng/Versions.props.",
+  "defaultVsAllowedDeps": [
+    "dotnet/arcade",
+    "dotnet/source-build-reference-packages",
+    "dotnet/dotnet"
+  ],
+  "branches": {
+    "main": [
+      "dotnet/arcade",
+      "dotnet/roslyn",
+      "nuget/nuget.client",
+      "dotnet/source-build-reference-packages",
+      "dotnet/dotnet"
+    ],
+    "vs18.14": null,
+    "vs18.13": null,
+    "vs18.12": null,
+    "vs18.11": null,
+    "vs18.9": null,
+    "vs18.0": null,
+    "vs17.14": null,
+    "vs16.11": ["dotnet/arcade"],
+    "vs15.9": ["dotnet/arcade"]
+  }
+}
