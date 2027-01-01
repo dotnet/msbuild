@@ -43,7 +43,8 @@ namespace Microsoft.Build.Graph
 
         private static readonly char[] PropertySeparator = MSBuildConstants.SemicolonChar;
 
-        public static ProjectInterpretation Instance = new ProjectInterpretation();
+        // The solution configuration is the same string in every project, so parse it once per graph instead of once per node.
+        private volatile Tuple<string, SolutionConfiguration> _lastSolutionConfiguration;
 
         private static readonly ImmutableList<GlobalPropertiesModifier> ModifierForNonMultitargetingNodes = [(GlobalPropertiesModifier)ProjectReferenceGlobalPropertiesModifier];
 
@@ -101,7 +102,7 @@ namespace Microsoft.Build.Graph
             string solutionConfigurationXml = requesterInstance.GetEngineRequiredPropertyValue(SolutionProjectGenerator.CurrentSolutionConfigurationContents);
             if (!string.IsNullOrWhiteSpace(solutionConfigurationXml))
             {
-                solutionConfiguration = new SolutionConfiguration(solutionConfigurationXml);
+                solutionConfiguration = GetSolutionConfiguration(solutionConfigurationXml);
             }
 
             foreach (ProjectItemInstance projectReferenceItem in projectReferenceItems)
@@ -327,6 +328,21 @@ namespace Microsoft.Build.Graph
                     }
                 }
             }
+        }
+
+        private SolutionConfiguration GetSolutionConfiguration(string solutionConfigurationXml)
+        {
+            Tuple<string, SolutionConfiguration> last = _lastSolutionConfiguration;
+            if (last is null || !string.Equals(last.Item1, solutionConfigurationXml, StringComparison.Ordinal))
+            {
+                last = Tuple.Create(solutionConfigurationXml, new SolutionConfiguration(solutionConfigurationXml));
+                if (last.Item2.IsIndependentOfCurrentDirectory)
+                {
+                    _lastSolutionConfiguration = last;
+                }
+            }
+
+            return last.Item2;
         }
 
         private static IEnumerable<ProjectItemInstance> ConstructInnerBuildReferences(ProjectInstance outerBuild)

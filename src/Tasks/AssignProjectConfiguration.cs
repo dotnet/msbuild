@@ -184,7 +184,7 @@ namespace Microsoft.Build.Tasks
 
                 if (!String.IsNullOrEmpty(SolutionConfigurationContents))
                 {
-                    CacheProjectElementsFromXml(SolutionConfigurationContents);
+                    CacheProjectElementsFromSolutionConfiguration(SolutionConfigurationContents);
                 }
 
                 if (AddSyntheticProjectReferencesForSolutionDependencies)

@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.Construction;
 using Microsoft.Build.Engine.UnitTests;
@@ -708,6 +709,41 @@ namespace Microsoft.Build.Graph.UnitTests
                 var expectedProjectConfiguration = actualProjectConfigurations[GetProjectNumber(node).ToString()][expectedCurrentConfiguration];
                 GetConfiguration(node).ShouldBe(expectedProjectConfiguration.ConfigurationName);
                 GetPlatform(node).ShouldBe(expectedProjectConfiguration.PlatformName);
+            }
+        }
+
+        /// <summary>
+        /// The parsed solution configuration is reused between the nodes of a graph, but only as long as they agree on it.
+        /// </summary>
+        [Fact]
+        public void ReferencesUseTheSolutionConfigurationOfTheReferencingProject()
+        {
+            string referencedProject = GraphTestingUtilities.CreateProjectFile(_env, 3).Path;
+            string[] expectedConfigurations = ["Debug|x86", "Release|x64", "Debug|x86"];
+
+            var entryPoints = expectedConfigurations.Select((configuration, i) => new ProjectGraphEntryPoint(
+                GraphTestingUtilities.CreateProjectFile(_env, 10 + i, projectReferences: [3]).Path,
+                new Dictionary<string, string>
+                {
+                    ["CurrentSolutionConfigurationContents"] = $"""
+                        <SolutionConfiguration>
+                          <ProjectConfiguration Project="{Guid.NewGuid():B}" AbsolutePath="{referencedProject}" BuildProjectInSolution="True">{configuration}</ProjectConfiguration>
+                        </SolutionConfiguration>
+                        """,
+                })).ToList();
+
+            // Load the projects one after another, so that each of them finds the configuration parsed for the previous one.
+            var graph = new ProjectGraph(
+                entryPoints,
+                _env.CreateProjectCollection().Collection,
+                projectInstanceFactory: null,
+                degreeOfParallelism: 1,
+                CancellationToken.None);
+
+            foreach (ProjectGraphNode node in graph.EntryPointNodes)
+            {
+                ProjectGraphNode reference = node.ProjectReferences.ShouldHaveSingleItem();
+                $"{GetConfiguration(reference)}|{GetPlatform(reference)}".ShouldBe(expectedConfigurations[GetProjectNumber(node) - 10]);
             }
         }
 
