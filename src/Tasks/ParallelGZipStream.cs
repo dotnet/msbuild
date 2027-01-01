@@ -40,7 +40,7 @@ internal sealed class ParallelGZipStream : Stream
 
     /// <summary>
     /// The maximum number of blocks that wait to be compressed or written. It's higher than the number of threads, so that all of
-    /// them stay busy while the oldest block is still being compressed. The upper limit bounds the memory use to about 70 MB.
+    /// them stay busy while the oldest block is still being compressed. The upper limit bounds the memory use to about 80 MB.
     /// </summary>
     private static readonly int s_maxPendingBlocks = Math.Min(Environment.ProcessorCount * 2, 32);
 
@@ -56,7 +56,7 @@ internal sealed class ParallelGZipStream : Stream
     /// <summary>
     /// The block that is being filled.
     /// </summary>
-    private Block _currentBlock = new();
+    private Block _currentBlock;
 
     /// <summary>
     /// The CRC-32 checksum of the blocks that were written to <see cref="_destination"/>.
@@ -87,6 +87,8 @@ internal sealed class ParallelGZipStream : Stream
             CompressionLevel.SmallestSize => 9,
             _ => 6,
         };
+
+        _currentBlock = new Block(_quality);
     }
 
     /// <inheritdoc />
@@ -167,12 +169,12 @@ internal sealed class ParallelGZipStream : Stream
         {
             _disposed = true;
 
-            Block lastBlock = _currentBlock;
-            lastBlock.Compress(_quality, isLastBlock: true);
+            using Block lastBlock = _currentBlock;
+            lastBlock.Compress(isLastBlock: true);
 
             while (_pendingBlocks.Count > 0)
             {
-                WriteOldestPendingBlock();
+                WriteOldestPendingBlock().Dispose();
             }
 
             WriteBlock(lastBlock);
@@ -188,13 +190,16 @@ internal sealed class ParallelGZipStream : Stream
 
     private void CompressCurrentBlockInBackground()
     {
+        // Reuse the buffers and the encoder of the oldest block when the limit is reached. This has to come first: if writing that
+        // block fails, Dispose still compresses the current one, which must not be in use on another thread at the same time.
+        Block nextBlock = _pendingBlocks.Count + 1 < s_maxPendingBlocks ? new Block(_quality) : WriteOldestPendingBlock();
+        nextBlock.InputLength = 0;
+
         Block block = _currentBlock;
-        block.Compression = Task.Run(() => block.Compress(_quality, isLastBlock: false));
+        block.Compression = Task.Run(() => block.Compress(isLastBlock: false));
         _pendingBlocks.Enqueue(block);
 
-        // Reuse the buffers of the oldest block when the limit is reached.
-        _currentBlock = _pendingBlocks.Count < s_maxPendingBlocks ? new Block() : WriteOldestPendingBlock();
-        _currentBlock.InputLength = 0;
+        _currentBlock = nextBlock;
     }
 
     private Block WriteOldestPendingBlock()
@@ -265,12 +270,14 @@ internal sealed class ParallelGZipStream : Stream
     /// <summary>
     /// A block of the data and its compressed form.
     /// </summary>
-    private sealed class Block
+    private sealed class Block(int quality) : IDisposable
     {
         /// <summary>
         /// The maximum size of a compressed block, including the empty deflate block that <see cref="GZipEncoder.Flush"/> adds.
         /// </summary>
         private static readonly int s_maxOutputLength = (int)GZipEncoder.GetMaxCompressedLength(BlockSize) + 16;
+
+        private readonly GZipEncoder _encoder = new(quality);
 
         internal byte[] Input { get; } = GC.AllocateUninitializedArray<byte>(BlockSize);
 
@@ -293,9 +300,12 @@ internal sealed class ParallelGZipStream : Stream
         /// </summary>
         internal Task Compression { get; set; } = Task.CompletedTask;
 
-        internal void Compress(int quality, bool isLastBlock)
+        public void Dispose() => _encoder.Dispose();
+
+        internal void Compress(bool isLastBlock)
         {
-            using GZipEncoder encoder = new(quality);
+            // Creating an encoder for every block can be slow on Windows: https://github.com/dotnet/runtime/issues/134700
+            _encoder.Reset();
 
             Span<byte> output = Output;
             int length = 0;
@@ -303,13 +313,13 @@ internal sealed class ParallelGZipStream : Stream
             if (!isLastBlock)
             {
                 // Flushing ends the block on a byte boundary without marking it as the last one, so that another block can follow.
-                length += Validate(encoder.Compress(Input.AsSpan(0, InputLength), output, out _, out int compressedLength, isFinalBlock: false), compressedLength);
-                length += Validate(encoder.Flush(output.Slice(length), out int flushedLength), flushedLength);
+                length += Validate(_encoder.Compress(Input.AsSpan(0, InputLength), output, out _, out int compressedLength, isFinalBlock: false), compressedLength);
+                length += Validate(_encoder.Flush(output.Slice(length), out int flushedLength), flushedLength);
             }
 
             // Also finish the gzip member of a block that isn't the last one, because its trailer contains the checksum.
             ReadOnlySpan<byte> remainingInput = isLastBlock ? Input.AsSpan(0, InputLength) : [];
-            int endLength = length + Validate(encoder.Compress(remainingInput, output.Slice(length), out _, out int finalLength, isFinalBlock: true), finalLength);
+            int endLength = length + Validate(_encoder.Compress(remainingInput, output.Slice(length), out _, out int finalLength, isFinalBlock: true), finalLength);
 
             OutputLength = isLastBlock ? endLength - TrailerSize : length;
             Checksum = BinaryPrimitives.ReadUInt32LittleEndian(output.Slice(endLength - TrailerSize));

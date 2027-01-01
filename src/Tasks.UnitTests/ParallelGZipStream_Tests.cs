@@ -50,6 +50,22 @@ public class ParallelGZipStream_Tests
         Compress(data, writeSize: 1_000).AsSpan().SequenceEqual(compressed).ShouldBeTrue();
     }
 
+    /// <summary>
+    /// When writing fails, an encoder must not be in use on two threads at the same time, because that crashes the process.
+    /// </summary>
+    [Fact]
+    public void CanBeDisposedAfterWritingFailed()
+    {
+        byte[] data = CreateCompressibleData(40 * ParallelGZipStream.BlockSize);
+        using FailingStream destination = new();
+
+        Should.Throw<IOException>(() =>
+        {
+            using ParallelGZipStream stream = new(destination, CompressionLevel.Optimal);
+            stream.Write(data);
+        });
+    }
+
     private static byte[] Compress(byte[] data, int writeSize)
     {
         using MemoryStream destination = new();
@@ -76,6 +92,13 @@ public class ParallelGZipStream_Tests
         }
 
         return data;
+    }
+
+    private sealed class FailingStream : MemoryStream
+    {
+        public override void Write(byte[] buffer, int offset, int count) => throw new IOException();
+
+        public override void Write(ReadOnlySpan<byte> buffer) => throw new IOException();
     }
 }
 
