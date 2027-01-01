@@ -6,9 +6,11 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Threading.Tasks;
 using System.Xml;
 using Microsoft.Build.BackEnd;
 using Microsoft.Build.Construction;
+using Microsoft.Build.Evaluation;
 using Microsoft.Build.Exceptions;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
@@ -328,6 +330,224 @@ public sealed class ElementLocation_Tests(ITestOutputHelper output)
 
         document.IsReadOnly.ShouldBeTrue();
         Should.Throw<InvalidOperationException>(() => document.Save(writer));
+    }
+
+    [Fact]
+    public void XmlNameTableThreadSafe_AtomizesConsistentlyAcrossStringAndCharArray()
+    {
+        var table = new XmlNameTableThreadSafe();
+
+        table.Add(string.Empty).ShouldBeSameAs(string.Empty);
+        table.Get(string.Empty).ShouldBeSameAs(string.Empty);
+        table.Add(Array.Empty<char>(), 0, 0).ShouldBeSameAs(string.Empty);
+        table.Get(Array.Empty<char>(), 0, 0).ShouldBeSameAs(string.Empty);
+        table.Get("Missing").ShouldBeNull();
+        table.Get("Missing".ToCharArray(), 0, 7).ShouldBeNull();
+        table.Get("Missing".ToCharArray(), 0, -1).ShouldBeNull();
+
+        Should.Throw<ArgumentNullException>(() => table.Add((string)null!));
+        Should.Throw<ArgumentNullException>(() => table.Get((string)null!));
+        Should.Throw<ArgumentNullException>(() => table.Add((char[])null!, 0, 1));
+        Should.Throw<ArgumentOutOfRangeException>(() => table.Add("abc".ToCharArray(), 0, -1));
+        Should.Throw<IndexOutOfRangeException>(() => table.Add("abc".ToCharArray(), 2, 2));
+
+        // Exceed initial bucket capacity (512) to exercise multiple resizes.
+        const int count = 1500;
+        string[] added = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            string name = $"PropertyName_{i}";
+            added[i] = table.Add(name);
+            added[i].ShouldBe(name);
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            string freshCopy = new string($"PropertyName_{i}".ToCharArray());
+            char[] buffer = $"__PropertyName_{i}__".ToCharArray();
+
+            table.Add(freshCopy).ShouldBeSameAs(added[i]);
+            table.Get(freshCopy).ShouldBeSameAs(added[i]);
+            table.Add(buffer, 2, freshCopy.Length).ShouldBeSameAs(added[i]);
+            table.Get(buffer, 2, freshCopy.Length).ShouldBeSameAs(added[i]);
+        }
+    }
+
+    [Fact]
+    public void XmlNameTableThreadSafe_ConcurrentAddsAndGetsReturnSameAtom()
+    {
+        var table = new XmlNameTableThreadSafe();
+        const int workerCount = 8;
+        const int keyCount = 1200;
+        string[][] results = new string[workerCount][];
+
+        Parallel.For(0, workerCount, worker =>
+        {
+            string[] observed = new string[keyCount];
+            for (int i = 0; i < keyCount; i++)
+            {
+                string key = $"ConcurrentKey_{i}";
+                char[] chars = key.ToCharArray();
+                if ((worker & 1) == 0)
+                {
+                    observed[i] = table.Add(new string(chars));
+                    table.Get(chars, 0, chars.Length).ShouldBeSameAs(observed[i]);
+                }
+                else
+                {
+                    observed[i] = table.Add(chars, 0, chars.Length);
+                    table.Get(key).ShouldBeSameAs(observed[i]);
+                }
+            }
+
+            results[worker] = observed;
+        });
+
+        for (int i = 0; i < keyCount; i++)
+        {
+            string expected = results[0][i];
+            for (int worker = 1; worker < workerCount; worker++)
+            {
+                results[worker][i].ShouldBeSameAs(expected);
+            }
+        }
+    }
+
+    [Fact]
+    public void AttributeExpressedMetadataPreservesExactLocationAndTracksRename()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string content = """
+            <Project>
+              <ItemGroup>
+                <Compile Include="a.cs" CustomMeta="val" />
+              </ItemGroup>
+            </Project>
+            """;
+        TransientTestFile file = env.CreateFile("attr-meta.proj", content);
+        using var pc = new ProjectCollection();
+        ProjectRootElement root = ProjectRootElement.Open(file.Path, pc);
+
+        ProjectItemElement item = root.Items.ShouldHaveSingleItem();
+        ProjectMetadataElement metadata = item.Metadata.ShouldHaveSingleItem();
+
+        metadata.ExpressedAsAttribute.ShouldBeTrue();
+        item.Location.File.ShouldBe(file.Path);
+        item.Location.Line.ShouldBe(3);
+        item.Location.Column.ShouldBe(5);
+        metadata.Location.File.ShouldBe(file.Path);
+        metadata.Location.Line.ShouldBe(3);
+        metadata.Location.Column.ShouldBe(28);
+
+        // XmlElementWithLocation/XmlAttributeWithLocation LineNumber/LinePosition match lazy Location.
+        item.XmlElement.HasLineInfo().ShouldBeTrue();
+        item.XmlElement.LineNumber.ShouldBe(item.Location.Line);
+        item.XmlElement.LinePosition.ShouldBe(item.Location.Column);
+        XmlAttributeWithLocation includeAttr = item.XmlElement.GetAttributeWithLocation("Include");
+        includeAttr.HasLineInfo().ShouldBeTrue();
+        includeAttr.LineNumber.ShouldBe(includeAttr.Location.Line);
+        includeAttr.LinePosition.ShouldBe(includeAttr.Location.Column);
+
+        string renamedPath = Path.Combine(Path.GetDirectoryName(file.Path)!, "renamed.proj");
+        root.FullPath = renamedPath;
+
+        item.Location.File.ShouldBe(renamedPath);
+        metadata.Location.File.ShouldBe(renamedPath);
+        metadata.Location.Line.ShouldBe(3);
+        metadata.Location.Column.ShouldBe(28);
+    }
+
+    [Fact]
+    public void OpenProjectDoesNotEagerlyMaterializeElementLocations()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string content = """
+            <Project>
+              <PropertyGroup Condition="'$(A)' == ''">
+                <Prop>Value</Prop>
+              </PropertyGroup>
+              <ItemGroup>
+                <Compile Include="a.cs" CustomMeta="val">
+                  <SubMeta>sub</SubMeta>
+                </Compile>
+              </ItemGroup>
+              <Target Name="Build">
+                <Message Text="Hi" Importance="low" />
+              </Target>
+            </Project>
+            """;
+        TransientTestFile file = env.CreateFile("lazy-loc.proj", content);
+        using var pc = new ProjectCollection();
+        ProjectRootElement root = ProjectRootElement.Open(file.Path, pc);
+
+        FieldInfo elemLocField = typeof(XmlElementWithLocation).GetField("_elementLocation", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        FieldInfo attrLocField = typeof(XmlAttributeWithLocation).GetField("_elementLocation", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        foreach (ProjectElement element in root.AllChildren)
+        {
+            elemLocField.GetValue(element.XmlElement).ShouldBeNull();
+            foreach (XmlAttribute attr in element.XmlElement.Attributes)
+            {
+                attrLocField.GetValue(attr).ShouldBeNull();
+            }
+        }
+
+        // Materializing one element populates only that element's cache.
+        ProjectPropertyElement prop = root.Properties.ShouldHaveSingleItem();
+        ElementLocation materialized = prop.Location;
+        materialized.File.ShouldBe(file.Path);
+        materialized.Line.ShouldBe(3);
+        elemLocField.GetValue(prop.XmlElement).ShouldBeSameAs(materialized);
+    }
+
+    [Fact]
+    public void ConcurrentLazyLocationAccessReturnsSameInstance()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string content = """
+            <Project>
+              <PropertyGroup>
+                <P1 Condition="'$(X)' == ''">1</P1>
+                <P2 Condition="'$(Y)' == ''">2</P2>
+              </PropertyGroup>
+              <ItemGroup>
+                <Compile Include="a.cs" CustomMeta="v" />
+              </ItemGroup>
+            </Project>
+            """;
+        TransientTestFile file = env.CreateFile("concurrent-loc.proj", content);
+        using var pc = new ProjectCollection();
+        ProjectRootElement root = ProjectRootElement.Open(file.Path, pc);
+
+        ProjectElement[] elements = root.AllChildren.ToArray();
+        const int workers = 8;
+        ElementLocation[][] observedElemLocs = new ElementLocation[workers][];
+        ElementLocation?[][] observedCondLocs = new ElementLocation?[workers][];
+
+        Parallel.For(0, workers, w =>
+        {
+            observedElemLocs[w] = new ElementLocation[elements.Length];
+            observedCondLocs[w] = new ElementLocation?[elements.Length];
+            for (int i = 0; i < elements.Length; i++)
+            {
+                observedElemLocs[w][i] = elements[i].Location;
+                observedCondLocs[w][i] = elements[i].ConditionLocation;
+            }
+        });
+
+        for (int i = 0; i < elements.Length; i++)
+        {
+            ElementLocation expected = observedElemLocs[0][i];
+            ElementLocation? expectedCond = observedCondLocs[0][i];
+            expected.File.ShouldBe(file.Path);
+            expected.Line.ShouldBeGreaterThan(0);
+
+            for (int w = 1; w < workers; w++)
+            {
+                observedElemLocs[w][i].ShouldBeSameAs(expected);
+                observedCondLocs[w][i].ShouldBeSameAs(expectedCond);
+            }
+        }
     }
 
     private static ElementLocation? RoundTrip(ElementLocation location)
