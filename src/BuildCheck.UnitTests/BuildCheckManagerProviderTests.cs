@@ -170,6 +170,118 @@ public class BuildCheckManagerTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("none", "warning", 1, 0, 0)]
+    [InlineData("suggestion", "warning", 1, 0, 1)]
+    public void OverlappingProjectEvaluationsHonorPerProjectConfiguration(
+        string firstSeverity,
+        string secondSeverity,
+        int expectedWarnings,
+        int expectedErrors,
+        int expectedMessages)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        TransientTestFolder folderA = env.CreateFolder();
+        TransientTestFolder folderB = env.CreateFolder();
+        env.CreateFile(folderA, ".editorconfig", $"""
+            root = true
+            [*]
+            build_check.X01235.severity = {firstSeverity}
+            """);
+        env.CreateFile(folderB, ".editorconfig", $"""
+            root = true
+            [*]
+            build_check.X01235.severity = {secondSeverity}
+            """);
+        string projectA = env.CreateFile(folderA, "A.csproj", "<Project />").Path;
+        string projectB = env.CreateFile(folderB, "B.csproj", "<Project />").Path;
+        string checkAssembly = Path.Combine(AppContext.BaseDirectory, "CustomCheck.dll");
+
+        _testedInstance.SetDataSource(BuildCheckDataSource.EventArgs);
+
+        var contextA = new CheckLoggingContext(_loggingService, new BuildEventContext(1, 2, 1, 1, BuildEventContext.InvalidProjectContextId, 6, 7));
+        var contextB = new CheckLoggingContext(_loggingService, new BuildEventContext(1, 2, 2, 2, BuildEventContext.InvalidProjectContextId, 6, 7));
+
+        // Project A starts and acquires the check first (disabled or different severity), then pauses while B runs.
+        _testedInstance.ProcessProjectEvaluationStarted(BuildCheckDataSource.EventArgs, contextA, projectA);
+        _testedInstance.ProcessCheckAcquisition(new CheckAcquisitionData(checkAssembly, projectA), contextA);
+
+        // Project B acquires and finishes evaluation while A is still in flight.
+        _testedInstance.ProcessProjectEvaluationStarted(BuildCheckDataSource.EventArgs, contextB, projectB);
+        _testedInstance.ProcessCheckAcquisition(new CheckAcquisitionData(checkAssembly, projectB), contextB);
+        _testedInstance.ProcessEvaluationFinishedEventArgs(contextB, new ProjectEvaluationFinishedEventArgs
+        {
+            ProjectFile = projectB,
+            BuildEventContext = contextB.BuildEventContext,
+        });
+
+        // Project A finishes evaluation after B materialized the check.
+        _testedInstance.ProcessEvaluationFinishedEventArgs(contextA, new ProjectEvaluationFinishedEventArgs
+        {
+            ProjectFile = projectA,
+            BuildEventContext = contextA.BuildEventContext,
+        });
+
+        _testedInstance.StartProjectRequest(new CheckLoggingContext(_loggingService, new BuildEventContext(1, 2, 2, 2, BuildEventContext.InvalidProjectContextId, 6, 7)), projectB);
+        _testedInstance.StartProjectRequest(new CheckLoggingContext(_loggingService, new BuildEventContext(1, 2, 1, 1, BuildEventContext.InvalidProjectContextId, 6, 7)), projectA);
+
+        _logger.Warnings.Count(w => w.Code == "X01235").ShouldBe(expectedWarnings);
+        _logger.Warnings.Where(w => w.Code == "X01235").Select(w => w.BuildEventContext!.EvaluationId).ShouldBe([2]);
+        _logger.Errors.Count(e => e.Code == "X01235").ShouldBe(expectedErrors);
+        _logger.BuildMessageEvents.Count(m => m.Code == "X01235").ShouldBe(expectedMessages);
+        if (expectedMessages > 0)
+        {
+            _logger.BuildMessageEvents.Where(m => m.Code == "X01235").Select(m => m.BuildEventContext!.EvaluationId).ShouldBe([1]);
+        }
+    }
+
+    [Fact]
+    public void OverlappingProjectEvaluationValidatesCustomConfigurationData()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        TransientTestFolder folderA = env.CreateFolder();
+        TransientTestFolder folderB = env.CreateFolder();
+        env.CreateFile(folderA, ".editorconfig", """
+            root = true
+            [*]
+            build_check.X01234.severity = none
+            build_check.X01234.setmessage = fromA
+            """);
+        env.CreateFile(folderB, ".editorconfig", """
+            root = true
+            [*]
+            build_check.X01234.severity = warning
+            build_check.X01234.setmessage = fromB
+            """);
+        string projectA = env.CreateFile(folderA, "A.csproj", "<Project />").Path;
+        string projectB = env.CreateFile(folderB, "B.csproj", "<Project />").Path;
+        string checkAssembly = Path.Combine(AppContext.BaseDirectory, "CustomCheck.dll");
+
+        _testedInstance.SetDataSource(BuildCheckDataSource.EventArgs);
+
+        var contextA = new CheckLoggingContext(_loggingService, new BuildEventContext(1, 2, 1, 1, BuildEventContext.InvalidProjectContextId, 6, 7));
+        var contextB = new CheckLoggingContext(_loggingService, new BuildEventContext(1, 2, 2, 2, BuildEventContext.InvalidProjectContextId, 6, 7));
+
+        _testedInstance.ProcessProjectEvaluationStarted(BuildCheckDataSource.EventArgs, contextA, projectA);
+        _testedInstance.ProcessCheckAcquisition(new CheckAcquisitionData(checkAssembly, projectA), contextA);
+
+        _testedInstance.ProcessProjectEvaluationStarted(BuildCheckDataSource.EventArgs, contextB, projectB);
+        _testedInstance.ProcessCheckAcquisition(new CheckAcquisitionData(checkAssembly, projectB), contextB);
+        _testedInstance.ProcessEvaluationFinishedEventArgs(contextB, new ProjectEvaluationFinishedEventArgs
+        {
+            ProjectFile = projectB,
+            BuildEventContext = contextB.BuildEventContext,
+        });
+
+        _testedInstance.ProcessEvaluationFinishedEventArgs(contextA, new ProjectEvaluationFinishedEventArgs
+        {
+            ProjectFile = projectA,
+            BuildEventContext = contextA.BuildEventContext,
+        });
+
+        _logger.Warnings.ShouldContain(w => w.Message != null && w.Message.Contains("Custom configuration should be equal between projects"));
+    }
+
     private void MockBuildCheckAcquisition(bool isCheckRuleExist) => MockField("_acquisitionModule", new BuildCheckAcquisitionModuleMock(isCheckRuleExist));
 
     private void MockEnabledDataSourcesDefinition() => MockField("_enabledDataSources", new[] { true, true });

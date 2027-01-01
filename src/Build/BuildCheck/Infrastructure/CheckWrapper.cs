@@ -2,9 +2,11 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using Microsoft.Build.BuildCheck.Infrastructure;
 using Microsoft.Build.Framework;
 
 namespace Microsoft.Build.Experimental.BuildCheck.Infrastructure;
@@ -16,6 +18,8 @@ internal sealed class CheckWrapper
 {
     private readonly Stopwatch _stopwatch = new Stopwatch();
     private readonly BuildCheckRuleTelemetryData[] _ruleTelemetryData;
+    private readonly object _configLock = new();
+    private readonly ConcurrentDictionary<string, CheckConfigurationEffective[]> _projectConfigurations = new(StringComparer.InvariantCultureIgnoreCase);
 
     /// <summary>
     /// Maximum amount of messages that could be sent per check rule.
@@ -70,6 +74,30 @@ internal sealed class CheckWrapper
     // In such case - configuration will be same for all projects. So we do not need to store it per project in a collection.
     internal CheckConfigurationEffective? CommonConfig { get; private set; }
 
+    internal CheckConfigurationEffective[] GetOrAddProjectConfiguration(
+        string projectFullPath,
+        IConfigurationProvider configurationProvider)
+    {
+        if (_projectConfigurations.TryGetValue(projectFullPath, out CheckConfigurationEffective[]? cached))
+        {
+            return cached;
+        }
+
+        string[] ruleIds = Check.SupportedRules.Select(r => r.Id).ToArray();
+        CheckConfiguration[] userEditorConfigs = configurationProvider.GetUserConfigurations(projectFullPath, ruleIds);
+        CheckConfigurationEffective[] configurations = userEditorConfigs.Length == ruleIds.Length
+            ? configurationProvider.GetMergedConfigurations(userEditorConfigs, Check)
+            : configurationProvider.GetMergedConfigurations(projectFullPath, Check);
+
+        if (ruleIds.Length > 0)
+        {
+            configurationProvider.CheckCustomConfigurationDataValidity(projectFullPath, ruleIds[0]);
+        }
+
+        RecordProjectConfiguration(projectFullPath, configurations, userEditorConfigs, updateCommonConfig: false);
+        return configurations;
+    }
+
     /// <summary>
     /// Ensures the check being configured for a new project (as each project can have different settings)
     /// </summary>
@@ -78,42 +106,55 @@ internal sealed class CheckWrapper
     /// <param name="editorConfigs">Configurations from editorconfig per rule.</param>
     internal void StartNewProject(
         string fullProjectPath,
-        IReadOnlyList<CheckConfigurationEffective> effectiveConfigs,
+        CheckConfigurationEffective[] effectiveConfigs,
         IReadOnlyList<CheckConfiguration> editorConfigs)
+        => RecordProjectConfiguration(fullProjectPath, effectiveConfigs, editorConfigs, updateCommonConfig: true);
+
+    private void RecordProjectConfiguration(
+        string fullProjectPath,
+        CheckConfigurationEffective[] effectiveConfigs,
+        IReadOnlyList<CheckConfiguration> editorConfigs,
+        bool updateCommonConfig)
     {
-        // Let's first update the telemetry data for the rules.
-        int idx = 0;
-        foreach (BuildCheckRuleTelemetryData ruleTelemetryData in _ruleTelemetryData)
+        lock (_configLock)
         {
-            CheckConfigurationEffective effectiveConfig = effectiveConfigs[Math.Max(idx, effectiveConfigs.Count - 1)];
-            if (editorConfigs[idx].Severity != null)
+            // Let's first update the telemetry data for the rules.
+            if (effectiveConfigs.Length > 0)
             {
-                ruleTelemetryData.ExplicitSeverities.Add(editorConfigs[idx].Severity!.Value.ToDiagnosticSeverity());
+                int idx = 0;
+                foreach (BuildCheckRuleTelemetryData ruleTelemetryData in _ruleTelemetryData)
+                {
+                    CheckConfigurationEffective effectiveConfig = effectiveConfigs[Math.Min(idx, effectiveConfigs.Length - 1)];
+                    if (idx < editorConfigs.Count && editorConfigs[idx].Severity != null)
+                    {
+                        ruleTelemetryData.ExplicitSeverities.Add(editorConfigs[idx].Severity!.Value.ToDiagnosticSeverity());
+                    }
+
+                    if (effectiveConfig.IsEnabled)
+                    {
+                        ruleTelemetryData.ProjectNamesWhereEnabled.Add(fullProjectPath);
+                    }
+
+                    idx++;
+                }
+
+                if (updateCommonConfig)
+                {
+                    if (!_areStatsInitialized)
+                    {
+                        _areStatsInitialized = true;
+                        CommonConfig = effectiveConfigs[0];
+                    }
+
+                    // The Common configuration is not common anymore - let's nullify it and we will need to fetch configuration per project.
+                    if (CommonConfig == null || !effectiveConfigs.All(t => t.IsSameConfigurationAs(CommonConfig)))
+                    {
+                        CommonConfig = null;
+                    }
+                }
             }
 
-            if (effectiveConfig.IsEnabled)
-            {
-                ruleTelemetryData.ProjectNamesWhereEnabled.Add(fullProjectPath);
-            }
-
-            idx++;
-        }
-
-        if (!_areStatsInitialized)
-        {
-            _areStatsInitialized = true;
-            CommonConfig = effectiveConfigs[0];
-
-            if (effectiveConfigs.Count == 1)
-            {
-                return;
-            }
-        }
-
-        // The Common configuration is not common anymore - let's nullify it and we will need to fetch configuration per project.
-        if (CommonConfig == null || !effectiveConfigs.All(t => t.IsSameConfigurationAs(CommonConfig)))
-        {
-            CommonConfig = null;
+            _projectConfigurations[fullProjectPath] = effectiveConfigs;
         }
     }
 

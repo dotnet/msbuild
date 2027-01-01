@@ -265,21 +265,50 @@ internal sealed class BuildCheckCentralContext
             // Tracing - https://github.com/dotnet/msbuild/issues/9629 - we might want to account this entire block
             //  to the relevant check (with BuildCheckConfigurationEffective only the currently accounted part as being the 'core-execution' subspan)
 
-            CheckConfigurationEffective? commonConfig = checkCallback.Item1.CommonConfig;
             CheckConfigurationEffective[] configPerRule;
 
-            if (commonConfig != null)
+            // Project-scoped actions resolve per-project configuration through CheckWrapper so
+            // overlapping evaluations that preceded materialization still validate and apply their own settings.
+            if (string.IsNullOrEmpty(projectFullPath))
             {
-                if (!commonConfig.IsEnabled)
+                if (checkCallback.Item1.CommonConfig is { } commonConfig)
                 {
-                    continue;
-                }
+                    if (!commonConfig.IsEnabled)
+                    {
+                        continue;
+                    }
 
-                configPerRule = [commonConfig];
+                    configPerRule = [commonConfig];
+                }
+                else
+                {
+                    configPerRule = _configurationProvider.GetMergedConfigurations(projectFullPath, checkCallback.Item1.Check);
+                    if (configPerRule.All(c => !c.IsEnabled))
+                    {
+                        continue;
+                    }
+                }
             }
             else
             {
-                configPerRule = _configurationProvider.GetMergedConfigurations(projectFullPath, checkCallback.Item1.Check);
+                try
+                {
+                    configPerRule = checkCallback.Item1.GetOrAddProjectConfiguration(projectFullPath, _configurationProvider);
+                }
+                catch (BuildCheckConfigurationException e)
+                {
+                    checkContext.DispatchAsWarningFromText(
+                        DiagnosticSubcategory.None,
+                        warningCode: null,
+                        helpKeyword: null,
+                        ElementLocation.Create(projectFullPath),
+                        e.Message);
+
+                    checksToRemove = checksToRemove ?? new List<CheckWrapper>();
+                    checksToRemove.Add(checkCallback.Item1);
+                    continue;
+                }
+
                 if (configPerRule.All(c => !c.IsEnabled))
                 {
                     continue;
