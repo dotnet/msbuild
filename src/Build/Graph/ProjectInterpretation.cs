@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Xml;
 using Microsoft.Build.BackEnd;
@@ -36,6 +37,9 @@ namespace Microsoft.Build.Graph
         private const string PlatformMetadataName = "Platform";
         private const string PlatformsMetadataName = "Platforms";
         private const string EnableDynamicPlatformResolutionPropertyName = "EnableDynamicPlatformResolution";
+        private const string UseDefaultPlatformLookupTablesPropertyName = "UseDefaultPlatformLookupTables";
+        private const string UsePlatformFromProjectConfigurationPropertyName = "UsePlatformFromProjectConfiguration";
+        private const string ProjectConfigurationItemName = "ProjectConfiguration";
         private const string OverridePlatformNegotiationValue = "OverridePlatformNegotiationValue";
         private const string ShouldUnsetParentConfigurationAndPlatformPropertyName = "ShouldUnsetParentConfigurationAndPlatform";
         private const string ProjectMetadataName = "Project";
@@ -173,9 +177,6 @@ namespace Microsoft.Build.Graph
                 // unless the project isn't known to the solution.
                 if (enableDynamicPlatformResolution && !configurationDefined && !projectReferenceItem.HasMetadata(SetPlatformMetadataName))
                 {
-                    string requesterPlatform = requesterInstance.GetEngineRequiredPropertyValue("Platform");
-                    string requesterPlatformLookupTable = requesterInstance.GetEngineRequiredPropertyValue("PlatformLookupTable");
-
                     var projectInstance = projectInstanceFactory(
                         projectReferenceFullPath,
                         null, // Platform negotiation requires an evaluation with no global properties first
@@ -183,7 +184,7 @@ namespace Microsoft.Build.Graph
 
                     string overridePlatformNegotiationMetadataValue = projectReferenceItem.GetMetadataValue(OverridePlatformNegotiationValue);
 
-                    var selectedPlatform = PlatformNegotiation.GetNearestPlatform(overridePlatformNegotiationMetadataValue, projectInstance.GetEngineRequiredPropertyValue(PlatformMetadataName), projectInstance.GetEngineRequiredPropertyValue(PlatformsMetadataName), projectInstance.GetEngineRequiredPropertyValue(PlatformLookupTableMetadataName), requesterInstance.GetEngineRequiredPropertyValue(PlatformLookupTableMetadataName), projectInstance.FullPath, requesterInstance.GetEngineRequiredPropertyValue(PlatformMetadataName));
+                    var selectedPlatform = PlatformNegotiation.GetNearestPlatform(overridePlatformNegotiationMetadataValue, projectInstance.GetEngineRequiredPropertyValue(PlatformMetadataName), GetPlatforms(projectInstance), GetProjectReferencePlatformLookupTable(projectReferenceItem, requesterInstance, projectInstance), requesterInstance.GetEngineRequiredPropertyValue(PlatformLookupTableMetadataName), projectInstance.FullPath, requesterInstance.GetEngineRequiredPropertyValue(PlatformMetadataName));
 
                     if (selectedPlatform.Equals(String.Empty))
                     {
@@ -247,6 +248,68 @@ namespace Microsoft.Build.Graph
                     properties[propertyName] = propertyInstance;
                 }
             }
+        }
+
+        /// <summary>
+        /// Gets the platforms that a referenced project supports, the same way the GetTargetFrameworks target does.
+        /// C++ projects don't define the Platforms property, so their platforms come from their ProjectConfiguration items.
+        /// </summary>
+        private static string GetPlatforms(ProjectInstance projectInstance)
+        {
+            if (IsVcxOrNativeProj(projectInstance)
+                && !string.Equals(projectInstance.GetEngineRequiredPropertyValue(UsePlatformFromProjectConfigurationPropertyName), "false", StringComparison.OrdinalIgnoreCase))
+            {
+                ICollection<ProjectItemInstance> projectConfigurations = projectInstance.GetItems(ProjectConfigurationItemName);
+                if (projectConfigurations.Count > 0)
+                {
+                    HashSet<string> platforms = new(StringComparer.OrdinalIgnoreCase);
+                    List<string> distinctPlatforms = new(projectConfigurations.Count);
+                    foreach (ProjectItemInstance projectConfiguration in projectConfigurations)
+                    {
+                        string platform = projectConfiguration.GetMetadataValue(PlatformMetadataName);
+                        if (platform.Length > 0 && platforms.Add(platform))
+                        {
+                            distinctPlatforms.Add(platform);
+                        }
+                    }
+
+                    return string.Join(";", distinctPlatforms);
+                }
+            }
+
+            return projectInstance.GetEngineRequiredPropertyValue(PlatformsMetadataName);
+        }
+
+        /// <summary>
+        /// Gets the platform lookup table for a single ProjectReference, the same way the
+        /// _GetProjectReferencePlatformProperties target does: the PlatformLookupTable metadata on the item,
+        /// preceded by a default table for references between managed and C++ projects when the referencing
+        /// project doesn't define its own PlatformLookupTable property. Later entries win, so the metadata
+        /// overrides the default table.
+        /// </summary>
+        private static string GetProjectReferencePlatformLookupTable(ProjectItemInstance projectReferenceItem, ProjectInstance requesterInstance, ProjectInstance referenceInstance)
+        {
+            string projectReferenceLookupTable = projectReferenceItem.GetMetadataValue(PlatformLookupTableMetadataName);
+
+            if (requesterInstance.GetEngineRequiredPropertyValue(PlatformLookupTableMetadataName).Length == 0
+                && string.Equals(requesterInstance.GetEngineRequiredPropertyValue(UseDefaultPlatformLookupTablesPropertyName), "true", StringComparison.OrdinalIgnoreCase))
+            {
+                bool requesterIsNative = IsVcxOrNativeProj(requesterInstance);
+                if (requesterIsNative != IsVcxOrNativeProj(referenceInstance))
+                {
+                    string defaultLookupTable = requesterIsNative ? "Win32=x86" : "x86=Win32";
+                    return projectReferenceLookupTable.Length == 0 ? defaultLookupTable : $"{defaultLookupTable};{projectReferenceLookupTable}";
+                }
+            }
+
+            return projectReferenceLookupTable;
+        }
+
+        private static bool IsVcxOrNativeProj(ProjectInstance projectInstance)
+        {
+            string extension = Path.GetExtension(projectInstance.FullPath);
+            return string.Equals(extension, ".vcxproj", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(extension, ".nativeproj", StringComparison.OrdinalIgnoreCase);
         }
 
         internal static string GetInnerBuildPropertyValue(ProjectInstance project)
