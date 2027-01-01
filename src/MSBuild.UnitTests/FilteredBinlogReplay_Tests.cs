@@ -995,8 +995,47 @@ public sealed class FilteredBinlogReplay_Tests : IDisposable
     }
 
     [Fact]
+    public void ReplayFilter_SharedPayloadsAreReadWithoutOptIn()
+    {
+        _env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", "1");
+        string payload = new('x', 8192);
+        string response = "BuildResponseFile = '" + payload + "'";
+        ITaskItem[] items = Enumerable.Range(0, 16).Select(i => (ITaskItem)new Utilities.TaskItem($"item-{i}")).ToArray();
+        string input = OutputPath("sharing.binlog");
+        WriteEvents(input,
+        [
+            new TaskCommandLineEventArgs(payload, "Csc", MessageImportance.Low) { BuildEventContext = BuildEventContext.Invalid },
+            new BuildMessageEventArgs(response, null, null, MessageImportance.Low) { BuildEventContext = BuildEventContext.Invalid },
+            new TargetFinishedEventArgs(null, null, "Target", "project.proj", "targets", true, items) { BuildEventContext = BuildEventContext.Invalid },
+            new BuildWarningEventArgs("", "RF0001", "", 0, 0, 0, 0, SourceWarning, "", "") { BuildEventContext = BuildEventContext.Invalid },
+        ]);
+        using (BinaryReader header = BinaryLogReplayEventSource.OpenReader(input))
+        {
+            header.ReadInt32().ShouldBe(29);
+            header.ReadInt32().ShouldBe(29);
+        }
+        _env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", null);
+        string output = OutputPath();
+        Execute(out string diagnostic, $"\"{input}\"", BinaryLogArgument(output, ";OmitInitialInfo;Exclude=Warning"), "-noConsoleLogger")
+            .ShouldBe(MSBuildApp.ExitType.Success, diagnostic);
+
+        BuildEventArgs[] events = ReadEvents(output);
+        AssertFilterNotice(events, "Warning");
+        events.ShouldNotContain(e => e is BuildWarningEventArgs);
+        events.OfType<TaskCommandLineEventArgs>().ShouldHaveSingleItem().CommandLine.ShouldBe(payload);
+        events.ShouldContain(e => e.Message == response);
+        events.OfType<TargetFinishedEventArgs>().ShouldHaveSingleItem().TargetOutputs.Cast<ITaskItem>()
+            .Select(item => item.ItemSpec).ShouldBe(items.Select(item => item.ItemSpec));
+        using BinaryReader rewrittenHeader = BinaryLogReplayEventSource.OpenReader(output);
+        rewrittenHeader.ReadInt32().ShouldBe(28);
+        rewrittenHeader.ReadInt32().ShouldBe(18);
+        AssertNoStagingFiles();
+    }
+
+    [Fact]
     public void ReplayFilter_NewerFormatIsRejectedBeforeCreatingOutputDirectory()
     {
+        _env.SetEnvironmentVariable("MSBUILDENABLEBINARYLOGPAYLOADSHARING", "1");
         string seed = CreateInput();
         using var reader = BinaryLogReplayEventSource.OpenReader(seed);
         int version = reader.ReadInt32();
