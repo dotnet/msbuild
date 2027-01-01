@@ -3,8 +3,13 @@
 
 #if NET
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Threading;
 using Microsoft.Build.Shared;
+using Microsoft.Build.Shared.FileSystem;
 using Shouldly;
 using Xunit;
 
@@ -13,6 +18,54 @@ namespace Microsoft.Build.UnitTests;
 public sealed class DirectoryChangeTime_Tests(ITestOutputHelper output)
 {
     private readonly ITestOutputHelper _output = output;
+
+    [Theory]
+    [InlineData("ctime")]
+    [InlineData("mtime")]
+    [InlineData("size")]
+    [InlineData("inode")]
+    [InlineData("mount")]
+    [InlineData("mode")]
+    public void LinuxMetadataChangesInvalidateTheCachedListing(string changed)
+    {
+        var data = LinuxData();
+        DirectoryChangeTime.CreateLinuxStamp(data, out DirectoryChangeStamp before).ShouldBe(DirectoryStampStatus.Available);
+        switch (changed)
+        {
+            case "ctime": data.ChangeNanoseconds++; break;
+            case "mtime": data.ModifiedNanoseconds++; break;
+            case "size": data.Size++; break;
+            case "inode": data.Identity++; break;
+            case "mount": data.MountId++; break;
+            case "mode": data.Mode = (DirectoryChangeTime.UnixFileType)((ushort)data.Mode ^ 0x80); break; // S_IWUSR, a permission bit
+        }
+        DirectoryChangeTime.CreateLinuxStamp(data, out DirectoryChangeStamp after).ShouldBe(DirectoryStampStatus.Available);
+        AssertListingInvalidated(before, after);
+    }
+
+    [Theory]
+    [InlineData("ctime")]
+    [InlineData("mtime")]
+    [InlineData("size")]
+    [InlineData("inode")]
+    [InlineData("device")]
+    [InlineData("generation")]
+    public void MacOSMetadataChangesInvalidateTheCachedListing(string changed)
+    {
+        var data = MacOSData();
+        DirectoryChangeTime.CreateMacOSStamp(data, 7, out DirectoryChangeStamp before).ShouldBe(DirectoryStampStatus.Available);
+        switch (changed)
+        {
+            case "ctime": data.ChangeNanoseconds++; break;
+            case "mtime": data.ModifiedNanoseconds++; break;
+            case "size": data.Size++; break;
+            case "inode": data.Identity++; break;
+            case "device": data.Device++; break;
+            case "generation": data.Generation++; break;
+        }
+        DirectoryChangeTime.CreateMacOSStamp(data, 7, out DirectoryChangeStamp after).ShouldBe(DirectoryStampStatus.Available);
+        AssertListingInvalidated(before, after);
+    }
 
     [Theory]
     [InlineData((uint)DirectoryChangeTime.StatxFields.Type)]
@@ -101,6 +154,54 @@ public sealed class DirectoryChangeTime_Tests(ITestOutputHelper output)
         }
     }
 
+    [Theory]
+    [InlineData("ext2")]
+    [InlineData("ext3")]
+    [InlineData("ext4")]
+    [InlineData("xfs")]
+    [InlineData("btrfs")]
+    [InlineData("tmpfs")]
+    [InlineData("apfs")]
+    [InlineData("hfs")]
+    public void NativeFilesystemInvalidatesMembershipAndReplacement(string fileSystem)
+    {
+        bool macOS = fileSystem is "apfs" or "hfs";
+        if (macOS ? !OperatingSystem.IsMacOS() : !OperatingSystem.IsLinux())
+        {
+            Assert.Skip($"Requires a native {fileSystem} filesystem.");
+        }
+        string fixtureRoot = NativeFileSystemFixture.GetRoot(fileSystem);
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder(Path.Combine(fixtureRoot, "msbuild-metadata-" + Guid.NewGuid().ToString("N"))).Path;
+        string input = Path.Combine(root, "input");
+        Directory.CreateDirectory(input);
+        var cache = new DirectoryListingCache();
+        void CheckMutation(Action mutate)
+        {
+            DirectoryChangeTime.Read(input, out DirectoryChangeStamp before, out _).ShouldBe(DirectoryStampStatus.Available);
+            // Wait until the stamp is old enough to store; see DirectoryChangeStamp.IsOldEnoughToCache.
+            Thread.Sleep(1200); // Past the 1.05 s a stamp must age before it is stored.
+            cache.CanStore(before, DateTime.UtcNow).ShouldBeTrue();
+            cache.Store(input, FileMatcher.FileSystemEntity.Files, Directory.GetFiles(input), before);
+            cache.TryGet(input, FileMatcher.FileSystemEntity.Files, out _).ShouldBeTrue();
+            mutate();
+            DirectoryChangeTime.Read(input, out DirectoryChangeStamp after, out _).ShouldBe(DirectoryStampStatus.Available);
+            after.ShouldNotBe(before);
+            cache.TryGet(input, FileMatcher.FileSystemEntity.Files, out _).ShouldBeFalse();
+        }
+        string first = Path.Combine(input, "first.cs");
+        string second = Path.Combine(input, "second.cs");
+        CheckMutation(() => File.WriteAllText(first, ""));
+        CheckMutation(() => File.Move(first, second));
+        CheckMutation(() => File.Delete(second));
+        CheckMutation(() =>
+        {
+            Directory.Move(input, Path.Combine(root, "previous"));
+            Directory.CreateDirectory(input);
+        });
+        _output.WriteLine($"Native create/rename/delete/replacement coverage passed on {fileSystem}: {fixtureRoot}");
+    }
+
     [UnixOnlyFact]
     public void ASymbolicLinkIsNotStampedAsTheFolderItPointsTo()
     {
@@ -136,6 +237,46 @@ public sealed class DirectoryChangeTime_Tests(ITestOutputHelper output)
         DirectoryChangeTime.Read(Path.Combine(link, "..", "shared"), out DirectoryChangeStamp stamp, out _).ShouldBe(DirectoryStampStatus.Available);
 
         stamp.IdentityLow.ShouldBe(expected.IdentityLow, "Enumeration resolves '..' textually, so the stamp must come from the same folder.");
+    }
+
+    [UnixOnlyFact]
+    public void ACachedTemporaryFolderListingIsNotReusedAfterAFileIsAdded()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string root = env.CreateFolder().Path;
+        File.WriteAllText(Path.Combine(root, "first.cs"), "");
+        if (DirectoryChangeTime.Read(root, out DirectoryChangeStamp stamp, out _) != DirectoryStampStatus.Available)
+        {
+            Assert.Skip($"The temporary folder's filesystem does not produce directory stamps: {root}");
+        }
+
+        var cache = new DirectoryListingCache();
+
+        // Wait only until the folder may be cached; see DirectoryChangeStamp.IsOldEnoughToCache.
+        SpinWait.SpinUntil(() => cache.CanStore(stamp, DateTime.UtcNow), TimeSpan.FromSeconds(10)).ShouldBeTrue();
+        string[] Query() => [.. new FileMatcher(FileSystems.Default, new ConcurrentDictionary<string, IReadOnlyList<string>>(), directoryListingCache: cache)
+            .GetFiles(root, "*.cs").FileList.Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal)];
+
+        Query().ShouldBe(["first.cs"]);
+        cache.GlobResults.ShouldNotBeEmpty("The listing must be cached, or there is nothing stale to reuse.");
+
+        File.WriteAllText(Path.Combine(root, "second.cs"), "");
+        Query().ShouldBe(["first.cs", "second.cs"]);
+    }
+
+    private static void AssertListingInvalidated(DirectoryChangeStamp before, DirectoryChangeStamp after)
+    {
+        DirectoryChangeStamp current = before;
+        DirectoryStampStatus Read(string _, out DirectoryChangeStamp stamp)
+        {
+            stamp = current;
+            return DirectoryStampStatus.Available;
+        }
+        var cache = new DirectoryListingCache(Read);
+        cache.Store("fixture", FileMatcher.FileSystemEntity.Files, ["old.cs"], before);
+        cache.TryGet("fixture", FileMatcher.FileSystemEntity.Files, out _).ShouldBeTrue();
+        current = after;
+        cache.TryGet("fixture", FileMatcher.FileSystemEntity.Files, out _).ShouldBeFalse();
     }
 
     private static DirectoryChangeTime.StatxData LinuxData() => new()
