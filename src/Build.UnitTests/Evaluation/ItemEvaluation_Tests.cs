@@ -807,5 +807,268 @@ namespace Microsoft.Build.UnitTests.Evaluation
 
             value.ShouldBe("two");
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void RemoveOperationsReuseMemoizedSnapshotsForGlobsToIgnore(bool projectInstance)
+        {
+            string content = """
+                <Project>
+                  <ItemGroup>
+                    <NoGlob Include="a.cs;b.cs">
+                      <Stamp>$([System.Guid]::NewGuid())</Stamp>
+                    </NoGlob>
+                    <NoGlobRef1 Include="@(NoGlob)" />
+                    <NoGlob Remove="*.tmp" />
+                    <NoGlobRef2 Include="@(NoGlob)" />
+
+                    <GlobLiteral Include="*.cs">
+                      <Stamp>$([System.Guid]::NewGuid())</Stamp>
+                    </GlobLiteral>
+                    <GlobLiteralRef1 Include="@(GlobLiteral)" />
+                    <GlobLiteral Remove="b.cs" />
+                    <GlobLiteral Remove="*.bak" Condition="false" />
+                    <GlobLiteralRef2 Include="@(GlobLiteral)" />
+
+                    <GlobValueEq Include="*.cs;*.tmp;*.bak">
+                      <Stamp>$([System.Guid]::NewGuid())</Stamp>
+                    </GlobValueEq>
+                    <GlobValueEqRefEmpty Include="@(GlobValueEq)" />
+                    <GlobValueEq Remove="*.tmp;*.bak" />
+                  </ItemGroup>
+                  <ItemGroup Condition="'@(GlobValueEq)' != ''">
+                    <GlobValueEqRef1 Include="@(GlobValueEq)" />
+                    <GlobValueEq Remove="*.bak;*.tmp" />
+                    <GlobValueEqRef2 Include="@(GlobValueEq)" />
+                  </ItemGroup>
+                </Project>
+                """;
+
+            using TestEnvironment env = TestEnvironment.Create();
+            TransientTestProjectWithFiles projectFiles = env.CreateTestProjectWithFiles(content, ["a.cs", "b.cs", "c.tmp", "d.bak"]);
+
+            if (projectInstance)
+            {
+                ProjectInstance project = ProjectInstance.FromFile(projectFiles.ProjectFile, new ProjectOptions());
+                Verify(type => project.GetItems(type));
+            }
+            else
+            {
+                using ProjectCollection projectCollection = new ProjectCollection();
+                Project project = new Project(projectFiles.ProjectFile, null, null, projectCollection);
+                Verify(type => project.GetItems(type));
+            }
+
+            static void Verify<TItem>(Func<string, ICollection<TItem>> getItems)
+                where TItem : IItem
+            {
+                string noGlobStamp1 = getItems("NoGlobRef1").Single(i => i.EvaluatedInclude == "a.cs").GetMetadataValue("Stamp");
+                noGlobStamp1.ShouldNotBeNullOrEmpty();
+                getItems("NoGlobRef2").Single(i => i.EvaluatedInclude == "a.cs").GetMetadataValue("Stamp").ShouldBe(noGlobStamp1);
+
+                string globLiteralStamp1 = getItems("GlobLiteralRef1").Single(i => i.EvaluatedInclude == "a.cs").GetMetadataValue("Stamp");
+                globLiteralStamp1.ShouldNotBeNullOrEmpty();
+                getItems("GlobLiteralRef2").Select(i => i.EvaluatedInclude).ShouldBe(["a.cs"]);
+                getItems("GlobLiteralRef2").Single().GetMetadataValue("Stamp").ShouldBe(globLiteralStamp1);
+
+                string globValueEqStamp1 = getItems("GlobValueEqRef1").Single(i => i.EvaluatedInclude == "a.cs").GetMetadataValue("Stamp");
+                globValueEqStamp1.ShouldNotBeNullOrEmpty();
+                getItems("GlobValueEqRef1").Select(i => i.EvaluatedInclude).ShouldBe(["a.cs", "b.cs"], ignoreOrder: true);
+                getItems("GlobValueEqRef2").Select(i => i.EvaluatedInclude).ShouldBe(["a.cs", "b.cs"], ignoreOrder: true);
+                getItems("GlobValueEqRef2").Single(i => i.EvaluatedInclude == "a.cs").GetMetadataValue("Stamp").ShouldBe(globValueEqStamp1);
+                getItems("GlobValueEqRefEmpty").Select(i => i.EvaluatedInclude).ShouldBe(["a.cs", "b.cs", "c.tmp", "d.bak"], ignoreOrder: true);
+            }
+        }
+
+        [Fact]
+        public void DesignTimeItemsIgnoringConditionPreservesGlobsToIgnoreSemantics()
+        {
+            string content = """
+                <Project>
+                  <ItemGroup>
+                    <I Include="*.cs;*.tmp" Condition="false" />
+                    <I Remove="*.tmp" />
+                  </ItemGroup>
+                </Project>
+                """;
+
+            using TestEnvironment env = TestEnvironment.Create();
+            TransientTestProjectWithFiles projectFiles = env.CreateTestProjectWithFiles(content, ["a.cs", "b.tmp"]);
+
+            using ProjectCollection projectCollection = new ProjectCollection();
+            Project project = new Project(projectFiles.ProjectFile, null, null, projectCollection);
+
+            project.GetItems("I").ShouldBeEmpty();
+            project.GetItemsIgnoringCondition("I").Select(i => i.EvaluatedInclude).ShouldBe(["a.cs"]);
+        }
+
+        [Fact]
+        public void GetMatchedItemsFiltersFalseConditionsAndHandlesSubsequentRemovals()
+        {
+            string content = """
+                <Project>
+                  <ItemGroup>
+                    <I Include="false1" Condition="false" />
+                    <I Include="t1;t2">
+                      <M>v1</M>
+                    </I>
+                    <Ref1 Include="@(I)" />
+                    <Ref2 Include="@(I)" />
+                    <CountBefore Include="@(I->Count())" />
+                    <NonEmptyBefore Include="yes" Condition="'@(I)' != ''" />
+                    <I Remove="false1" />
+                    <I Include="t3">
+                      <M>v1</M>
+                    </I>
+                    <Ref3 Include="@(I)" />
+                    <I Update="t1">
+                      <M>v2</M>
+                    </I>
+                    <Ref4 Include="@(I)" />
+                    <CountAfterRemoveFalse Include="@(I->Count())" />
+                    <I Remove="@(I)" />
+                    <OnlyFalse Include="f1" Condition="false" />
+                    <EmptyAfterRemoveAll Include="yes" Condition="'@(I)' == ''" />
+                    <EmptyOnlyFalse Include="yes" Condition="'@(OnlyFalse)' == ''" />
+                  </ItemGroup>
+                </Project>
+                """;
+
+            using TestEnvironment env = TestEnvironment.Create();
+            TransientTestProjectWithFiles projectFiles = env.CreateTestProjectWithFiles(content);
+
+            using ProjectCollection projectCollection = new ProjectCollection();
+            Project project = new Project(projectFiles.ProjectFile, null, null, projectCollection);
+
+            project.GetItems("Ref1").Select(i => i.EvaluatedInclude).ShouldBe(["t1", "t2"]);
+            project.GetItems("Ref2").Select(i => i.EvaluatedInclude).ShouldBe(["t1", "t2"]);
+            project.GetItems("Ref3").Select(i => i.EvaluatedInclude).ShouldBe(["t1", "t2", "t3"]);
+            project.GetItems("Ref4").Select(i => i.EvaluatedInclude).ShouldBe(["t1", "t2", "t3"]);
+
+            project.GetItems("Ref1").Single(i => i.EvaluatedInclude == "t1").GetMetadataValue("M").ShouldBe("v1");
+            project.GetItems("Ref2").Single(i => i.EvaluatedInclude == "t1").GetMetadataValue("M").ShouldBe("v1");
+            project.GetItems("Ref3").Single(i => i.EvaluatedInclude == "t1").GetMetadataValue("M").ShouldBe("v1");
+            project.GetItems("Ref4").Single(i => i.EvaluatedInclude == "t1").GetMetadataValue("M").ShouldBe("v2");
+
+            project.GetItems("CountBefore").ShouldHaveSingleItem().EvaluatedInclude.ShouldBe("2");
+            project.GetItems("NonEmptyBefore").ShouldHaveSingleItem().EvaluatedInclude.ShouldBe("yes");
+            project.GetItems("CountAfterRemoveFalse").ShouldHaveSingleItem().EvaluatedInclude.ShouldBe("3");
+            project.GetItems("EmptyAfterRemoveAll").ShouldHaveSingleItem().EvaluatedInclude.ShouldBe("yes");
+            project.GetItems("EmptyOnlyFalse").ShouldHaveSingleItem().EvaluatedInclude.ShouldBe("yes");
+
+            project.GetItems("I").ShouldBeEmpty();
+            project.GetItemsIgnoringCondition("I").ShouldBeEmpty();
+            project.GetItems("OnlyFalse").ShouldBeEmpty();
+            project.GetItemsIgnoringCondition("OnlyFalse").Select(i => i.EvaluatedInclude).ShouldBe(["f1"]);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void GetAllItemsDeferredPreservesCrossTypeDeclarationOrder(bool projectInstance)
+        {
+            string multiTypeContent = """
+                <Project>
+                  <ItemGroup>
+                    <OnlyRemoved Remove="missing" />
+                    <Z Include="z1;z2" />
+                    <B Include="b1;shared" />
+                    <C Include="c1;c2" />
+                    <Z Include="shared" />
+                    <D Include="d1" Condition="false" />
+                    <B Include="b2" />
+                    <C Remove="c1;c2" />
+                    <A Include="a1" />
+                    <Z Include="z3" />
+                    <Z Update="z2">
+                      <U>updated</U>
+                    </Z>
+                  </ItemGroup>
+                </Project>
+                """;
+
+            string singleTypeContent = """
+                <Project>
+                  <ItemGroup>
+                    <Only Include="x1;x2" />
+                  </ItemGroup>
+                </Project>
+                """;
+
+            string emptyContent = "<Project />";
+
+            (string Type, string Include)[] expectedTrueByBucket =
+            [
+                ("Z", "z1"),
+                ("Z", "z2"),
+                ("Z", "shared"),
+                ("Z", "z3"),
+                ("B", "b1"),
+                ("B", "shared"),
+                ("B", "b2"),
+                ("A", "a1"),
+            ];
+
+            (string Type, string Include)[] expectedIgnoringConditionByBucket =
+            [
+                ("Z", "z1"),
+                ("Z", "z2"),
+                ("Z", "shared"),
+                ("Z", "z3"),
+                ("B", "b1"),
+                ("B", "shared"),
+                ("B", "b2"),
+                ("D", "d1"),
+                ("A", "a1"),
+            ];
+
+            (string Type, string Include)[] expectedAllEvaluatedOrder =
+            [
+                ("Z", "z1"),
+                ("Z", "z2"),
+                ("B", "b1"),
+                ("B", "shared"),
+                ("Z", "shared"),
+                ("B", "b2"),
+                ("A", "a1"),
+                ("Z", "z3"),
+            ];
+
+            using TestEnvironment env = TestEnvironment.Create();
+            TransientTestProjectWithFiles multiFiles = env.CreateTestProjectWithFiles(multiTypeContent);
+            TransientTestProjectWithFiles singleFiles = env.CreateTestProjectWithFiles(singleTypeContent);
+            TransientTestProjectWithFiles emptyFiles = env.CreateTestProjectWithFiles(emptyContent);
+
+            if (projectInstance)
+            {
+                ProjectInstance multi = ProjectInstance.FromFile(multiFiles.ProjectFile, new ProjectOptions());
+                multi.Items.Select(i => (i.ItemType, i.EvaluatedInclude)).ShouldBe(expectedTrueByBucket);
+                multi.GetItems("Z").Single(i => i.EvaluatedInclude == "z2").GetMetadataValue("U").ShouldBe("updated");
+
+                ProjectInstance single = ProjectInstance.FromFile(singleFiles.ProjectFile, new ProjectOptions());
+                single.Items.Select(i => (i.ItemType, i.EvaluatedInclude)).ShouldBe([("Only", "x1"), ("Only", "x2")]);
+
+                ProjectInstance empty = ProjectInstance.FromFile(emptyFiles.ProjectFile, new ProjectOptions());
+                empty.Items.ShouldBeEmpty();
+            }
+            else
+            {
+                using ProjectCollection projectCollection = new ProjectCollection();
+                Project multi = new Project(multiFiles.ProjectFile, null, null, projectCollection);
+                multi.Items.Select(i => (i.ItemType, i.EvaluatedInclude)).ShouldBe(expectedTrueByBucket);
+                multi.ItemsIgnoringCondition.Select(i => (i.ItemType, i.EvaluatedInclude)).ShouldBe(expectedIgnoringConditionByBucket);
+                multi.AllEvaluatedItems.Select(i => (i.ItemType, i.EvaluatedInclude)).ShouldBe(expectedAllEvaluatedOrder);
+                multi.GetItemsByEvaluatedInclude("shared").Select(i => (i.ItemType, i.EvaluatedInclude)).ShouldBe([("B", "shared"), ("Z", "shared")]);
+                multi.GetItems("Z").Single(i => i.EvaluatedInclude == "z2").GetMetadataValue("U").ShouldBe("updated");
+
+                Project single = new Project(singleFiles.ProjectFile, null, null, projectCollection);
+                single.Items.Select(i => (i.ItemType, i.EvaluatedInclude)).ShouldBe([("Only", "x1"), ("Only", "x2")]);
+
+                Project empty = new Project(emptyFiles.ProjectFile, null, null, projectCollection);
+                empty.Items.ShouldBeEmpty();
+                empty.ItemsIgnoringCondition.ShouldBeEmpty();
+            }
+        }
     }
 }

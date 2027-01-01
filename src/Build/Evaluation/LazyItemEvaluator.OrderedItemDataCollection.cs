@@ -2,8 +2,10 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics;
 
 #nullable disable
 
@@ -34,16 +36,24 @@ namespace Microsoft.Build.Evaluation
                 /// </summary>
                 private Dictionary<string, ItemDataCollectionValue<I>> _dictionaryBuilder;
 
-                internal Builder(ImmutableList<ItemData>.Builder listBuilder)
+                /// <summary>
+                /// Number of items in <see cref="_listBuilder"/> with <see cref="ItemData.ConditionResult"/> equal to <see langword="true"/>.
+                /// </summary>
+                private int _matchedCount;
+
+                internal Builder(ImmutableList<ItemData>.Builder listBuilder, int matchedCount = 0)
                 {
                     _listBuilder = listBuilder;
+                    _matchedCount = matchedCount;
                 }
 
                 #region IEnumerable implementation
 
+                public ImmutableList<ItemData>.Enumerator GetEnumerator() => _listBuilder.GetEnumerator();
+
                 IEnumerator<ItemData> IEnumerable<ItemData>.GetEnumerator() => _listBuilder.GetEnumerator();
 
-                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => _listBuilder.GetEnumerator();
+                IEnumerator IEnumerable.GetEnumerator() => _listBuilder.GetEnumerator();
 
                 #endregion
 
@@ -58,10 +68,15 @@ namespace Microsoft.Build.Evaluation
 
                     set
                     {
+                        ItemData oldItemData = _listBuilder[index];
+                        if (oldItemData.ConditionResult != value.ConditionResult)
+                        {
+                            _matchedCount += value.ConditionResult ? 1 : -1;
+                        }
+
                         // Update the dictionary if it exists.
                         if (_dictionaryBuilder is not null)
                         {
-                            ItemData oldItemData = _listBuilder[index];
                             string oldNormalizedValue = oldItemData.NormalizedItemValue;
                             string newNormalizedValue = value.NormalizedItemValue;
                             if (!string.Equals(oldNormalizedValue, newNormalizedValue, StringComparison.OrdinalIgnoreCase))
@@ -121,6 +136,10 @@ namespace Microsoft.Build.Evaluation
                     {
                         AddToDictionary(ref data);
                     }
+                    if (data.ConditionResult)
+                    {
+                        _matchedCount++;
+                    }
                     _listBuilder.Add(data);
                 }
 
@@ -128,6 +147,7 @@ namespace Microsoft.Build.Evaluation
                 {
                     _listBuilder.Clear();
                     _dictionaryBuilder?.Clear();
+                    _matchedCount = 0;
                 }
 
                 /// <summary>
@@ -135,7 +155,20 @@ namespace Microsoft.Build.Evaluation
                 /// </summary>
                 public void RemoveAll(ICollection<I> itemsToRemove)
                 {
-                    _listBuilder.RemoveAll(item => itemsToRemove.Contains(item.Item));
+                    int removedMatchedCount = 0;
+                    _listBuilder.RemoveAll(item =>
+                    {
+                        if (itemsToRemove.Contains(item.Item))
+                        {
+                            if (item.ConditionResult)
+                            {
+                                removedMatchedCount++;
+                            }
+                            return true;
+                        }
+                        return false;
+                    });
+                    _matchedCount -= removedMatchedCount;
                     // This is a rare operation, don't bother updating the dictionary for now. It will be recreated as needed.
                     _dictionaryBuilder = null;
                 }
@@ -162,7 +195,20 @@ namespace Microsoft.Build.Evaluation
 
                     if (itemsToRemove is not null)
                     {
-                        _listBuilder.RemoveAll(item => itemsToRemove.Contains(item.Item));
+                        int removedMatchedCount = 0;
+                        _listBuilder.RemoveAll(item =>
+                        {
+                            if (itemsToRemove.Contains(item.Item))
+                            {
+                                if (item.ConditionResult)
+                                {
+                                    removedMatchedCount++;
+                                }
+                                return true;
+                            }
+                            return false;
+                        });
+                        _matchedCount -= removedMatchedCount;
                     }
                 }
 
@@ -171,7 +217,7 @@ namespace Microsoft.Build.Evaluation
                 /// </summary>
                 public OrderedItemDataCollection ToImmutable()
                 {
-                    return new OrderedItemDataCollection(_listBuilder.ToImmutable());
+                    return new OrderedItemDataCollection(_listBuilder.ToImmutable(), _matchedCount);
                 }
 
                 private void AddToDictionary(ref ItemData itemData)
@@ -190,16 +236,151 @@ namespace Microsoft.Build.Evaluation
                 }
             }
 
+            /// <summary>
+            /// Read-only view over an immutable <see cref="ImmutableList{T}"/> of <see cref="ItemData"/>
+            /// exposing items with <see cref="ItemData.ConditionResult"/> equal to <see langword="true"/>
+            /// without copying the backing items.
+            /// </summary>
+            private sealed class MatchedItemsCollection : ICollection<I>
+            {
+                private readonly ImmutableList<ItemData> _list;
+                private readonly int _count;
+                private readonly bool _filterByCondition;
+
+                public MatchedItemsCollection(ImmutableList<ItemData> list, int matchedCount)
+                {
+                    _list = list;
+                    _count = matchedCount;
+                    _filterByCondition = matchedCount != list.Count;
+                }
+
+                public int Count => _count;
+
+                public bool IsReadOnly => true;
+
+                public void Add(I item) => throw new NotSupportedException();
+
+                public void Clear() => throw new NotSupportedException();
+
+                public bool Remove(I item) => throw new NotSupportedException();
+
+                public bool Contains(I item)
+                {
+                    EqualityComparer<I> comparer = EqualityComparer<I>.Default;
+                    foreach (ItemData data in _list)
+                    {
+                        if ((!_filterByCondition || data.ConditionResult) && comparer.Equals(data.Item, item))
+                        {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                }
+
+                public void CopyTo(I[] array, int arrayIndex)
+                {
+                    ArgumentNullException.ThrowIfNull(array);
+                    ArgumentOutOfRangeException.ThrowIfNegative(arrayIndex);
+
+                    if (array.Length - arrayIndex < _count)
+                    {
+                        throw new ArgumentException("Destination array is not long enough.", nameof(array));
+                    }
+
+                    foreach (ItemData data in _list)
+                    {
+                        if (!_filterByCondition || data.ConditionResult)
+                        {
+                            array[arrayIndex++] = data.Item;
+                        }
+                    }
+                }
+
+                public IEnumerator<I> GetEnumerator() => new Enumerator(_list, _filterByCondition);
+
+                IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+                private sealed class Enumerator : IEnumerator<I>
+                {
+                    private ImmutableList<ItemData>.Enumerator _enumerator;
+                    private readonly bool _filterByCondition;
+
+                    public Enumerator(ImmutableList<ItemData> list, bool filterByCondition)
+                    {
+                        _enumerator = list.GetEnumerator();
+                        _filterByCondition = filterByCondition;
+                    }
+
+                    public I Current => _enumerator.Current.Item;
+
+                    object IEnumerator.Current => Current;
+
+                    public bool MoveNext()
+                    {
+                        if (!_filterByCondition)
+                        {
+                            return _enumerator.MoveNext();
+                        }
+
+                        while (_enumerator.MoveNext())
+                        {
+                            if (_enumerator.Current.ConditionResult)
+                            {
+                                return true;
+                            }
+                        }
+
+                        return false;
+                    }
+
+                    public void Reset() => _enumerator.Reset();
+
+                    public void Dispose() => _enumerator.Dispose();
+                }
+            }
+
             #endregion
 
             /// <summary>
             /// The list of items in the collection. Defines the enumeration order.
             /// </summary>
-            private ImmutableList<ItemData> _list;
+            private readonly ImmutableList<ItemData> _list;
 
-            private OrderedItemDataCollection(ImmutableList<ItemData> list)
+            /// <summary>
+            /// Number of items in <see cref="_list"/> with <see cref="ItemData.ConditionResult"/> equal to <see langword="true"/>.
+            /// </summary>
+            private readonly int _matchedCount;
+
+            /// <summary>
+            /// Cached read-only view of matched items.
+            /// </summary>
+            private ICollection<I> _matchedItems;
+
+            private OrderedItemDataCollection(ImmutableList<ItemData> list, int matchedCount)
             {
+                Debug.Assert(matchedCount >= 0 && matchedCount <= list.Count, "Matched item count must be within list bounds.");
                 _list = list;
+                _matchedCount = matchedCount;
+            }
+
+            public int Count => _list.Count;
+
+            public ItemData this[int index] => _list[index];
+
+            public ImmutableList<ItemData>.Enumerator GetEnumerator() => _list.GetEnumerator();
+
+            /// <summary>
+            /// Returns a cached read-only collection of items whose condition evaluated to <see langword="true"/>.
+            /// </summary>
+            public ICollection<I> GetMatchedItems()
+            {
+                if (_matchedCount == 0)
+                {
+                    return Array.Empty<I>();
+                }
+
+                return _matchedItems ??= new MatchedItemsCollection(_list, _matchedCount);
             }
 
             /// <summary>
@@ -215,7 +396,7 @@ namespace Microsoft.Build.Evaluation
             /// </summary>
             public Builder ToBuilder()
             {
-                return new Builder(_list.ToBuilder());
+                return new Builder(_list.ToBuilder(), _matchedCount);
             }
         }
     }
