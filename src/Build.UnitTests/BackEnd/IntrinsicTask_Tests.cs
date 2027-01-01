@@ -896,6 +896,52 @@ namespace Microsoft.Build.UnitTests.BackEnd
         }
 
         [Fact]
+        public void ItemGroupWithSameExcludeInEveryBatch()
+        {
+            string content = """
+                <Project>
+                  <Target Name="t">
+                    <ItemGroup>
+                      <excluded Include="b;C;%2A" />
+                      <i1 Include="a;b" m="1" />
+                      <i1 Include="c;d" m="2" />
+                      <i1 Include="b;%2A;e" m="3" />
+                      <i2 Include="@(i1);literal" Exclude="@(excluded);literal" n="%(i1.m)" />
+                    </ItemGroup>
+                  </Target>
+                </Project>
+                """;
+            Lookup lookup = LookupHelpers.CreateEmptyLookup();
+            ExecuteTask(CreateIntrinsicTask(content), lookup);
+
+            lookup.GetItems("i2").Select(i => $"{i.EvaluatedInclude}:{i.GetMetadataValue("n")}").ShouldBe(["a:1", "d:2", "e:3"]);
+        }
+
+        [Fact]
+        public void ItemGroupWithDifferentExcludePerBatch()
+        {
+            string content = """
+                <Project>
+                  <Target Name="t">
+                    <ItemGroup>
+                      <i1 Include="a" skip="a" m="1" />
+                      <i1 Include="b" skip="b" m="2" />
+                      <i1 Include="a" skip="z" m="3" />
+                      <i1 Include="c" skip="a" m="4" />
+                      <i1 Include="a" skip="" m="5" />
+                      <i1 Include="a" skip="a" m="6" />
+                      <i2 Include="@(i1)" Exclude="%(i1.skip)" n="%(i1.m)" />
+                    </ItemGroup>
+                  </Target>
+                </Project>
+                """;
+            Lookup lookup = LookupHelpers.CreateEmptyLookup();
+            ExecuteTask(CreateIntrinsicTask(content), lookup);
+
+            lookup.GetItems("i2").Select(i => $"{i.EvaluatedInclude}:{i.GetMetadataValue("n")}").ShouldBe(["a:3", "c:4", "a:5"]);
+        }
+
+        [Fact]
         public void ItemGroupWithConditionOnGroup()
         {
             MockLogger logger = new MockLogger();
