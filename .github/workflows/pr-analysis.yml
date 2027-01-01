@@ -1,0 +1,21 @@
+# Adapted from dotnet/sdk .github/workflows/pr-analysis.yml at
+# 14cea5928a450bf9131f63bbdef6fc946820970c:
+# https://github.com/dotnet/sdk/blob/14cea5928a450bf9131f63bbdef6fc946820970c/.github/workflows/pr-analysis.yml
+# The allowed-labels job must be a required status check on servicing branches to block merging.
+name: PR Analysis
+on:
+  # Uses the trusted base-branch workflow and only reads labels from the event payload;
+  # it does not check out or execute PR code.
+  pull_request_target:
+    types: [opened, synchronize, labeled, unlabeled, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  allowed-labels:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Return error if blocking labels are present in PR
+        run: echo "Labels on this PR prevent it from being merged. Servicing PRs need the Servicing-approved label instead of Servicing-consider. See documentation/release.md." && exit 1
+        if: ${{ contains(github.event.pull_request.labels.*.name, 'do-not-merge') || contains(github.event.pull_request.labels.*.name, 'Servicing-consider') || contains(github.event.pull_request.labels.*.name, 'Servicing-more-info') || contains(github.event.pull_request.labels.*.name, 'Servicing-rejected') }}
