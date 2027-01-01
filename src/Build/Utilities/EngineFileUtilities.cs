@@ -370,11 +370,15 @@ namespace Microsoft.Build.Internal
 
                     Assumed.NotNull(fileList, "We must have a list of files here, even if it's empty.");
 
-                    // Before actually returning the file list, we sort them alphabetically.  This
-                    // provides a certain amount of extra determinism and reproducability.  That is,
-                    // we're sure that the build will behave in exactly the same way every time,
-                    // and on every machine.
-                    Array.Sort(fileList, StringComparer.OrdinalIgnoreCase);
+                    // Sort the file list so that its order does not depend on the order in which the file
+                    // system enumerates directory entries. The comparison is ordinal (case-sensitive) and orders
+                    // '\' and '/' the same way against every other character, so the same set of files is ordered
+                    // identically on every OS.
+                    IComparer<string> fileListComparer = ChangeWaves.AreFeaturesEnabled(ChangeWaves.Wave18_15)
+                        ? PathSeparatorNormalizingOrdinalComparer.Instance
+                        : StringComparer.OrdinalIgnoreCase;
+
+                    Array.Sort(fileList, fileListComparer);
 
                     if (returnEscaped)
                     {

@@ -807,5 +807,83 @@ namespace Microsoft.Build.UnitTests.Evaluation
 
             value.ShouldBe("two");
         }
+
+        private static readonly string[] s_globOrderingFiles = ["a.cs", "ab.cs", "a-b.cs", "a/z.cs", "sub/p.cs", "Sub2/r.cs", "Z.cs", "_x.cs"];
+
+        /// <summary>
+        /// A recursive wildcard include returns files sorted ordinally (case-sensitively) with directory separators
+        /// sorting as '/', so the item order is identical on Windows and Unix even though the OS reports
+        /// different separators.
+        /// </summary>
+        [Fact]
+        public void WildcardResultsAreSortedOrdinallyWithNormalizedSeparators()
+        {
+            using var env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", null);
+            ChangeWaves.ResetStateForTests();
+
+            try
+            {
+                var projectFiles = env.CreateTestProjectWithFiles(
+                    """
+                    <Project>
+                      <ItemGroup>
+                        <i Include="**/*.cs" />
+                      </ItemGroup>
+                    </Project>
+                    """,
+                    s_globOrderingFiles);
+
+                var project = new Project(projectFiles.ProjectFile);
+
+                project.GetItems("i").Select(item => item.EvaluatedInclude).ShouldBe(
+                    ToNativeSeparators(["Sub2/r.cs", "Z.cs", "_x.cs", "a-b.cs", "a.cs", "a/z.cs", "ab.cs", "sub/p.cs"]));
+            }
+            finally
+            {
+                ChangeWaves.ResetStateForTests();
+            }
+        }
+
+        /// <summary>
+        /// With change wave 18.15 disabled, a recursive wildcard include returns files sorted with
+        /// <see cref="StringComparer.OrdinalIgnoreCase"/>, which orders paths differently on Windows and Unix
+        /// because the directory separators differ.
+        /// </summary>
+        [Fact]
+        public void WildcardResultsAreSortedOrdinalIgnoreCaseWhenChangeWaveIsDisabled()
+        {
+            using var env = TestEnvironment.Create();
+            env.SetEnvironmentVariable("MSBUILDDISABLEFEATURESFROMVERSION", ChangeWaves.Wave18_15.ToString());
+            ChangeWaves.ResetStateForTests();
+
+            try
+            {
+                var projectFiles = env.CreateTestProjectWithFiles(
+                    """
+                    <Project>
+                      <ItemGroup>
+                        <i Include="**/*.cs" />
+                      </ItemGroup>
+                    </Project>
+                    """,
+                    s_globOrderingFiles);
+
+                var project = new Project(projectFiles.ProjectFile);
+
+                string[] expected = NativeMethodsShared.IsWindows
+                    ? ["a-b.cs", "a.cs", "ab.cs", "a\\z.cs", "Sub2\\r.cs", "sub\\p.cs", "Z.cs", "_x.cs"]
+                    : ["a-b.cs", "a.cs", "a/z.cs", "ab.cs", "sub/p.cs", "Sub2/r.cs", "Z.cs", "_x.cs"];
+
+                project.GetItems("i").Select(item => item.EvaluatedInclude).ShouldBe(expected);
+            }
+            finally
+            {
+                ChangeWaves.ResetStateForTests();
+            }
+        }
+
+        private static string[] ToNativeSeparators(string[] paths)
+            => paths.Select(path => path.Replace('/', Path.DirectorySeparatorChar)).ToArray();
     }
 }
