@@ -35,18 +35,6 @@
               ]
             },
             {
-              "fileName": "/Contents/MSBuild/Current/Bin/Microsoft.Build.Tasks.Core.dll",
-              "testCases": [
-                "VSPE.OptProfTests.vs_perf_designtime_solution_build_vb_australiangovernment"
-              ]
-            },
-            {
-              "fileName": "/Contents/MSBuild/Current/Bin/amd64/Microsoft.Build.Tasks.Core.dll",
-              "testCases": [
-                "VSPE.OptProfTests.vs_perf_designtime_solution_build_vb_australiangovernment"
-              ]
-            },
-            {
               "fileName": "/Contents/MSBuild/Current/Bin/Microsoft.Build.Utilities.Core.dll",
               "testCases": [
                 "VSPE.OptProfTests.vs_perf_designtime_solution_build_vc_auto7",
@@ -72,67 +60,6 @@
               "testCases": [
                 "VSPE.OptProfTests.vs_perf_designtime_solution_build_vc_auto7",
                 "VSPE.OptProfTests.vs_perf_designtime_solution_build_vb_australiangovernment"
-              ]
-            },
-            {
-              "fileName": "/Contents/MSBuild/Current/Bin/MSBuild.exe",
-              "testCases": [
-                "VSPE.OptProfTests.vs_perf_designtime_solution_build_vc_auto7",
-                "VSPE.OptProfTests.vs_perf_designtime_solution_build_vb_australiangovernment"
-              ]
-            },
-            {
-              "fileName": "/Contents/MSBuild/Current/Bin/amd64/MSBuild.exe",
-              "testCases": [
-                "VSPE.OptProfTests.vs_perf_designtime_solution_build_vc_auto7",
-                "VSPE.OptProfTests.vs_perf_designtime_solution_build_vb_australiangovernment"
-              ]
-            }
-          ]
-        },
-        {
-          "container": "MSBuild",
-          "filteredTestCases": [
-            {
-              "fileName": "/Contents/MSBuild/Current/Bin/Microsoft.Build.Utilities.Core.dll",
-              "testCases": [
-                "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild",
-                "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild_4proc"
-              ]
-            },
-            {
-              "fileName": "/Contents/MSBuild/Current/Bin/amd64/Microsoft.Build.Utilities.Core.dll",
-              "testCases": [
-                "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild",
-                "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild_4proc"
-              ]
-            },
-            {
-              "fileName": "/Contents/MSBuild/Current/Bin/Microsoft.NET.StringTools.dll",
-              "testCases": [
-                "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild",
-                "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild_4proc"
-              ]
-            },
-            {
-              "fileName": "/Contents/MSBuild/Current/Bin/amd64/Microsoft.NET.StringTools.dll",
-              "testCases": [
-                "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild",
-                "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild_4proc"
-              ]
-            },
-            {
-              "fileName": "/Contents/MSBuild/Current/Bin/MSBuild.exe",
-              "testCases": [
-                "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild",
-                "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild_4proc"
-              ]
-            },
-            {
-              "fileName": "/Contents/MSBuild/Current/Bin/amd64/MSBuild.exe",
-              "testCases": [
-                "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild",
-                "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild_4proc"
               ]
             }
           ]
@@ -283,5 +210,150 @@
     }
   ],
   "assemblies": [
+    {
+      "assembly": "Microsoft.Build.dll",
+      "instrumentationArguments": [
+        {
+          "relativeInstallationFolder": "MSBuild/Current/Bin",
+          "instrumentationExecutable": "MSBuild/Current/Bin/MSBuild.exe"
+        },
+        {
+          "relativeInstallationFolder": "MSBuild/Current/Bin/amd64",
+          "instrumentationExecutable": "MSBuild/Current/Bin/amd64/MSBuild.exe"
+        }
+      ],
+      "tests": [
+        {
+          "container": "MSBuild",
+          "testCases": [
+            "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild",
+            "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild_4proc"
+          ]
+        }
+      ]
+    },
+    {
+      "assembly": "Microsoft.Build.Framework.dll",
+      "instrumentationArguments": [
+        {
+          "relativeInstallationFolder": "MSBuild/Current/Bin",
+          "instrumentationExecutable": "MSBuild/Current/Bin/MSBuild.exe"
+        },
+        {
+          "relativeInstallationFolder": "MSBuild/Current/Bin/amd64",
+          "instrumentationExecutable": "MSBuild/Current/Bin/amd64/MSBuild.exe"
+        }
+      ],
+      "tests": [
+        {
+          "container": "MSBuild",
+          "testCases": [
+            "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild",
+            "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild_4proc"
+          ]
+        }
+      ]
+    },
+    {
+      "assembly": "Microsoft.Build.Tasks.Core.dll",
+      "instrumentationArguments": [
+        {
+          "relativeInstallationFolder": "MSBuild/Current/Bin",
+          "instrumentationExecutable": "MSBuild/Current/Bin/MSBuild.exe"
+        },
+        {
+          "relativeInstallationFolder": "MSBuild/Current/Bin/amd64",
+          "instrumentationExecutable": "MSBuild/Current/Bin/amd64/MSBuild.exe"
+        }
+      ],
+      "tests": [
+        {
+          "container": "MSBuild",
+          "testCases": [
+            "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild",
+            "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild_4proc"
+          ]
+        },
+        {
+          "container": "VSPE",
+          "testCases": [
+            "VSPE.OptProfTests.vs_perf_designtime_solution_build_vb_australiangovernment"
+          ]
+        }
+      ]
+    },
+    {
+      "assembly": "Microsoft.Build.Utilities.Core.dll",
+      "instrumentationArguments": [
+        {
+          "relativeInstallationFolder": "MSBuild/Current/Bin",
+          "instrumentationExecutable": "MSBuild/Current/Bin/MSBuild.exe"
+        },
+        {
+          "relativeInstallationFolder": "MSBuild/Current/Bin/amd64",
+          "instrumentationExecutable": "MSBuild/Current/Bin/amd64/MSBuild.exe"
+        }
+      ],
+      "tests": [
+        {
+          "container": "MSBuild",
+          "testCases": [
+            "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild",
+            "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild_4proc"
+          ]
+        }
+      ]
+    },
+    {
+      "assembly": "Microsoft.NET.StringTools.dll",
+      "instrumentationArguments": [
+        {
+          "relativeInstallationFolder": "MSBuild/Current/Bin",
+          "instrumentationExecutable": "MSBuild/Current/Bin/MSBuild.exe"
+        },
+        {
+          "relativeInstallationFolder": "MSBuild/Current/Bin/amd64",
+          "instrumentationExecutable": "MSBuild/Current/Bin/amd64/MSBuild.exe"
+        }
+      ],
+      "tests": [
+        {
+          "container": "MSBuild",
+          "testCases": [
+            "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild",
+            "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild_4proc"
+          ]
+        }
+      ]
+    },
+    {
+      "assembly": "MSBuild.exe",
+      "instrumentationArguments": [
+        {
+          "relativeInstallationFolder": "MSBuild/Current/Bin",
+          "instrumentationExecutable": "MSBuild/Current/Bin/MSBuild.exe"
+        },
+        {
+          "relativeInstallationFolder": "MSBuild/Current/Bin/amd64",
+          "instrumentationExecutable": "MSBuild/Current/Bin/amd64/MSBuild.exe"
+        }
+      ],
+      "tests": [
+        {
+          "container": "MSBuild",
+          "testCases": [
+            "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild",
+            "MSBuild.Managed.vs_perf_designtime_commandline_msbuild_cs_mstv_fullbuild_4proc"
+          ]
+        },
+        {
+          "container": "VSPE",
+          "testCases": [
+            "VSPE.OptProfTests.vs_perf_designtime_solution_build_vc_auto7",
+            "VSPE.OptProfTests.vs_perf_designtime_solution_build_vb_australiangovernment"
+          ]
+        }
+      ]
+    }
   ]
 }
